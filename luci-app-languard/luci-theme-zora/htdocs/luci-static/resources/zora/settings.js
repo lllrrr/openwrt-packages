@@ -283,6 +283,13 @@ var FEED_GUIDE = {
 		linksEn: '<code>http://</code> / <code>https://</code> (≤32 MB, 120s timeout) or local upload (≤16 MB; use remote URL if larger)',
 		guideZh: '标准 V2Ray <code>GeoSiteList</code> 二进制 <code>.dat</code> 包；自动剔除路由/TLD 污染类与无点裸词，且保留全部 101 项内置预设与手工归类规则。',
 		guideEn: 'Standard V2Ray <code>GeoSiteList</code> binary <code>.dat</code> pack; filters routing/TLD noise and dotless bare words while preserving all 101 built-in presets and manual rules.'
+	},
+	urlpack: {
+		placeholder: 'https://raw.githubusercontent.com/v2fly/domain-list-community/master/data/category-cn', suffixes: '.txt / .list (AppID Pack)',
+		linksZh: '<code>http://</code> / <code>https://</code>（≤32 MB，超时 120s）或本地上传（≤16 MB）',
+		linksEn: '<code>http://</code> / <code>https://</code> (≤32 MB, 120s timeout) or local upload (≤16 MB)',
+		guideZh: '按应用分节的文本扩展特征包（如 <code>v2fly</code> 中文应用扩展库）；自动按节导入多个应用域名规则，保留全部内置预设与手工归类规则，删除订阅即同步清理。',
+		guideEn: 'Multi-app text extension pack (e.g. <code>v2fly</code> Chinese app pack); imports per-app domain sections while preserving built-in presets and manual rules, and cleans up on removal.'
 	}
 };
 function renderFeedGuideHtml(kind) {
@@ -522,9 +529,9 @@ return baseclass.extend({
 
 	create: function(opts) {
 		var self = Object.create(this);
-		self.opts = opts || {}; self.section = normalizeSection(opts && opts.section); self.currentVersion = '3.10.0';
+		self.opts = opts || {}; self.section = normalizeSection(opts && opts.section); self.currentVersion = '3.10.1';
 		self.cache = { devices: [], apps: [], wgConfigs: {} };
-		self._ipCatSeq = 0; self._updPollTimer = null; self._logsPollTimer = null; self._logsSearchTimer = null; self._logsReqSeq = 0;
+		self._ipCatSeq = 0; self._updPollTimer = null; self._geoipPollTimer = null; self._logsPollTimer = null; self._logsSearchTimer = null; self._logsReqSeq = 0;
 		self._logsState = { level: 'all', source: 'all', q: '', auto: false, debug: false, items: [], counts: {}, total: 0, limit: 200 };
 		self.wallpaperMeta = null; self._wpFetched = false; self.rootEl = null; self.bodyEl = null; self.pillsEl = null;
 		return self;
@@ -541,7 +548,7 @@ return baseclass.extend({
 			window.addEventListener('zora:poll-changed', syncApp);
 			window.addEventListener('zora:wallpaper-changed', syncApp);
 			window.addEventListener('zora:lang-changed', function() { if (self.hostEl && !self.hostEl.hidden) { self.buildShell(); self.switchSection(self.section, true); } });
-			window.addEventListener('zora:subview-changed', function(ev) { if ((ev && ev.detail ? ev.detail : {}).sub !== 'settings') self.stopLogsPoll(); });
+			window.addEventListener('zora:subview-changed', function(ev) { if ((ev && ev.detail ? ev.detail : {}).sub !== 'settings') { self.stopLogsPoll(); self.stopGeoipPoll(); } });
 		}
 		if (!this._verFetched) {
 			this._verFetched = true;
@@ -564,7 +571,7 @@ return baseclass.extend({
 		var backBtn = E('button', {
 			type: 'button', 'class': 'btn-tactile', id: 'zora-settings-back',
 			click: function() {
-				var goBack = function() { self.stopLogsPoll(); if (self.opts.onBack) self.opts.onBack(); };
+				var goBack = function() { self.stopLogsPoll(); self.stopGeoipPoll(); if (self.opts.onBack) self.opts.onBack(); };
 				if (self.hasDirtyChanges()) {
 					self.confirmDiscard(
 						goBack,
@@ -584,7 +591,7 @@ return baseclass.extend({
 				backBtn,
 				E('div', { 'class': 'zora-settings-heading' }, [
 					E('h1', { 'class': 'zora-settings-title' }, L('Zora 设置', 'Zora Settings')),
-					E('p', { 'class': 'zora-settings-sub', id: 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '3.10.0') + ' · OpenWrt')
+					E('p', { 'class': 'zora-settings-sub', id: 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '3.10.1') + ' · OpenWrt')
 				])
 			]),
 			this.pillsEl = E('nav', { 'class': 'zora-settings-pills', 'aria-label': L('设置分组', 'Settings sections') }, getSections().map(function(sec) {
@@ -597,8 +604,8 @@ return baseclass.extend({
 		this.bodyEl = E('div', { 'class': 'zora-settings-body', id: 'zora-settings-body' });
 		if (!this.bodyEl._zoraDirtyBound) {
 			this.bodyEl._zoraDirtyBound = true;
-			var SKIP_DIRTY = { 'zora-g-ip-filter': 1, 'zora-evlog-q': 1, 'zora-sig-search': 1, 'zora-wp-url-inp': 1 };
-			var DIRTY_SAVE_IDS = { 'zora-g-auto-save': 1, 'zora-q-game-save': 1, 'zora-wg-save-cfg': 1, 'zora-ad-set-save': 1, 'zora-dg-save': 1, 'zora-ac-save': 1, 'zora-sp-save': 1 };
+			var SKIP_DIRTY = { 'zora-g-ip-filter': 1, 'zora-evlog-q': 1, 'zora-sig-search': 1, 'zora-wp-url-inp': 1, 'zora-geoip-custom-url': 1 };
+			var DIRTY_SAVE_IDS = { 'zora-g-auto-save': 1, 'zora-q-game-save': 1, 'zora-wg-save-cfg': 1, 'zora-ad-set-save': 1, 'zora-dg-save': 1, 'zora-ac-save': 1, 'zora-sp-save': 1, 'zora-geoip-save': 1 };
 			var findCardSaveBtn = function(card) {
 				if (!card || !card.querySelectorAll) return null;
 				var btns = card.querySelectorAll('.btn-tactile.is-primary:not([disabled])');
@@ -693,6 +700,7 @@ return baseclass.extend({
 	destroy: function() {
 		if (this._dirtyObserver) { try { this._dirtyObserver.disconnect(); } catch (e) {} this._dirtyObserver = null; }
 		if (this._updPollTimer) { clearInterval(this._updPollTimer); this._updPollTimer = null; }
+		this.stopGeoipPoll();
 		this.stopLogsPoll();
 		this.clearDirtyState();
 		var bar = (this.rootEl && this.rootEl.querySelector ? this.rootEl.querySelector('#zora-dirty-bar') : null) || document.getElementById('zora-dirty-bar');
@@ -731,6 +739,10 @@ return baseclass.extend({
 		this.clearDirtyState();
 		if (!silent && this.bodyEl) this.bodyEl.innerHTML = zui.skeletonSettingsGridHtml();
 		this[name](silent);
+	},
+
+	stopGeoipPoll: function() {
+		if (this._geoipPollTimer) { clearInterval(this._geoipPollTimer); this._geoipPollTimer = null; }
 	},
 
 	stopLogsPoll: function() {
@@ -776,6 +788,7 @@ return baseclass.extend({
 			this.clearDirtyState();
 		}
 		if (this.section === 'system' && sec !== 'system' && this._updPollTimer) { clearInterval(this._updPollTimer); this._updPollTimer = null; }
+		if (sec !== 'system') this.stopGeoipPoll();
 		if (sec !== 'logs') this.stopLogsPoll();
 		this.section = sec;
 		if (this.pillsEl) {
@@ -1563,29 +1576,46 @@ return baseclass.extend({
 	},
 
 	paintFeeds: function() {
-		var self = this, feeds = this.feedsList || [], presets = this.feedPresets || [], existingUrls = {};
-		feeds.forEach(function(f) { if (f.url) existingUrls[String(f.url)] = true; });
+		var self = this, feeds = this.feedsList || [], presets = this.feedPresets || [], existingByUrl = {};
+		feeds.forEach(function(f) { if (f.url) existingByUrl[String(f.url)] = f; });
+		var adPresets = presets.filter(function(p) { return p && p.group !== 'appid'; });
+		var appidPresets = presets.filter(function(p) { return p && p.group === 'appid'; });
 		var intervals = getFeedIntervals(), initKind = 'ip', initGuide = FEED_GUIDE[initKind];
 		var initFileTip = L('支持格式：', 'Supported: ') + initGuide.suffixes;
 
-		var presetsHtml = presets.length ? secCard(
-			L('AdGuard 精选规则源', 'Curated AdGuard Filters'),
+		var adPresetsHtml = adPresets.length ? secCard(
+			L('广告拦截预设', 'AdBlock Presets'),
 			L('一键添加主流 DNS 广告拦截订阅（自动启用 ||domain^ 与 @@ 放行解析）', 'One-click mainstream DNS filter lists (supports ||domain^ & @@ allow rules)'),
-			'<div class="zora-list-stack">' + presets.map(function(p) {
-				var added = !!existingUrls[p.url];
+			'<div class="zora-list-stack">' + adPresets.map(function(p) {
+				var inst = existingByUrl[p.url];
 				return '<div class="zora-compact-row"><div class="zora-compact-main"><strong>' + esc(p.name) + '</strong><span class="zora-muted-note">' + esc(L(p.desc_zh || '', p.desc_en || '')) + '</span></div>' +
-					'<div class="zora-compact-actions">' + (added ? dom.badge(L('已订阅', 'Added'), 'is-ok') : actBtn('+ ' + L('一键添加', 'Add'), 'micro-pill is-live', { 'data-add-preset': p.id })) + '</div></div>';
+					'<div class="zora-compact-actions" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + (inst
+						? (dom.badge(L('已订阅', 'Added'), 'is-ok') + actBtn(L('删除', 'Delete'), 'btn-ghost is-xs is-danger-txt', { 'data-del-preset-feed': inst.id }))
+						: actBtn('+ ' + L('一键添加', 'Add'), 'micro-pill is-live', { 'data-add-preset': p.id })) + '</div></div>';
+			}).join('') + '</div>', { noStack: true }
+		) : '';
+
+		var appidPresetsHtml = appidPresets.length ? secCard(
+			L('应用识别扩展库（按需下载 / 随时可删）', 'AppID Extension Packs (Download / Remove)'),
+			L('按需下载外部应用域名扩展库（v2fly / GeoSite），导入后增强应用识别覆盖面；随时可一键删除并清理条目', 'Download external AppID domain packs (v2fly / GeoSite) on demand and remove anytime with full cleanup'),
+			'<div class="zora-list-stack">' + appidPresets.map(function(p) {
+				var inst = existingByUrl[p.url];
+				var metaTag = p.size_hint ? dom.badge(p.size_hint, 'tabular') : (p.kind ? dom.badge(p.kind === 'urlpack' ? L('扩展包', 'Pack') : (p.kind === 'geosite' ? 'GeoSite' : p.kind), 'is-accent') : '');
+				return '<div class="zora-compact-row"><div class="zora-compact-main"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><strong>' + esc(p.name) + '</strong>' + metaTag + '</div><span class="zora-muted-note">' + esc(L(p.desc_zh || '', p.desc_en || '')) + '</span></div>' +
+					'<div class="zora-compact-actions" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + (inst
+						? (dom.badge(L('已安装', 'Installed'), 'is-ok') + actBtn(L('删除', 'Delete'), 'btn-ghost is-xs is-danger-txt', { 'data-del-preset-feed': inst.id }))
+						: actBtn('+ ' + L('下载启用', 'Download & Enable'), 'micro-pill is-live', { 'data-add-preset': p.id })) + '</div></div>';
 			}).join('') + '</div>', { noStack: true }
 		) : '';
 
 		var addBody =
 			'<div class="zora-feed-form-grid">' +
 				fieldRow(L('订阅名称', 'Name'), '<input type="text" class="zora-input" id="zora-fd-name" placeholder="' + esc(L('例如：Spamhaus DROP', 'e.g. Spamhaus DROP')) + '">') +
-				fieldRow(L('规则类型', 'Type'), '<select class="zora-select" id="zora-fd-kind"><option value="ip">' + esc(L('IP 列表 (nftables)', 'IP List (nftables)')) + '</option><option value="domain">' + esc(L('DNS 广告拦截 (AdBlock / Hosts)', 'DNS AdBlock (AdBlock / Hosts)')) + '</option><option value="app">' + esc(L('应用特征列表', 'App Signatures')) + '</option><option value="geosite">' + esc(L('Geosite 域名包', 'Geosite Pack')) + '</option></select>') +
+				fieldRow(L('规则类型', 'Type'), '<select class="zora-select" id="zora-fd-kind"><option value="ip">' + esc(L('IP 列表 (nftables)', 'IP List (nftables)')) + '</option><option value="domain">' + esc(L('DNS 广告拦截 (AdBlock / Hosts)', 'DNS AdBlock (AdBlock / Hosts)')) + '</option><option value="app">' + esc(L('应用特征列表', 'App Signatures')) + '</option><option value="geosite">' + esc(L('Geosite 域名包', 'Geosite Pack')) + '</option><option value="urlpack">' + esc(L('应用扩展包 (URL Pack)', 'App Extension Pack (URL Pack)')) + '</option></select>') +
 				fieldRow(L('订阅 URL', 'Feed URL'), '<input type="text" class="zora-input mono" id="zora-fd-url" placeholder="' + esc(initGuide.placeholder) + '">', 'zora-feed-url-col') +
 				'<div class="zora-field zora-feed-act-col"><span>&nbsp;</span>' + actBtn('+ ' + L('添加订阅', 'Add Feed'), 'btn-tactile is-primary', { id: 'zora-fd-add' }) + '</div>' +
 			'</div>' +
-			'<div class="zora-feed-dest-hint">' + esc(L('IP 黑名单 → 防火墙拦截 · DNS 广告拦截 → dnsmasq 前置屏蔽 · Geosite → 应用识别特征库', 'IP Blacklist → Firewall Drop · DNS AdBlock → dnsmasq Pre-Block · Geosite → AppID Signature Library')) + '</div>' +
+			'<div class="zora-feed-dest-hint">' + esc(L('IP 黑名单 → 防火墙拦截 · DNS 广告拦截 → dnsmasq 前置屏蔽 · Geosite / 扩展包 → 应用识别特征库', 'IP Blacklist → Firewall Drop · DNS AdBlock → dnsmasq Pre-Block · Geosite / URL Pack → AppID Signature Library')) + '</div>' +
 			'<div class="zora-divider" style="margin:12px 0;"></div>' +
 			'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
 				'<label class="btn-tactile zora-file-label" id="zora-fd-file-label" title="' + esc(initFileTip) + '">' + UPLOAD_SVG + '<span>' + esc(L('选择本地文件…', 'Choose local file...')) + '</span><input type="file" id="zora-fd-file" title="' + esc(initFileTip) + '" hidden></label>' +
@@ -1594,8 +1624,8 @@ return baseclass.extend({
 			'</div><div class="zora-fd-guide" id="zora-fd-guide">' + renderFeedGuideHtml(initKind) + '</div>';
 
 		var listBody = '<div class="zora-list-stack">' + (feeds.length ? feeds.map(function(f) {
-			var kindLbl = f.kind === 'domain' ? L('DNS 广告拦截 (AdBlock / Hosts)', 'DNS AdBlock (AdBlock / Hosts)') : (f.kind === 'app' ? L('应用特征', 'AppID') : (f.kind === 'geosite' ? 'Geosite' : 'IP'));
-			var feedCount = Number(f.imported || f.count || 0), countUnit = (f.kind === 'geosite' || f.kind === 'app') ? L('个应用', 'apps') : L('条', 'items'), curIv = Number(f.interval) || 0;
+			var kindLbl = f.kind === 'domain' ? L('DNS 广告拦截 (AdBlock / Hosts)', 'DNS AdBlock (AdBlock / Hosts)') : (f.kind === 'app' ? L('应用特征', 'AppID') : (f.kind === 'geosite' ? 'Geosite' : (f.kind === 'urlpack' ? L('应用扩展库', 'App Pack') : 'IP')));
+			var feedCount = Number(f.imported || f.count || 0), countUnit = (f.kind === 'geosite' || f.kind === 'app' || f.kind === 'urlpack') ? L('个应用', 'apps') : L('条', 'items'), curIv = Number(f.interval) || 0;
 			return '<div class="zora-feed-row"><div class="zora-feed-meta"><div class="zora-feed-title-line">' +
 				'<strong>' + esc(zrpc.stripEmoji(f.name) || ('Feed #' + f.id)) + '</strong>' +
 				dom.badge(kindLbl, 'is-accent') + dom.badge(feedCount + ' ' + countUnit, 'tabular') +
@@ -1608,8 +1638,8 @@ return baseclass.extend({
 				'</select>' + actBtn(L('立即刷新', 'Refresh'), 'btn-tactile', { 'data-feed-refresh': f.id }) + actBtn(L('删除', 'Delete'), 'btn-ghost is-danger-txt', { 'data-feed-del': f.id }) + '</div></div>';
 		}).join('') : emptyBox(L('暂无黑名单订阅源', 'No blocklist feeds configured'))) + '</div>';
 
-		this.bodyEl.innerHTML = '<div class="zora-settings-stack">' + presetsHtml +
-			secCard(L('添加订阅', 'Add Feed'), L('支持 IP/CIDR、DNS 广告拦截、应用特征与 Geosite 规则包；支持本地上传', 'Supports IP/CIDR, DNS AdBlock, AppID signatures, or Geosite packs; local upload supported'), addBody, { noStack: true }) +
+		this.bodyEl.innerHTML = '<div class="zora-settings-stack">' + adPresetsHtml + appidPresetsHtml +
+			secCard(L('添加订阅', 'Add Feed'), L('支持 IP/CIDR、DNS 广告拦截、应用特征、Geosite 与应用扩展包；支持本地上传', 'Supports IP/CIDR, DNS AdBlock, AppID signatures, Geosite, or URL packs; local upload supported'), addBody, { noStack: true }) +
 			secCard(L('订阅列表', 'Feeds'), L('定时刷新仅增量更新集合，不重载 fw4 防火墙', 'Scheduled updates reconcile sets in-place without reloading fw4'), listBody, { badges: dom.badge(String(feeds.length), 'tabular'), noStack: true }) +
 		'</div>';
 
@@ -1653,12 +1683,20 @@ return baseclass.extend({
 			btn.addEventListener('click', function() {
 				var p = (self.feedPresets || []).find(function(x) { return x.id === btn.getAttribute('data-add-preset'); });
 				if (!p) return;
-				btn.disabled = true; btn.textContent = L('添加中…', 'Adding...');
-				zrpc.callFeedAdd(p.name, p.url, '', p.kind || 'domain', '').then(function(res) {
+				var origTxt = btn.textContent;
+				btn.disabled = true; btn.textContent = L('下载中…', 'Adding...');
+				var iv = p.interval != null ? String(p.interval) : '';
+				zrpc.callFeedAdd(p.name, p.url, iv, p.kind || 'domain', '').then(function(res) {
 					if (res && res.success === false) throw new Error(res.error || L('添加失败', 'Add failed'));
 					toast(L('已添加「' + p.name + '」，正在后台拉取…', 'Added "' + p.name + '", refreshing...'), 'ok');
 					return zrpc.callFeedRefresh(String(res.id)).catch(function() {});
-				}).then(function() { self.renderFeeds(true); }).catch(function(e) { btn.disabled = false; toast((e && e.message) || L('添加失败', 'Add failed'), 'danger'); });
+				}).then(function() { self.renderFeeds(true); }).catch(function(e) { btn.disabled = false; btn.textContent = origTxt; toast((e && e.message) || L('添加失败', 'Add failed'), 'danger'); });
+			});
+		});
+		this.bodyEl.querySelectorAll('[data-del-preset-feed]').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				var id = btn.getAttribute('data-del-preset-feed');
+				runBtn(btn, function() { return zrpc.callFeedDel(id); }, function() { toast(L('已删除订阅并清理条目', 'Feed removed and entries cleaned'), 'ok'); self.renderFeeds(true); }, L('删除失败', 'Delete failed'), true);
 			});
 		});
 		onClick('zora-fd-add', function(btn) {
@@ -2294,7 +2332,10 @@ return baseclass.extend({
 								var hsTs = Number(p.last_handshake) || 0;
 								var hsTxt = hsTs > 0 ? (L('握手 ', 'Handshake ') + formatAgo(hsTs)) : L('从未握手', 'Never connected');
 								var liveItems = ['<span class="zora-wg-live-item">' + esc(hsTxt) + '</span>'];
-								if (p.endpoint) liveItems.push('<span class="zora-wg-live-item zora-mono-token mono">' + esc(p.endpoint) + '</span>');
+								if (p.endpoint) {
+									var epGeo = String(p.endpoint_geo || '').trim();
+									liveItems.push('<span class="zora-wg-live-item" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="zora-mono-token mono">' + esc(p.endpoint) + '</span>' + (epGeo ? ('<span class="zora-muted-note">' + esc(epGeo) + '</span>') : '') + '</span>');
+								}
 								if (rxB > 0 || txB > 0) liveItems.push('<span class="zora-wg-live-item zora-mono-token mono tabular">↓ ' + esc(fmtBytes(rxB)) + '  ↑ ' + esc(fmtBytes(txB)) + '</span>');
 								var ipsArr = Array.isArray(p.allowed_ips) ? p.allowed_ips.filter(Boolean) : [];
 								var ipsHtml = ipsArr.length
@@ -3636,14 +3677,16 @@ return baseclass.extend({
 		Promise.all([
 			safeCall(zrpc.callSelfCheck()),
 			safeCall(callStorageStatus()),
-			safeCall(zrpc.callFeaturesGet ? zrpc.callFeaturesGet() : Promise.resolve({}))
+			safeCall(zrpc.callFeaturesGet ? zrpc.callFeaturesGet() : Promise.resolve({})),
+			safeCall(zrpc.callGeoipStatus ? zrpc.callGeoipStatus() : Promise.resolve({}))
 		]).then(function(res) {
 			if (self.section !== 'system') return;
 			self.sysData = {
-				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '3.10.0' },
+				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '3.10.1' },
 				selfcheck: res[0] || {},
 				storage: res[1] || null,
-				featuresData: res[2] || {}
+				featuresData: res[2] || {},
+				geoip: res[3] || {}
 			};
 			self.paintPreservingScroll(silent, function() { self.paintSystem(); });
 			updPromise.then(function(upd) {
@@ -3799,6 +3842,324 @@ return baseclass.extend({
 		});
 	},
 
+	buildGeoipCardInner: function(g) {
+		g = (g && typeof g === 'object') ? g : {};
+		var v4 = (g.v4 && typeof g.v4 === 'object') ? g.v4 : {};
+		var v6 = (g.v6 && typeof g.v6 === 'object') ? g.v6 : {};
+		var slotMeta = function(slot, defTarget) {
+			var path = String((slot && slot.path) || '').trim();
+			var rawSrc = String((slot && slot.source) || '').toLowerCase();
+			var active = !!(slot && (slot.active === true || slot.ready === true || slot.installed === true || (slot.active !== false && path && rawSrc !== 'none' && rawSrc !== 'missing')));
+			var managed = !!(slot && (slot.managed === true || slot.deletable === true || slot.managed_exists === true || rawSrc === 'managed' || rawSrc === 'downloaded' || (path && path.indexOf('/etc/zora/ipdb/') === 0)));
+			var size = Number((slot && (slot.size != null ? slot.size : slot.bytes)) || 0) || 0;
+			var delTarget = String((slot && (slot.managed_target || slot.del_target || slot.target)) || defTarget);
+			var badge, tone, shortSum;
+			if (!active) {
+				badge = L('未安装', 'Not Installed'); tone = ''; shortSum = L('未安装', 'Not Installed');
+			} else if (rawSrc === 'custom') {
+				badge = L('自定义', 'Custom'); tone = 'is-accent'; shortSum = L('自定义', 'Custom');
+			} else if (managed || rawSrc === 'downloaded' || rawSrc === 'managed' || rawSrc === 'zora') {
+				badge = L('已下载', 'Downloaded'); tone = 'is-ok'; shortSum = L('已就绪', 'Ready'); managed = true;
+			} else {
+				badge = L('本机复用', 'Reused'); tone = 'is-ok'; shortSum = L('本机复用', 'Reused');
+			}
+			return { active: active, path: path, size: size, managed: managed, delTarget: delTarget, badge: badge, tone: tone, shortSum: shortSum };
+		};
+		var m4 = slotMeta(v4, 'v4'), m6 = slotMeta(v6, 'v6');
+		var sumText = 'IPv4 ' + m4.shortSum + ' · IPv6 ' + m6.shortSum;
+		var sumCls = (m4.active && m6.active) ? 'is-ok' : ((m4.active || m6.active) ? 'is-accent' : 'is-warn');
+
+		var dl = (g.download && typeof g.download === 'object') ? g.download : {};
+		var dlState = String(dl.state || 'idle').toLowerCase();
+		var isDownloading = dlState === 'downloading';
+		var dlBannerHtml = '';
+		if (isDownloading) {
+			var dlLabel = String(dl.name || dl.id || dl.target || dl.url || 'GeoIP').trim();
+			var dlExtra = [];
+			if (dl.progress != null && isFinite(Number(dl.progress))) dlExtra.push(Math.round(Number(dl.progress)) + '%');
+			if (Number(dl.bytes) > 0) dlExtra.push(fmtBytes(Number(dl.bytes)));
+			if (dl.message) dlExtra.push(String(dl.message));
+			dlBannerHtml = '<div id="zora-geoip-dl-banner" style="padding:8px 11px;border-radius:10px;background:var(--accent-soft);color:var(--accent-bright);font-size:12.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+				'<span class="spinning" style="display:inline-block;"></span>' +
+				'<span>' + esc(L('正在下载 ', 'Downloading ') + dlLabel + (dlExtra.length ? (' · ' + dlExtra.join(' · ')) : '…')) + '</span>' +
+			'</div>';
+		} else if (dlState === 'error' && (dl.error || dl.message)) {
+			dlBannerHtml = '<div id="zora-geoip-dl-banner" style="padding:8px 11px;border-radius:10px;background:var(--danger-soft);color:var(--danger);font-size:12.5px;">' +
+				esc(L('上次下载失败：', 'Last download failed: ') + String(dl.error || dl.message)) +
+			'</div>';
+		}
+
+		var renderSlotRow = function(lbl, m) {
+			return '<div class="zora-storage-row">' +
+				'<div class="zora-storage-info">' +
+					'<div class="zora-storage-head">' +
+						'<span class="zora-storage-name">' + esc(lbl) + '</span>' +
+						dom.badge(m.badge, m.tone) +
+					'</div>' +
+					(m.path
+						? '<span class="zora-storage-sub mono" style="overflow-wrap:anywhere;">' + esc(m.path) + '</span>'
+						: '<span class="zora-storage-sub">' + esc(L('未检测到离线库，可从下方一键下载或指定自定义路径', 'No database detected — download a preset below or set a custom path')) + '</span>') +
+				'</div>' +
+				'<div class="zora-storage-right">' +
+					'<span class="zora-storage-size">' + esc(m.size > 0 ? fmtBytes(m.size) : '-') + '</span>' +
+					(m.managed ? '<button type="button" class="btn-ghost is-xs is-danger-txt" data-geoip-del="' + esc(m.delTarget) + '" data-geoip-del-lbl="' + esc(lbl) + '">' + esc(L('删除', 'Delete')) + '</button>' : '') +
+				'</div>' +
+			'</div>';
+		};
+
+		var freeTxt = '';
+		if (g.overlay_free_bytes != null && isFinite(Number(g.overlay_free_bytes))) freeTxt = fmtBytes(Number(g.overlay_free_bytes));
+		else if (g.free_bytes != null && isFinite(Number(g.free_bytes))) freeTxt = fmtBytes(Number(g.free_bytes));
+		else if (g.overlay_free_kb != null && isFinite(Number(g.overlay_free_kb))) freeTxt = fmtBytes(Number(g.overlay_free_kb) * 1024);
+		else if (g.overlay_free_mb != null && isFinite(Number(g.overlay_free_mb))) freeTxt = Number(g.overlay_free_mb).toFixed(1) + ' MB';
+		else if (g.free_mb != null && isFinite(Number(g.free_mb))) freeTxt = Number(g.free_mb).toFixed(1) + ' MB';
+		else if (typeof g.overlay_free === 'string' && g.overlay_free.trim()) freeTxt = g.overlay_free.trim();
+
+		var presets = asArr(g.presets);
+		var presetsHtml = '';
+		if (presets.length) {
+			presetsHtml =
+				'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+					'<span class="zora-field-label" style="margin:0;">' + esc(L('按需一键下载预设库', 'Optional 1-Click Download Presets')) + '</span>' +
+					(freeTxt ? '<span class="zora-muted-note mono tabular">' + esc(L('/overlay 可用 ', '/overlay free ') + freeTxt) + '</span>' : '') +
+				'</div>' +
+				'<div class="zora-list-stack">' +
+					presets.map(function(p) {
+						var pTarget = String(p.del_target || p.target || ((String(p.id || '').toLowerCase().indexOf('v6') !== -1 || p.version === 6 || p.version === 'v6') ? 'v6' : 'v4'));
+						var slotM = pTarget === 'v6' ? m6 : m4;
+						var pInst = (p.installed !== undefined) ? !!p.installed : ((p.downloaded !== undefined) ? !!p.downloaded : !!slotM.managed);
+						var pSize = p.size_hint || (p.size_mb != null ? ('~' + p.size_mb + ' MB') : (p.approx_mb != null ? ('~' + p.approx_mb + ' MB') : (Number(p.size_bytes || p.size) > 0 ? ('~' + fmtBytes(Number(p.size_bytes || p.size))) : '')));
+						var pName = String(p.name || p.label || p.id || '');
+						var pDesc = L(p.desc_zh || p.desc || '', p.desc_en || p.desc || '');
+						return '<div class="zora-compact-row">' +
+							'<div class="zora-compact-main">' +
+								'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><strong>' + esc(pName) + '</strong>' + (pSize ? dom.badge(pSize, 'tabular') : '') + '</div>' +
+								(pDesc ? '<span class="zora-muted-note">' + esc(pDesc) + '</span>' : '') +
+							'</div>' +
+							'<div class="zora-compact-actions" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+								(pInst
+									? (dom.badge(L('已下载', 'Downloaded'), 'is-ok') + actBtn(L('删除', 'Delete'), 'btn-ghost is-xs is-danger-txt', { 'data-geoip-del': pTarget, 'data-geoip-del-lbl': pName || pTarget }))
+									: actBtn('+ ' + L('下载', 'Download'), 'micro-pill is-live', { 'data-geoip-dl': p.id, disabled: isDownloading })) +
+							'</div>' +
+						'</div>';
+					}).join('') +
+				'</div>';
+		}
+
+		var cfg = (g.config && typeof g.config === 'object') ? g.config : ((g.custom && typeof g.custom === 'object') ? g.custom : {});
+		var v4Override = String(cfg.v4_path != null ? cfg.v4_path : (g.custom_v4_path != null ? g.custom_v4_path : (v4.custom_path != null ? v4.custom_path : '')) || '');
+		var v6Override = String(cfg.v6_path != null ? cfg.v6_path : (g.custom_v6_path != null ? g.custom_v6_path : (v6.custom_path != null ? v6.custom_path : '')) || '');
+
+		var advHtml =
+			'<details class="zora-ep-ref" id="zora-geoip-adv" style="margin-top:0;">' +
+				'<summary class="zora-ep-ref-sum">' +
+					'<span>' + esc(L('高级与自定义 (.xdb URL / 本地路径)', 'Advanced & Custom (.xdb URL / Local Paths)')) + '</span>' +
+					'<span class="zora-ep-ref-chev"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span>' +
+				'</summary>' +
+				'<div class="zora-ep-ref-body" style="padding-top:10px;gap:12px;">' +
+					'<div style="display:flex;flex-direction:column;gap:6px;">' +
+						'<span class="zora-field-label" style="margin:0;">' + esc(L('自定义 .xdb URL 下载', 'Download from Custom .xdb URL')) + '</span>' +
+						'<div class="zora-inline-form">' +
+							'<input type="text" class="zora-input mono" id="zora-geoip-custom-url" placeholder="https://example.com/ip2region_v4.xdb">' +
+							actBtn(L('下载', 'Download'), 'btn-tactile', { id: 'zora-geoip-custom-dl', disabled: isDownloading }) +
+						'</div>' +
+						'<span class="zora-muted-note">' + esc(L('支持 UTF-8 编码的 ip2region .xdb 离线库（如社区 CZ88 .xdb 或镜像），自动从文件头识别 IPv4/IPv6 版本。', 'Supports UTF-8 ip2region .xdb files (e.g. community CZ88 .xdb or mirrors); IPv4/IPv6 version is auto-detected from header.')) + '</span>' +
+					'</div>' +
+					'<div class="zora-divider"></div>' +
+					'<div style="display:flex;flex-direction:column;gap:8px;">' +
+						'<span class="zora-field-label" style="margin:0;">' + esc(L('自定义本地路径覆盖', 'Custom Local Path Overrides')) + '</span>' +
+						'<div class="zora-form-grid-2">' +
+							fieldRow(L('IPv4 .xdb 路径', 'IPv4 .xdb Path'), '<input type="text" class="zora-input mono" id="zora-geoip-v4-path" value="' + esc(v4Override) + '" placeholder="' + esc(L('留空 = 自动探测本机路径', 'Empty = auto-detect local path')) + '">') +
+							fieldRow(L('IPv6 .xdb 路径', 'IPv6 .xdb Path'), '<input type="text" class="zora-input mono" id="zora-geoip-v6-path" value="' + esc(v6Override) + '" placeholder="' + esc(L('留空 = 自动探测本机路径', 'Empty = auto-detect local path')) + '">') +
+						'</div>' +
+						'<div class="zora-btn-row" style="justify-content:space-between;align-items:center;">' +
+							'<span class="zora-muted-note">' + esc(L('留空将自动探测本机或已下载路径', 'Leave empty to auto-detect local or downloaded DBs')) + '</span>' +
+							actBtn(L('保存', 'Save'), 'btn-tactile is-primary', { id: 'zora-geoip-save' }) +
+						'</div>' +
+					'</div>' +
+				'</div>' +
+			'</details>';
+
+		return '<div class="card-head">' +
+			'<div style="min-width:0;flex:1;">' +
+				'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+					'<h2 class="card-title">' + esc(L('IP 归属地库 (GeoIP)', 'IP Geolocation DB (GeoIP)')) + '</h2>' +
+					dom.badge(sumText, sumCls + ' tabular', { id: 'zora-geoip-summary' }) +
+				'</div>' +
+				'<p class="zora-card-desc">' + esc(L('自动复用本机 .xdb 归属地库，或按需下载/自定义 IPv4 & IPv6 离线库', 'Reuses local .xdb databases automatically, or download/configure IPv4 & IPv6 offline packs')) + '</p>' +
+			'</div>' +
+		'</div>' +
+		'<div class="zora-set-stack">' +
+			dlBannerHtml +
+			'<div class="zora-storage-list">' +
+				renderSlotRow('IPv4', m4) +
+				renderSlotRow('IPv6', m6) +
+			'</div>' +
+			presetsHtml +
+			advHtml +
+		'</div>';
+	},
+
+	updateGeoipCardDom: function(st) {
+		var card = document.getElementById('zora-sys-geoip-card');
+		if (!card) return;
+		var prevAdv = document.getElementById('zora-geoip-adv');
+		var advOpen = !!(prevAdv && prevAdv.open);
+		var prevUrlEl = document.getElementById('zora-geoip-custom-url');
+		var prevUrl = prevUrlEl ? prevUrlEl.value : '';
+		var prevV4El = document.getElementById('zora-geoip-v4-path');
+		var prevV6El = document.getElementById('zora-geoip-v6-path');
+		var prevSave = document.getElementById('zora-geoip-save');
+		var keepPaths = !!(prevSave && prevSave.classList.contains('is-dirty'));
+		var prevV4 = prevV4El ? prevV4El.value : '';
+		var prevV6 = prevV6El ? prevV6El.value : '';
+		if (this.sysData) this.sysData.geoip = st || {};
+		card.innerHTML = this.buildGeoipCardInner(st || {});
+		if (advOpen) {
+			var nextAdv = document.getElementById('zora-geoip-adv');
+			if (nextAdv) nextAdv.open = true;
+		}
+		if (prevUrl) {
+			var nextUrlEl = document.getElementById('zora-geoip-custom-url');
+			if (nextUrlEl) nextUrlEl.value = prevUrl;
+		}
+		if (keepPaths) {
+			var nextV4El = document.getElementById('zora-geoip-v4-path');
+			var nextV6El = document.getElementById('zora-geoip-v6-path');
+			var nextSave = document.getElementById('zora-geoip-save');
+			if (nextV4El) nextV4El.value = prevV4;
+			if (nextV6El) nextV6El.value = prevV6;
+			if (nextSave) nextSave.classList.add('is-dirty');
+		}
+		this.bindGeoipHandlers();
+	},
+
+	startGeoipPoll: function() {
+		var self = this;
+		if (this._geoipPollTimer) return;
+		var inFlight = false;
+		this._geoipPollTimer = setInterval(function() {
+			if (self.section !== 'system' || !self.hostEl || self.hostEl.hidden) {
+				self.stopGeoipPoll();
+				return;
+			}
+			if (inFlight) return;
+			inFlight = true;
+			safeCall(zrpc.callGeoipStatus ? zrpc.callGeoipStatus() : Promise.resolve({})).then(function(st) {
+				inFlight = false;
+				if (self.section !== 'system') { self.stopGeoipPoll(); return; }
+				var dl = (st && st.download && typeof st.download === 'object') ? st.download : {};
+				var state = String(dl.state || 'idle').toLowerCase();
+				if (state === 'downloading') {
+					self.updateGeoipCardDom(st);
+				} else {
+					self.stopGeoipPoll();
+					if (state === 'done') {
+						toast(L('GeoIP 离线库下载完成并已生效', 'GeoIP database downloaded and active'), 'ok');
+						self.renderSystem(true);
+					} else if (state === 'error') {
+						toast(L('GeoIP 下载失败：', 'GeoIP download failed: ') + String(dl.error || dl.message || 'unknown'), 'danger');
+						self.updateGeoipCardDom(st);
+					} else {
+						self.updateGeoipCardDom(st);
+					}
+				}
+			});
+		}, 2000);
+	},
+
+	bindGeoipHandlers: function() {
+		var self = this;
+		var card = document.getElementById('zora-sys-geoip-card');
+		if (!card) return;
+		var curG = (this.sysData && this.sysData.geoip) || {};
+		if (curG.download && String(curG.download.state || '').toLowerCase() === 'downloading') {
+			this.startGeoipPoll();
+		}
+		var triggerDownload = function(btn, id, url) {
+			var origTxt = btn.textContent;
+			btn.disabled = true;
+			btn.textContent = L('启动中…', 'Starting...');
+			zrpc.callGeoipDownload(id || '', url || '').then(function(res) {
+				if (res && res.success === false) throw new Error(res.error || L('启动下载失败', 'Failed to start download'));
+				return safeCall(zrpc.callGeoipStatus()).then(function(st) {
+					var dl = (st && st.download && typeof st.download === 'object') ? st.download : {};
+					var state = String(dl.state || (res && res.state) || '').toLowerCase();
+					if (state === 'downloading') {
+						toast(L('已开始后台下载 GeoIP 离线库…', 'Started GeoIP download...'), 'info');
+						self.updateGeoipCardDom(st);
+						self.startGeoipPoll();
+					} else if (state === 'error') {
+						toast(L('GeoIP 下载失败：', 'GeoIP download failed: ') + String(dl.error || dl.message || 'unknown'), 'danger');
+						self.updateGeoipCardDom(st);
+					} else {
+						toast(L('GeoIP 离线库下载完成并已生效', 'GeoIP database downloaded and active'), 'ok');
+						self.renderSystem(true);
+					}
+				});
+			}).catch(function(e) {
+				btn.disabled = false;
+				btn.textContent = origTxt;
+				toast((e && e.message) || L('下载失败', 'Download failed'), 'danger');
+			});
+		};
+		card.querySelectorAll('[data-geoip-dl]').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				var id = btn.getAttribute('data-geoip-dl') || '';
+				if (!id) return;
+				triggerDownload(btn, id, '');
+			});
+		});
+		card.querySelectorAll('[data-geoip-del]').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				var target = btn.getAttribute('data-geoip-del') || '';
+				var lbl = btn.getAttribute('data-geoip-del-lbl') || target;
+				if (!target) return;
+				zConfirm(L('确认删除已下载的「' + lbl + '」离线库？删除后将自动回退至本机复用库或未安装状态。', 'Delete managed "' + lbl + '" database? Zora will fall back to auto-detected local files if available.'), {
+					title: L('删除 GeoIP 离线库', 'Delete GeoIP Database'),
+					confirmText: L('确认删除', 'Delete'),
+					danger: true
+				}).then(function(ok) {
+					if (!ok) return;
+					runBtn(btn, function() { return zrpc.callGeoipDel(target); }, function() {
+						toast(L('已删除「' + lbl + '」离线库', 'Deleted "' + lbl + '" database'), 'ok');
+						self.renderSystem(true);
+					}, L('删除失败', 'Delete failed'), true);
+				});
+			});
+		});
+		var customDlBtn = document.getElementById('zora-geoip-custom-dl');
+		if (customDlBtn) {
+			customDlBtn.addEventListener('click', function() {
+				var url = gTrim('zora-geoip-custom-url');
+				if (!url || !/^https?:\/\//i.test(url)) {
+					toast(L('请输入有效的 http(s):// .xdb 下载地址', 'Enter a valid http(s):// .xdb download URL'), 'warn');
+					return;
+				}
+				triggerDownload(customDlBtn, 'custom', url);
+			});
+		}
+		var saveBtn = document.getElementById('zora-geoip-save');
+		if (saveBtn) {
+			saveBtn.addEventListener('click', function() {
+				var payload = {
+					v4_path: gTrim('zora-geoip-v4-path'),
+					v6_path: gTrim('zora-geoip-v6-path')
+				};
+				saveBtn.disabled = true;
+				zrpc.callGeoipSet(JSON.stringify(payload)).then(function() {
+					saveBtn.classList.remove('is-dirty');
+					self.updateDirtyBar();
+					toast(L('GeoIP 路径配置已保存并生效', 'GeoIP path settings saved'), 'ok');
+					self.renderSystem(true);
+				}).catch(function(e) {
+					saveBtn.disabled = false;
+					toast((e && e.message) || L('保存失败', 'Save failed'), 'danger');
+				});
+			});
+		}
+	},
+
 	renderUpdateStatusBadge: function(upd) {
 		if (upd && upd.has_update) {
 			return {
@@ -3826,7 +4187,7 @@ return baseclass.extend({
 		var s = this.sysData || {};
 		var upd = s.update || {};
 		var updBadge = this.renderUpdateStatusBadge(upd);
-		var curVer = upd.current || this.currentVersion || '3.10.0';
+		var curVer = upd.current || this.currentVersion || '3.10.1';
 		var canUpdate = !!(upd.has_update && upd.latest);
 		var updBody = (typeof upd.body === 'string') ? upd.body.trim() : '';
 		var notesVer = String(upd.latest || curVer).replace(/^[vV]/, '');
@@ -3988,8 +4349,11 @@ return baseclass.extend({
 					'</article>' +
 				'</div>' +
 
-				/* Right Column: Storage & Data */
+				/* Right Column: GeoIP DB + Storage & Data */
 				'<div class="zora-settings-stack">' +
+					'<article class="bento-card zora-set-card" id="zora-sys-geoip-card">' +
+						this.buildGeoipCardInner(s.geoip || {}) +
+					'</article>' +
 					'<article class="bento-card zora-set-card" id="zora-sys-storage-card">' +
 						'<div class="card-head">' +
 							'<div style="min-width:0;flex:1;">' +
@@ -4193,6 +4557,7 @@ return baseclass.extend({
 			});
 		}
 
+		this.bindGeoipHandlers();
 		this.bindStorageHandlers();
 		var featCard = document.getElementById('zora-sys-features-card');
 		if (featCard && typeof zrpc.callFeaturesSet === 'function') {
@@ -4779,9 +5144,11 @@ return baseclass.extend({
 			var lvlTxt = lvl.toUpperCase();
 			var srcTxt = logSourceLabel(row.source || row.src || 'system');
 			var evtTxt = String(row.event || row.evt || row.type || '').trim();
+			var geoTxt = String(row.geo || '').trim();
 			var msgTxt = String(row.msg || row.message || row.detail || '').trim();
 			var hasMeta = hasLogMeta(row.meta);
 			var metaStr = hasMeta ? formatLogMeta(row.meta) : '';
+			var geoHtml = geoTxt ? ('<span class="zora-muted-note" style="margin-right:6px;">' + esc(geoTxt) + '</span>') : '';
 			var msgHtml = highlightLogText(msgTxt, q);
 
 			return '<div class="zora-evlog-row' + (hasMeta ? ' is-expandable' : '') + '" data-evlog-lv="' + esc(lvl) + '" data-evlog-idx="' + idx + '"' +
@@ -4791,7 +5158,7 @@ return baseclass.extend({
 					'<span class="zora-evlog-lvl is-' + esc(lvl) + '">' + esc(lvlTxt) + '</span>' +
 					'<span class="zora-evlog-src">' + esc(srcTxt) + '</span>' +
 					'<span class="zora-evlog-evt" title="' + esc(evtTxt || '-') + '">' + esc(evtTxt || '-') + '</span>' +
-					'<span class="zora-evlog-msg">' + msgHtml + '</span>' +
+					'<span class="zora-evlog-msg">' + geoHtml + msgHtml + '</span>' +
 				'</div>' +
 				(hasMeta ? '<pre class="zora-evlog-meta" hidden style="display:none;">' + esc(metaStr) + '</pre>' : '') +
 			'</div>';

@@ -164,6 +164,10 @@ IDX.RPC_SCHEMA = {
 	customiconset    = { key = "", label = "", bg = "", stroke = "", body = "", vb = "" },
 	ouienrich        = {},
 	feedrefreshdue   = {},
+	geoipstatus      = {},
+	geoipset         = { payload = "" },
+	geoipdownload    = { id = "", url = "" },
+	geoipdel         = { target = "" },
 }
 
 if arg and arg[1] == "list" and not rawget(_G, "ZORA_DAEMON") then
@@ -348,6 +352,15 @@ IDX.detect_installed_proxy = function()
 end
 
 do
+	local ok_g, gm = pcall(require, "zora.geoip")
+	if ok_g and type(gm) == "table" then
+		gm.setup({ CFG_FILE = STATE_DIR .. "/geoip.json", MANAGED_DIR = STATE_DIR .. "/ipdb" })
+		IDX.geoip = gm
+	end
+end
+IDX.geo_short = function(ip) return IDX.geoip and IDX.geoip.short(ip) or "" end
+
+do
 	local topo = IDX.lan_topo()
 	local lan_dev = (topo and topo.primary_dev) or IDX.detect_lan_dev()
 	netm.setup({ lease_file = LEASE_FILE })
@@ -364,6 +377,7 @@ do
 		sock = "/var/run/wireguard/wg0.sock", init = "/etc/init.d/wg-go", sb_init = "/etc/init.d/wg-home",
 		rcdir = "/etc/rc.d", peers_file = STATE_DIR .. "/wg-peers.json",
 		endpoint_host = "", lan_dns = lan_ip, lan_subnet = lan_subnet, server_public_key = "",
+		geo_short = IDX.geo_short,
 	})
 end
 do
@@ -2154,6 +2168,7 @@ function methods.tagview()
 	end
 	local mlist, total, top_flows, marked_total, cf = {}, 0, {}, 0, io.open("/proc/net/nf_conntrack", "r")
 	if cf then mlist, total, top_flows, marked_total = IDX.parse_tagview_conntrack(cf:lines(), IDX.is_lan_client_ip, dns_ips, apps, wan_ips); cf:close() end
+	for i = 1, #top_flows do top_flows[i].geo = IDX.geo_short(top_flows[i].dst) end
 	return { success = true, running = true, rules = rules, classes = clist, dscp = mlist, total_flows = total, marked_total = marked_total, marked_flows = top_flows }
 end
 
@@ -3144,73 +3159,53 @@ local function ip_counters()
 end
 
 -- ============================================================
--- IP geolocation (offline seek-based ip2region v3 xdb)
+-- IP geolocation (delegated to zora.geoip v2/v3 IPv4+IPv6 .xdb)
 -- ============================================================
-local GEO_DB_PATHS = { "/etc/config/lucky.daji/ipdb/ip2region_v4.xdb", "/usr/share/ip2region/ip2region_v4.xdb", "/etc/ip2region/ip2region_v4.xdb" }
-local GEO_HEADER, GEO_VEC_SIZE, GEO_INDEX, _geo_cache = 256, 8, 14, {}
-
-local function geo_open()
-	if IDX._geo_fh and IDX._geo_path then
-		local now = os.time(); if IDX._geo_stat_ts == now then return IDX._geo_fh end
-		IDX._geo_stat_ts = now
-		local st = fs and fs.stat and fs.stat(IDX._geo_path) or nil
-		if st and st.ino == IDX._geo_ino and st.mtime == IDX._geo_mtime and st.size == IDX._geo_size then return IDX._geo_fh end
-		pcall(function() IDX._geo_fh:close() end)
-		IDX._geo_fh, IDX._geo_path, IDX._geo_ino, IDX._geo_mtime, IDX._geo_size, _geo_cache, IDX._geo_cache_n = nil, nil, nil, nil, nil, {}, 0
-	end
-	for _, p in ipairs(GEO_DB_PATHS) do
-		local st = fs and fs.stat and fs.stat(p) or nil
-		if not st or (st.size or 0) > GEO_HEADER then
-			local f = io.open(p, "rb")
-			if f then
-				local sz = (st and st.size) or f:seek("end") or 0
-				if sz > GEO_HEADER then
-					IDX._geo_fh, IDX._geo_path, IDX._geo_ino, IDX._geo_mtime, IDX._geo_size, IDX._geo_stat_ts = f, p, st and st.ino or nil, st and st.mtime or nil, sz, os.time()
-					return f
-				end
-				f:close()
-			end
-		end
-	end
-	return nil
-end
-
-local function u32le(s, off) local a, b, c, d = s:byte(off + 1, off + 4); return a and (a + b * 256 + c * 65536 + d * 16777216) or nil end
-local function u16le(s, off) local a, b = s:byte(off + 1, off + 2); return a and (a + b * 256) or nil end
-
 local function geo_lookup(ip)
-	local fh = geo_open(); if not fh then return nil end
-	if _geo_cache[ip] ~= nil then return _geo_cache[ip] or nil end
-	local o1, o2, o3, o4 = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$"); if not o1 then return nil end
-	local n1, n2, n3, n4 = tonumber(o1), tonumber(o2), tonumber(o3), tonumber(o4)
-	if n1 > 255 or n2 > 255 or n3 > 255 or n4 > 255 then return nil end
-	local ipb = string.char(n1, n2, n3, n4)
-	if not fh:seek("set", GEO_HEADER + (n1 * 256 + n2) * GEO_VEC_SIZE) then return nil end
-	local vbuf = fh:read(GEO_VEC_SIZE); if not vbuf or #vbuf < GEO_VEC_SIZE then return nil end
-	local s_ptr, e_ptr = u32le(vbuf, 0), u32le(vbuf, 4)
-	if not s_ptr or not e_ptr or s_ptr == 0 or e_ptr == 0 or e_ptr < s_ptr then return nil end
-	local function cache_put(val)
-		if (IDX._geo_cache_n or 0) >= 4096 then _geo_cache, IDX._geo_cache_n = {}, 0 end
-		_geo_cache[ip] = val; IDX._geo_cache_n = (IDX._geo_cache_n or 0) + 1
-	end
-	local low, high = 0, math.floor((e_ptr - s_ptr) / GEO_INDEX)
-	while low <= high do
-		local mid = math.floor((low + high) / 2)
-		if not fh:seek("set", s_ptr + mid * GEO_INDEX) then break end
-		local seg = fh:read(GEO_INDEX)
-		if not seg or #seg ~= GEO_INDEX then break end
-		if ipb < seg:sub(1, 4) then high = mid - 1
-		elseif ipb > seg:sub(5, 8) then low = mid + 1
-		else
-			local d_len, d_ptr = u16le(seg, 8), u32le(seg, 10)
-			if not d_len or d_len == 0 or not d_ptr or not fh:seek("set", d_ptr) then return nil end
-			local r = fh:read(d_len); if not r or #r ~= d_len then return nil end
-			cache_put(r); return r
-		end
-	end
-	cache_put(false); return nil
+	return IDX.geoip and IDX.geoip.lookup(ip) or nil
 end
 IDX.geo_lookup = geo_lookup
+
+function methods.geoipstatus()
+	if not IDX.geoip then return err("geoip module missing") end
+	local r = IDX.geoip.status()
+	if type(r) == "table" and r.running == nil then r.running = true end
+	return r
+end
+
+function methods.geoipset(a)
+	if not IDX.geoip then return err("geoip module missing") end
+	local cfg = a
+	if type(a) == "string" then
+		cfg = jsonc.parse(a)
+	elseif type(a) == "table" and type(a.payload) == "string" then
+		cfg = jsonc.parse(a.payload)
+	elseif type(a) == "table" and type(a.payload) == "table" then
+		cfg = a.payload
+	end
+	if type(cfg) ~= "table" then return err("invalid payload") end
+	local r = IDX.geoip.set(cfg)
+	if type(r) == "table" and r.running == nil then r.running = true end
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
+	return r
+end
+
+function methods.geoipdownload(id, url)
+	if not IDX.geoip then return err("geoip module missing") end
+	if type(id) == "table" then url, id = id.url, id.id end
+	local r = IDX.geoip.download(id, url)
+	if type(r) == "table" and r.running == nil then r.running = true end
+	return r
+end
+
+function methods.geoipdel(target)
+	if not IDX.geoip then return err("geoip module missing") end
+	if type(target) == "table" then target = target.target end
+	local r = IDX.geoip.delete(target)
+	if type(r) == "table" and r.running == nil then r.running = true end
+	if IDX and IDX.invalidate_selfcheck then IDX.invalidate_selfcheck() end
+	return r
+end
 
 -- ============================================================
 -- Login activity log & IP blocklist
@@ -3273,7 +3268,7 @@ function methods.loglist(limit)
 	for _, h in pairs(parse_static_hosts()) do if h.ip and h.host then reverse[h.ip] = reverse[h.ip] or h.host end end
 	for _, e in ipairs(entries) do
 		e.host = reverse[e.ip]
-		if e.source ~= "feed" and not e.ip:find(":") and not is_private_ip(e.ip) then
+		if e.source ~= "feed" and not is_private_ip(e.ip) then
 			local g = geo_lookup(e.ip); if g and not g:match("^Reserved") then e.geo = g end
 		end
 	end
@@ -3309,7 +3304,7 @@ function methods.iplist(limit, cat)
 	local shown, cats = {}, {}
 	for i = 1, math.min(#list, limit) do
 		local e = list[i]
-		if e.source ~= "feed" and not e.ip:find(":") and not is_private_ip(e.ip) then e.geo = geo_lookup(e.ip) end
+		if e.source ~= "feed" and not is_private_ip(e.ip) then e.geo = geo_lookup(e.ip) end
 		shown[i] = e
 	end
 	for _, k in ipairs(IP_CATS) do if (counts[k] or 0) > 0 then cats[#cats + 1] = { key = k, count = counts[k] } end end
@@ -4570,8 +4565,13 @@ function methods.selfcheck()
 	local dev_rules = count_in((IDX and IDX.extract_nft_block and IDX.extract_nft_block(zb_out, "chain", "user_pre_input")) or "", "zora:")
 		+ count_in((IDX and IDX.extract_nft_block and IDX.extract_nft_block(zb_out, "chain", "user_pre_forward")) or "", "zora:")
 	add("nfthook", hooked, string.format("ip drop rule: %s, device rules in kernel: %d", hooked and "present" or "missing", dev_rules), hooked and "" or "firewall reload did not apply our rules")
-	local geo; for _, p in ipairs(GEO_DB_PATHS) do if fs.access(p) then geo = p; break end end
-	add("geodb", true, geo or "未安装（可选，仅地区列留空）", "", { optional = true, installed = (geo ~= nil) })
+	local gst = IDX.geoip and IDX.geoip.status and IDX.geoip.status() or nil
+	local g4 = gst and gst.v4 and gst.v4.active and gst.v4 or nil
+	local g6 = gst and gst.v6 and gst.v6.active and gst.v6 or nil
+	local geo_parts = {}
+	if g4 then geo_parts[#geo_parts + 1] = "v4: " .. g4.path .. " (" .. tostring(g4.source or "system") .. ")" end
+	if g6 then geo_parts[#geo_parts + 1] = "v6: " .. g6.path .. " (" .. tostring(g6.source or "system") .. ")" end
+	add("geodb", true, #geo_parts > 0 and table.concat(geo_parts, "; ") or "未安装（可选，仅地区列留空）", "", { optional = true, installed = (#geo_parts > 0) })
 	local probe_p = STATE_DIR .. "/.probe"; local fh = io.open(probe_p, "w"); local writable = fh ~= nil
 	if fh then fh:write("x"); fh:close(); fs.unlink(probe_p) end
 	add("state", writable, writable and "writable" or STATE_DIR .. " not writable", writable and "" or "check directory permissions")
@@ -4684,6 +4684,7 @@ do
 		dam.setup({ STATE_DIR = STATE_DIR, jsonm = jsonm, load_names = function() return load_names() end,
 			ip_to_mac = function() return IDX.presence and IDX.presence.ip_to_mac and IDX.presence.ip_to_mac() or {} end,
 			collect_devices_lite = function() return IDX.collect_devices_lite() end, load_qos = function() return load_qos() end,
+			geo_short = IDX.geo_short,
 			APPSTAT_FILE = APPSTAT_FILE, KNOWN_FILE = KNOWN_FILE, DEVAPPS_TMP = "/tmp/zora-devapps.json",
 			DEVAPPS_FILE = STATE_DIR .. "/devapps.json", DESTS_TMP = "/tmp/zora-app-dests.json", ok = ok, err = err })
 		IDX.devapps = dam
@@ -4698,7 +4699,7 @@ do
 		lan_topology = IDX.lan_topo,
 		load_json_map = load_json_map, load_json_cached = jsonm.load_cached, save_json_map = save_json_map, load_apps = function() IDX.ensure_index(); return IDX.CACHED_APPS end,
 		classify_flow = function(a, p, pt, ip, h) return classify_flow(a, p, pt, ip, h) end, ip_alias = function(apps, ip) return IDX.ip_alias(apps, ip) end,
-		collect_devices_lite = function() return IDX.collect_devices_lite() end, geo_lookup = function(ip) return geo_lookup(ip) end,
+		collect_devices_lite = function() return IDX.collect_devices_lite() end, geo_lookup = function(ip) return geo_lookup(ip) end, geo_short = IDX.geo_short,
 		domain_hits = function(lim, rng, opts) return domm.hits(lim, rng, opts) end,
 		dnshits_apply_policy = function() return domm.apply_storage_policy and domm.apply_storage_policy() end,
 		dnshits_clear = function() return domm.clear_hits and domm.clear_hits() end,
@@ -4722,6 +4723,7 @@ do
 	local ok_ev, evm = pcall(require, "zora.evlog")
 	if ok_ev and evm then
 		evm.setup({ jsonc = jsonc, nixio = nixio, fs = fs, STATE_DIR = STATE_DIR, LOGIN_LOG = LOG_FILE, lock = lock_acquire, unlock = lock_release,
+			geo_short = IDX.geo_short,
 			fetch_syslog = function() return fetch_log("logread 2>/dev/null | grep -Ei 'zora-watch|honk|dnsmasq|dropbear|uhttpd|oom|out of memory' | tail -n 80") end })
 		IDX.evlog = evm
 	end
@@ -4988,6 +4990,10 @@ local HANDLERS = {
 	customiconset      = { f = function() return methods.customiconset(req.key, req.label, req.bg, req.stroke, req.body, req.vb) end, audit = "action", redact = { body = true } },
 	ouienrich          = { f = function() return methods.ouienrich() end, audit = "daemon" },
 	feedrefreshdue     = { f = function() return methods.feedrefreshdue() end, audit = "daemon" },
+	geoipstatus        = { f = function() return methods.geoipstatus() end, arrays = { "presets", "local_found" } },
+	geoipset           = { f = function() return methods.geoipset(req.payload ~= nil and req.payload or req) end, audit = "action" },
+	geoipdownload      = { f = function() return methods.geoipdownload(req.id, req.url) end, audit = "action", redact = { url = true } },
+	geoipdel           = { f = function() return methods.geoipdel(req.target) end, arrays = { "deleted" }, audit = "action" },
 }
 
 IDX.audit_rpc = function(name, h, ok_run, res, ms)

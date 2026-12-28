@@ -14,6 +14,91 @@
   本条与同日的 `0.7.0` 发版无关，不改变健康判定、动态均衡与 fail-fast 逻辑。
 * 升级后全仓复扫 59 个工作流/Action 文件：`node20` / `node16` / `node12` 引用残留为 0，所有 YAML 均可解析。
 
+## [0.7.2] — 2026-12-28
+
+### 新增（负载均衡与主备切换核心能力优化）
+
+* **双页工作模式一键切换**（`balance.js` / `failover.js`）：接入此前已存在但前端无入口的 `switchMode` RPC，
+  在均衡页和主备页顶部都能直接切换「均衡 / 主备」并立即写盘下发事务，无需再进 JSON 编辑器改 `global.mode`。
+* **均衡新增独立「重排优势门槛」配置 `global.min_rebalance_advantage_permille`**（默认 150‰，支持 UCI 读写与
+  diff 提示）：原先借用游戏评分滞回 `score.min_advantage_permille`，调游戏参数会顺带改变负载均衡重排行为；
+  现已彻底解耦并在均衡页可视化配置。
+* **动态均衡「无上限也能动态分配」**：
+  * 流量均衡未填 `down_kbps`/`up_kbps` 时，改用各线实时吞吐相对池内均值的剩余空间因子计算，不再一律退回静态权重；
+  * 连接均衡未设 `max_connections_per_wan` 时，改用各线并发连接相对压力分配，不再误用带宽或静态权重；
+  * 只有对应采样窗口未就绪（流量未测到、或 conntrack 未形成两轮快照）才退回静态权重并写明「采样不可信（动态降级）」；
+  * 采样可信判据由「任一候选已测」收紧为「所有候选均已测」，杜绝未测量线路以 0 负载冒充空闲骗走桶。
+* **动态重排算法精度与收敛修复**：
+  * 目标桶数改最大余额法（Hamilton）取整，消除旧 `fix_rounding` 总不足补给最少桶、总超出扣最多桶的不合理偏移；
+  * 常规搬迁改为「超额源 → 满足优势门槛的欠额目标」按剩余容量优势配对（替代旧版用新目标图同位置桶值当目标导致位置相同即跳过、桶图难以收敛的逻辑）；
+  * 桶均值搬迁严格受最小重排间隔与平滑预算约束；失效槽位清空与零桶补齐不受间隔阻塞。
+* **主备接管优先级与角色完全对齐**：
+  * 主备顺序生成 `failover::order` 统一规则：显式 `primary`（未填时先取 `role=primary` 的启用线路）→ `backup_order` →
+    其余非仅观察线路按「启用优先、`priority` 数值小优先、名称字典序」自动补齐；
+  * `getFailover.order` 改为直接调用调度器 `Scheduler::failover_order`，UI 展示顺序与实际决策顺序严格同源；
+  * 支持在 `setPrimary` 传空字符串清除显式主线路回到自动排序。
+
+### 修复（数据面一致性、误切与状态回滚）
+
+* **`weighted_ecmp` 数据面真实降级、绝不再漏装桶规则**：此前 `Scheduler` 内存降级成 `WeightedHash`，但
+  `main.rs::Decision` 未携带降级后算法，`firewall` 仍按 `cfg.global.algorithm = WeightedEcmp` 得到 `hash_expr=None`
+  而不安装任何桶规则（warn 不阻塞事务 ok），导致 UI 显示有桶图、内核无规则退回 main 表。现 `Decision` 新增
+  `algorithm` 字段并作为 `firewall::Input.algorithm` 唯一来源，`WeightedEcmp` 统一降级为加权哈希生成真实桶规则
+  并附降级 warning；主备模式下若配置 `weighted_ecmp` 也走一致的有效算法下发。
+* **端口哈希算法补齐非 TCP/UDP 流量**：`th_payload` 可用且算法含端口时，每族生成两条桶规则——TCP/UDP 端口哈希主规则
+  （`smw:bucket:v4/v6`）+ 无端口地址哈希兜底规则（`smw:bucket-np:v4/v6`），ICMP 等其它协议不再漏回 main 表不受均衡/主备控制。
+  每条规则标签唯一，`hot_replace` 按 comment 原子替换天然兼容。
+* **「立即回切到主线路」改为一次性切换，不再污染持久强制标记**：此前 `failback` RPC 调 `g.force(primary)` 写入持久
+  `forced` 且永不清除，既污染「强制指定」UI，又违背手动回切语义。现新增 `Machine::switch_once` 与 `Command::Force { once }`
+  路径：下一轮 `decide` 消费一次即清除，绝不写 `forced`；已在主线路直接返回 `already_active`；处于持久强制中时拒绝并提示先取消强制。
+* **仅观察（monitor）线路全面退出主备接管与强制指定**：`LineState` 增加 `priority`/`primary_role`/`monitor`，
+  `usable_as_active()` 与 `order()`/`missing_from_order` 排除 monitor；`setPrimary`、`setBackupOrder`、`forceWan` 预检
+  与 `validate` 拒绝把 monitor 设为主/备或强制目标（`forceWan` 同时新增拒绝维护中线路）。
+* **下发失败完整回滚调度器与展示缓存**：`Scheduler` 新增 `snapshot_state`/`restore_state`（含 `Machine` 的
+  `active`/`last_switch_ms`/`failback`/`forced`/`once`、`buckets`、`last_rebalance_ms`、`failed_slots`、历史），
+  `Command::Force` 失败与 `apply_saved_config` 失败时连同 `st.outcome`、`st.decision` 一并回滚，杜绝「内核没切、UI 显示已切」。
+* **手动回切 `standby` 待命列表修正**：改为列出顺序中除当前活动外所有可用的非 monitor 线路，手动切到靠后线路时
+  排在前面的健康主线路不再从待命列表消失。
+* **采样与 UI 校验口径修正**：
+  * 接口速率 kbit/s 计算由 `bytes*8000/window_ms/1024`（偏小约 24.6%）改为精确 `bytes*8/window_ms`；
+  * 前端权重范围改为 `1..1000`（与后端拒绝 0 一致），删除「纯哈希不吃权重」「0 表示不参与分流」的错误文案；
+  * `桶数` 前端上限由错误的 256 修正为后端硬上限 64；`平滑度` 范围改为后端允许的 1~999；
+  * `min_switch_interval_ms` 帮助文案改为如实说明「仅约束自动回切，故障切出与手动切换立即执行」；
+  * 修复 `Algorithm::nft_hash_expr()` 与 `limitations()` 中的 `numgen random`、`拒绝启用 ECMP` 等过时误导描述。
+
+### LuCI 体验与可解释性增强
+
+* `getBalance` / `getFailover` 新增 `reason`、`notes`、`all_dead`、`mode`、`applied_ok`、`last_error`、`history` 返回字段：
+  均衡页展示桶分配依据、降级原因、全部失效警示、最近一次内核下发回执状态及最近 12 条桶图变更记录；主备页展示当前主备顺序
+  （带主位/备 N 徽标与当前活动标识）、仅观察线路名单、游戏策略、最近切换记录。
+* 主备页新增「游戏流量策略」下拉（`follow` / `exception`）、每条非 monitor 线路 `priority` 接管优先级输入；
+  主线路下拉过滤仅观察/停用/已在备用列表的线路并提供「自动」选项；备用下拉「不参与备用」改为如实描述行为的「自动顺延」。
+* 均衡页实时显示当前所选算法的分流口径说明卡；动态均衡可配置 `smoothing_permille`、
+  `min_rebalance_advantage_permille`、`max_connections_per_wan`。
+
+## [0.7.1] — 2026-12-28
+
+### 修复（后端状态一致性与超时边界）
+
+* **`save` 不再暗触发内核下发**：`AppState` 拆分「内核生效配置 `cfg`」与「已保存配置 `saved_cfg`」；`save` 仅在 `save_lock` 内落盘并更新 `saved_cfg`，周期 `tick` 只读取生效配置，避免保存或自动负载均衡顺带把未「应用」的配置提交进内核；`getConfig` / `diff` 读取 `saved_cfg`。
+* **`apply` / `rollback` 以磁盘已保存配置为准**：由主循环 `Command::Apply` 串行加载磁盘候选配置、探测并提交事务，仅当回执 `ok` 才把生效配置切换为候选；失败或取消保持旧生效配置。
+* **强制/维护回执失败不残留**：`forceWan` / `releaseForced` / `failback` 收归主循环 `Command::Force` 执行，事务失败时还原之前的强制状态。
+* **RPC 超时后不再「迟到提交」**：RPC 接收端超时关闭后，主循环在探测后与写内核前检查 `caller_alive`（`oneshot` `is_closed()`）并取消下发；主循环 `select!` 改为 `biased`（关停 → 控制命令 → 周期 tick）。
+* **运行开销与关停边界**：流量采样移入 `spawn_blocking`；conntrack 全表扫描节流至 ≥5s 一次；`dns_loop` 域名解析改为 8 路 `JoinSet` 并发且随关停立即 `abort_all`；`exec` 超时子进程回收加 3s 上限；RPC accept 临时错误退避 200ms 继续监听而不退出监听循环。
+
+### 修复（LuCI 前端）
+
+* 均衡页「桶数 / 最小重排间隔」`onchange(v)` 误用未定义 `ev` 导致 `ReferenceError`；`Form.field` 的 `required` 参与空值校验；开关切换同步 `aria-checked`。
+* 游戏规则卡命中数改从运行时 `hitsByName` 读取（原先恒显 `命中 —`），`hits=null` 时单条显示 `—`。
+* 统一按事务回执判断成功：`lines` 维护、`failover` 的 `setPrimary`/`reorder`/`forceWan`/`releaseForced`、`config` 的 `apply`/`rollback` 在 `receipt.ok=false` 时提示失败原因而不再误报成功；清空最后一条备用线路前置拦截并引导切均衡模式。
+* 修复 Drawer「关闭」按钮在动作 `busy` 守卫内调用 `requestClose` 被拦截导致点了无反应的问题（新增 `ctl.closeViaGuard`）；配置编辑器保存成功后重置脏状态基线。
+
+### 优化（LuCI 视觉与响应式）
+
+* 线路卡与游戏规则卡改为等高网格，动作按钮贴底对齐；卡片细分隔线与 14dp 圆角；清理空 `<p>` 造成的底部空白缝。
+* 修复超长接口名/域名/列表项在份额条、桶胶囊、键值对、卡片标题中的断词与收缩，7 页在 390px 移动端零横向溢出；移动端按钮触控区 ≥44px 并补 KV 行距层次。
+* Toast 桌面移至左下、移动端移至顶部，避免遮挡右侧 Drawer 与底部 Sheet 的操作按钮（原右下常驻通知会拦截「关闭/保存」点击）；保持 `position: fixed` 零页面位移；样式缓存版本号 `SMW_ASSET_VER` 升至 5。
+
 ## [0.7.0] — 2026-11-12
 
 ### 变更

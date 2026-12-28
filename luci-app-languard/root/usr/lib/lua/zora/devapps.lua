@@ -42,7 +42,11 @@ function S.file_stat_key(path)
 	return tostring(tonumber(st.mtime) or 0) .. ":" .. tostring(tonumber(st.size) or 0) .. ":" .. tostring(tonumber(st.ino) or 0)
 end
 
-function M.setup(deps) D = deps or {}; S.clear_caches() end
+function M.setup(deps)
+	D = deps or {}
+	S.geo_short = (type(D.geo_short) == "function") and D.geo_short or nil
+	S.clear_caches()
+end
 
 local function jm() return D.jsonm or jsonm or require "zora.json" end
 local function now_ts() if D.now_fn then return D.now_fn() end return os.time() end
@@ -52,6 +56,36 @@ local function dests_path() return D.DESTS_TMP or D.DEVAPPS_DESTS_TMP or "/tmp/z
 local function ckpt_path() return D.DEVAPPS_FILE or "/etc/zora/devapps.json" end
 local function appstat_path() return D.APPSTAT_FILE or "/etc/zora/appstats.json" end
 local function known_path() return D.KNOWN_FILE or "/etc/zora/known_devices.json" end
+
+function S.is_public_ip(raw)
+	if type(raw) ~= "string" then return nil end
+	local s = trim(raw):gsub("^%[", ""):gsub("%]$", ""):gsub("%%.*$", "")
+	if s == "" then return nil end
+	if s:find(":", 1, true) then
+		local sl = s:lower()
+		local mapped = sl:match("^::ffff:(%d+%.%d+%.%d+%.%d+)$")
+		if mapped then return S.is_public_ip(mapped) end
+		if sl == "::" or sl == "::1" or not sl:match("^[0-9a-f:]+$") or sl:find(":::", 1, true) then return nil end
+		if not sl:find("::", 1, true) then
+			local _, colons = sl:gsub(":", "")
+			if colons ~= 7 then return nil end
+		end
+		local first = sl:match("^([0-9a-f]+):")
+		if not first or #first > 4 then return nil end
+		local h = tonumber(first, 16)
+		if not h or h == 0 or (h >= 0xfe80 and h <= 0xfebf) or (h >= 0xfc00 and h <= 0xfdff) or h >= 0xff00 then return nil end
+		return s
+	end
+	local a, b, c, d = s:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if not a then return nil end
+	a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+	if not (a and b and c and d) or a > 255 or b > 255 or c > 255 or d > 255 then return nil end
+	if a == 10 or a == 127 or a == 0 or a >= 224 or (a == 192 and b == 168)
+		or (a == 172 and b >= 16 and b <= 31) or (a == 100 and b >= 64 and b <= 127) or (a == 169 and b == 254) then
+		return nil
+	end
+	return s
+end
 
 function S.doc_disk_key_now()
 	if not S.fs or type(S.fs.stat) ~= "function" then return nil end
@@ -1648,7 +1682,6 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 			}
 		end
 		table.sort(endpoints_out, cmp_rate_bytes_last("key"))
-		if #endpoints_out > MAX_GLOBAL_DESTS then endpoints_out = copy_capped(endpoints_out, MAX_GLOBAL_DESTS) end
 
 		for _, dr in pairs(dev_agg) do
 			local dmac = dr.mac ~= "" and dr.mac or (dr.ip ~= "" and ip_to_mac[dr.ip]) or ""
@@ -1667,6 +1700,39 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 		table.sort(devices_out, cmp_rate_bytes_last("ip"))
 	end
 
+	-- Apply GeoIP strictly AFTER capping endpoints (<=60) and learned_ips (<=30).
+	if #endpoints_out > MAX_GLOBAL_DESTS then endpoints_out = copy_capped(endpoints_out, MAX_GLOBAL_DESTS) end
+	local learned_out = copy_capped(meta.learned_ips, MAX_META_LIST)
+	local ip_geos = {}
+	local geo_fn = (type(D.geo_short) == "function" and D.geo_short) or S.geo_short
+	if type(geo_fn) == "function" then
+		local seen_geo = {}
+		local function add_geo(raw)
+			local cip = S.is_public_ip(raw)
+			if not cip then return end
+			local g = seen_geo[cip]
+			if g == nil then
+				local v = geo_fn(cip)
+				g = (type(v) == "string") and trim(v) or ""
+				seen_geo[cip] = g
+			end
+			if g ~= "" then
+				ip_geos[cip] = g
+				if raw ~= cip then ip_geos[raw] = g end
+			end
+		end
+		for i = 1, #endpoints_out do
+			local ep = endpoints_out[i]
+			if type(ep) == "table" then
+				add_geo(ep.key)
+				if type(ep.ips) == "table" then
+					for j = 1, #ep.ips do add_geo(ep.ips[j]) end
+				end
+			end
+		end
+		for i = 1, #learned_out do add_geo(learned_out[i]) end
+	end
+
 	local res = {
 		success = true, app = cname,
 		app_class = type(meta.app_class) == "string" and meta.app_class or "",
@@ -1677,7 +1743,8 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 		dd_bytes = total_dd, du_bytes = total_du, pd_bytes = total_pd, pu_bytes = total_pu,
 		up_bps = total_up_bps, dn_bps = total_dn_bps,
 		endpoints = endpoints_out, devices = devices_out,
-		sigs = copy_capped(meta.sigs, MAX_META_LIST), learned_ips = copy_capped(meta.learned_ips, MAX_META_LIST),
+		sigs = copy_capped(meta.sigs, MAX_META_LIST), learned_ips = learned_out,
+		ip_geos = ip_geos,
 	}
 	if D.ok then return D.ok(res) end
 	return res

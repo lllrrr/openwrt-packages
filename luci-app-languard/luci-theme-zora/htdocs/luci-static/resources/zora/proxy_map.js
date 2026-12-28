@@ -332,6 +332,7 @@ function normalizeProxyModel(raw) {
 			tunnel_ip: String((p && p.tunnel_ip) || ''),
 			allowed_ips: asArr(p && p.allowed_ips),
 			endpoint: String((p && p.endpoint) || ''),
+			endpoint_geo: String((p && p.endpoint_geo) || ''),
 			last_handshake: Number(p && p.last_handshake) || 0,
 			rx_bytes: Number(p && p.rx_bytes) || 0,
 			tx_bytes: Number(p && p.tx_bytes) || 0,
@@ -678,7 +679,7 @@ return baseclass.extend({
 
 		var renderSig = [
 			this.mode, this.zoom, lang, this.maskWanIp ? 1 : 0, selKey, this.customZoom ? 1 : 0, this.boxZoomMode ? 1 : 0, vpKey, model.engine, model.engine_label,
-			hub.wan_up ? 1 : 0, hub.wan_ip || '', hub.city || '', hub.province || '', hub.cc || '', hub.isp || '',
+			hub.wan_up ? 1 : 0, hub.wan_ip || '', hub.wan_ip6 || '', hub.wan_ip6_geo || '', hub.city || '', hub.province || '', hub.cc || '', hub.isp || '',
 			hub.cn_ms != null ? hub.cn_ms : '', hub.proxy_ms != null ? hub.proxy_ms : '', hub.dns_ms != null ? hub.dns_ms : '', hub.loss_pct || 0,
 			model.active_proxy_flows, model.active_direct_flows, model.total_proxy_bytes, model.egress_nodes.length,
 			model.egress_regions.map(function(r) { return r.cc + ':' + r.node_count + ':' + r.active_flows + ':' + r.total_bytes + ':' + (r.min_latency_ms != null ? r.min_latency_ms : ''); }).join(','),
@@ -686,6 +687,7 @@ return baseclass.extend({
 			model.direct_egress.regions.map(function(dr) { return dr.cc + ':' + dr.active_flows + ':' + dr.sample_hosts.slice(0, 2).join('/'); }).join(','),
 			model.fail_24h, model.auto_24h, model.realip_ok ? 1 : 0, model.lucky ? 1 : 0, model.trusted_proxies.length, tp0.ip || '', tpCC, tp0.isp || '',
 			model.wg.available ? 1 : 0, model.wg.running ? 1 : 0, model.wg.listening ? 1 : 0, model.wg.peer_count, model.wg.online_peers, model.wg.engine, model.wg.interface, model.wg.listen_port || 0, model.wg.endpoint_host || '',
+			model.wg.peers.map(function(pr) { return (pr.endpoint || '') + ':' + (pr.endpoint_geo || ''); }).join(','),
 			model.ingresses.length,
 			atkList.map(function(a) { return (a && a.cc ? String(a.cc).toUpperCase() : '') + ':' + (Number(a && a.count) || 0); }).join(',')
 		].join('|');
@@ -1494,7 +1496,8 @@ return baseclass.extend({
 				var pName = stripEmoji(pr.name) || pr.name || (en ? 'Unnamed Peer' : '未命名终端'), hasKey = !!(pr.public_key && wgCache[pr.public_key]);
 				var hsTs = Number(pr.last_handshake) || 0;
 				var liveParts = [hsTs > 0 ? ((en ? 'Handshake ' : '握手 ') + fmtAgo(hsTs, en)) : (en ? 'Never connected' : '从未握手')];
-				if (pr.endpoint) liveParts.push(pr.endpoint);
+				var epGeo = String(pr.endpoint_geo || '').trim();
+				if (pr.endpoint) liveParts.push(pr.endpoint + (epGeo ? (' (' + epGeo + ')') : ''));
 				if (pr.rx_bytes > 0 || pr.tx_bytes > 0) liveParts.push('↓ ' + fmtBytes(pr.rx_bytes) + ' · ↑ ' + fmtBytes(pr.tx_bytes));
 				return '<div class="zora-audit-row"><div class="zora-audit-ip" style="display:flex;flex-direction:column;gap:2px;white-space:normal;">' +
 					'<span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="zora-wg-dot' + (pr.online ? ' is-on' : '') + '" title="' + esc(pr.online ? (en ? 'Online' : '在线') : (en ? 'Offline' : '离线')) + '"></span><strong>' + esc(pName) + '</strong> <span class="mono zora-muted-note zora-mono-token">' + esc(pr.tunnel_ip || '') + '</span></span>' +
@@ -1530,9 +1533,10 @@ return baseclass.extend({
 					'<div class="zora-pm-atk-bar-wrap"><div class="zora-pm-atk-bar" style="width:' + pct + '%;"></div></div><span class="mono tabular">' + cnt + '</span></div>';
 			}).join('');
 
+			var wanIp6Geo = String(hub.wan_ip6_geo || '').trim();
 			var wanSection = pmSection('<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><span class="switch-title">' + (en ? 'WAN Interface' : 'WAN 链路身份') + '</span><span class="badge-pill ' + (hub.wan_up ? 'is-ok' : 'is-danger') + '">' + (hub.wan_up ? zi18n.t('common.online') : zi18n.t('common.offline')) + '</span></div>',
 				'<div class="zora-audit-row"><span class="zora-muted-note">IPv4</span><span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;">' + esc(hub.wan_ip || '--') + (hub.wan_ip ? '<button type="button" class="micro-pill is-xs" id="zora-pmd-copy-v4">' + zi18n.t('common.copy') + '</button>' : '') + '</span></div>' +
-				(hub.wan_ip6 ? '<div class="zora-audit-row"><span class="zora-muted-note">IPv6</span><span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;max-width:75%;overflow:hidden;text-overflow:ellipsis;">' + esc(hub.wan_ip6) + '<button type="button" class="micro-pill is-xs" id="zora-pmd-copy-v6">' + zi18n.t('common.copy') + '</button></span></div>' : '') +
+				(hub.wan_ip6 ? '<div class="zora-audit-row"><span class="zora-muted-note">IPv6</span><span class="mono tabular" style="display:inline-flex;align-items:center;gap:6px;max-width:80%;min-width:0;" title="' + esc(hub.wan_ip6 + (wanIp6Geo ? (' · ' + wanIp6Geo) : '')) + '"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">' + esc(hub.wan_ip6) + '</span>' + (wanIp6Geo ? '<span class="zora-muted-note" style="font-family:var(--font-sans);font-size:var(--fs-xs);white-space:nowrap;flex-shrink:0;">' + esc(wanIp6Geo) + '</span>' : '') + '<button type="button" class="micro-pill is-xs" id="zora-pmd-copy-v6" style="flex-shrink:0;">' + zi18n.t('common.copy') + '</button></span></div>' : '') +
 				'<div class="zora-pm-drawer-kpis">' + pmKpi(en ? 'Domestic CN' : '国内 CN', hub.cn_ms != null ? hub.cn_ms + 'ms' : '--') + pmKpi(en ? 'DNS / Proxy' : 'DNS / 代理', (hub.dns_ms != null ? hub.dns_ms : '--') + ' / ' + (hub.proxy_ms != null ? hub.proxy_ms + 'ms' : '--')) + pmKpi(en ? 'Loss' : '丢包率', (hub.loss_pct || 0) + '%') + '</div>');
 			var rpSection = pmSection('<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;"><span class="switch-title">' + (en ? 'Reverse Proxy Ingress' : '反向代理入口') + '</span><span style="display:inline-flex;gap:5px;flex-wrap:wrap;">' + (model.lucky ? '<span class="badge-pill is-ok">Lucky :1443</span>' : '') + '<span class="badge-pill ' + (model.realip_ok ? 'is-ok' : 'is-warn') + '">' + (model.realip_ok ? (en ? 'Real-IP OK' : 'Real-IP 正常') : (en ? 'Real-IP Unpatched' : 'Real-IP 未补丁')) + '</span></span></div>',
 				tpRows || '<div class="zora-muted-note">' + (en ? 'No trusted reverse proxy configured' : '未配置受信任反向代理 IP') + '</div>');

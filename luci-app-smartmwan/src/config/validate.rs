@@ -581,6 +581,20 @@ pub fn validate(cfg: &Config) -> Report {
                     format!("主线路 {} 不存在", g.primary),
                     Some("主线路必须是某个 config wan 段名".into()),
                 );
+            } else if cfg
+                .wan(&g.primary)
+                .map(|w| w.role == WanRole::Monitor)
+                .unwrap_or(false)
+            {
+                err(
+                    &mut r,
+                    "smartmwan.global.primary",
+                    format!(
+                        "主线路 {} 是仅观察（monitor）线路，不参与分流与接管",
+                        g.primary
+                    ),
+                    Some("把线路角色改为自动/主/备用，或另选主线路".into()),
+                );
             }
             if g.algorithm != Algorithm::SrcIpDstIp && g.enabled {
                 warn(
@@ -615,6 +629,17 @@ pub fn validate(cfg: &Config) -> Report {
         let p = format!("smartmwan.global.backup_order[{i}]");
         if !names.contains(n) {
             err(&mut r, &p, format!("备用线路 {n} 不存在"), None);
+        } else if cfg
+            .wan(n)
+            .map(|w| w.role == WanRole::Monitor)
+            .unwrap_or(false)
+        {
+            err(
+                &mut r,
+                &p,
+                format!("备用线路 {n} 是仅观察（monitor）线路，不参与主备接管"),
+                Some("从备用顺序移除该线路，或调整其角色".into()),
+            );
         }
         if n == &g.primary {
             err(
@@ -629,12 +654,21 @@ pub fn validate(cfg: &Config) -> Report {
         }
     }
 
-    if g.algorithm == Algorithm::WeightedEcmp {
+    if g.algorithm == Algorithm::WeightedEcmp && g.mode != Mode::Failover {
         warn(
             &mut r,
             "smartmwan.global.algorithm",
-            "加权 ECMP 需要内核多路径与 ip-full；能力探测失败时 apply 会被拒绝".into(),
-            Some("运行 `smartmwand --capabilities` 确认".into()),
+            "加权 ECMP 的独立内核多路径下发尚未实现，应用时将自动降级为加权哈希（WeightedHash）"
+                .into(),
+            Some("如需直接按权重哈希分配，可直接选择 weighted_hash".into()),
+        );
+    }
+    if g.min_rebalance_advantage_permille > 1000 {
+        warn(
+            &mut r,
+            "smartmwan.global.min_rebalance_advantage_permille",
+            "重排优势门槛超过 1000‰（100%），常规负载微调可能永不触发".into(),
+            Some("建议在 50~300 千分比之间调整".into()),
         );
     }
     if g.algorithm.is_dynamic() && active.len() < 2 && g.enabled {

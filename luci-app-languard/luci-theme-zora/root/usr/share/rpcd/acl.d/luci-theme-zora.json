@@ -63,7 +63,8 @@
 					"feedpresets",
 					"featuresget",
 					"customiconsget",
-					"iconsearch"
+					"iconsearch",
+					"geoipstatus"
 				],
 				"system": [
 					"board",
@@ -159,7 +160,10 @@
 					"appdel",
 					"wallpaperupload",
 					"domainpause",
-					"featuresset"
+					"featuresset",
+					"geoipset",
+					"geoipdownload",
+					"geoipdel"
 				]
 			},
 			"uci": [

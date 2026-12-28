@@ -11,8 +11,9 @@
 //! * 动态类（LeastNewConnections / LeastTraffic）：桶图由实时占用比例反推，
 //!   受最小重排间隔与单轮搬动上限约束。**已建立连接不会迁移**（出口由 ct mark
 //!   决定），只有新建连接跟随新桶图。
-//! * WeightedEcmp：需要内核多路径 nexthop weight 支持，本版本**未实现**，
-//!   调用即返回 [`crate::Error::Unsupported`]，UI 也必须据此拒绝保存。
+//! * WeightedEcmp：独立内核多路径 ECMP 本版本未实现；本函数仍返回
+//!   [`crate::Error::Unsupported`] 作为纯分配层边界，由调度器/防火墙统一降级为
+//!   加权哈希并下发真实加权哈希桶规则（同时写明降级原因，绝不漏装桶规则）。
 //!
 //! # 粒度
 //!
@@ -41,8 +42,10 @@ pub struct Load {
     pub up_kbps: u32,
     /// 单线路连接数上限（0 = 不限），来自 `global.max_connections_per_wan`。
     pub conn_limit: u32,
-    /// 采样是否可信（窗口不足或计数器回绕时为 false，动态算法会退回静态权重）。
+    /// 接口速率采样是否可信（窗口不足或计数器回绕时为 false，流量动态算法会退回静态权重）。
     pub measured: bool,
+    /// 连接快照是否已形成有效窗口（conntrack 扫描至少成功两轮后为 true）。
+    pub conns_measured: bool,
 }
 
 impl Load {
@@ -251,60 +254,169 @@ fn static_weighted(req: &Request) -> Result<Assignment> {
     })
 }
 
-/// 动态算法：按剩余容量分配，再套一层限流与「值得搬吗」判断。
+/// 动态算法：按剩余容量分配目标桶数，再按「超额源 → 欠额目标」精确配对搬迁。
+///
+/// 相对剩余容量口径（替代旧版「没填上限就一律退回静态权重」）：
+/// * 配了对应上限（流量模式配了带宽、连接模式配了 `max_connections_per_wan`）：
+///   直接用上限利用率计算剩余空间（1..=1000）；
+/// * 没配对应上限：用该线路负载量 `v_i` 与池内平均负载 `avg` 之比反推相对空间
+///   `(avg + 1) * 1000 / (v_i + 1)`。所有线路负载相同时该因子恒为 1000（严格纯权重），
+///   负载越高的线路空间越小，无需预知物理带宽上限也能真实动态收敛。
 fn dynamic(req: &Request, mode: SpareMode) -> Result<Assignment> {
     let mut notes = Vec::new();
     let usable: Vec<&Candidate> = req.candidates.iter().filter(|c| c.usable).collect();
 
-    // 采样不可信时绝不假装动态：明确降级为权重分配。
-    let measured = usable.iter().any(|c| c.load.measured);
-    let spares: Vec<Option<u32>> = usable.iter().map(|c| c.load.spare_permille(mode)).collect();
-    let use_dynamic = measured && spares.iter().all(|s| s.is_some());
-    if !use_dynamic {
-        notes.push(
-            "负载采样不可信（缺少带宽/连接上限，或窗口尚未形成），本轮按权重分配".to_string(),
-        );
+    // 采样可信判据：要求所有候选线路的对应指标都已形成有效窗口（旧版用 any()，
+    // 会让尚未采到数据的线路拿 0 负载冒充「完全空闲」骗走大量桶）。
+    let samples_ok = match mode {
+        SpareMode::Traffic => usable.iter().all(|c| c.load.measured),
+        SpareMode::Connections => usable.iter().all(|c| c.load.conns_measured),
+    };
+    if !samples_ok {
+        notes.push(match mode {
+            SpareMode::Traffic => {
+                "采样不可信（部分线路速率采样窗口尚未形成/未测到），本轮暂按配置权重分配"
+                    .to_string()
+            }
+            SpareMode::Connections => {
+                "采样不可信（连接快照窗口尚未形成，连接计数未达两轮），本轮暂按配置权重分配"
+                    .to_string()
+            }
+        });
         let mut a = static_weighted(req)?;
         a.notes.extend(notes);
-        a.reason = format!("{}（动态降级）", a.reason);
+        a.reason = format!("{}（动态降级：采样窗口未就绪）", a.reason);
         return Ok(a);
     }
 
-    // 动态算法只能在「配置权重允许的比例」内按剩余容量微调，不能把 10:1 的
-    // 线路拉成 1:1。这里把剩余容量与有效权重相乘：权重是容量意图，剩余容量
-    // 是当下可用空间，二者缺一不可（mwan3 的 weight 语义同理，只是它是静态的）。
-    let weights: Vec<u64> = usable.iter().map(|c| capacity_score(c, mode)).collect();
-    let total: u64 = weights.iter().sum();
-    let mut counts: Vec<usize> = Vec::with_capacity(usable.len());
-    for w in &weights {
-        counts.push(((req.buckets as u64 * w + total / 2) / total) as usize);
-    }
-    fix_rounding(&mut counts, req.buckets);
+    // 每条线路的剩余空间因子（内部相对量纲，围绕 1000 分布，仅用于比例与相对比较）。
+    let loads: Vec<u64> = usable
+        .iter()
+        .map(|c| match mode {
+            SpareMode::Traffic => c.load.rx_kbps.saturating_add(c.load.tx_kbps),
+            SpareMode::Connections => c.load.conns,
+        })
+        .collect();
+    let avg_load = loads.iter().sum::<u64>() / loads.len().max(1) as u64;
+    let spares: Vec<u64> = usable
+        .iter()
+        .zip(loads.iter())
+        .map(|(c, &v)| {
+            let explicit_used = match mode {
+                SpareMode::Traffic => {
+                    if c.load.down_kbps > 0 || c.load.up_kbps > 0 {
+                        c.load.used_permille()
+                    } else {
+                        None
+                    }
+                }
+                SpareMode::Connections => {
+                    if c.load.conn_limit > 0 {
+                        c.load.conn_permille()
+                    } else {
+                        None
+                    }
+                }
+            };
+            match explicit_used {
+                Some(u) => u64::from(1000u32.saturating_sub(u).max(1)),
+                None => {
+                    let num = (avg_load.saturating_add(1)).saturating_mul(1000);
+                    let f = num / v.saturating_add(1);
+                    f.clamp(1, 1_000_000)
+                }
+            }
+        })
+        .collect();
 
-    // 目标桶图（铺开）与当前桶图对比，只搬「必要」和「允许」的两类。
-    let mut wanted = vec![0u8; req.buckets];
-    fill_slots(&mut wanted, &usable, &counts);
+    // 剩余容量 × 配置有效权重：权重代表期望容量比例，剩余空间代表现当下多少还能接。
+    let weights: Vec<u64> = usable
+        .iter()
+        .zip(spares.iter())
+        .map(|(c, &sp)| c.effective_weight_permille() * sp)
+        .collect();
+    let prios: Vec<u16> = usable.iter().map(|c| c.priority).collect();
+    let target = allocate_counts(&weights, &prios, req.buckets);
 
-    let base: Vec<u8> = match req.previous {
-        Some(p) if p.len() == req.buckets => p.to_vec(),
-        _ => {
-            notes.push("没有上一轮桶图，本轮按目标直接下发".into());
-            wanted.clone()
+    let usable_slots: Vec<u8> = usable.iter().map(|c| c.slot).collect();
+    // 必要搬迁基准：先把指向已失效（不可用或不在候选池）槽位的桶清空为 0 待分配。
+    let (mut out, invalid_cleared) = match req.previous {
+        Some(p) if p.len() == req.buckets => {
+            let mut b = p.to_vec();
+            let mut cleared = 0usize;
+            for slot in b.iter_mut() {
+                if *slot != 0 && !usable_slots.contains(slot) {
+                    *slot = 0;
+                    cleared += 1;
+                }
+            }
+            (b, cleared)
         }
+        _ => (vec![0u8; req.buckets], 0),
     };
 
-    // 1) 必要搬迁：上一轮指向已不可用槽位的桶，必须立刻搬走（不受限流约束）。
-    let mut out = base.clone();
-    let usable_slots: Vec<u8> = usable.iter().map(|c| c.slot).collect();
-    let mut forced = 0usize;
-    for (i, v) in out.iter_mut().enumerate() {
-        if *v != 0 && !usable_slots.contains(v) {
-            *v = wanted[i];
-            forced += 1;
-        }
+    // 无上一轮桶图（首次下发）：直接按目标交错铺满并返回。
+    if req.previous.map(|p| p.len() != req.buckets).unwrap_or(true) {
+        let mut wanted = vec![0u8; req.buckets];
+        fill_slots(&mut wanted, &usable, &target);
+        let reason = format!(
+            "{} 算法按剩余容量分配：{}（首次下发目标桶图）",
+            req.algorithm.as_str(),
+            describe(&usable, &target)
+        );
+        let moved = count_moves(None, &wanted);
+        return Ok(Assignment {
+            buckets: wanted,
+            moved,
+            reason,
+            notes,
+        });
     }
 
-    // 2) 常规搬迁：受单轮上限与「值得搬吗」约束。
+    // 1) 必要填充：上轮遗留的 0 桶与失效槽位清出的空位，优先填给目标欠额最大的线路
+    //    （不受最小重排间隔与单轮预算约束——黑洞槽位绝不能留着继续标记）。
+    let mut cur_counts = tally(&out, &usable);
+    let mut deficit: Vec<usize> = cur_counts
+        .iter()
+        .zip(target.iter())
+        .map(|(c, t)| t.saturating_sub(*c))
+        .collect();
+    let mut forced = 0usize;
+    for slot_out in out.iter_mut() {
+        if *slot_out != 0 {
+            continue;
+        }
+        // 目标欠额最多、且剩余空间因子最大的候选（同欠额按槽位稳定排序）。
+        let mut best: Option<usize> = None;
+        for i in 0..usable.len() {
+            if deficit[i] == 0 {
+                continue;
+            }
+            let better = match best {
+                None => true,
+                Some(b) => {
+                    deficit[i] > deficit[b] || (deficit[i] == deficit[b] && spares[i] > spares[b])
+                }
+            };
+            if better {
+                best = Some(i);
+            }
+        }
+        let Some(i) = best else {
+            // 目标已全部满足但仍剩 0 桶（理论上仅 target 总和异常时出现），兜底取候选首位。
+            let fallback = 0;
+            *slot_out = usable[fallback].slot;
+            cur_counts[fallback] += 1;
+            continue;
+        };
+        *slot_out = usable[i].slot;
+        cur_counts[i] += 1;
+        deficit[i] -= 1;
+        forced += 1;
+    }
+    let zero_unassigned = forced.saturating_sub(invalid_cleared);
+
+    // 2) 常规搬迁：受最小重排间隔、单轮预算与「目标相对源的优势 ≥ 门槛」三重约束。
     let limit = if req.interval_ok {
         shift_limit(
             req.buckets,
@@ -314,39 +426,73 @@ fn dynamic(req: &Request, mode: SpareMode) -> Result<Assignment> {
         0
     };
     let mut budget = limit;
-    if budget > 0 {
-        let over = overloaded_indices(&out, &wanted, &usable, req.buckets);
-        for idx in over {
-            if wanted[idx] == out[idx] {
+    let mut surplus: Vec<usize> = cur_counts
+        .iter()
+        .zip(target.iter())
+        .map(|(c, t)| c.saturating_sub(*t))
+        .collect();
+    let mut exhausted = vec![false; usable.len()];
+    let mut regular_moved = 0usize;
+
+    while budget > 0 {
+        // 选一个尚有剩余超额、且未被判无可去之处的源（超额最多优先，同值按顺序）。
+        let src_idx = (0..usable.len())
+            .filter(|&i| surplus[i] > 0 && !exhausted[i])
+            .max_by_key(|&i| surplus[i]);
+        let Some(src) = src_idx else { break };
+
+        // 在欠额目标里挑「剩余容量优势相对源足够大」的目标中容量优势最高者。
+        let src_score = capacity_score_of(weights[src]);
+        let mut dst_idx: Option<usize> = None;
+        for d in 0..usable.len() {
+            if d == src || deficit[d] == 0 {
                 continue;
             }
-            if budget == 0 {
-                break;
+            let dst_score = capacity_score_of(weights[d]);
+            let ok = usable[src].load.conn_capped()
+                || advantage_permille(dst_score as f64, src_score as f64)
+                    >= i64::from(req.min_advantage_permille);
+            if !ok {
+                continue;
             }
-            // 「值得搬吗」：目标线路的剩余容量必须明显优于当前线路。
-            let cur = usable.iter().find(|c| c.slot == out[idx]);
-            let dst = usable.iter().find(|c| c.slot == wanted[idx]);
-            let better = match (cur, dst) {
-                (Some(c), Some(d)) => {
-                    // 用「权重 × 剩余容量」比较：同为空闲时，高权重线路仍值得接桶；
-                    // 同权重时退化为纯剩余容量比较，与旧行为一致。
-                    let cs = capacity_score(c, mode);
-                    let ds = capacity_score(d, mode);
-                    advantage_permille(ds as f64, cs as f64) >= req.min_advantage_permille as i64
-                        || c.load.conn_capped()
+            let better = match dst_idx {
+                None => true,
+                Some(cur_d) => {
+                    let cur_best = capacity_score_of(weights[cur_d]);
+                    dst_score > cur_best
                 }
-                (None, Some(_)) => true,
-                _ => false,
             };
-            if !better {
-                continue;
+            if better {
+                dst_idx = Some(d);
             }
-            out[idx] = wanted[idx];
-            budget -= 1;
         }
+        let Some(dst) = dst_idx else {
+            exhausted[src] = true;
+            continue;
+        };
+
+        // 从源线路最靠后的一个桶搬走，低位桶保持稳定。
+        let pos = (0..out.len())
+            .rev()
+            .find(|&k| out[k] == usable[src].slot)
+            .expect("surplus>0 时必存在属于源槽位的桶");
+        out[pos] = usable[dst].slot;
+        surplus[src] -= 1;
+        deficit[dst] -= 1;
+        budget -= 1;
+        regular_moved += 1;
     }
-    if !req.interval_ok && forced == 0 {
+
+    if !req.interval_ok && regular_moved == 0 && forced == 0 {
         notes.push("未到最小重排间隔，本轮不搬动桶".into());
+    } else if budget == 0 && surplus.iter().any(|s| *s > 0) {
+        notes.push(format!(
+            "本轮已达单轮搬动上限（{} 桶），剩余差距留待后续轮次平滑收敛",
+            limit
+        ));
+    }
+    if spares.iter().any(|&sp| sp <= 100) {
+        notes.push("存在接近上限或连接数封顶的线路，已压低碳桶配额并触发优先搬离".into());
     }
 
     let counts_now = tally(&out, &usable);
@@ -356,9 +502,18 @@ fn dynamic(req: &Request, mode: SpareMode) -> Result<Assignment> {
         req.algorithm.as_str(),
         describe(&usable, &counts_now),
         if forced > 0 {
-            format!("（其中 {forced} 个桶因线路不可用被强制搬离）")
+            let mut parts = Vec::new();
+            if invalid_cleared > 0 {
+                parts.push(format!("{invalid_cleared} 个桶因原线路不可用强制搬离"));
+            }
+            if zero_unassigned > 0 {
+                parts.push(format!("{zero_unassigned} 个未分配桶补齐"));
+            }
+            format!("（其中 {}）", parts.join("，"))
+        } else if regular_moved > 0 {
+            format!("（本轮平滑搬迁 {regular_moved} 个桶）")
         } else {
-            String::new()
+            "（桶分布已与目标一致，无搬动）".to_string()
         }
     );
     Ok(Assignment {
@@ -367,6 +522,43 @@ fn dynamic(req: &Request, mode: SpareMode) -> Result<Assignment> {
         reason,
         notes,
     })
+}
+
+fn capacity_score_of(weight_times_spare: u64) -> u64 {
+    weight_times_spare.max(1)
+}
+
+/// 最大余额法（Hamilton 法）：按权重整数比例切分 `total` 份配额，余数按小数部分
+/// 从大到小补齐；同小数部分按优先级、再按候选顺序稳定分配，保证总和恒等于 `total`。
+fn allocate_counts(weights: &[u64], prios: &[u16], total: usize) -> Vec<usize> {
+    let wsum: u64 = weights.iter().sum();
+    if wsum == 0 || total == 0 || weights.is_empty() {
+        return vec![0; weights.len()];
+    }
+    let mut base: Vec<usize> = Vec::with_capacity(weights.len());
+    let mut fracs: Vec<(usize, u64)> = Vec::with_capacity(weights.len());
+    let mut used = 0usize;
+    for (i, &w) in weights.iter().enumerate() {
+        let num = (total as u64).saturating_mul(w);
+        let q = (num / wsum) as usize;
+        base.push(q);
+        used += q;
+        fracs.push((i, num % wsum));
+    }
+    let mut rest = total.saturating_sub(used);
+    fracs.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| prios[a.0].cmp(&prios[b.0]))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    for (i, _) in fracs {
+        if rest == 0 {
+            break;
+        }
+        base[i] += 1;
+        rest -= 1;
+    }
+    base
 }
 
 /// 最大余额法：按权重把 `buckets` 个桶分给候选线路，保证总和恰好等于桶数。
@@ -386,30 +578,8 @@ fn distribute(cands: &[&Candidate], buckets: usize) -> Vec<usize> {
         }
         return v;
     }
-    let mut base: Vec<usize> = Vec::with_capacity(cands.len());
-    let mut fracs: Vec<(usize, u64)> = Vec::with_capacity(cands.len());
-    let mut used = 0usize;
-    for (i, w) in weights.iter().enumerate() {
-        let num = buckets as u64 * w;
-        let q = (num / total) as usize;
-        let r = num % total;
-        base.push(q);
-        used += q;
-        fracs.push((i, r));
-    }
-    let rest = buckets.saturating_sub(used);
-    // 余数按小数部分从大到小分配；同余数按优先级、名称稳定排序，保证确定性。
-    fracs.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| cands[a.0].priority.cmp(&cands[b.0].priority))
-            .then_with(|| cands[a.0].name.cmp(&cands[b.0].name))
-    });
-    for k in 0..rest {
-        if let Some((i, _)) = fracs.get(k) {
-            base[*i] += 1;
-        }
-    }
-    base
+    let prios: Vec<u16> = cands.iter().map(|c| c.priority).collect();
+    allocate_counts(&weights, &prios, buckets)
 }
 
 /// 把「每条线路几个桶」铺成桶图：用累加游标交错，而不是连续区段。
@@ -482,18 +652,6 @@ fn fill_slots(buckets: &mut [u8], cands: &[&Candidate], counts: &[usize]) {
     }
 }
 
-/// 「这条线路还能接多少」的统一口径：剩余容量 × 有效权重。
-///
-/// 有效权重已经包含 `degraded` 半权与 `usable` 归零，因此动态算法不会再把
-/// 降级线路当成满血线路。返回 0 时调用方会按 1 处理（保证还能拿到桶）。
-fn capacity_score(c: &Candidate, mode: SpareMode) -> u64 {
-    let spare = u64::from(c.load.spare_permille(mode).unwrap_or(1).max(1));
-    let weight = c.effective_weight_permille().max(1);
-    // spare ∈ [1,1000]，weight_permille ∈ [1,1_000_000]；除法保留整数比例，
-    // 避免浮点在长跑进程中引入不可复现的分配。
-    (spare * weight) / 1000
-}
-
 fn tally(buckets: &[u8], cands: &[&Candidate]) -> Vec<usize> {
     let mut out = vec![0usize; cands.len()];
     for b in buckets {
@@ -517,66 +675,6 @@ fn count_moves(previous: Option<&[u8]>, now: &[u8]) -> usize {
     match previous {
         Some(p) if p.len() == now.len() => p.iter().zip(now.iter()).filter(|(a, b)| a != b).count(),
         _ => now.iter().filter(|b| **b != 0).count(),
-    }
-}
-
-/// 哪些桶最该动：先动「当前线路桶数超出目标」的那些，且从尾部开始。
-fn overloaded_indices(
-    cur: &[u8],
-    wanted: &[u8],
-    cands: &[&Candidate],
-    buckets: usize,
-) -> Vec<usize> {
-    let cur_counts = tally(cur, cands);
-    let want_counts = tally(wanted, cands);
-    let mut surplus: Vec<(usize, i64)> = Vec::new();
-    for (i, c) in cands.iter().enumerate() {
-        let diff = cur_counts[i] as i64 - want_counts[i] as i64;
-        if diff > 0 {
-            // 从该线路占据的桶里挑最靠后的 diff 个（保持稳定：低位桶先留着）。
-            let idxs: Vec<usize> = (0..buckets).filter(|k| cur[*k] == c.slot).collect();
-            for k in idxs.into_iter().rev().take(diff as usize) {
-                surplus.push((k, -(k as i64)));
-            }
-        }
-    }
-    surplus.sort_by_key(|(k, _)| *k);
-    surplus.into_iter().map(|(k, _)| k).collect()
-}
-
-/// 四舍五入后修正总数。
-fn fix_rounding(counts: &mut [usize], total: usize) {
-    let sum: usize = counts.iter().sum();
-    if sum == total {
-        return;
-    }
-    if sum < total {
-        let gap = total - sum;
-        // 缺的桶给当前桶数最少的线路（并列取下标小者），保持均衡语义。
-        for _ in 0..gap {
-            let mut best = 0usize;
-            for (i, c) in counts.iter().enumerate() {
-                if counts[best] == 0 || *c < counts[best] {
-                    best = i;
-                }
-            }
-            counts[best] += 1;
-        }
-    } else {
-        let mut over = sum - total;
-        while over > 0 {
-            let mut max = 0usize;
-            for (i, c) in counts.iter().enumerate() {
-                if *c > counts[max] {
-                    max = i;
-                }
-            }
-            if counts[max] == 0 {
-                break;
-            }
-            counts[max] -= 1;
-            over -= 1;
-        }
     }
 }
 
@@ -612,6 +710,7 @@ mod tests {
                 new_conns: 0,
                 conn_limit: 0,
                 measured: true,
+                conns_measured: true,
             },
             ..cand(name, slot, 1, true)
         }
@@ -864,6 +963,7 @@ mod tests {
             down_kbps: 1_000_000,
             rx_kbps: 500_000,
             measured: true,
+            conns_measured: true,
             ..Default::default()
         };
         let mut a2 = cand("wan2", 2, 1, true);
@@ -873,6 +973,7 @@ mod tests {
             down_kbps: 1_000_000,
             rx_kbps: 520_000,
             measured: true,
+            conns_measured: true,
             ..Default::default()
         };
         let cands = vec![a1, a2];
@@ -932,5 +1033,93 @@ mod tests {
             "{:?}",
             a.notes
         );
+    }
+
+    #[test]
+    fn least_traffic_balances_dynamically_without_bandwidth_limits() {
+        // 未填任何带宽上限（默认场景）：旧版直接退回静态权重，本轮必须在相对压力下真实分流。
+        let mut a1 = measured("wan1", 1, 900_000, 0);
+        let mut a2 = measured("wan2", 2, 100_000, 0);
+        a1.load.down_kbps = 0;
+        a2.load.down_kbps = 0;
+        a1.weight = 1;
+        a2.weight = 1;
+        let cands = vec![a1, a2];
+        let prev = vec![1u8; 64];
+        let out = assign(&req(Algorithm::LeastTraffic, &cands, Some(&prev))).unwrap();
+        assert!(
+            !out.reason.contains("动态降级"),
+            "未填带宽上限不应退回静态: {}",
+            out.reason
+        );
+        assert!(out.moved > 0, "wan1 负载 9 倍于 wan2，必须往 wan2 搬桶");
+        assert!(out.buckets.contains(&2));
+        let share2 = out
+            .share()
+            .iter()
+            .find(|(s, _)| *s == 2)
+            .map(|(_, n)| *n)
+            .unwrap_or(0);
+        assert!(share2 > 16, "更空闲的 wan2 桶数必须明显增加，实测 {share2}");
+    }
+
+    #[test]
+    fn least_connections_uses_connection_pressure_not_bandwidth() {
+        // 带宽占用完全相同，但并发连接数 wan1 远多于 wan2（且未设 conn_limit）：
+        // LeastNewConnections 必须依据连接压力倾斜，而不是退化成带宽或纯权重。
+        let mut a1 = measured("wan1", 1, 100_000, 1_000_000);
+        let mut a2 = measured("wan2", 2, 100_000, 1_000_000);
+        a1.load.conns = 500;
+        a1.load.conns_measured = true;
+        a2.load.conns = 100;
+        a2.load.conns_measured = true;
+        let prev = vec![1u8; 64];
+        let out = assign(&req(Algorithm::LeastNewConnections, &[a1, a2], Some(&prev))).unwrap();
+        assert!(!out.reason.contains("动态降级"), "{}", out.reason);
+        let c2 = out
+            .share()
+            .iter()
+            .find(|(s, _)| *s == 2)
+            .map(|(_, n)| *n)
+            .unwrap_or(0);
+        assert!(c2 > 8, "连接更少的 wan2 应分到更多桶: {c2}");
+    }
+
+    #[test]
+    fn dynamic_requires_all_usable_lines_measured() {
+        let a1 = measured("wan1", 1, 100_000, 1_000_000);
+        let mut a2 = measured("wan2", 2, 0, 1_000_000);
+        a2.load.measured = false; // 尚未测到的线路不能拿 0 负载骗走桶
+        let out = assign(&req(Algorithm::LeastTraffic, &[a1, a2], None)).unwrap();
+        assert!(out.reason.contains("动态降级"), "{}", out.reason);
+        assert_eq!(
+            counts(&out),
+            vec![(1, 32), (2, 32)],
+            "退回配置等权重，而不是偏袒未测线路"
+        );
+    }
+
+    #[test]
+    fn dynamic_iterative_rounds_converge_and_stop_churning() {
+        // 多轮迭代必须收敛到稳定桶图（moved 最终为 0），证明源-目标配对不会来回打转。
+        let cands = vec![
+            measured("wan1", 1, 950_000, 1_000_000),
+            measured("wan2", 2, 100_000, 1_000_000),
+            measured("wan3", 3, 200_000, 1_000_000),
+        ];
+        let mut cur: Option<Vec<u8>> = Some(vec![1u8; 64]);
+        for _ in 0..16 {
+            let mut r = req(Algorithm::LeastTraffic, &cands, cur.as_deref());
+            r.interval_ok = true;
+            let out = assign(&r).unwrap();
+            cur = Some(out.buckets.clone());
+            if out.moved == 0 {
+                break;
+            }
+        }
+        let last = assign(&req(Algorithm::LeastTraffic, &cands, cur.as_deref())).unwrap();
+        assert_eq!(last.moved, 0, "收敛后稳态轮必须零搬动，实测 {}", last.moved);
+        let total: usize = last.share().iter().map(|(_, n)| n).sum();
+        assert_eq!(total, 64, "桶总数守恒");
     }
 }

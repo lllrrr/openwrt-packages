@@ -170,8 +170,46 @@ function H.parse_json_obj(raw, max_len, bad_msg, json_msg, reject_arr, arr_msg)
 	if reject_arr and #p > 0 then return nil, arr_msg or json_msg end
 	return p
 end
+function H.clean_geo_ip(ip)
+	if type(ip) ~= "string" then return "" end
+	local s = trim(ip)
+	if s == "" then return "" end
+	local v6 = s:match("^%[([^%]]+)%]")
+	if v6 then s = v6 else
+		local v4 = s:match("^(%d+%.%d+%.%d+%.%d+):%d+$")
+		if v4 then s = v4 end
+	end
+	s = s:gsub("/%d+$", ""):gsub("%%.*$", "")
+	return trim(s)
+end
+function H.extract_ep_ip(ep)
+	if type(ep) ~= "string" then return "" end
+	local s = trim(ep)
+	if s == "" or s == "(none)" then return "" end
+	local v6 = s:match("^%[([^%]]+)%]:%d+$") or s:match("^%[([^%]]+)%]$")
+	if v6 then return v6 end
+	local v4 = s:match("^(%d+%.%d+%.%d+%.%d+):%d+$") or s:match("^(%d+%.%d+%.%d+%.%d+)$")
+	if v4 then return v4 end
+	if s:find(":", 1, true) and s:match("^[0-9a-fA-F:]+$") then return s end
+	return ""
+end
 function H.is_private_or_special(ip)
-	if not ip or ip == "" then return true end
+	if type(ip) ~= "string" or ip == "" then return true end
+	if ip:find(":", 1, true) then
+		local s = ip:gsub("^%[", ""):gsub("%]$", ""):gsub("/%d+$", ""):gsub("%%.*$", ""):lower()
+		local mapped = s:match("^::ffff:(%d+%.%d+%.%d+%.%d+)$")
+		if mapped then return H.is_private_or_special(mapped) end
+		if s == "" or s == "::" or s == "::1" or not s:match("^[0-9a-f:]+$") or s:find(":::", 1, true) then return true end
+		if not s:find("::", 1, true) then
+			local _, colons = s:gsub(":", "")
+			if colons ~= 7 then return true end
+		end
+		local first = s:match("^([0-9a-f]+):")
+		if not first or #first > 4 then return true end
+		local h = tonumber(first, 16)
+		if not h or h == 0 or (h >= 0xfe80 and h <= 0xfebf) or (h >= 0xfc00 and h <= 0xfdff) or h >= 0xff00 then return true end
+		return false
+	end
 	local a, b = ip:match("^(%d+)%.(%d+)%."); a, b = tonumber(a), tonumber(b)
 	if not a or not b then return true end
 	return a == 10 or a == 127 or a == 0 or a >= 224 or (a == 192 and b == 168)
@@ -301,8 +339,10 @@ function H.split_fields(line, sep)
 	local out = {}; for v in (tostring(line or "") .. sep):gmatch("([^" .. sep .. "]*)" .. sep) do out[#out + 1] = v end; return out
 end
 function H.geo_fields(ip, map_cn)
-	if not D.geo_lookup or not ip or ip == "" or ip:find(":", 1, true) or H.is_private_or_special(ip) then return "", "", "", "" end
-	local g = D.geo_lookup(ip); if not g or g == "" or g:match("^Reserved") then return "", "", "", "" end
+	if not D.geo_lookup then return "", "", "", "" end
+	local cip = H.clean_geo_ip(ip)
+	if cip == "" or H.is_private_or_special(cip) then return "", "", "", "" end
+	local g = D.geo_lookup(cip); if type(g) ~= "string" or g == "" or g:match("^Reserved") then return "", "", "", "" end
 	local parts = H.split_fields(g, "|")
 	local ctry, prov, city, isp, iso = trim(parts[1] or ""), trim(parts[2] or ""), trim(parts[3] or ""), trim(parts[4] or ""), trim(parts[5] or "")
 	local cc = ""
@@ -310,6 +350,37 @@ function H.geo_fields(ip, map_cn)
 	return cc, (prov == "0" and "" or prov), (city == "0" and "" or city), (isp == "0" and "" or isp)
 end
 function H.geo_country(ip) local cc = H.geo_fields(ip, false); return cc end
+function H.geo_short(ip)
+	local cip = H.clean_geo_ip(ip)
+	if cip == "" or H.is_private_or_special(cip) then return "" end
+	if type(D.geo_short) == "function" then
+		local r = D.geo_short(cip)
+		return (type(r) == "string") and trim(r) or ""
+	end
+	local cc, prov, city, isp = H.geo_fields(cip, false)
+	if isp == "内网IP" then isp = "" end
+	local place = ""
+	if cc == "CN" or cc == "中国" then
+		if prov ~= "" and city ~= "" then
+			if prov == city or city:sub(1, #prov) == prov then place = city
+			elseif prov:sub(1, #city) == city then place = prov
+			else place = prov .. "/" .. city end
+		elseif prov ~= "" then place = prov
+		elseif city ~= "" then place = city
+		else place = cc end
+	elseif cc ~= "" then
+		place = cc
+	elseif prov ~= "" and city ~= "" then
+		place = (prov == city) and city or (prov .. "/" .. city)
+	elseif prov ~= "" then
+		place = prov
+	elseif city ~= "" then
+		place = city
+	end
+	if place ~= "" and isp ~= "" and isp ~= place then return place .. " · " .. isp end
+	if place ~= "" then return place end
+	return isp
+end
 function H.valid_domain_token(t)
 	return type(t) == "string" and #t >= 1 and #t <= 128 and not t:find("..", 1, true)
 		and (t:match("^[A-Za-z0-9]$") ~= nil or t:match("^[A-Za-z0-9][A-Za-z0-9%.%-]*[A-Za-z0-9]$") ~= nil)
@@ -1272,8 +1343,21 @@ local function build_liveflows(caps, limit, filter_mode, filter_ip)
 		if ra ~= rb then return ra > rb end
 		return a.bytes > b.bytes
 	end)
+	-- Apply GeoIP strictly AFTER Top-N truncation (control-plane only).
+	local flows, geo_memo = H.take_n(filtered, limit), {}
+	for i = 1, #flows do
+		local f = flows[i]
+		local dip = f.dst_ip
+		if type(dip) == "string" and dip ~= "" and not H.is_private_or_special(dip) then
+			local g = geo_memo[dip]
+			if g == nil then g = H.geo_short(dip); geo_memo[dip] = g end
+			f.dst_geo = g
+		else
+			f.dst_geo = ""
+		end
+	end
 	return ok({
-		flows = H.take_n(filtered, limit), mode = caps.proxy_active and "4way" or "direct_only",
+		flows = flows, mode = caps.proxy_active and "4way" or "direct_only",
 		engine = caps.proxy_engine, engine_label = caps.proxy_label,
 		total_active = total_active, matched = #filtered,
 	})
@@ -2179,6 +2263,31 @@ local function build_wanpulse(caps, opts)
 	end
 	out.samples = snap_samples
 	out.hourly = hourly_out
+	local geo_memo = {}
+	local function memo_geo(ip)
+		if type(ip) ~= "string" or ip == "" then return "" end
+		local v = geo_memo[ip]
+		if v ~= nil then return v end
+		v = H.geo_short(ip)
+		geo_memo[ip] = v
+		return v
+	end
+	out.wan_ip_geo = memo_geo(out.wan_ip)
+	out.wan_ip6_geo = memo_geo(out.wan_ip6)
+	local ip_changes_out = {}
+	local raw_changes = type(doc.ip_changes) == "table" and doc.ip_changes or {}
+	local ch_start = (#raw_changes > 50) and (#raw_changes - 49) or 1
+	for i = ch_start, #raw_changes do
+		local c = raw_changes[i]
+		if type(c) == "table" then
+			local row = {}
+			for ck, cv in pairs(c) do row[ck] = cv end
+			row.old_geo = memo_geo(c.old_ip)
+			row.new_geo = memo_geo(c.new_ip)
+			ip_changes_out[#ip_changes_out + 1] = row
+		end
+	end
+	out.ip_changes = ip_changes_out
 	out.retention_days = tonumber(pol and pol.wan_pulse_days) or 7
 	out.persisted_mins = #mpts
 	out.persisted_hours = #hourly_out
@@ -2343,14 +2452,17 @@ M.infer_node_cc = infer_node_cc
 
 local function build_proxymap(caps)
 	local now, wp = os.time(), build_wanpulse(caps, { skip_mins = true })
-	local wan_ip = tostring(wp.wan_ip or "")
+	local wan_ip, wan_ip6 = tostring(wp.wan_ip or ""), tostring(wp.wan_ip6 or "")
 	local hub_cc, hub_prov, hub_city, hub_isp = H.geo_fields(wan_ip)
 	local latest = type(wp.latest) == "table" and wp.latest or {}
 	local hub = {
-		wan_dev = tostring(wp.wan_dev or ""), wan_up = wp.wan_up and true or false, wan_ip = wan_ip, wan_ip6 = tostring(wp.wan_ip6 or ""),
+		wan_dev = tostring(wp.wan_dev or ""), wan_up = wp.wan_up and true or false, wan_ip = wan_ip, wan_ip6 = wan_ip6,
 		cn_ms = latest.cn_ms, dns_ms = latest.dns_ms, proxy_ms = latest.proxy_ms,
 		loss_pct = tonumber(wp.loss_pct) or 0, cc = hub_cc, province = hub_prov, city = hub_city, isp = hub_isp,
 	}
+	if wan_ip6 ~= "" then
+		hub.wan_ip6_geo = (type(wp.wan_ip6_geo) == "string") and wp.wan_ip6_geo or H.geo_short(wan_ip6)
+	end
 	local trusted_proxies = {}
 	for _, item in ipairs(D.trusted_proxies and D.trusted_proxies() or {}) do
 		local ip = type(item) == "table" and item.ip or item
@@ -2363,10 +2475,16 @@ local function build_proxymap(caps)
 	local wg_ok, wg_peers = (type(wg_raw) == "table" and wg_raw.success == true), {}
 	for _, pr in ipairs((wg_ok and type(wg_raw.peers) == "table") and wg_raw.peers or {}) do
 		if type(pr) == "table" then
+			local ep = tostring(pr.endpoint or "")
+			local ep_geo = (type(pr.endpoint_geo) == "string" and pr.endpoint_geo ~= "") and pr.endpoint_geo or ""
+			if ep_geo == "" and ep ~= "" then
+				local ep_ip = H.extract_ep_ip(ep)
+				if ep_ip ~= "" then ep_geo = H.geo_short(ep_ip) end
+			end
 			wg_peers[#wg_peers + 1] = {
 				name = tostring(pr.name or ""), public_key = tostring(pr.public_key or ""),
 				tunnel_ip = tostring(pr.tunnel_ip or ""), allowed_ips = type(pr.allowed_ips) == "table" and pr.allowed_ips or {},
-				endpoint = tostring(pr.endpoint or ""), last_handshake = tonumber(pr.last_handshake) or 0,
+				endpoint = ep, endpoint_geo = ep_geo, last_handshake = tonumber(pr.last_handshake) or 0,
 				rx_bytes = tonumber(pr.rx_bytes) or 0, tx_bytes = tonumber(pr.tx_bytes) or 0,
 				online = pr.online and true or false,
 			}
@@ -2602,7 +2720,7 @@ local function build_dnsradar(caps, range, opts)
 					if cls_map and apps ~= nil then cls_map[k] = app_name; cls_dirty = true end
 				end
 			end
-			samples[i] = { ip = e.ip, host = e.host, app = app_name or "", ts = e.ts }
+			samples[i] = { ip = e.ip, host = e.host, app = app_name or "", ts = e.ts, geo = H.geo_short(e.ip) }
 		end
 		if cls_dirty and sig and cls_map then
 			if H.count_keys(cls_map) > 256 then

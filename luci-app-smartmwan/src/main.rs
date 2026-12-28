@@ -26,7 +26,7 @@
 //! 撤销自己的对象是硬要求：标记规则留在内核里而守护进程不在，
 //! 意味着「包被打上 table 105 标记但没人维护 table 105」。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -583,6 +583,7 @@ enum LoopMsg {
     Tick,
     Cmd(Command),
     Quit,
+    Idle,
 }
 
 /// 关停序列的持有者。放在信号任务里而不是主循环之后，是因为**主循环可能卡死**：
@@ -682,12 +683,15 @@ struct Daemon {
     /// 游戏规则也跟着变，可热替换只动桶规则 —— 内核与快照就此分叉。
     gen: u8,
     last_probe_ms: u64,
+    /// 上次 conntrack 全表扫描时刻（与流量采样节流解耦，避免默认 1s 扫全表）。
+    last_conntrack_ms: u64,
+    /// 是否已成功完成至少一轮 conntrack 快照更新（供连接型动态算法判断连接采样可信）。
+    ct_measured: bool,
     /// 上次采样游戏规则命中数的时刻（unix 毫秒）；0 = 还没采样过。
     last_hits_ms: u64,
     /// 退避截止时刻（unix 毫秒）：0 = 不在退避期。只影响周期路径，
     /// RPC 显式触发的 apply 随时允许重试（那是用户的选择）。
     next_retry_ms: u64,
-    known_rules: BTreeSet<String>,
 }
 
 impl Daemon {
@@ -725,6 +729,8 @@ impl Daemon {
             registry,
             scheduler: Arc::new(std::sync::Mutex::new(Scheduler::new())),
             cfg: Arc::new(std::sync::RwLock::new(Arc::new(cfg.clone()))),
+            saved_cfg: Arc::new(std::sync::RwLock::new(Arc::new(cfg.clone()))),
+            save_lock: Arc::new(tokio::sync::Mutex::new(())),
             snap: Arc::new(std::sync::RwLock::new(
                 smartmwan::health::Snapshot::default(),
             )),
@@ -761,7 +767,6 @@ impl Daemon {
         });
 
         let prober = Arc::new(SystemProber::new(cfg.global.health.max_concurrent_probes));
-        let known_rules = cfg.games.iter().map(|g| g.name.clone()).collect();
 
         logging::info_ctx(
             "main",
@@ -796,9 +801,10 @@ impl Daemon {
             last_ok: false,
             gen: 0,
             last_probe_ms: 0,
+            last_conntrack_ms: 0,
+            ct_measured: false,
             last_hits_ms: 0,
             next_retry_ms: 0,
-            known_rules,
         })
     }
 
@@ -844,23 +850,26 @@ impl Daemon {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let msg = tokio::select! {
-                _ = ticker.tick() => LoopMsg::Tick,
-                cmd = self.ctl_rx.recv() => match cmd {
-                    Some(c) => LoopMsg::Cmd(c),
-                    None => LoopMsg::Quit,   // 所有 RPC 发送端都没了
-                },
+                // 优先处理关停与控制命令，避免周期 tick 刚排上队就把 RPC 事务再往后拖一轮。
+                biased;
                 changed = shutdown.changed() => {
                     if changed.is_ok() && *shutdown.borrow() {
                         LoopMsg::Quit
                     } else {
-                        LoopMsg::Tick
+                        LoopMsg::Idle
                     }
                 }
+                cmd = self.ctl_rx.recv() => match cmd {
+                    Some(c) => LoopMsg::Cmd(c),
+                    None => LoopMsg::Quit,
+                },
+                _ = ticker.tick() => LoopMsg::Tick,
             };
             match msg {
                 LoopMsg::Tick => self.tick().await,
                 LoopMsg::Cmd(c) => self.handle_command(c).await,
                 LoopMsg::Quit => break,
+                LoopMsg::Idle => {}
             }
         }
 
@@ -884,7 +893,7 @@ impl Daemon {
         let cfg = self.st.cfg_snapshot();
         let now = logging::now_ms();
         self.probe_round(&cfg, now).await;
-        match self.cycle(&cfg, now, true).await {
+        match self.cycle(&cfg, logging::now_ms(), true, None).await {
             Some(r) => {
                 println!("{}", r.describe());
                 Ok(i32::from(!r.ok))
@@ -904,16 +913,19 @@ impl Daemon {
 
     async fn tick(&mut self) {
         let now = logging::now_ms();
+        // 周期 tick 只看「内核生效配置」，绝不把仅 save 未 apply 的配置带下去。
         let cfg = self.st.cfg_snapshot();
         let interval = probe_interval_ms(&cfg);
         if self.last_probe_ms == 0 || now.saturating_sub(self.last_probe_ms) >= interval {
             self.probe_round(&cfg, now).await;
-            self.last_probe_ms = now;
+            self.last_probe_ms = logging::now_ms();
         }
-        self.cycle(&cfg, now, false).await;
-        if now.saturating_sub(self.last_hits_ms) >= HITS_SAMPLE_INTERVAL_MS {
-            self.sample_game_hits(now).await;
-            self.last_hits_ms = now;
+        // 探测本身可能耗时数百毫秒到数秒：决策计时使用探测完成后的新鲜时刻。
+        let after_probe = logging::now_ms();
+        self.cycle(&cfg, after_probe, false, None).await;
+        if after_probe.saturating_sub(self.last_hits_ms) >= HITS_SAMPLE_INTERVAL_MS {
+            self.sample_game_hits(after_probe).await;
+            self.last_hits_ms = logging::now_ms();
         }
     }
 
@@ -939,10 +951,12 @@ impl Daemon {
     async fn handle_command(&mut self, cmd: Command) {
         match cmd {
             Command::ProbeNow(tx) => {
+                if tx.is_closed() {
+                    return;
+                }
                 let cfg = self.st.cfg_snapshot();
-                let now = logging::now_ms();
-                self.probe_round(&cfg, now).await;
-                self.last_probe_ms = now;
+                self.probe_round(&cfg, logging::now_ms()).await;
+                self.last_probe_ms = logging::now_ms();
                 let info = self
                     .st
                     .last_round
@@ -952,18 +966,68 @@ impl Daemon {
                     .unwrap_or_default();
                 let _ = tx.send(info);
             }
-            Command::Cycle(tx) => {
+            Command::Apply(tx) => {
+                if tx.is_closed() {
+                    return;
+                }
+                let rec = {
+                    let alive = || !tx.is_closed();
+                    self.apply_saved_config(&alive).await
+                };
+                let _ = tx.send(rec);
+            }
+            Command::Force { wan, once, back } => {
+                if back.is_closed() {
+                    return;
+                }
+                let prev_sched = {
+                    let mut g = self.st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
+                    let prev = g.snapshot_state();
+                    if once {
+                        if let Some(target) = wan.as_deref() {
+                            g.switch_once(target);
+                        }
+                    } else {
+                        match wan.as_deref() {
+                            Some(target) => g.force(target),
+                            None => g.release_forced(),
+                        }
+                    }
+                    prev
+                };
+                let prev_outcome = self
+                    .st
+                    .outcome
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone();
+                let prev_decision = self
+                    .st
+                    .decision
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone();
                 let cfg = self.st.cfg_snapshot();
                 let now = logging::now_ms();
-                // RPC 触发：探测到期就先补一轮（用户可能刚改了配置），再强制提交一次，
-                // 让回执如实反映「我检查过了，有没有变更」。
                 let interval = probe_interval_ms(&cfg);
                 if self.last_probe_ms == 0 || now.saturating_sub(self.last_probe_ms) >= interval {
                     self.probe_round(&cfg, now).await;
-                    self.last_probe_ms = now;
+                    self.last_probe_ms = logging::now_ms();
                 }
-                let receipt = self.cycle(&cfg, now, true).await;
-                let _ = tx.send(receipt.unwrap_or_else(|| self.idle_receipt()));
+                let now = logging::now_ms();
+                let rec = {
+                    let alive = || !back.is_closed();
+                    self.cycle(&cfg, now, true, Some(&alive)).await
+                }
+                .unwrap_or_else(|| self.cancelled_receipt());
+                if !rec.ok {
+                    let mut g = self.st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
+                    g.restore_state(prev_sched);
+                    *self.st.outcome.write().unwrap_or_else(|p| p.into_inner()) = prev_outcome;
+                    *self.st.decision.write().unwrap_or_else(|p| p.into_inner()) = prev_decision;
+                    self.next_retry_ms = 0;
+                }
+                let _ = back.send(rec);
             }
             Command::Reload(tx) => {
                 let rep = self.reload().await;
@@ -972,32 +1036,110 @@ impl Daemon {
         }
     }
 
+    /// RPC `apply` / 「保存并应用」：从磁盘加载候选配置并在候选上探测、决策、提交。
+    ///
+    /// 只有收到 `ok` 的事务回执才保留候选为新的生效配置；失败、回滚或调用方超时
+    /// 都恢复原生效配置，周期 tick 继续维护原生效配置而不是偷偷重试候选配置。
+    async fn apply_saved_config(&mut self, caller_alive: &dyn Fn() -> bool) -> Receipt {
+        let path = self.cfg_path.clone();
+        let loaded = tokio::task::spawn_blocking(move || ConfigStore::load(&path)).await;
+        let store = match loaded {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => return self.failed_receipt(&e),
+            Err(e) => {
+                return self.failed_receipt(&Error::Config(format!("读取配置任务被丢弃：{e}")));
+            }
+        };
+        let candidate = store.config;
+        self.st.set_saved_config(candidate.clone());
+        if !caller_alive() {
+            return self.cancelled_receipt();
+        }
+
+        let previous = self.st.cfg_snapshot();
+        let prev_sched = self
+            .st
+            .scheduler
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot_state();
+        let prev_outcome = self
+            .st
+            .outcome
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let prev_decision = self
+            .st
+            .decision
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let need_probe = self.last_probe_ms == 0
+            || config::fingerprint(&candidate) != config::fingerprint(&previous)
+            || logging::now_ms().saturating_sub(self.last_probe_ms)
+                >= probe_interval_ms(&candidate);
+        self.st.set_active_config(candidate.clone());
+
+        if need_probe {
+            self.probe_round(&candidate, logging::now_ms()).await;
+            self.last_probe_ms = logging::now_ms();
+        }
+        let rec = self
+            .cycle(&candidate, logging::now_ms(), true, Some(caller_alive))
+            .await
+            .unwrap_or_else(|| self.cancelled_receipt());
+        if !rec.ok {
+            self.st.set_active_config((*previous).clone());
+            {
+                let mut g = self.st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
+                g.restore_state(prev_sched);
+            }
+            *self.st.outcome.write().unwrap_or_else(|p| p.into_inner()) = prev_outcome;
+            *self.st.decision.write().unwrap_or_else(|p| p.into_inner()) = prev_decision;
+            self.next_retry_ms = 0;
+            // 探测缓存若是在候选上采的，恢复生效配置的观测快照，避免下一轮用错 resolved 集合。
+            let cfg2 = (*previous).clone();
+            let env = self.env.clone();
+            let handle = self.handle.clone();
+            if let Ok(Ok(ob)) = tokio::task::spawn_blocking(move || {
+                system::observe(&cfg2, &env, &HandleOps((*handle).clone()))
+            })
+            .await
+            {
+                *self.st.ob.write().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(ob));
+            }
+        }
+        rec
+    }
+
     /// 重新读盘。失败时保留内存配置并如实报告（守护进程不能因为一次手滑退出）。
     async fn reload(&mut self) -> ReloadReport {
         let mut rep = ReloadReport::default();
-        match ConfigStore::load(&self.cfg_path) {
-            Ok(store) => {
+        let path = self.cfg_path.clone();
+        let loaded = tokio::task::spawn_blocking(move || ConfigStore::load(&path)).await;
+        match loaded {
+            Ok(Ok(store)) => {
                 let new = store.config;
-                let new_rules: BTreeSet<String> =
-                    new.games.iter().map(|g| g.name.clone()).collect();
-                {
-                    let mut g = self.st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
-                    for gone in self.known_rules.difference(&new_rules) {
-                        g.forget_rule(gone);
-                    }
-                    g.on_config_change();
-                }
-                self.known_rules = new_rules;
+                self.st.set_saved_config(new.clone());
+                self.st.set_active_config(new);
                 rep.parse_warnings = store.parse_warnings;
-                self.st.registry.sync_config(&new);
-                *self.st.cfg.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(new);
                 rep.reloaded = true;
                 rep.note = "已重新读取 UCI，去抖与重排计时已复位".into();
                 logging::info_ctx("main", "reload", &rep.note, &[]);
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 rep.note = format!("重载失败，继续使用内存中的配置：{e}");
                 logging::error_ctx("main", "reload", e, &[]);
+            }
+            Err(e) => {
+                rep.note = format!("重载任务异常，继续使用内存中的配置：{e}");
+                logging::error_ctx(
+                    "main",
+                    "reload",
+                    Error::Config(format!("重载任务被丢弃：{e}")),
+                    &[],
+                );
             }
         }
         rep
@@ -1006,7 +1148,7 @@ impl Daemon {
     // ---------- 探测轮 ----------
 
     /// 一轮探测：观察内核 → 探测 → 采样流量/连接 → 更新全部只读缓存。
-    async fn probe_round(&mut self, cfg: &Config, now: u64) {
+    async fn probe_round(&mut self, cfg: &Config, _now: u64) {
         let env = self.env.clone();
         let handle = self.handle.clone();
         let cfg2 = cfg.clone();
@@ -1047,22 +1189,58 @@ impl Daemon {
         }
         *self.st.last_round.lock().unwrap_or_else(|p| p.into_inner()) = Some(info);
 
-        // 流量与连接采样（动态算法的输入 + UI 数据）。
-        let sample = system::sample(cfg, &self.env, now);
+        // 流量采样放到阻塞线程池；conntrack 全表可能高达十万级行，按 sample_window_ms
+        // （且不低于 5s）节流，不再跟随默认 1s 探测频率每秒扫一次。
+        let sample_now = logging::now_ms();
+        let want_ct = self.last_conntrack_ms == 0
+            || sample_now.saturating_sub(self.last_conntrack_ms)
+                >= cfg.global.sample_window_ms.max(5_000);
+        if want_ct {
+            self.last_conntrack_ms = sample_now;
+        }
+        let sample = {
+            let env = self.env.clone();
+            let cfg2 = cfg.clone();
+            tokio::task::spawn_blocking(move || system::sample(&cfg2, &env, sample_now)).await
+        };
+        let sample = match sample {
+            Ok(v) => v,
+            Err(e) => {
+                logging::warn_ctx(
+                    "system",
+                    "sample",
+                    &format!("流量采样阻塞任务失败：{e}（本轮沿用上一帧）"),
+                    &[],
+                );
+                *self.st.snap.write().unwrap_or_else(|p| p.into_inner()) =
+                    registry.snapshot(logging::now_ms());
+                return;
+            }
+        };
         {
             let mut g = self.st.traffic.write().unwrap_or_else(|p| p.into_inner());
             g.prev = Some(g.cur.clone());
             g.cur = sample;
         }
-        if let Ok(c) = conntrack::snapshot(PathBuf::from(CONNTRACK_PROC), now).await {
-            let limits = conntrack::read_limits(Path::new(NETFILTER_SYSCTL));
-            let mut g = self.st.conns.write().unwrap_or_else(|p| p.into_inner());
-            g.prev = Some(g.cur.clone());
-            g.cur = c;
-            g.limits = limits;
+        if want_ct {
+            self.last_conntrack_ms = sample_now;
+            if let Ok(c) = conntrack::snapshot(PathBuf::from(CONNTRACK_PROC), sample_now).await {
+                self.ct_measured = true;
+                let limits = tokio::task::spawn_blocking(|| {
+                    conntrack::read_limits(Path::new(NETFILTER_SYSCTL))
+                })
+                .await
+                .ok()
+                .flatten();
+                let mut g = self.st.conns.write().unwrap_or_else(|p| p.into_inner());
+                g.prev = Some(g.cur.clone());
+                g.cur = c;
+                g.limits = limits;
+            }
         }
 
-        *self.st.snap.write().unwrap_or_else(|p| p.into_inner()) = registry.snapshot(now);
+        *self.st.snap.write().unwrap_or_else(|p| p.into_inner()) =
+            registry.snapshot(logging::now_ms());
     }
 
     // ---------- 决策与下发 ----------
@@ -1105,6 +1283,7 @@ impl Daemon {
             Ok(outcome) => {
                 // 代际不在这里递增：递增时机见 `apply_decision`（只有完整事务才换代）。
                 let decision = Decision {
+                    algorithm: outcome.algorithm,
                     bucket_map: outcome.buckets.clone(),
                     picks,
                     failed_slots: outcome.failed_slots.clone(),
@@ -1150,13 +1329,9 @@ impl Daemon {
                 w.device.clone()
             };
             let (rx_b, tx_b) = delta.get(&dev).copied().unwrap_or((0, 0));
-            let rate = |bytes: u64| -> u64 {
-                bytes
-                    .saturating_mul(8000)
-                    .checked_div(window_ms)
-                    .map(|v| v / 1024)
-                    .unwrap_or(0)
-            };
+            // kbit/s（十进制）：bytes * 8 / (window_ms / 1000) / 1000 = bytes * 8 / window_ms。
+            let rate =
+                |bytes: u64| -> u64 { bytes.saturating_mul(8).checked_div(window_ms).unwrap_or(0) };
             let slot = slots.get(&w.name).copied().unwrap_or(0);
             let conns_now = if slot == 0 {
                 0
@@ -1179,6 +1354,7 @@ impl Daemon {
                     up_kbps: w.up_kbps,
                     conn_limit: cfg.global.max_connections_per_wan,
                     measured: window_ms > 0,
+                    conns_measured: self.ct_measured && conns.prev.is_some(),
                 },
             );
         }
@@ -1186,8 +1362,18 @@ impl Daemon {
     }
 
     /// 一轮「决策 + 按需下发」。`force` = RPC 显式触发（即使无变更也提交一次，
-    /// 让回执如实反映复核结论）。`None` = 无需任何写入。
-    async fn cycle(&mut self, cfg: &Config, now: u64, force: bool) -> Option<Receipt> {
+    /// 让回执如实反映复核结论）。`caller_alive` 返回 false 时在写内核前中止，
+    /// 防止 RPC 超时后迟到执行事务。`None` 回执表示无需任何写入。
+    async fn cycle(
+        &mut self,
+        cfg: &Config,
+        now: u64,
+        force: bool,
+        caller_alive: Option<&dyn Fn() -> bool>,
+    ) -> Option<Receipt> {
+        if caller_alive.is_some_and(|alive| !alive()) {
+            return Some(self.cancelled_receipt());
+        }
         let decision = match self.decide(cfg, now).await {
             Ok(d) => d,
             // 决策失败绝不下发：宁可保持内核现状（旧规则仍然有效），
@@ -1217,6 +1403,9 @@ impl Daemon {
         if !force && self.next_retry_ms > now {
             // 上一次提交失败了，还在退避期：只更新缓存，不重放事务。
             return None;
+        }
+        if caller_alive.is_some_and(|alive| !alive()) {
+            return Some(self.cancelled_receipt());
         }
         self.apply_decision(cfg, &decision, force, now).await
     }
@@ -1391,13 +1580,13 @@ impl Daemon {
         rec
     }
 
-    /// 无变更时的回执（RPC apply 需要一份能显示的回执）。
-    fn idle_receipt(&self) -> Receipt {
+    /// 调用方超时/断开后取消执行的回执：绝不写内核，也不覆盖 `last_ok`。
+    fn cancelled_receipt(&self) -> Receipt {
         Receipt {
             id: self.st.coordinator.next_transaction_id(),
-            ok: true,
+            ok: false,
             changed: false,
-            summary: "决策未变化且配置未变化：未产生任何数据面写入".into(),
+            summary: "调用方已超时或断开，已取消本次下发（未向内核写入新配置）".into(),
             firewall: self.st.coordinator.plane().fw.describe(),
             ..Default::default()
         }
@@ -1406,11 +1595,6 @@ impl Daemon {
 
 // ==================== 下发门控 ====================
 
-/// 本轮是否必须提交。
-///
-/// `last_ok == false` 表示上一次提交失败：此时即使「本轮没有任何新变化」也必须重试。
-/// 否则一次桶图提交失败后，下一轮 `outcome_changed` / `cfg_changed` 都是相对上一轮
-/// **决策**算出来的假，`cycle` 会在退避检查之前提前返回，失败永远不收敛。
 /// 本轮探测的实际周期：取所有启用线路中最小的 `health.interval_ms`。
 ///
 /// 线路级 `probe_interval` 是文档承诺的可覆盖项，但旧实现只读全局值，
@@ -1559,25 +1743,49 @@ async fn dns_loop(st: Arc<AppState>, nft: Option<Arc<Nft>>, mut shutdown: watch:
             let mut reg = st.dns.lock().unwrap_or_else(|p| p.into_inner());
             reg.refresh_stale(now);
         }
-        // 解析（BTreeMap 保证顺序确定：同一份答案无论以什么顺序到达，集合内容一致）。
+        // 并发解析（最多 8 路同时在途），避免几十个域名串行等待 5s 超时把 DNS 环拖成几分钟。
         let mut answers: BTreeMap<String, Vec<std::net::IpAddr>> = BTreeMap::new();
-        for domain in wanted.keys() {
-            match dns_sets::resolve(domain, DNS_RESOLVE_TIMEOUT).await {
-                Ok(addrs) => {
-                    answers.insert(domain.clone(), addrs);
-                }
-                Err(e) => {
-                    let mut reg = st.dns.lock().unwrap_or_else(|p| p.into_inner());
-                    reg.note_failure(domain, &e);
-                    logging::warn_ctx(
-                        "dns",
-                        "resolve",
-                        &format!("域名 {domain} 解析失败：{e}（不计为线路故障）"),
-                        &[],
-                    );
+        let domains: Vec<String> = wanted.keys().cloned().collect();
+        'dns_batch: for chunk in domains.chunks(8) {
+            let mut set = tokio::task::JoinSet::new();
+            for domain in chunk {
+                let d = domain.clone();
+                set.spawn(
+                    async move { (d.clone(), dns_sets::resolve(&d, DNS_RESOLVE_TIMEOUT).await) },
+                );
+            }
+            while !set.is_empty() {
+                tokio::select! {
+                    _ = shutdown.changed() => {
+                        set.abort_all();
+                        break 'dns_batch;
+                    }
+                    res = set.join_next() => {
+                        match res {
+                            Some(Ok((domain, Ok(addrs)))) => {
+                                answers.insert(domain, addrs);
+                            }
+                            Some(Ok((domain, Err(e)))) => {
+                                let mut reg = st.dns.lock().unwrap_or_else(|p| p.into_inner());
+                                reg.note_failure(&domain, &e);
+                                logging::warn_ctx(
+                                    "dns",
+                                    "resolve",
+                                    &format!("域名 {domain} 解析失败：{e}（不计为线路故障）"),
+                                    &[],
+                                );
+                            }
+                            Some(Err(e)) if e.is_cancelled() => {}
+                            Some(Err(e)) => {
+                                logging::warn_ctx("dns", "resolve", &format!("解析任务异常：{e}"), &[]);
+                            }
+                            None => break,
+                        }
+                    }
                 }
             }
         }
+        let now = logging::now_ms();
         let diffs = {
             let mut reg = st.dns.lock().unwrap_or_else(|p| p.into_inner());
             dns_sets::observe_all(&mut reg, &answers, now)

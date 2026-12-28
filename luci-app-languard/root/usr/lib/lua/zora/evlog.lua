@@ -369,8 +369,14 @@ function M.list(opts)
 
 	table.sort(filtered, function(a, b) if a.ts ~= b.ts then return a.ts > b.ts end; return a._seq > b._seq end)
 	local sliced = {}
+	local geo_fn = (type(D.geo_short) == "function") and D.geo_short or nil
 	for i = 1, math.min(#filtered, limit) do
-		local e = filtered[i]; e._seq = nil; sliced[i] = e
+		local e = filtered[i]; e._seq = nil
+		if geo_fn and type(e.meta) == "table" and type(e.meta.ip) == "string" and e.meta.ip ~= "" then
+			local ok_g, g = pcall(geo_fn, e.meta.ip)
+			if ok_g and type(g) == "string" and g ~= "" then e.geo = g end
+		end
+		sliced[i] = e
 	end
 	return { ok = true, success = true, running = true, debug = M.debug_enabled(),
 		total = #filtered, counts = counts, sources = sources, entries = sliced }

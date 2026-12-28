@@ -39,7 +39,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex};
 
 use crate::config::{self, schema::Config, validate, Store as ConfigStore};
 use crate::health::{self, Registry, RoundInfo, Snapshot, State, Transition};
@@ -369,21 +369,33 @@ pub struct ReloadReport {
 pub enum Command {
     /// 立即跑一轮探测（`probeNow`）。
     ProbeNow(oneshot::Sender<RoundInfo>),
-    /// 立即跑一轮「决策 + 提交」（apply / forceWan / releaseForced / setMaintenance）。
-    Cycle(oneshot::Sender<Receipt>),
+    /// 读取磁盘上已保存的配置，在候选配置上探测并提交事务；仅当事务成功
+    /// 才把 `AppState::cfg`（内核生效配置）切到候选配置。
+    Apply(oneshot::Sender<Receipt>),
+    /// 在主循环内设置/清除强制线路并跑一轮事务（`None` = 取消强制）。
+    /// `once = true` 时为一次性切换：只切换一次，不留下持久 forced 标记。
+    Force {
+        wan: Option<String>,
+        once: bool,
+        back: oneshot::Sender<Receipt>,
+    },
     /// 重新读盘并复位去抖状态（reload / SIGHUP）。
     Reload(oneshot::Sender<ReloadReport>),
 }
 
-/// 全进程共享状态。每个字段都有唯一写者（主循环或 save/reload 路径），
-/// RPC 只读；锁的临界区内**不得有 await**。
+/// 全进程共享状态。运行态槽位由主循环写入；`cfg` 与 `saved_cfg` 分别表示
+/// 「内核当前生效配置」与「磁盘已保存配置」，严格分离 `save` 与 `apply`。
+/// 锁的临界区内**不得有 await**。
 pub struct AppState {
     pub coordinator: Arc<Coordinator>,
     pub registry: Arc<Registry>,
     pub scheduler: Arc<Mutex<Scheduler>>,
-    /// 当前生效配置。`save`/`reload` 成功后替换；apply 不接收 UI 传来的配置副本，
-    /// 以这里（= 磁盘内容）为准。
+    /// 当前内核生效配置（周期 tick、决策、探测与 DNS 集合刷新读取它）。
     pub cfg: Arc<RwLock<Arc<Config>>>,
+    /// 当前已保存配置（`getConfig` / `diff` 与配置编辑器读取它）。
+    pub saved_cfg: Arc<RwLock<Arc<Config>>>,
+    /// 串行化 RPC 侧「读盘 → 修改 → 写盘」临界区，防止并发 RMW 互相覆盖或写内存与写盘顺序交错。
+    pub save_lock: Arc<AsyncMutex<()>>,
     pub snap: Arc<RwLock<Snapshot>>,
     /// 最近一次内核观测（`getLines` 的设备/网关/地址来自这里）。
     /// `Observation` 不含 `Clone`，因此按 `Arc` 共享快照。
@@ -410,9 +422,35 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// 配置快照（`Arc` 克隆，避免整树拷贝）。
+    /// 当前内核生效配置快照（`Arc` 克隆，避免整树拷贝）。
     pub fn cfg_snapshot(&self) -> Arc<Config> {
         read_lock(&self.cfg).clone()
+    }
+
+    /// 当前已保存配置快照。
+    pub fn saved_cfg_snapshot(&self) -> Arc<Config> {
+        read_lock(&self.saved_cfg).clone()
+    }
+
+    /// 仅更新已保存配置视图（不触碰主循环使用的生效配置、调度器或追踪器）。
+    pub fn set_saved_config(&self, new: Config) {
+        *write_lock(&self.saved_cfg) = Arc::new(new);
+    }
+
+    /// 切换内核生效配置并复位调度器/追踪器（由主循环在应用成功或显式重载时调用）。
+    pub fn set_active_config(&self, new: Config) {
+        let old = self.cfg_snapshot();
+        {
+            let mut g = self.scheduler.lock().unwrap_or_else(|p| p.into_inner());
+            for rule in &old.games {
+                if !new.games.iter().any(|n| n.name == rule.name) {
+                    g.forget_rule(&rule.name);
+                }
+            }
+            g.on_config_change();
+        }
+        *write_lock(&self.cfg) = Arc::new(new);
+        self.registry.sync_config(&self.cfg_snapshot());
     }
 
     pub fn state_dir(&self) -> &Path {
@@ -508,11 +546,23 @@ impl Server {
                     }
                 }
                 acc = listener.accept() => {
-                    let (stream, _addr) = acc?;
-                    let st = state.clone();
-                    tokio::spawn(async move {
-                        serve_conn(stream, st).await;
-                    });
+                    match acc {
+                        Ok((stream, _addr)) => {
+                            let st = state.clone();
+                            tokio::spawn(async move {
+                                serve_conn(stream, st).await;
+                            });
+                        }
+                        Err(e) => {
+                            // 临时性错误（如 EMFILE）不能让 RPC 永久失联而守护进程仍在改内核。
+                            // 短暂退避并继续接受连接，关停信号始终优先。
+                            logging::warn_ctx("rpc", "accept", &format!("接受连接失败，200ms 后重试：{e}"), &[]);
+                            tokio::select! {
+                                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+                                _ = shutdown.changed() => {}
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -924,9 +974,38 @@ async fn h_get_balance(st: &AppState) -> Result<Value> {
             o.algorithm,
             o.share_permille(),
         ),
-        None => (Vec::new(), 0, 0, cfg.global.algorithm, Vec::new()),
+        None => (
+            Vec::new(),
+            0,
+            0,
+            cfg.global.algorithm.data_plane(),
+            Vec::new(),
+        ),
     };
     let total = usize::from(cfg.global.buckets.max(1));
+    let (reason, notes, all_dead, mode) = match &outcome {
+        Some(o) => (
+            o.reason.clone(),
+            o.notes.clone(),
+            o.all_dead,
+            o.mode.as_str(),
+        ),
+        None => (
+            "尚未完成首轮决策（等待探测采样与主循环第一轮提交）".to_string(),
+            Vec::new(),
+            false,
+            cfg.global.mode.as_str(),
+        ),
+    };
+    let receipt = read_lock(&st.receipt).clone();
+    let sched = st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
+    let history: Vec<Value> = sched
+        .history()
+        .into_iter()
+        .rev()
+        .take(12)
+        .map(|(t, text)| json!({"at_ms": t, "text": text}))
+        .collect();
     Ok(json!({
         "algorithm": algorithm.as_str(),
         "configured_algorithm": cfg.global.algorithm.as_str(),
@@ -938,7 +1017,15 @@ async fn h_get_balance(st: &AppState) -> Result<Value> {
         "at_ms": at_ms,
         "rebalance_interval_ms": cfg.global.rebalance_interval_ms,
         "smoothing_permille": cfg.global.smoothing_permille,
+        "min_rebalance_advantage_permille": cfg.global.min_rebalance_advantage_permille,
         "hash_seed": cfg.global.hash_seed,
+        "mode": mode,
+        "reason": reason,
+        "notes": notes,
+        "all_dead": all_dead,
+        "applied_ok": receipt.as_ref().map(|r| r.ok).unwrap_or(false),
+        "last_error": receipt.as_ref().and_then(|r| r.error.clone()),
+        "history": history,
     }))
 }
 
@@ -946,12 +1033,39 @@ async fn h_get_failover(st: &AppState) -> Result<Value> {
     let cfg = st.cfg_snapshot();
     let outcome = read_lock(&st.outcome).clone();
     let now = logging::now_ms();
-    let order = cfg.failover_order();
+    let snap = read_lock(&st.snap).clone();
     let (active, standby, waiting) = match &outcome {
         Some(o) => (o.active.clone(), o.standby.clone(), o.waiting.clone()),
         None => (None, Vec::new(), None),
     };
     let sched = st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
+    // 与调度器 `failover::order` 同一来源：旧版 UI 用 `cfg.failover_order()`、决策用
+    // `failover::order`，priority 与 primary_role 行为不一致，用户看到的主备顺序就是假的。
+    let order = sched
+        .failover_order(&cfg, &snap)
+        .unwrap_or_else(|_| cfg.failover_order());
+    let (reason, notes, all_dead, mode) = match &outcome {
+        Some(o) => (
+            o.reason.clone(),
+            o.notes.clone(),
+            o.all_dead,
+            o.mode.as_str(),
+        ),
+        None => (
+            "尚未完成首轮决策".to_string(),
+            Vec::new(),
+            false,
+            cfg.global.mode.as_str(),
+        ),
+    };
+    let history: Vec<Value> = sched
+        .history()
+        .into_iter()
+        .rev()
+        .take(12)
+        .map(|(t, text)| json!({"at_ms": t, "text": text}))
+        .collect();
+    let receipt = read_lock(&st.receipt).clone();
     Ok(json!({
         "order": order,
         "active": active,
@@ -965,6 +1079,14 @@ async fn h_get_failover(st: &AppState) -> Result<Value> {
         "failback_success_threshold": cfg.global.failback_success_threshold,
         "min_switch_interval_ms": cfg.global.min_switch_interval_ms,
         "now_ms": now,
+        "mode": mode,
+        "game_policy": cfg.global.game_policy.as_str(),
+        "reason": reason,
+        "notes": notes,
+        "all_dead": all_dead,
+        "applied_ok": receipt.as_ref().map(|r| r.ok).unwrap_or(false),
+        "last_error": receipt.as_ref().and_then(|r| r.error.clone()),
+        "history": history,
     }))
 }
 
@@ -1198,7 +1320,7 @@ async fn h_get_logs(params: &Value) -> Result<Value> {
 }
 
 async fn h_get_config(st: &AppState) -> Result<Value> {
-    let cfg = st.cfg_snapshot();
+    let cfg = st.saved_cfg_snapshot();
     let applied = config::Store::load_applied(st.state_dir());
     let pending = applied
         .as_ref()
@@ -1281,7 +1403,7 @@ async fn h_validate(params: &Value) -> Result<Value> {
 
 /// 「已保存但尚未下发」的变更摘要（应用前确认页用）。
 async fn h_diff(st: &AppState) -> Result<Value> {
-    let cfg = st.cfg_snapshot();
+    let cfg = st.saved_cfg_snapshot();
     let applied = config::Store::load_applied(st.state_dir());
     let changes = applied
         .as_ref()
@@ -1300,35 +1422,24 @@ async fn h_diff(st: &AppState) -> Result<Value> {
 
 // ==================== 写方法 ====================
 
-/// 把新配置放进共享槽，并复位调度器里带旧配置语义的状态。
-///
-/// 所有改配置的写方法都必须走这里，而不是各自「写槽 + 同步追踪器」：
-/// 只换配置而不复位去抖，会让旧配置的失败计数/重排计时延续到新配置上，
-/// 出现「刚改了主线路却还在沿用上一次的切换计时」这类错判；
-/// 被删掉的游戏规则也要清理选路状态，否则长期运行会留下垃圾条目。
-fn adopt_config(st: &AppState, old: &Config, new: Config) {
-    {
-        let mut g = st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
-        for rule in &old.games {
-            if !new.games.iter().any(|n| n.name == rule.name) {
-                g.forget_rule(&rule.name);
-            }
-        }
-        g.on_config_change();
-    }
-    *write_lock(&st.cfg) = Arc::new(new);
-    st.registry.sync_config(&st.cfg_snapshot());
-}
-
 /// 保存配置（写盘，**不下发**）。返回校验报告与相对上一版的差异。
 async fn h_save(st: &AppState, params: &Value, caller: Caller) -> Result<Value> {
     let cfg = param_config(params)?;
-    let mut store = ConfigStore::load(&st.paths.config)?;
-    let report = store.save(&cfg)?;
-    let old = st.cfg_snapshot();
-    let changes = config::diff(&old, &cfg);
-    // 共享配置、健康追踪器阈值、调度器去抖状态三处同步更新；主循环下一轮自然看到新配置。
-    adopt_config(st, &old, cfg);
+    let _guard = st.save_lock.lock().await;
+    let old = st.saved_cfg_snapshot();
+    let path = st.paths.config.clone();
+    let to_save = cfg.clone();
+    let (changes, report) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut store = ConfigStore::load(&path)?;
+        let report = store.save(&to_save)?;
+        let changes = config::diff(&old, &to_save);
+        Ok((changes, report))
+    })
+    .await
+    .map_err(|e| Error::Config(format!("保存任务异常结束：{e}")))??;
+    // 只更新「已保存配置」视图。生效配置 st.cfg 与主循环调度器保持不变，
+    // 周期 tick 绝不会把这份仅保存的配置偷偷提交到内核。
+    st.set_saved_config(cfg);
     logging::info_ctx(
         "config",
         "save",
@@ -1346,23 +1457,18 @@ async fn h_save(st: &AppState, params: &Value, caller: Caller) -> Result<Value> 
 /// 应用：跑一轮完整事务。**不接收 UI 传来的配置** —— 以磁盘上已保存的为准
 /// （`docs/REQUIREMENTS.md` 6.4：不信任界面副本）。
 async fn h_apply(st: &AppState) -> Result<Value> {
-    let (tx, rx) = oneshot::channel();
-    st.ctl
-        .send(Command::Cycle(tx))
-        .map_err(|_| Error::Io(std::io::Error::other("守护主循环未运行，无法应用")))?;
-    let receipt = tokio::time::timeout(COMMAND_TIMEOUT, rx)
-        .await
-        .map_err(|_| Error::Timeout {
-            operation: "apply".into(),
-            elapsed_ms: COMMAND_TIMEOUT.as_millis() as u64,
-        })?
-        .map_err(|_| Error::Io(std::io::Error::other("主循环丢弃了 apply 请求")))?;
-    Ok(serde_json::to_value(&receipt)?)
+    apply_via_loop(st, "apply").await
 }
 
 /// 回滚到 last-good 快照并重新下发。
 async fn h_rollback(st: &AppState) -> Result<Value> {
-    let Some(cfg) = config::Store::restore_last_good(st.state_dir())? else {
+    let _guard = st.save_lock.lock().await;
+    let state_dir = st.paths.state_dir.clone();
+    let Some(cfg) =
+        tokio::task::spawn_blocking(move || config::Store::restore_last_good(&state_dir))
+            .await
+            .map_err(|e| Error::Config(format!("回滚快照读取任务异常：{e}")))??
+    else {
         return Err(Error::Config(
             "没有可回滚的 last-good 快照（从未成功应用过）".into(),
         ));
@@ -1375,22 +1481,18 @@ async fn h_rollback(st: &AppState) -> Result<Value> {
         )));
     }
     // 回滚要让磁盘与内核一致：否则下次 reload 会把回滚成果覆盖掉。
-    let mut store = ConfigStore::load(&st.paths.config)?;
-    store.save(&cfg)?;
-    let old = st.cfg_snapshot();
-    adopt_config(st, &old, cfg);
-    let (tx, rx) = oneshot::channel();
-    st.ctl
-        .send(Command::Cycle(tx))
-        .map_err(|_| Error::Io(std::io::Error::other("守护主循环未运行，无法回滚")))?;
-    let receipt = tokio::time::timeout(COMMAND_TIMEOUT, rx)
-        .await
-        .map_err(|_| Error::Timeout {
-            operation: "rollback".into(),
-            elapsed_ms: COMMAND_TIMEOUT.as_millis() as u64,
-        })?
-        .map_err(|_| Error::Io(std::io::Error::other("主循环丢弃了 rollback 请求")))?;
-    Ok(serde_json::to_value(&receipt)?)
+    let path = st.paths.config.clone();
+    let to_save = cfg.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut store = ConfigStore::load(&path)?;
+        store.save(&to_save)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| Error::Config(format!("回滚写盘任务异常：{e}")))??;
+    st.set_saved_config(cfg);
+    drop(_guard);
+    apply_via_loop(st, "rollback").await
 }
 
 /// 强制指定出口。目标不可达时不报错：调度器会等它可用后生效
@@ -1405,6 +1507,16 @@ async fn h_force_wan(st: &AppState, params: &Value) -> Result<Value> {
     if !w.enabled {
         return Err(Error::Validate(format!("线路 {wan} 已停用，不能强制")));
     }
+    if w.role == crate::config::schema::WanRole::Monitor {
+        return Err(Error::Validate(format!(
+            "线路 {wan} 是仅观察（monitor）角色，永不承载普通流量，不能强制指定"
+        )));
+    }
+    if w.maintenance {
+        return Err(Error::Validate(format!(
+            "线路 {wan} 正处于维护模式（不参与分流），请先退出维护模式"
+        )));
+    }
     if cfg.global.mode != crate::config::schema::Mode::Failover {
         return Err(Error::Validate(
             "强制切换只在主备（failover）模式下有意义；均衡模式请改用算法与权重".into(),
@@ -1415,45 +1527,47 @@ async fn h_force_wan(st: &AppState, params: &Value) -> Result<Value> {
             "该操作会把全部普通流量切到指定线路，需要 confirm=true 二次确认".into(),
         ));
     }
-    {
-        let mut g = st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
-        g.force(wan);
-    }
-    cycle_via_loop(st, "forceWan").await
+    force_via_loop(st, Some(wan.to_string()), "forceWan", false).await
 }
 
 /// 取消强制，回到自动决策。
 async fn h_release_forced(st: &AppState) -> Result<Value> {
-    {
-        let mut g = st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
-        g.release_forced();
-    }
-    cycle_via_loop(st, "releaseForced").await
+    force_via_loop(st, None, "releaseForced", false).await
 }
 
 /// 线路维护模式开关。维护中的线路不参与探测与分流，配置落盘（重启后仍生效）。
 async fn h_set_maintenance(st: &AppState, params: &Value, caller: Caller) -> Result<Value> {
-    let wan = param_str(params, "wan")?;
+    let wan = param_str(params, "wan")?.to_string();
     let on = param_bool(params, "on", true);
-    // Arc<Config> 不能就地改：取出一份可改副本，保存成功后再替换共享槽。
-    let old = st.cfg_snapshot();
-    let mut cfg: Config = (*old).clone();
     {
-        let w = cfg
-            .wan_mut(wan)
-            .ok_or_else(|| Error::Validate(format!("线路 {wan} 不存在")))?;
-        w.maintenance = on;
+        let _guard = st.save_lock.lock().await;
+        let path = st.paths.config.clone();
+        let wan2 = wan.clone();
+        let saved = tokio::task::spawn_blocking(move || -> Result<Config> {
+            let mut store = ConfigStore::load(&path)?;
+            let mut cfg = store.config.clone();
+            let w = cfg
+                .wan_mut(&wan2)
+                .ok_or_else(|| Error::Validate(format!("线路 {wan2} 不存在")))?;
+            w.maintenance = on;
+            store.save(&cfg)?;
+            Ok(cfg)
+        })
+        .await
+        .map_err(|e| Error::Config(format!("维护模式写盘任务异常：{e}")))??;
+        st.set_saved_config(saved);
     }
-    let mut store = ConfigStore::load(&st.paths.config)?;
-    store.save(&cfg)?;
-    adopt_config(st, &old, cfg);
     logging::info_ctx(
         "rpc",
         "setMaintenance",
-        &format!("线路 {wan} 维护模式 {}", if on { "开" } else { "关" }),
+        &format!(
+            "线路 {wan} 维护模式 {}（uid {}）",
+            if on { "开" } else { "关" },
+            caller.uid
+        ),
         &[("caller", caller.uid.to_string())],
     );
-    cycle_via_loop(st, "setMaintenance").await
+    apply_via_loop(st, "setMaintenance").await
 }
 
 /// 立即跑一轮探测。不改配置、不触发下发；返回本轮统计。
@@ -1542,33 +1656,53 @@ fn param_str_list(params: &Value, key: &str) -> Result<Vec<String>> {
 /// 如实返回（不变式 2.5：没有 diff 就不得有数据面写入）。
 async fn mutate_global<F>(st: &AppState, caller: Caller, op: &str, f: F) -> Result<Value>
 where
-    F: FnOnce(&mut config::schema::GlobalConfig) -> Result<Option<String>>,
+    F: FnOnce(&mut config::schema::GlobalConfig) -> Result<Option<String>> + Send + 'static,
 {
-    let old = st.cfg_snapshot();
-    let mut cfg: Config = (*old).clone();
-    let Some(change) = f(&mut cfg.global)? else {
-        return Ok(json!({
-            "saved": false,
-            "changed": false,
-            "note": "新值与当前配置相同：未写盘，也未触发事务",
-        }));
+    let (change, report) = {
+        let _guard = st.save_lock.lock().await;
+        let path = st.paths.config.clone();
+        let res = tokio::task::spawn_blocking(
+            move || -> Result<Option<(String, serde_json::Value, Config)>> {
+                let mut store = ConfigStore::load(&path)?;
+                let mut cfg = store.config.clone();
+                let Some(change) = f(&mut cfg.global)? else {
+                    return Ok(None);
+                };
+                let report = serde_json::to_value(store.save(&cfg)?)?;
+                Ok(Some((change, report, cfg)))
+            },
+        )
+        .await
+        .map_err(|e| Error::Config(format!("{op} 写盘任务异常结束：{e}")))??;
+        let Some((change, report_val, saved_cfg)) = res else {
+            return Ok(json!({
+                "saved": false,
+                "changed": false,
+                "note": "新值与当前配置相同：未写盘，也未触发事务",
+            }));
+        };
+        st.set_saved_config(saved_cfg);
+        (change, report_val)
     };
-    let mut store = ConfigStore::load(&st.paths.config)?;
-    let report = store.save(&cfg)?;
-    adopt_config(st, &old, cfg);
+
     logging::info_ctx(
         "rpc",
         op,
         &format!("{op}：{change}（uid {}）", caller.uid),
         &[("caller", caller.uid.to_string())],
     );
-    let receipt = cycle_via_loop(st, op).await?;
+    let receipt_val = apply_via_loop(st, op).await?;
+    let applied = receipt_val
+        .get("ok")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Ok(json!({
         "saved": true,
         "changed": true,
+        "applied": applied,
         "change": change,
         "report": report,
-        "receipt": receipt,
+        "receipt": receipt_val,
         "note": "已写盘并触发一轮事务；receipt 是回执原样透传，不是布尔值",
     }))
 }
@@ -1595,21 +1729,38 @@ async fn h_switch_mode(st: &AppState, params: &Value, caller: Caller) -> Result<
 
 /// 设置主线路（主备模式的「主」）。
 async fn h_set_primary(st: &AppState, params: &Value, caller: Caller) -> Result<Value> {
-    let wan = param_str(params, "wan")?;
+    let wan = param_str(params, "wan")?.to_string();
+    // 允许传空字符串清除显式主线路：回到「primary 角色 → priority → 名称」自动主备顺序。
+    if wan.is_empty() {
+        return mutate_global(st, caller, "setPrimary", move |g| {
+            if g.primary.is_empty() {
+                return Ok(None);
+            }
+            let old = g.primary.clone();
+            g.primary = String::new();
+            Ok(Some(format!("primary: {old} → （自动按角色/优先级排序）")))
+        })
+        .await;
+    }
     {
-        let cfg = st.cfg_snapshot();
+        let cfg = st.saved_cfg_snapshot();
         let w = cfg
-            .wan(wan)
+            .wan(&wan)
             .ok_or_else(|| Error::Validate(format!("线路 {wan} 不存在")))?;
         if !w.enabled {
             return Err(Error::Validate(format!(
                 "线路 {wan} 已停用，不能设为主线路"
             )));
         }
+        if w.role == crate::config::schema::WanRole::Monitor {
+            return Err(Error::Validate(format!(
+                "线路 {wan} 是仅观察（monitor）角色，不能设为主线路"
+            )));
+        }
         // 与 validate.rs 的同一条规则保持一致：主线路不得同时排在备用列表里。
         // 这里刻意**不顺手**把它从 backup_order 摘掉 —— 那是替用户改第二处配置，
         // 界面上看不见，用户也不会知道自己的备用顺序被动过。
-        if cfg.global.backup_order.iter().any(|n| n == wan) {
+        if cfg.global.backup_order.contains(&wan) {
             return Err(Error::Validate(format!(
                 "线路 {wan} 已出现在 backup_order 中：请先用 setBackupOrder 移除"
             )));
@@ -1641,10 +1792,16 @@ async fn h_set_backup_order(st: &AppState, params: &Value, caller: Caller) -> Re
         ));
     }
     {
-        let cfg = st.cfg_snapshot();
+        let cfg = st.saved_cfg_snapshot();
         for (i, n) in order.iter().enumerate() {
-            if cfg.wan(n).is_none() {
-                return Err(Error::Validate(format!("order[{i}] 的线路 {n} 不存在")));
+            match cfg.wan(n) {
+                None => return Err(Error::Validate(format!("order[{i}] 的线路 {n} 不存在"))),
+                Some(w) if w.role == crate::config::schema::WanRole::Monitor => {
+                    return Err(Error::Validate(format!(
+                        "order[{i}] 的 {n} 是仅观察（monitor）角色，不参与主备接管"
+                    )));
+                }
+                _ => {}
             }
             if *n == cfg.global.primary {
                 return Err(Error::Validate(format!(
@@ -1683,7 +1840,7 @@ async fn h_set_algorithm(st: &AppState, params: &Value, caller: Caller) -> Resul
     // 诚实提示：加权 ECMP 依赖内核能力，能力不足时事务会走降级路径。
     // 真正生效的算法以 getBalance.algorithm 为准，这里不能宣称「已设为 ECMP」。
     let hint = if alg == config::schema::Algorithm::WeightedEcmp {
-        "weighted_ecmp 需内核 MULTIPATH 与 ip-full 支持；能力不足时会在下发时降级，实际生效算法以 getBalance.algorithm 为准"
+        "weighted_ecmp 的独立内核多路径下发尚未实现：保存后会自动降级为加权哈希（weighted_hash）下发桶规则，实际生效算法见 getBalance.algorithm"
     } else {
         ""
     };
@@ -1729,7 +1886,7 @@ async fn h_failback(st: &AppState) -> Result<Value> {
     // 判定「此刻够不够格当活动线路」用的是调度器的同一套判据，不在 RPC 里另写一份：
     // 两套判据迟早会给出不同答案，那时界面与内核会各说各话。
     let snap = read_lock(&st.snap).clone();
-    let (usable, reason, active_now) = {
+    let (usable, reason, active_now, forced_now) = {
         let sched = st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
         let lines = sched.line_states(&cfg, &snap, logging::now_ms())?;
         let line = lines.iter().find(|l| l.name == primary);
@@ -1737,34 +1894,53 @@ async fn h_failback(st: &AppState) -> Result<Value> {
             line.map(|l| l.usable_as_active()).unwrap_or(false),
             line.and_then(|l| l.unusable_reason()),
             sched.active().map(str::to_string),
+            sched.forced().map(str::to_string),
         )
     };
+    if active_now.as_deref() == Some(primary.as_str()) {
+        return Ok(json!({
+            "switched": false,
+            "already_active": true,
+            "active": active_now,
+            "primary": primary,
+            "reason": "当前活动线路已经是主线路，无需回切",
+            "note": "未触发事务下发",
+        }));
+    }
+    if let Some(f) = forced_now {
+        return Err(Error::Validate(format!(
+            "当前正处于强制指定出口模式（forced={f}）：请先点击「取消强制，回到自动决策」再执行立即回切"
+        )));
+    }
     if !usable {
         return Ok(json!({
             "switched": false,
+            "already_active": false,
             "active": active_now,
             "primary": primary,
             "reason": reason.unwrap_or_else(|| "主线路当前不可用作活动线路".to_string()),
             "note": "回切是即时动作：主线路不够格就不切换，也不会留下一条将来悄悄生效的指令",
         }));
     }
-    // 够格：把主线路设为强制目标。强制只是「优先」，不影响后续故障切换
-    // （主线路再次不可用时仍会按自动顺序往下选），所以这里不会把网络锁死。
-    {
-        let mut sched = st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
-        sched.force(&primary);
-    }
-    let receipt = cycle_via_loop(st, "failback").await?;
+    // 够格：下发一次性切换指令（不写持久 forced，消费一次即失效；失败/超时由主循环整体回滚状态）。
+    let receipt = force_via_loop(st, Some(primary.clone()), "failback", true).await?;
+    let receipt_ok = receipt.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     let active_after = {
         let sched = st.scheduler.lock().unwrap_or_else(|p| p.into_inner());
         sched.active().map(str::to_string)
     };
+    let switched = receipt_ok && active_after.as_deref() == Some(primary.as_str());
     Ok(json!({
-        "switched": active_after.as_deref() == Some(primary.as_str()),
+        "switched": switched,
+        "already_active": false,
         "active": active_after,
         "primary": primary,
         "receipt": receipt,
-        "note": "已请求回切；若 switched=false 请读 receipt 的 issues 与 notes（例如最小切换间隔未满足）",
+        "note": if switched {
+            "已一次性切回主线路，不保留持久强制标记：后续主线路故障仍会按主备顺序自动切出"
+        } else {
+            "回切事务未成功完成，调度器状态已回滚；请查看 receipt.error 与 receipt.issues"
+        },
     }))
 }
 
@@ -1843,11 +2019,31 @@ async fn h_diagnostics(st: &AppState) -> Result<Value> {
     }))
 }
 
-/// 让主循环跑一轮「决策 + 提交」并把回执原样带回。
-async fn cycle_via_loop(st: &AppState, op: &str) -> Result<Value> {
+/// 让主循环从磁盘加载已保存配置并跑一轮事务，把回执原样带回。
+async fn apply_via_loop(st: &AppState, op: &str) -> Result<Value> {
     let (tx, rx) = oneshot::channel();
     st.ctl
-        .send(Command::Cycle(tx))
+        .send(Command::Apply(tx))
+        .map_err(|_| Error::Io(std::io::Error::other("守护主循环未运行")))?;
+    let receipt = tokio::time::timeout(COMMAND_TIMEOUT, rx)
+        .await
+        .map_err(|_| Error::Timeout {
+            operation: op.into(),
+            elapsed_ms: COMMAND_TIMEOUT.as_millis() as u64,
+        })?
+        .map_err(|_| Error::Io(std::io::Error::other("主循环丢弃了请求")))?;
+    Ok(serde_json::to_value(&receipt)?)
+}
+
+/// 在主循环内设置/释放强制线路，避免 RPC 线程直接改调度器造成失败后指令残留。
+async fn force_via_loop(st: &AppState, wan: Option<String>, op: &str, once: bool) -> Result<Value> {
+    let (tx, rx) = oneshot::channel();
+    st.ctl
+        .send(Command::Force {
+            wan,
+            once,
+            back: tx,
+        })
         .map_err(|_| Error::Io(std::io::Error::other("守护主循环未运行")))?;
     let receipt = tokio::time::timeout(COMMAND_TIMEOUT, rx)
         .await
@@ -1918,6 +2114,8 @@ pub mod testable {
             registry: Arc::new(Registry::new()),
             scheduler: Arc::new(Mutex::new(Scheduler::new())),
             cfg: Arc::new(RwLock::new(Arc::new(Config::default()))),
+            saved_cfg: Arc::new(RwLock::new(Arc::new(Config::default()))),
+            save_lock: Arc::new(AsyncMutex::new(())),
             snap: Arc::new(RwLock::new(Snapshot::default())),
             ob: Arc::new(RwLock::new(None)),
             loads: Arc::new(RwLock::new(BTreeMap::new())),
@@ -2322,7 +2520,7 @@ mod tests {
             enabled: true,
             ..Default::default()
         });
-        *write_lock(&st.cfg) = Arc::new(cfg);
+        seed(&st, cfg);
         let env = call(&st, "smartmwan.getLines", json!({})).await;
         assert!(env.ok);
         let data = env.data.unwrap();
@@ -2346,7 +2544,15 @@ mod tests {
         cfg
     }
 
-    /// 主循环替身：把收到的 Cycle 累计次数发出去，并回一条空回执。
+    /// 测试播种：同时写盘、已保存视图与初始生效配置。
+    fn seed(st: &AppState, cfg: Config) {
+        let store = ConfigStore::load(&st.paths.config).unwrap();
+        std::fs::write(&st.paths.config, store.render(&cfg)).unwrap();
+        st.set_saved_config(cfg.clone());
+        *write_lock(&st.cfg) = Arc::new(cfg);
+    }
+
+    /// 主循环替身：把收到的 Apply 累计次数发出去，并回一条成功回执。
     fn spawn_cycle_echo(
         mut rx: mpsc::UnboundedReceiver<Command>,
     ) -> mpsc::UnboundedReceiver<usize> {
@@ -2354,10 +2560,13 @@ mod tests {
         tokio::spawn(async move {
             let mut n = 0usize;
             while let Some(cmd) = rx.recv().await {
-                if let Command::Cycle(back) = cmd {
+                if let Command::Apply(back) = cmd {
                     n += 1;
                     let _ = tx.send(n);
-                    let _ = back.send(Receipt::default());
+                    let _ = back.send(Receipt {
+                        ok: true,
+                        ..Default::default()
+                    });
                 }
             }
         });
@@ -2368,7 +2577,7 @@ mod tests {
     async fn switch_mode_persists_and_only_writes_when_it_really_changes() {
         let dir = tempfile::tempdir().unwrap();
         let (st, rx) = testable::test_state(dir.path());
-        *write_lock(&st.cfg) = Arc::new(two_wan_cfg());
+        seed(&st, two_wan_cfg());
         let mut cycles = spawn_cycle_echo(rx);
 
         let env = call(&st, "smartmwan.switchMode", json!({ "mode": "failover" })).await;
@@ -2395,7 +2604,7 @@ mod tests {
         let (st, _rx) = testable::test_state(dir.path());
         let mut cfg = two_wan_cfg();
         cfg.global.backup_order = vec!["wan2".into()];
-        *write_lock(&st.cfg) = Arc::new(cfg);
+        seed(&st, cfg);
 
         for (wan, why) in [("nope", "不存在的线路"), ("wan2", "已在备用列表里的线路")]
         {
@@ -2406,7 +2615,7 @@ mod tests {
 
         let mut cfg = (*st.cfg_snapshot()).clone();
         cfg.wans[0].enabled = false;
-        *write_lock(&st.cfg) = Arc::new(cfg);
+        seed(&st, cfg);
         let env = call(&st, "smartmwan.setPrimary", json!({ "wan": "wan1" })).await;
         assert!(!env.ok, "已停用的线路不能当主线路");
         assert!(env.error.unwrap().message.contains("已停用"));
@@ -2420,7 +2629,7 @@ mod tests {
         let _cycles = spawn_cycle_echo(rx);
         let mut cfg = two_wan_cfg();
         cfg.global.primary = "wan1".into();
-        *write_lock(&st.cfg) = Arc::new(cfg);
+        seed(&st, cfg);
 
         for (order, why) in [
             (json!([]), "空数组"),
@@ -2450,7 +2659,7 @@ mod tests {
     async fn set_algorithm_warns_about_possible_degradation() {
         let dir = tempfile::tempdir().unwrap();
         let (st, rx) = testable::test_state(dir.path());
-        *write_lock(&st.cfg) = Arc::new(two_wan_cfg());
+        seed(&st, two_wan_cfg());
         let _cycles = spawn_cycle_echo(rx);
 
         let env = call(
@@ -2492,7 +2701,7 @@ mod tests {
         let mut cfg = two_wan_cfg();
         cfg.global.mode = crate::config::schema::Mode::Failover;
         cfg.global.primary = "wan1".into();
-        *write_lock(&st.cfg) = Arc::new(cfg);
+        seed(&st, cfg);
 
         // 没有任何探测数据 ⇒ 主线路此刻不够格：如实不切，
         // 而且**不往主循环塞任何东西**（回切是即时动作，不留将来生效的指令）。
@@ -2509,17 +2718,91 @@ mod tests {
         // 均衡模式没有「回切」这回事。
         let mut cfg = (*st.cfg_snapshot()).clone();
         cfg.global.mode = crate::config::schema::Mode::Balance;
-        *write_lock(&st.cfg) = Arc::new(cfg);
+        seed(&st, cfg);
         let env = call(&st, "smartmwan.failback", json!({})).await;
         assert!(!env.ok);
         assert!(env.error.unwrap().message.contains("主备"));
     }
 
     #[tokio::test]
+    async fn monitor_lines_are_rejected_from_primary_backup_and_force() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, mut rx) = testable::test_state(dir.path());
+        seed(&st, two_wan_cfg());
+        let mut cfg = (*st.saved_cfg_snapshot()).clone();
+        cfg.wans[1].role = crate::config::schema::WanRole::Monitor;
+        cfg.global.primary = "wan1".into();
+        seed(&st, cfg);
+
+        let env = call(&st, "smartmwan.setPrimary", json!({ "wan": "wan2" })).await;
+        assert!(!env.ok, "monitor 不能设为 primary");
+        assert!(env.error.unwrap().message.contains("仅观察"));
+
+        let env = call(
+            &st,
+            "smartmwan.setBackupOrder",
+            json!({ "order": ["wan2"] }),
+        )
+        .await;
+        assert!(!env.ok, "monitor 不能进 backup_order");
+        assert!(env.error.unwrap().message.contains("仅观察"));
+
+        let mut cfg2 = (*st.cfg_snapshot()).clone();
+        cfg2.global.mode = crate::config::schema::Mode::Failover;
+        cfg2.global.primary = "wan1".into();
+        seed(&st, cfg2);
+        let env = call(
+            &st,
+            "smartmwan.forceWan",
+            json!({ "wan": "wan2", "confirm": true }),
+        )
+        .await;
+        assert!(!env.ok, "monitor 不能被强制指定");
+        assert!(env.error.unwrap().message.contains("仅观察"));
+        assert!(
+            rx.try_recv().is_err(),
+            "预检拒绝的请求绝不能向主循环发送切换指令"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_failover_and_balance_expose_explainable_fields_and_consistent_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _rx) = testable::test_state(dir.path());
+        let mut cfg = two_wan_cfg();
+        cfg.global.mode = crate::config::schema::Mode::Failover;
+        cfg.global.primary = String::new();
+        cfg.global.backup_order = vec![];
+        cfg.wans[0].priority = 200;
+        cfg.wans[1].priority = 50;
+        seed(&st, cfg);
+        let env = call(&st, "smartmwan.getFailover", json!({})).await;
+        assert!(env.ok);
+        let d = env.data.unwrap();
+        assert_eq!(d["order"][0], json!("wan2"), "priority 数值小的应排在首位");
+        assert_eq!(d["mode"], json!("failover"));
+        assert!(d.get("reason").is_some());
+        assert!(d.get("notes").is_some());
+        assert!(d.get("all_dead").is_some());
+        assert!(d.get("applied_ok").is_some());
+        assert!(d.get("history").unwrap().is_array());
+        assert_eq!(d["game_policy"], json!("follow"));
+
+        let env = call(&st, "smartmwan.getBalance", json!({})).await;
+        assert!(env.ok);
+        let b = env.data.unwrap();
+        assert!(b.get("reason").is_some());
+        assert!(b.get("notes").is_some());
+        assert!(b.get("all_dead").is_some());
+        assert!(b["history"].is_array());
+        assert_eq!(b["min_rebalance_advantage_permille"], json!(150));
+    }
+
+    #[tokio::test]
     async fn diagnostics_is_read_only_and_never_pokes_the_loop() {
         let dir = tempfile::tempdir().unwrap();
         let (st, mut rx) = testable::test_state(dir.path());
-        *write_lock(&st.cfg) = Arc::new(two_wan_cfg());
+        seed(&st, two_wan_cfg());
         let env = call(&st, "smartmwan.diagnostics", json!({})).await;
         assert!(env.ok, "{:?}", env.error);
         let d = env.data.unwrap();
@@ -2538,7 +2821,7 @@ mod tests {
     async fn get_games_reports_hits_as_null_until_they_are_really_read() {
         let dir = tempfile::tempdir().unwrap();
         let (st, _rx) = testable::test_state(dir.path());
-        *write_lock(&st.cfg) = Arc::new(two_wan_cfg());
+        seed(&st, two_wan_cfg());
 
         // 从未采样：必须是 null + 说明，绝不能是 0（0 会被读成「规则没命中过」）。
         let env = call(&st, "smartmwan.getGames", json!({})).await;
@@ -2561,7 +2844,7 @@ mod tests {
             enabled: true,
             ..Default::default()
         });
-        *write_lock(&st.cfg) = Arc::new(cfg);
+        seed(&st, cfg);
         let env = call(&st, "smartmwan.getGames", json!({})).await;
         let d = env.data.unwrap();
         assert_eq!(d["hits_at_ms"], json!(1234));
@@ -2584,7 +2867,7 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        *write_lock(&st.cfg) = Arc::new(cfg);
+        seed(&st, cfg);
 
         let mut per = std::collections::BTreeMap::new();
         per.insert("pubg_eu".to_string(), (1u64, 10u64));
@@ -2618,7 +2901,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (st, mut rx) = testable::test_state(dir.path());
         tokio::spawn(async move {
-            if let Some(Command::Cycle(tx)) = rx.recv().await {
+            if let Some(Command::Apply(tx)) = rx.recv().await {
                 let r = Receipt {
                     id: "T1-2-3".into(),
                     ok: false,
@@ -2634,5 +2917,101 @@ mod tests {
         assert_eq!(data["id"], json!("T1-2-3"));
         assert_eq!(data["ok"], json!(false));
         assert_eq!(data["rollback"][0], json!("nft：内核现状需人工确认"));
+    }
+
+    #[tokio::test]
+    async fn save_never_mutates_active_config_or_triggers_apply() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, mut rx) = testable::test_state(dir.path());
+        let mut base = two_wan_cfg();
+        base.global.algorithm = config::schema::Algorithm::WeightedEcmp;
+        seed(&st, base.clone());
+        config::Store::store_applied(&st.paths.state_dir, &base, "T-base").unwrap();
+
+        let mut next = base.clone();
+        next.global.algorithm = config::schema::Algorithm::SrcIp;
+        next.global.health.interval_ms = 2500;
+        let env = call(
+            &st,
+            "smartmwan.save",
+            json!({ "config": serde_json::to_value(&next).unwrap() }),
+        )
+        .await;
+        assert!(env.ok, "save 应成功：{:?}", env.error);
+        assert_eq!(env.data.unwrap()["saved"], json!(true));
+
+        // 生效配置不变、不往主循环发任何事务命令、不写 applied.json。
+        assert_eq!(st.cfg_snapshot().global.algorithm, base.global.algorithm);
+        assert_eq!(
+            st.cfg_snapshot().global.health.interval_ms,
+            base.global.health.interval_ms
+        );
+        assert!(rx.try_recv().is_err(), "save 不得向主循环发送 Apply/Cycle");
+        assert_eq!(
+            config::Store::load_applied(&st.paths.state_dir)
+                .unwrap()
+                .config
+                .global
+                .algorithm,
+            base.global.algorithm
+        );
+
+        // getConfig 与 diff 反映已保存但未下发的配置。
+        let gc = call(&st, "smartmwan.getConfig", json!({})).await;
+        let gc_data = gc.data.unwrap();
+        assert_eq!(
+            gc_data["config"]["global"]["health"]["interval_ms"],
+            json!(2500)
+        );
+        assert!(gc_data["pending_changes"]
+            .as_array()
+            .map(|a| !a.is_empty())
+            .unwrap_or(false));
+        let d = call(&st, "smartmwan.diff", json!({})).await;
+        assert!(d.data.unwrap()["changes"]
+            .as_array()
+            .map(|a| !a.is_empty())
+            .unwrap_or(false));
+
+        // 即使主循环周期 tick 读取生效配置，也仍是旧配置。
+        assert_eq!(
+            st.cfg_snapshot().global.health.interval_ms,
+            base.global.health.interval_ms
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_saves_keep_saved_view_and_disk_in_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, _rx) = testable::test_state(dir.path());
+        seed(&st, two_wan_cfg());
+
+        let mut handles = Vec::new();
+        for i in 0..12u32 {
+            let st = st.clone();
+            handles.push(tokio::spawn(async move {
+                let mut cfg = two_wan_cfg();
+                cfg.global.health.interval_ms = 1000 + i * 100;
+                call(
+                    &st,
+                    "smartmwan.save",
+                    json!({ "config": serde_json::to_value(&cfg).unwrap() }),
+                )
+                .await
+            }));
+        }
+        for h in handles {
+            assert!(h.await.unwrap().ok);
+        }
+        let disk = ConfigStore::load(&st.paths.config).unwrap().config;
+        assert_eq!(
+            config::fingerprint(&st.saved_cfg_snapshot()),
+            config::fingerprint(&disk),
+            "最后一次落盘与 saved_cfg 必须一致"
+        );
+        assert_eq!(
+            st.cfg_snapshot().global.health.interval_ms,
+            Config::default().global.health.interval_ms
+        );
     }
 }

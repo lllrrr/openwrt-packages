@@ -212,11 +212,16 @@ function field(opts) {
 			return input.value;
 		},
 		validate: function() {
+			var v = self.value();
+			if (opts.required && (v == null || (typeof v === 'string' && v.trim() === ''))) {
+				self.setError('此项为必填项');
+				return false;
+			}
 			if (typeof opts.validate !== 'function') {
 				self.clearError();
 				return true;
 			}
-			var msg = opts.validate(self.value());
+			var msg = opts.validate(v);
 			if (msg) {
 				self.setError(msg);
 				return false;
@@ -227,7 +232,7 @@ function field(opts) {
 	};
 
 	/* 失焦校验一次、输入时清掉旧错误：不打断输入，但离开字段时给出结论。 */
-	if (typeof opts.validate === 'function' && input != null && input.addEventListener) {
+	if ((opts.required || typeof opts.validate === 'function') && input != null && input.addEventListener) {
 		input.addEventListener('blur', function() { self.validate(); });
 		input.addEventListener('input', function() {
 			if (el.classList.contains('smw-field-invalid'))
@@ -629,10 +634,13 @@ function toggle(opts) {
 		'role': 'switch',
 		'checked': opts.checked ? 'checked' : null,
 		'disabled': opts.disabled ? 'disabled' : null,
-		'change': opts.onchange ? function(ev) { opts.onchange(ev.target.checked); } : null
+		'change': function(ev) {
+			input.setAttribute('aria-checked', ev.target.checked ? 'true' : 'false');
+			if (opts.onchange)
+				opts.onchange(ev.target.checked);
+		}
 	});
-	if (opts.checked)
-		input.setAttribute('aria-checked', 'true');
+	input.setAttribute('aria-checked', opts.checked ? 'true' : 'false');
 	var el = E('div', { 'class': 'smw-switch-row' }, [
 		input,
 		E('div', { 'class': 'smw-switch-text' }, [

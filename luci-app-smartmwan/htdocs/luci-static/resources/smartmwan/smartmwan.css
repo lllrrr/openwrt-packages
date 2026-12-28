@@ -1641,3 +1641,261 @@ input[type="checkbox"].smw-switch.smw-switch::after {
 	content: none;
 	display: none;
 }
+
+/* ==================== 版面密度、断词与网格精修 ==================== */
+
+/* 纵向 flex / 网格容器子项一律允许收缩到 min-content 以下，
+ * 防止长接口名/长域名把整页宽度顶出屏幕（横向溢出根因）。 */
+.smw-panel > *,
+.smw-section > *,
+.smw-live > * {
+	min-width: 0;
+}
+
+/* 条件分支返回的空字符串会被 E() 渲染成空 <p>；空段落仍占 flex gap，
+ * 造成卡片底部多出一段空白缝，这里直接收起。 */
+.smw-panel p:empty,
+.smw-section p:empty,
+.smw-live p:empty {
+	display: none;
+}
+
+/* 细分隔线 + 14dp 圆角：在浅色/低对比主题里让卡片边界清晰可辨，
+ * 仍保持 MD3 filled card 的柔和底面，不靠重投影分层。 */
+.smw-section,
+.smw-card,
+.smw-line-card {
+	border: 1px solid color-mix(in srgb, var(--smw-outline-variant) 52%, transparent);
+	border-radius: 14px;
+}
+
+.smw-section {
+	padding: 16px 18px;
+	gap: 14px;
+}
+
+.smw-card-value {
+	overflow-wrap: anywhere;
+}
+
+/* 线路/规则卡片网格：PC 多列等宽等高（align-items: stretch），
+ * 操作按钮 margin-top:auto 贴底对齐，短卡下方不留参差缺口。 */
+.smw-line-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+	gap: 12px;
+	align-items: stretch;
+}
+
+.smw-line-card {
+	min-width: 0;
+}
+
+.smw-line-card > .smw-kv {
+	flex: 1 0 auto;
+}
+
+.smw-line-card > .smw-line-actions {
+	margin-top: auto;
+	padding-top: 4px;
+}
+
+.smw-line-head strong {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+/* 份额条：flex 项默认 min-width:auto 会让 6.5em 基准被超长接口名的最小内容
+ * 宽度（可达 400px+）顶穿。显式 min-width 与断词后长标签折行、轨道不塌。 */
+.smw-bar-row {
+	min-width: 0;
+}
+
+.smw-bar-label {
+	flex: 0 1 11em;
+	min-width: 4em;
+	max-width: 38%;
+	line-height: 18px;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.smw-bar-track {
+	flex: 1 1 auto;
+	min-width: 48px;
+}
+
+.smw-bar-value {
+	flex: 0 0 3.8em;
+	white-space: nowrap;
+}
+
+.smw-bucket {
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	word-break: break-all;
+}
+
+.smw-order li,
+.smw-notes li {
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+/* 键值对与表单：第二列 minmax(0,1fr) 杜绝长值撑破列宽。 */
+.smw-kv {
+	grid-template-columns: minmax(6em, auto) minmax(0, 1fr);
+}
+
+.smw-kv dt {
+	overflow-wrap: anywhere;
+}
+
+.smw-kv dd {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.smw-form {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+
+.smw-field-label {
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.smw-select-btn,
+.smw-select-btn-label {
+	min-width: 0;
+}
+
+.smw-select-btn-label {
+	overflow-wrap: anywhere;
+}
+
+/* 按钮文案过长时折行而不是撑破容器；垂直内边距保证两行文字仍有呼吸空间。 */
+.smw-btn {
+	height: auto;
+	padding: 8px 20px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.smw-table {
+	max-width: 100%;
+	-webkit-overflow-scrolling: touch;
+}
+
+.smw-change-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+@media (max-width: 640px) {
+	.smw-section {
+		padding: 12px;
+		gap: 10px;
+	}
+	.smw-form,
+	.smw-line-grid,
+	.smw-kv {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.smw-line-grid {
+		gap: 10px;
+	}
+	.smw-kv {
+		row-gap: 2px;
+	}
+	.smw-kv dd {
+		margin-bottom: 10px;
+	}
+	.smw-kv dd:last-child {
+		margin-bottom: 0;
+	}
+	.smw-btn {
+		min-height: 44px;
+	}
+	.smw-bar-label {
+		flex-basis: 7.5em;
+		font-size: 13px;
+	}
+}
+
+/* ---------- 均衡 / 主备模式与动态参数卡片增强 ---------- */
+
+.smw-mode-banner {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+	align-items: flex-end;
+	margin-bottom: 4px;
+}
+
+.smw-mode-banner .smw-field {
+	flex: 1 1 320px;
+	min-width: 0;
+	margin-bottom: 0;
+}
+
+.smw-algo-note {
+	padding: 10px 14px;
+	border-radius: var(--smw-radius-card);
+	background: var(--smw-info-bg);
+	color: var(--smw-on-surface);
+	font-size: 13px;
+	line-height: 20px;
+	border-left: 4px solid var(--smw-info);
+}
+
+.smw-history-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.smw-history-item {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: baseline;
+	padding: 8px 12px;
+	border-radius: 8px;
+	background: var(--smw-muted-bg);
+	font-size: 13px;
+	line-height: 20px;
+	color: var(--smw-on-surface);
+	word-break: break-word;
+}
+
+.smw-history-time {
+	font-variant-numeric: tabular-nums;
+	color: var(--smw-muted-fg);
+	font-size: 12px;
+	flex-shrink: 0;
+}
+
+.smw-order-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	padding: 4px 0;
+}
+
+.smw-notes-block p {
+	margin: 4px 0 0;
+}
+
+@media (max-width: 640px) {
+	.smw-mode-banner .smw-field {
+		flex-basis: 100%;
+	}
+}

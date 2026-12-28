@@ -69,6 +69,7 @@ fn loads(names: &[&str]) -> BTreeMap<String, Load> {
                 (*n).to_string(),
                 Load {
                     measured: true,
+                    conns_measured: true,
                     ..Default::default()
                 },
             )

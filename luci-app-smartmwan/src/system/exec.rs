@@ -269,8 +269,13 @@ pub async fn run(inv: &Invocation) -> Result<Outcome> {
         match tokio::time::timeout(inv.timeout, collect).await {
             Ok(v) => v,
             Err(_) => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
+                // kill() 内部也会等子进程退出；极端 D 状态进程可能连 SIGKILL 都不立即收尸。
+                // 回收同样加超时兜底，超时后 drop 依赖 kill_on_drop(true) 补发信号。
+                let _ = tokio::time::timeout(Duration::from_secs(3), async {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                })
+                .await;
                 let elapsed = started.elapsed().as_millis() as u64;
                 return Err(Error::Timeout {
                     operation: format!("exec:{}", inv.label),
@@ -288,7 +293,7 @@ pub async fn run(inv: &Invocation) -> Result<Outcome> {
             });
         }
         Err(_) => {
-            let _ = child.kill().await;
+            let _ = tokio::time::timeout(Duration::from_secs(3), child.kill()).await;
             return Err(Error::Timeout {
                 operation: format!("exec:{}(wait)", inv.label),
                 elapsed_ms: started.elapsed().as_millis() as u64,

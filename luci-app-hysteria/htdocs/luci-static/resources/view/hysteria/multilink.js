@@ -388,17 +388,23 @@ function linkRow(st, l) {
 	else if (bundled && l.state == 'connected')
 		note = _('no join reported on this link\'s pppd log');
 
+	var serverCell = [];
+	if (l.transport == 'faketcp' || l.transport == 'udp') {
+		serverCell.push(E('span', {
+			'style': 'display:inline-block;margin-right:0.4em;padding:0 0.35em;border-radius:3px;font-size:0.8em;opacity:0.8;border:1px solid currentColor'
+		}, [ l.transport == 'faketcp' ? 'TCP' : 'UDP' ]));
+	}
+	serverCell.push(E('code', {}, [ (typeof l.server == 'string' && l.server != '') ? l.server : hy.NOT_KNOWN ]));
+	if (typeof l.origin == 'string' && l.origin != '') {
+		serverCell.push(' ');
+		serverCell.push(E('span', { 'style': 'opacity:0.65' }, [ '(%s)'.format(l.origin) ]));
+	}
+
 	return E('tr', { 'class': 'tr' }, [
 		E('td', { 'class': 'td', 'style': 'width:2em;opacity:0.6', 'data-title': COLUMNS.slot },
 			[ hy.figure(l.slot) ]),
 		E('td', { 'class': 'td', 'style': 'white-space:nowrap', 'data-title': COLUMNS.server },
-			(typeof l.origin == 'string' && l.origin != '')
-				? [
-					E('code', {}, [ (typeof l.server == 'string' && l.server != '') ? l.server : hy.NOT_KNOWN ]),
-					' ',
-					E('span', { 'style': 'opacity:0.65' }, [ '(%s)'.format(l.origin) ])
-				]
-				: E('code', {}, [ (typeof l.server == 'string' && l.server != '') ? l.server : hy.NOT_KNOWN ])),
+			serverCell),
 		E('td', {
 			'class': 'td',
 			'style': 'opacity:0.7',

@@ -428,7 +428,7 @@ return view.extend({
 				var r = env.data || {};
 				smartmwan.notify(E('p', [
 					'事务 ' + (r.id || '—') + '：' +
-					(r.ok ? (r.changed ? '已提交' : '无变更（幂等复核通过）') : '未提交')
+					(r.ok ? (r.changed ? '已提交' : '无变更（幂等复核通过）') : ('未提交' + (r.error ? '：' + r.error : (r.summary ? '（' + r.summary + '）' : ''))))
 				]), r.ok ? 'info' : 'warning');
 			} else {
 				smartmwan.notify(E('p', [
@@ -468,6 +468,7 @@ return view.extend({
 			'spellcheck': 'false',
 			'aria-label': '完整配置 JSON'
 		}, [ original ]);
+		ta.value = original;
 		ta.addEventListener('input', function() {
 			dirty = ta.value !== original;
 		});
@@ -478,7 +479,9 @@ return view.extend({
 			width: 560,
 			body: [
 				E('p', { 'class': 'smw-muted' }, [
-					'导入会整份替换当前配置，建议先复制一份留底。',
+					'导入会整份替换当前配置，建议先复制一份留底。'
+				]),
+				E('p', { 'class': 'smw-muted' }, [
 					'保存只写盘，仍需回到页面点「应用变更」才会下发到内核。'
 				]),
 				ta
@@ -492,8 +495,8 @@ return view.extend({
 					label: '关闭',
 					variant: 'text',
 					onClick: function(ctl) {
-						ctl.requestClose(null, 'button');
-						return false;   /* 关闭由 requestClose 走守卫，这里不重复关 */
+						ctl.closeViaGuard(null, 'button');
+						return false;   /* 关闭由 closeViaGuard 走守卫，这里不重复关 */
 					}
 				},
 				{
@@ -501,7 +504,10 @@ return view.extend({
 					variant: 'filled',
 					loadingText: '校验中…',
 					onClick: function() {
-						return self.importJson(ta.value);
+						return self.importJson(ta.value, function() {
+							dirty = false;
+							original = ta.value;
+						});
 					}
 				}
 			]
@@ -509,7 +515,7 @@ return view.extend({
 	},
 
 	/** 导入：先交给后端校验，通过才写盘。失败抛错，由 Drawer 就地显示并允许重试。 */
-	importJson: function(text) {
+	importJson: function(text, onSaved) {
 		var self = this;
 		var parsed;
 		try {
@@ -532,6 +538,8 @@ return view.extend({
 			if (!env || !env.ok)
 				throw new Error('保存失败：' + ((env && env.error && env.error.message) || '未知错误'));
 			var n = ((env.data && env.data.changes) || []).length;
+			if (typeof onSaved === 'function')
+				onSaved(parsed, env.data);
 			smartmwan.notify(E('p', [
 				'导入已写盘（' + n + ' 项变更）。确认无误后到「待下发变更」点应用。'
 			]), 'success');
@@ -558,8 +566,11 @@ return view.extend({
 			call('apply')({}).then(function(env) {
 				if (env && env.ok) {
 					var r = env.data || {};
-					task.done('事务 ' + (r.id || '—') + '：' +
-						(r.ok ? (r.changed ? '已提交' : '无变更（幂等复核通过）') : '未提交'));
+					if (r.ok)
+						task.done('事务 ' + (r.id || '—') + '：' +
+							(r.changed ? '已提交' : '无变更（幂等复核通过）'));
+					else
+						task.fail('事务未提交：' + (r.error || r.summary || '已回滚或未达到下发条件'));
 				} else {
 					task.fail('应用失败：' +
 						((env && env.error && env.error.message) || '未知错误'));
@@ -587,10 +598,12 @@ return view.extend({
 				return;
 			var task = smw.ui.Toast.progress({ message: '正在回滚并重新下发…', key: 'txn-rollback' });
 			call('rollback')({}).then(function(env) {
-				if (env && env.ok)
-					task.done('已回滚到 last-good 并重新下发');
+				/* rollback 返回 Receipt：必须检查回执 ok，失败时不报绿色成功。 */
+				if (env && env.ok && env.data && env.data.ok)
+					task.done('已回滚到 last-good 并重新下发（事务 ' + (env.data.id || '—') + '）');
 				else
-					task.fail('回滚失败：' + ((env && env.error && env.error.message) || '未知错误'));
+					task.fail('回滚未成功：' + ((env && env.data && (env.data.error || env.data.summary)) ||
+						(env && env.error && env.error.message) || '事务失败'));
 				smartmwan.refresh(self, ROOT);
 			}).catch(function(e) {
 				task.fail('RPC 失败：' + errText(e));
@@ -601,9 +614,13 @@ return view.extend({
 	handleReload: function() {
 		var self = this;
 		call('reload')({}).then(function(env) {
-			if (env && env.ok)
-				smartmwan.notify(E('p', [ (env.data && env.data.note) || '已重新读取' ]), 'info');
-			else
+			if (env && env.ok) {
+				var d = env.data || {};
+				var warn = d.reloaded === false || (d.parse_warnings && d.parse_warnings.length);
+				smartmwan.notify(E('p', [
+					d.note || (d.reloaded === false ? '配置重载未完成' : '已重新读取并下发配置')
+				]), warn ? 'warning' : 'info');
+			} else
 				smartmwan.notify(E('p', [
 					'重载失败：' + ((env && env.error && env.error.message) || '未知错误')
 				]), 'error');

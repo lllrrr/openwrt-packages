@@ -265,6 +265,14 @@ function open(kind, opts) {
 
 	ctl.close = function(value, reason) { forceClose(value, reason || 'program'); };
 	ctl.requestClose = requestClose;
+	/* 动作按钮的 onClick 执行期间 ctl.busy 为 true（防重复提交）。
+	 * 动作本身若代表「关闭」并想走 beforeClose 守卫，必须先退出 busy，
+	 * 否则 requestClose 会被自己的 busy 守卫直接 return（按钮点了没反应）。 */
+	ctl.closeViaGuard = function(value, reason) {
+		ctl.busy = false;
+		setActionsDisabled(false);
+		requestClose(value, reason);
+	};
 
 	/* ———————— 状态区 ———————— */
 

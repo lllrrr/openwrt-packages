@@ -70,6 +70,7 @@ fn loads(names: &[&str]) -> BTreeMap<String, Load> {
                     up_kbps: 0,
                     conn_limit: 0,
                     measured: true,
+                    conns_measured: true,
                 },
             )
         })

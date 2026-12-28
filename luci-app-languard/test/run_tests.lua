@@ -777,7 +777,7 @@ end)
 
 -- ---------- 8. zora.version & zora.system (semver + current_version + hot update guards) ----------
 with_tmpdir(function(dir)
-	check("zora.version returns 3.10.0", verm == "3.10.0")
+	check("zora.version returns 3.10.1", verm == "3.10.1")
 	check("compare_semver equal without/with v",
 		sysm.compare_semver("3.1.0", "3.1.0") == 0 and sysm.compare_semver("v3.1.0", "3.1.0") == 0 and sysm.compare_semver("3.1.0", "v3.1.0") == 0)
 	check("compare_semver less/greater across minor/patch/multi-digit",
@@ -787,14 +787,14 @@ with_tmpdir(function(dir)
 	local ver_f, st_f, chk_f = dir .. "/version", dir .. "/update-status.json", dir .. "/update-check.json"
 	local base_sdeps = { read_all = read_all, load_json_map = jsonm.load, save_json_map = jsonm.save }
 	sysm.setup({ version_file = ver_f, update_status_file = st_f, update_check_cache = chk_f, deps = base_sdeps })
-	check("current_version falls back to zora.version when version file missing", sysm.current_version() == "3.10.0")
+	check("current_version falls back to zora.version when version file missing", sysm.current_version() == "3.10.1")
 	write_all(ver_f, "  3.2.1 \n")
 	check("current_version reads and trims version file", sysm.current_version() == "3.2.1")
 	write_all(ver_f, "   \n")
-	check("current_version falls back to 3.10.0 when version file is blank", sysm.current_version() == "3.10.0")
+	check("current_version falls back to 3.10.1 when version file is blank", sysm.current_version() == "3.10.1")
 	local ust = sysm.updatestatus()
 	check("updatestatus returns idle + current when status file absent",
-		ust and ust.success == true and ust.state == "idle" and ust.current == "3.10.0")
+		ust and ust.success == true and ust.state == "idle" and ust.current == "3.10.1")
 	check("updateapply rejects shell injection version tags",
 		sysm.updateapply("3.2.0; rm -rf /").success == false and sysm.updateapply("$(id)").success == false)
 
@@ -815,7 +815,7 @@ with_tmpdir(function(dir)
 	local u1, u2, u3, u4
 	with_exec(function() return 0 end, function()
 		m_red = "302 https://github.com/rheatin/zora/releases/tag/v9.9.9\n"; u1 = sysm.updatecheck(true)
-		m_red = "302 https://github.com/rheatin/zora/releases/tag/v3.10.0\n"; u2 = sysm.updatecheck(true)
+		m_red = "302 https://github.com/rheatin/zora/releases/tag/v3.10.1\n"; u2 = sysm.updatecheck(true)
 		m_red = "302 https://github.com/rheatin/zora/releases\n"; u3 = sysm.updatecheck(true)
 		m_red = "000 \n"; u4 = sysm.updatecheck(true)
 	end)
@@ -824,7 +824,7 @@ with_tmpdir(function(dir)
 		and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v9.9.9"
 		and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v9.9.9/zora-9.9.9.tar.gz"
 		and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v9.9.9/zora-9.9.9.tar.gz.sha256")
-	check("updatecheck 403 redirect same version reports up_to_date", u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.10.0")
+	check("updatecheck 403 redirect same version reports up_to_date", u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "3.10.1")
 	check("updatecheck 403 redirect to /releases reports no_release", u3 and u3.status == "no_release" and u3.has_update == false)
 	check("updatecheck 403 with unreachable redirect reports offline HTTP 403", u4 and u4.status == "offline" and u4.error == "HTTP 403")
 
@@ -6444,6 +6444,463 @@ do
 		and H.core_src:find("nft list table inet zora_block", 1, true) ~= nil
 		and H.core_src:find("IDX.selfcheck_cached(15)", 1, true) ~= nil
 		and H.core_src:find("IDX.has_pending_oui(now)", 1, true) ~= nil)
+end
+
+-- ============================================================
+-- 37. GeoIP v2/v3 (.xdb IPv4+IPv6), UrlPack feeds & GeoIP enrichment
+-- ============================================================
+do
+	local geoip = require "zora.geoip"
+	local wgm = require "zora.wg"
+
+	local function pack_u16le(n)
+		return string.char(n % 256, math.floor(n / 256) % 256)
+	end
+	local function pack_u32le(n)
+		return string.char(
+			n % 256,
+			math.floor(n / 256) % 256,
+			math.floor(n / 65536) % 256,
+			math.floor(n / 16777216) % 256
+		)
+	end
+	local function ipv4_u32(a, b, c, d)
+		return a * 16777216 + b * 65536 + c * 256 + d
+	end
+	local function ipv6_be16(g)
+		return string.char(
+			math.floor(g[1] / 256), g[1] % 256, math.floor(g[2] / 256), g[2] % 256,
+			math.floor(g[3] / 256), g[3] % 256, math.floor(g[4] / 256), g[4] % 256,
+			math.floor(g[5] / 256), g[5] % 256, math.floor(g[6] / 256), g[6] % 256,
+			math.floor(g[7] / 256), g[7] % 256, math.floor(g[8] / 256), g[8] % 256
+		)
+	end
+
+	local function build_xdb_v4(path, rows)
+		local hdr = pack_u16le(3) .. pack_u16le(0) .. pack_u32le(1700000000)
+			.. pack_u32le(0) .. pack_u32le(0) .. pack_u16le(4) .. string.rep("\0", 256 - 18)
+		local data_base = 256 + 65536 * 8
+		local data_parts, data_off, buckets = {}, data_base, {}
+		for _, r in ipairs(rows) do
+			local reg = r.region
+			local d_ptr = data_off
+			data_parts[#data_parts + 1] = reg
+			data_off = data_off + #reg
+			local bk = r.s[1] * 256 + r.s[2]
+			buckets[bk] = buckets[bk] or {}
+			buckets[bk][#buckets[bk] + 1] = {
+				s_u32 = ipv4_u32(r.s[1], r.s[2], r.s[3], r.s[4]),
+				e_u32 = ipv4_u32(r.e[1], r.e[2], r.e[3], r.e[4]),
+				d_len = #reg,
+				d_ptr = d_ptr,
+			}
+		end
+		local data_blob = table.concat(data_parts)
+		local seg_parts, seg_off, vec_patches = {}, data_base + #data_blob, {}
+		for bk, list in pairs(buckets) do
+			table.sort(list, function(a, b) return a.s_u32 < b.s_u32 end)
+			local s_ptr = seg_off
+			for _, it in ipairs(list) do
+				seg_parts[#seg_parts + 1] = pack_u32le(it.s_u32) .. pack_u32le(it.e_u32)
+					.. pack_u16le(it.d_len) .. pack_u32le(it.d_ptr)
+				seg_off = seg_off + 14
+			end
+			vec_patches[bk] = { s_ptr = s_ptr, e_ptr = seg_off - 14 }
+		end
+		local fh = assert(io.open(path, "wb"))
+		fh:write(hdr)
+		fh:write(string.rep("\0", 65536 * 8))
+		fh:write(data_blob)
+		fh:write(table.concat(seg_parts))
+		for bk, vp in pairs(vec_patches) do
+			fh:seek("set", 256 + bk * 8)
+			fh:write(pack_u32le(vp.s_ptr) .. pack_u32le(vp.e_ptr))
+		end
+		fh:close()
+	end
+
+	local function build_xdb_v6(path, rows)
+		local hdr = pack_u16le(3) .. pack_u16le(0) .. pack_u32le(1700000000)
+			.. pack_u32le(0) .. pack_u32le(0) .. pack_u16le(6) .. string.rep("\0", 256 - 18)
+		local data_base = 256 + 65536 * 8
+		local data_parts, data_off, buckets = {}, data_base, {}
+		for _, r in ipairs(rows) do
+			local reg = r.region
+			local d_ptr = data_off
+			data_parts[#data_parts + 1] = reg
+			data_off = data_off + #reg
+			local sb, eb = ipv6_be16(r.s), ipv6_be16(r.e)
+			local b1, b2 = sb:byte(1, 2)
+			local bk = b1 * 256 + b2
+			buckets[bk] = buckets[bk] or {}
+			buckets[bk][#buckets[bk] + 1] = {
+				s_be = sb,
+				e_be = eb,
+				d_len = #reg,
+				d_ptr = d_ptr,
+			}
+		end
+		local data_blob = table.concat(data_parts)
+		local seg_parts, seg_off, vec_patches = {}, data_base + #data_blob, {}
+		for bk, list in pairs(buckets) do
+			table.sort(list, function(a, b) return a.s_be < b.s_be end)
+			local s_ptr = seg_off
+			for _, it in ipairs(list) do
+				seg_parts[#seg_parts + 1] = it.s_be .. it.e_be
+					.. pack_u16le(it.d_len) .. pack_u32le(it.d_ptr)
+				seg_off = seg_off + 38
+			end
+			vec_patches[bk] = { s_ptr = s_ptr, e_ptr = seg_off - 38 }
+		end
+		local fh = assert(io.open(path, "wb"))
+		fh:write(hdr)
+		fh:write(string.rep("\0", 65536 * 8))
+		fh:write(data_blob)
+		fh:write(table.concat(seg_parts))
+		for bk, vp in pairs(vec_patches) do
+			fh:seek("set", 256 + bk * 8)
+			fh:write(pack_u32le(vp.s_ptr) .. pack_u32le(vp.e_ptr))
+		end
+		fh:close()
+	end
+
+	-- 37a. Synthetic binary IPv4/IPv6 .xdb inspection, lookup, private filtering & short formatting
+	with_tmpdir(function(dir)
+		local v4_path = dir .. "/ip2region_v4.xdb"
+		local v6_path = dir .. "/ip2region_v6.xdb"
+		local bad_path = dir .. "/garbage.xdb"
+		build_xdb_v4(v4_path, {
+			{ s = { 1, 2, 3, 4 }, e = { 1, 2, 3, 4 }, region = "中国|上海|上海|电信|CN" },
+			{ s = { 1, 2, 3, 5 }, e = { 1, 2, 3, 5 }, region = "中国|香港|香港|Cloudflare|HK" },
+			{ s = { 8, 8, 8, 8 }, e = { 8, 8, 8, 8 }, region = "美国|0|0|0|US" },
+		})
+		build_xdb_v6(v6_path, {
+			{ s = { 0x240e, 0x1234, 0, 0, 0, 0, 0, 1 }, e = { 0x240e, 0x1234, 0, 0, 0, 0, 0, 1 }, region = "中国|广东省|深圳市|电信|CN" },
+		})
+		write_all(bad_path, "not-an-xdb-binary-payload-at-all")
+
+		local i4 = geoip.inspect_xdb(v4_path)
+		local i6 = geoip.inspect_xdb(v6_path)
+		local ib, ib_err = geoip.inspect_xdb(bad_path)
+		check("geoip.inspect_xdb identifies v4/v6 .xdb headers and rejects non-xdb garbage",
+			i4 and i4.ok == true and i4.family == "v4" and i4.ip_version == 4
+			and i6 and i6.ok == true and i6.family == "v6" and i6.ip_version == 6
+			and ib == nil and type(ib_err) == "string" and ib_err ~= "")
+
+		geoip.setup({
+			CFG_FILE = dir .. "/geoip.json",
+			MANAGED_DIR = dir .. "/ipdb",
+			DL_STATUS_FILE = dir .. "/dl.json",
+			V4_CANDIDATES = { v4_path },
+			V6_CANDIDATES = { v6_path },
+		})
+		local r_v4 = geoip.lookup("1.2.3.4")
+		local r_v6 = geoip.lookup("240e:1234::1")
+		local miss4 = geoip.lookup("9.9.9.9")
+		local miss6 = geoip.lookup("2001:4860::1")
+		local p_lan = geoip.lookup("192.168.1.1")
+		local p_10 = geoip.lookup("10.0.0.1")
+		local p_ll = geoip.lookup("fe80::1")
+		local p_ula = geoip.lookup("fc00::1")
+		local p_lo6 = geoip.lookup("::1")
+		check("geoip.lookup resolves exact IPv4 & IPv6 entries and returns nil on misses/private/ULA/link-local",
+			r_v4 == "中国|上海|上海|电信|CN"
+			and r_v6 == "中国|广东省|深圳市|电信|CN"
+			and miss4 == nil and miss6 == nil
+			and p_lan == nil and p_10 == nil and p_ll == nil and p_ula == nil and p_lo6 == nil)
+
+		check("geoip.short deduplicates province/city tokens and omits empty/zero fields",
+			geoip.short("1.2.3.4") == "上海 · 电信"
+			and geoip.short("1.2.3.5") == "香港 · Cloudflare"
+			and geoip.short("8.8.8.8") == "美国"
+			and geoip.short("240e:1234::1") == "广东 · 深圳 · 电信"
+			and geoip.short("192.168.1.1") == "")
+		geoip.setup({})
+	end)
+
+	-- 37b. geoip.status local-first vs managed auto-detect, geoip.set validation, geoip.delete safety
+	with_tmpdir(function(dir)
+		local mdir = dir .. "/managed"
+		local ext_dir = dir .. "/external"
+		nfs.mkdirr(mdir)
+		nfs.mkdirr(ext_dir)
+		local ext_v4 = ext_dir .. "/ip2region_v4.xdb"
+		local ext_v6 = ext_dir .. "/ip2region_v6.xdb"
+		local mgd_v4 = mdir .. "/ip2region_v4.xdb"
+		build_xdb_v4(ext_v4, { { s = { 1, 1, 1, 1 }, e = { 1, 1, 1, 1 }, region = "美国|0|0|Cloudflare|US" } })
+		build_xdb_v6(ext_v6, { { s = { 0x240e, 0x1234, 0, 0, 0, 0, 0, 1 }, e = { 0x240e, 0x1234, 0, 0, 0, 0, 0, 1 }, region = "中国|上海|上海|电信|CN" } })
+
+		geoip.setup({
+			CFG_FILE = dir .. "/geoip.json",
+			MANAGED_DIR = mdir,
+			DL_STATUS_FILE = dir .. "/dl.json",
+			V4_CANDIDATES = { mgd_v4, ext_v4 },
+			V6_CANDIDATES = { mdir .. "/ip2region_v6.xdb", ext_v6 },
+		})
+		local st_ext = geoip.status()
+		build_xdb_v4(mgd_v4, { { s = { 1, 2, 3, 4 }, e = { 1, 2, 3, 4 }, region = "中国|上海|上海|电信|CN" } })
+		geoip.close_all()
+		local st_mgd = geoip.status()
+		check("geoip.status distinguishes external auto-detected .xdb vs MANAGED_DIR managed .xdb",
+			st_ext and st_ext.success == true and st_ext.v4.active == true and st_ext.v4.path == ext_v4 and st_ext.v4.source == "system"
+			and st_mgd and st_mgd.success == true and st_mgd.v4.active == true and st_mgd.v4.path == mgd_v4 and st_mgd.v4.source == "managed")
+
+		local bad_miss = geoip.set({ v4_path = dir .. "/nope.xdb" })
+		local bad_fam = geoip.set({ v4_path = ext_v6 })
+		local ok_custom = geoip.set({ v4_path = ext_v4 })
+		local st_cust = geoip.status()
+		check("geoip.set rejects missing file and wrong IP family, and accepts valid custom .xdb path",
+			bad_miss and bad_miss.success == false
+			and bad_fam and bad_fam.success == false
+			and ok_custom and ok_custom.success == true
+			and st_cust and st_cust.v4.active == true and st_cust.v4.path == ext_v4 and st_cust.v4.source == "custom")
+
+		local del_ext = geoip.delete(ext_v4)
+		local ext_still_there = io.open(ext_v4, "rb")
+		if ext_still_there then ext_still_there:close() end
+		local del_mgd = geoip.delete("ip2region_v4")
+		local mgd_after = io.open(mgd_v4, "rb")
+		if mgd_after then mgd_after:close() end
+		check("geoip.delete removes managed .xdb cleanly and strictly refuses external paths outside MANAGED_DIR",
+			del_ext and del_ext.success == false and ext_still_there ~= nil
+			and del_mgd and del_mgd.success == true and mgd_after == nil)
+		geoip.setup({})
+	end)
+
+	-- 37c. feeds.parse_urlpack, feeds.merge_urlpack, feeds.feeddel cleanup & feeds.feedpresets
+	with_tmpdir(function(dir)
+		local apps_db = {
+			seq = 2,
+			apps = {
+				{ id = 1, name = "微信", class = "social", curated = true, sigs = { { proto = "tcp", host = "weixin.qq.com" } } },
+				{ id = 2, name = "测试游戏", class = "other", feed = "1", sigs = {
+					{ proto = "tcp", host = "old.example.net" },
+					{ proto = "tcp", host = "manual.example.net", manual = true },
+					{ proto = "udp", ip = "198.51.100.7" },
+				} },
+			},
+		}
+		feedm.setup(make_mock_deps(dir, {
+			load_apps = function() return apps_db end,
+			save_apps = function(d) apps_db = d; return true end,
+		}))
+		local added = feedm.feedadd("CN UrlPack", "https://example.com/appdpi.urlpack", 604800, "urlpack")
+		local fid = added and added.id
+		local raw_up = table.concat({
+			"# sample urlpack",
+			"[cats]",
+			"1\t视频直播",
+			"2\t电竞游戏",
+			"3\t人工智能",
+			"[urls]",
+			"test-video.example.com\t测试视频\t1",
+			"*.cdn.example.com\t测试视频\t1",
+			"game.example.net\t测试游戏\t2",
+			"bad..invalid\t测试游戏\t2",
+			"ai.example.org\t测试AI\t3",
+			"curated.example.com\t微信\t1",
+		}, "\n")
+		local parsed = feedm.parse_urlpack(raw_up)
+		check("feeds.parse_urlpack parses [cats]/[urls], maps Zora classes, and filters invalid domains",
+			parsed["测试视频"] and parsed["测试视频"].class == "video" and #parsed["测试视频"].domains == 2
+			and parsed["测试游戏"] and parsed["测试游戏"].class == "game" and #parsed["测试游戏"].domains == 1
+			and parsed["测试AI"] and parsed["测试AI"].class == "ai" and #parsed["测试AI"].domains == 1)
+
+		local made, updated, skipped = feedm.merge_urlpack({ id = fid, kind = "urlpack" }, parsed)
+		local by_name = {}
+		for _, a in ipairs(apps_db.apps) do by_name[a.name] = a end
+		local has_man, has_ip, has_new_dom, has_old_dom = false, false, false, false
+		for _, s in ipairs((by_name["测试游戏"] and by_name["测试游戏"].sigs) or {}) do
+			if s.host == "manual.example.net" and s.manual == true then has_man = true end
+			if s.ip == "198.51.100.7" then has_ip = true end
+			if s.host == "game.example.net" then has_new_dom = true end
+			if s.host == "old.example.net" then has_old_dom = true end
+		end
+		check("feeds.merge_urlpack protects curated apps, preserves manual/IP sigs, maps classes, and stamps feed id",
+			made == 2 and updated == 1 and skipped == 1
+			and by_name["微信"] and #by_name["微信"].sigs == 1 and by_name["微信"].sigs[1].host == "weixin.qq.com" and by_name["微信"].feed == nil
+			and by_name["测试视频"] and by_name["测试视频"].class == "video" and tostring(by_name["测试视频"].feed) == tostring(fid)
+			and by_name["测试AI"] and by_name["测试AI"].class == "ai" and tostring(by_name["测试AI"].feed) == tostring(fid)
+			and by_name["测试游戏"] and by_name["测试游戏"].class == "game"
+			and has_man and has_ip and has_new_dom and not has_old_dom)
+
+		local del_r = feedm.feeddel(fid)
+		local residue = 0
+		for _, a in ipairs(apps_db.apps) do
+			if tostring(a.feed or "") == tostring(fid) then residue = residue + 1 end
+		end
+		check("feeds.feeddel removes urlpack feed apps with zero residue while preserving curated apps",
+			del_r and del_r.success == true and residue == 0 and #apps_db.apps == 1 and apps_db.apps[1].name == "微信")
+
+		local pr = feedm.feedpresets()
+		local groups, ids = {}, {}
+		for _, p in ipairs((pr and pr.presets) or {}) do
+			groups[p.group] = true
+			ids[p.id] = p
+		end
+		check("feeds.feedpresets exposes both adblock and appid groups including zora-urlpack-cn, loyalsoldier-geosite, v2fly-dlc",
+			pr and pr.success == true and groups["adblock"] == true and groups["appid"] == true
+			and ids["zora-urlpack-cn"] and ids["zora-urlpack-cn"].kind == "urlpack"
+			and ids["loyalsoldier-geosite"] and ids["loyalsoldier-geosite"].kind == "geosite"
+			and ids["v2fly-dlc"] and ids["v2fly-dlc"].kind == "geosite")
+	end)
+
+	-- 37d. Backend GeoIP enrichment in liveflows, dnsradar, devapps.endpoints, wg.get & evlog.list
+	with_tmpdir(function(dir)
+		local cur_now = 1700002000
+		local geo_map = {
+			["1.2.3.4"] = "上海 · 电信",
+			["8.8.8.8"] = "美国",
+			["93.184.216.34"] = "美国 · Edgecast",
+			["203.0.113.5"] = "香港 · Cloudflare",
+		}
+		local lf_geo_calls = 0
+		local function stub_geo(ip)
+			return geo_map[ip] or ""
+		end
+		local function spy_lf_geo(ip)
+			lf_geo_calls = lf_geo_calls + 1
+			return geo_map[ip] or ""
+		end
+
+		jsonm.save_features(dir, "full")
+		local dns_ips_path = dir .. "/dns_ips.json"
+		jsonm.save(dns_ips_path, {
+			["1.2.3.4"] = { h = "sh.example.com", t = cur_now - 5, a = "WeChat" },
+			["8.8.8.8"] = { h = "dns.google", t = cur_now - 10, a = "Google" },
+		})
+
+		modm.setup(make_mock_deps(dir, {
+			now_fn = function() return cur_now end,
+			lan_topology = netm.build_lan_topology({ { dev = "br-lan", ip = "192.168.1.1", plen = 24 } }, { ts = cur_now }),
+			DNS_IPS = dns_ips_path,
+			NF_CONNTRACK = dir .. "/missing_ct",
+			HONK_SEEN = dir .. "/missing_honk.json",
+			NF_CT = dir .. "/missing_nf.json",
+			geo_short = spy_lf_geo,
+			conn_snapshot = function()
+				return {
+					ts = cur_now,
+					honk = {
+						{ id = "h1", src_ip = "192.168.1.50", src_port = 50001, dst_ip = "1.2.3.4", dst_port = 443, proto = "tcp", domain = "a.example", outbound = "direct", up = 5000, dn = 9000 },
+						{ id = "h2", src_ip = "192.168.1.50", src_port = 50002, dst_ip = "93.184.216.34", dst_port = 443, proto = "tcp", domain = "b.example", outbound = "Proxy", node = "US-01", up = 2000, dn = 4000 },
+						{ id = "h3", src_ip = "192.168.1.50", src_port = 50003, dst_ip = "203.0.113.5", dst_port = 443, proto = "tcp", domain = "c.example", outbound = "Proxy", node = "HK-01", up = 1000, dn = 2000 },
+						{ id = "h4", src_ip = "192.168.1.50", src_port = 50004, dst_ip = "1.2.3.4", dst_port = 8443, proto = "tcp", domain = "d.example", outbound = "direct", up = 500, dn = 1000 },
+						{ id = "h5", src_ip = "192.168.1.50", src_port = 50005, dst_ip = "192.168.1.99", dst_port = 80, proto = "tcp", domain = "lan.local", outbound = "direct", up = 400, dn = 600 },
+						{ id = "h6", src_ip = "192.168.1.50", src_port = 50006, dst_ip = "8.8.8.8", dst_port = 443, proto = "tcp", domain = "e.example", outbound = "direct", up = 100, dn = 200 },
+					},
+					ct = {},
+				}
+			end,
+			proxy = {
+				detect = function() return { engine = "honk", label = "Honk" } end,
+				fetch_connections = function() return {} end,
+				probe_proxy_latency = function() return nil end,
+			},
+		}))
+		local lf = modm.liveflows(5, "all", "")
+		local fl = lf and lf.flows or {}
+		check("modules.liveflows attaches dst_geo post-truncation (only top-N public IPs looked up)",
+			#fl == 5 and fl[1].dst_ip == "1.2.3.4" and fl[1].dst_geo == "上海 · 电信"
+			and fl[2].dst_ip == "93.184.216.34" and fl[2].dst_geo == "美国 · Edgecast"
+			and fl[3].dst_ip == "203.0.113.5" and fl[3].dst_geo == "香港 · Cloudflare"
+			and fl[4].dst_ip == "1.2.3.4" and fl[4].dst_geo == "上海 · 电信"
+			and fl[5].dst_ip == "192.168.1.99" and fl[5].dst_geo == ""
+			and lf_geo_calls == 3)
+
+		local dr = modm.dnsradar("24h")
+		local s_by_ip = by_key(dr and dr.samples or {}, "ip")
+		check("modules.dnsradar attaches samples[].geo via geo_short",
+			s_by_ip["1.2.3.4"] and s_by_ip["1.2.3.4"].geo == "上海 · 电信"
+			and s_by_ip["8.8.8.8"] and s_by_ip["8.8.8.8"].geo == "美国")
+
+		devapps.setup(make_mock_deps(dir, {
+			now_fn = function() return cur_now end,
+			ip_to_mac = function() return { ["192.168.1.50"] = "aa:bb:cc:dd:ee:01" } end,
+			geo_short = stub_geo,
+		}))
+		devapps.record_batch(cur_now, {
+			{ ip = "192.168.1.50", app = "TestApp", bytes = 10000, up = 2000, dn = 8000, host = "api.testapp.example", dst_ip = "1.2.3.4", mode = "direct" },
+		})
+		local ep_r = devapps.endpoints("TestApp", "", "", cur_now, { learned_ips = { "8.8.8.8" } })
+		check("devapps.endpoints attaches ip_geos map for endpoint and learned public IPs",
+			ep_r and ep_r.success == true and type(ep_r.ip_geos) == "table"
+			and ep_r.ip_geos["1.2.3.4"] == "上海 · 电信"
+			and ep_r.ip_geos["8.8.8.8"] == "美国")
+
+		local k1_b64 = wgm._bytes_to_b64(string.rep("A", 32))
+		local k1_hex = wgm._b64_to_hex(k1_b64)
+		local wg_conf = dir .. "/wg0.conf"
+		local wg_meta = dir .. "/wg-peers.json"
+		write_all(wg_conf, table.concat({
+			"[Interface]",
+			"PrivateKey = " .. k1_b64,
+			"Address = 10.66.0.1/24",
+			"ListenPort = 51820",
+			"",
+			"[Peer]",
+			"PublicKey = " .. k1_b64,
+			"AllowedIPs = 10.66.0.2/32",
+			"",
+		}, "\n"))
+		jsonm.save(wg_meta, { server_public_key = "srv_pub", peers = { [k1_b64] = { name = "Phone" } } })
+		wgm.setup({
+			engine_override = "wireguard-go", iface = "wg0",
+			conf = wg_conf, peers_file = wg_meta,
+			init = dir .. "/wg-go", rcdir = dir .. "/rc.d",
+			mock_now = cur_now,
+			geo_short = stub_geo,
+			mock_uapi = table.concat({
+				"listen_port=51820",
+				"public_key=" .. k1_hex,
+				"endpoint=203.0.113.5:41234",
+				"last_handshake_time_sec=" .. tostring(cur_now - 10),
+				"rx_bytes=1024",
+				"tx_bytes=2048",
+				"allowed_ip=10.66.0.2/32",
+				"errno=0",
+				"",
+			}, "\n"),
+			mock_ip_addr = { addr = "2: wg0 inet 10.66.0.1/24 scope global wg0", link = "2: wg0: <POINTOPOINT,UP> mtu 1380" },
+			mock_exec = function(cmd)
+				if cmd:find("wireguard%-go %-%-version") then return "wireguard-go v0.0.20230223" end
+				if cmd:find("ps w") then return "123 wireguard-go wg0" end
+				return ""
+			end,
+		})
+		local wgr = wgm.get()
+		check("wg.get attaches peers[].endpoint_geo via geo_short",
+			wgr and wgr.success == true and #wgr.peers == 1
+			and wgr.peers[1].endpoint == "203.0.113.5:41234"
+			and wgr.peers[1].endpoint_geo == "香港 · Cloudflare")
+		wgm.setup({})
+
+		evm.setup(make_mock_deps(dir, {
+			now_fn = function() return cur_now end,
+			geo_short = stub_geo,
+		}))
+		evm.append("warn", "auth", "ssh_failure", "root@1.2.3.4 failed", { ip = "1.2.3.4", user = "root" }, cur_now)
+		local evr = evm.list({ limit = 10 })
+		check("evlog.list attaches entries[].geo from meta.ip via geo_short",
+			evr and evr.success == true and #(evr.entries or {}) >= 1
+			and evr.entries[1].geo == "上海 · 电信")
+	end)
+
+	-- 37e. zora.core RPC schema, HANDLERS & dual ACL registration for GeoIP RPCs
+	local cl = core_list()
+	check("geoipstatus/geoipset/geoipdownload/geoipdel registered in zora.core RPC_SCHEMA, HANDLERS, and both ACL files",
+		cl ~= nil
+		and cl.geoipstatus ~= nil and cl.geoipset ~= nil and cl.geoipdownload ~= nil and cl.geoipdel ~= nil
+		and H.core_src:find('geoipstatus        = { f = function() return methods.geoipstatus() end, arrays = { "presets", "local_found" } }', 1, true) ~= nil
+		and H.core_src:find("geoipset           =", 1, true) ~= nil
+		and H.core_src:find("geoipdownload      =", 1, true) ~= nil
+		and H.core_src:find("geoipdel           =", 1, true) ~= nil
+		and H.core_src:find("geo_short = IDX.geo_short", 1, true) ~= nil
+		and H.core_src:find("top_flows[i].geo = IDX.geo_short(top_flows[i].dst)", 1, true) ~= nil
+		and acl_has("read", "geoipstatus")
+		and acl_has("write", "geoipset")
+		and acl_has("write", "geoipdownload")
+		and acl_has("write", "geoipdel"))
 end
 
 print(string.format("\n%d passed, %d failed", pass, fail))

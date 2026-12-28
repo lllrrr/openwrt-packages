@@ -2,10 +2,10 @@
 //!
 //! # 语义（与 UI 文案一一对应）
 //!
-//! * **顺序**：`global.primary` 优先，其次按 `global.backup_order` 列出的顺序，
-//!   最后把其余线路按槽位（槽位由 `system::assign_slots` 依 role/priority/name
-//!   分配）补齐。顺序完全确定，不随运行时健康抖动而改变 —— 否则「主线路」这个
-//!   概念就没有意义了。
+//! * **顺序**：`global.primary` 优先（未指定 `global.primary` 时先取 `role=primary` 的启用线路），
+//!   其次按 `global.backup_order` 列出的顺序，最后把其余非 monitor 线路按「启用优先 →
+//!   `priority` 数值小优先 → 名称字典序」补齐（槽位仍只由配置顺序分配，不决定主备优先级）。
+//!   顺序完全确定，不随运行时健康抖动而改变 —— 否则「主线路」这个概念就没有意义了。
 //! * **切换**：当前活动线路不可用（FAILED / UNKNOWN / 维护 / 静态阻断 / 已从配置
 //!   消失）即切到顺序里下一条可用的线路。
 //! * **回切**：仅当 `failback=auto` 且更高优先线路同时满足
@@ -40,6 +40,12 @@ pub struct LineState {
     pub consec_ok: u32,
     /// 进入当前状态的时间（回切延迟以此为基准）。
     pub state_since_ms: u64,
+    /// 配置优先级：数值越小越优先（主备顺序兜底排序依据）。
+    pub priority: u16,
+    /// 角色为 `primary`：仅在 `global.primary` 未显式指定时参与顺序前列排序。
+    pub primary_role: bool,
+    /// 仅观察（monitor）线路：永不承载普通流量、不参与主备顺序与接管。
+    pub monitor: bool,
 }
 
 impl LineState {
@@ -47,7 +53,8 @@ impl LineState {
     ///
     /// UNKNOWN 明确排除：没验证过的线路不能接流量。
     pub fn usable_as_active(&self) -> bool {
-        self.enabled
+        !self.monitor
+            && self.enabled
             && !self.maintenance
             && self.blocked.is_none()
             && self.state.carries_normal_traffic()
@@ -109,7 +116,9 @@ impl Decision {
         vec![self.active_slot(slots); buckets]
     }
 
-    /// 待命线路（顺序里排在活动线路之后且本身可用的）。
+    /// 待命线路（顺序里除当前活动线路之外、所有本身可用的非 monitor 线路）。
+    /// 手动回切/无自动回切时当前活动线路可能排在健康主线路之后，旧版只列「排在后面」
+    /// 的线路会把健康的主线路漏在待命列表之外。
     pub fn standby(&self, lines: &[LineState]) -> Vec<String> {
         let cur = match &self.active {
             Some(c) => c.clone(),
@@ -117,8 +126,7 @@ impl Decision {
         };
         self.order
             .iter()
-            .skip_while(|n| **n != cur)
-            .skip(1)
+            .filter(|n| **n != cur)
             .filter(|n| {
                 lines
                     .iter()
@@ -132,14 +140,16 @@ impl Decision {
 }
 
 /// 有状态的主备机：记住当前活动线路、上次切换时间与回切去抖进度。
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Machine {
     active: Option<String>,
     last_switch_ms: u64,
     /// 回切去抖：(目标线路, 去抖器)。
     failback: Option<(String, Debounce)>,
-    /// RPC 强制目标（可用期间生效）。
+    /// RPC 强制目标（可用期间生效，直到显式取消）。
     forced: Option<String>,
+    /// 一次性手动切换指令：消费一次即清除，绝不写入持久 `forced`。
+    once: Option<String>,
 }
 
 impl Machine {
@@ -174,6 +184,13 @@ impl Machine {
         self.failback = None;
     }
 
+    /// 一次性手动切换（如「立即回切到主线路」）：下一轮 `decide` 若目标可用即切换一次，
+    /// **不写入持久 `forced`**。目标此刻不可用时直接丢弃该一次性意图，后续回到正常自动逻辑。
+    pub fn switch_once(&mut self, target: &str) {
+        self.once = Some(target.to_string());
+        self.failback = None;
+    }
+
     /// 配置变更后复位去抖计时，避免带着旧配置的计数做新决策。
     pub fn reset_debounce(&mut self) {
         self.failback = None;
@@ -194,6 +211,25 @@ impl Machine {
             })
             .map(|n| n.as_str())
             .collect();
+
+        // 0) 一次性手动切换意图：目标可用则立即切换一次并清空（不写 forced，不受最小间隔阻塞）；
+        //    目标不可用则丢弃该一次性意图，转入下方常规自动逻辑。
+        if let Some(target) = self.once.take() {
+            if by_name
+                .get(target.as_str())
+                .map(|l| l.usable_as_active())
+                .unwrap_or(false)
+            {
+                self.failback = None;
+                let is_same = self.active.as_deref() == Some(target.as_str());
+                let reason = if is_same {
+                    format!("已在主线路 {target} 上，无需切换（一次性指令已消费）")
+                } else {
+                    format!("手动立即切换到 {target}（一次性切换，不保留强制标记）")
+                };
+                return self.commit(Some(target), &order, now_ms, reason, None, false);
+            }
+        }
 
         // 1) 强制目标优先（可用即生效）。
         if let Some(f) = self.forced.clone() {
@@ -420,7 +456,7 @@ fn waiting_for_higher(
     }
 }
 
-/// 把名字加入顺序表（去重 + 必须真实存在）。
+/// 把名字加入顺序表（去重 + 必须真实存在 + 排除 monitor 仅观察线路）。
 fn push_unique(out: &mut Vec<String>, lines: &[LineState], name: &str) {
     let name = name.trim();
     if name.is_empty() {
@@ -429,31 +465,45 @@ fn push_unique(out: &mut Vec<String>, lines: &[LineState], name: &str) {
     if out.iter().any(|n| n == name) {
         return;
     }
-    if lines.iter().any(|l| l.name == name) {
+    if lines.iter().any(|l| l.name == name && !l.monitor) {
         out.push(name.to_string());
     }
 }
 
-/// 生成主备顺序：显式主线路 → `backup_order` → 其余按槽位补齐。
+/// 生成主备顺序：显式 `global.primary`（未填时取 `primary_role`）→ `backup_order` →
+/// 其余非 monitor 线路按「启用优先、`priority` 数值小优先、名称字典序」补齐。
 pub fn order(cfg: &GlobalConfig, lines: &[LineState]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    // 1) global.primary。未填写时**不猜测**主线路是谁：直接按 backup_order、
-    //    再按槽位补齐。槽位由 `system::assign_slots` 按配置顺序与 role/priority
-    //    分配，因此结果仍然完全确定；校验层会就「主备模式未指定 primary」给出警告。
+    // 1) 显式主线路；未显式指定时以 role=primary 的非 monitor 线路按 priority 顺序补入主位。
     if !cfg.primary.trim().is_empty() {
         push_unique(&mut out, lines, &cfg.primary);
+    } else {
+        let mut primaries: Vec<&LineState> = lines
+            .iter()
+            .filter(|l| !l.monitor && l.primary_role)
+            .collect();
+        primaries.sort_by(|a, b| {
+            b.enabled
+                .cmp(&a.enabled)
+                .then_with(|| a.priority.cmp(&b.priority))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        for l in primaries {
+            push_unique(&mut out, lines, &l.name);
+        }
     }
     // 2) 显式备份顺序。
     for n in &cfg.backup_order {
         push_unique(&mut out, lines, n);
     }
-    // 3) 剩余线路：启用者优先，其次按槽位（= role/priority/name 的既定顺序）。
+    // 3) 剩余非 monitor 线路：启用者优先，其次 priority 数值小者优先（修旧版只看槽位、不看 priority 的不一致），
+    //    同优先级按名称字典序保证跨重启确定。
     let mut rest: Vec<&LineState> = lines.iter().filter(|l| !out.contains(&l.name)).collect();
     rest.sort_by(|a, b| {
-        a.enabled
-            .cmp(&b.enabled)
-            .reverse()
-            .then_with(|| a.slot.cmp(&b.slot))
+        b.enabled
+            .cmp(&a.enabled)
+            .then_with(|| a.priority.cmp(&b.priority))
+            .then_with(|| a.name.cmp(&b.name))
     });
     for l in rest {
         push_unique(&mut out, lines, &l.name);
@@ -466,7 +516,7 @@ pub fn missing_from_order(cfg: &GlobalConfig, lines: &[LineState]) -> Vec<String
     let o = order(cfg, lines);
     lines
         .iter()
-        .filter(|l| l.enabled && !o.contains(&l.name))
+        .filter(|l| l.enabled && !l.monitor && !o.contains(&l.name))
         .map(|l| l.name.clone())
         .collect()
 }
@@ -487,6 +537,9 @@ mod tests {
             warmup_remaining_ms: 0,
             consec_ok: 5,
             state_since_ms: 0,
+            priority: slot as u16,
+            primary_role: false,
+            monitor: false,
         }
     }
 
@@ -893,5 +946,103 @@ mod tests {
             "启用者优先，停用线路仍列出但排在后面"
         );
         assert_eq!(missing_from_order(&c, &extra), Vec::<String>::new());
+    }
+
+    #[test]
+    fn monitor_lines_are_never_in_order_or_takeover() {
+        let mut c = cfg();
+        c.primary = "wan1".into();
+        c.backup_order = vec!["mon".into(), "wan2".into()];
+        let mut mon = line("mon", 4, State::Healthy);
+        mon.monitor = true;
+        let mut ls = lines();
+        ls.insert(1, mon);
+        let o = order(&c, &ls);
+        assert!(
+            !o.contains(&"mon".to_string()),
+            "monitor 不得出现在主备顺序：{o:?}"
+        );
+        assert_eq!(o, vec!["wan1", "wan2", "wan3"]);
+        assert_eq!(missing_from_order(&c, &ls), Vec::<String>::new());
+
+        // 主线路宕机时绝不能把流量切到健康的 monitor 线路上。
+        let mut m = Machine::new();
+        ls[0].state = State::Failed; // wan1 Failed
+        let d = m.decide(&c, &ls, 1_000);
+        assert_eq!(d.active.as_deref(), Some("wan2"));
+
+        // 全部普通线路都挂、仅剩 monitor 健康：必须判定全灭而不是切到 monitor。
+        ls[1].state = State::Failed; // mon 或 wan2 索引：显式按名字改
+        for l in ls.iter_mut() {
+            if !l.monitor {
+                l.state = State::Failed;
+            }
+        }
+        let d2 = m.decide(&c, &ls, 2_000);
+        assert_eq!(d2.active, None);
+        assert!(d2.all_dead);
+    }
+
+    #[test]
+    fn order_uses_priority_and_primary_role_when_global_primary_unset() {
+        let mut c = cfg();
+        c.primary = String::new();
+        c.backup_order = vec![];
+        let mut a = line("zeta", 1, State::Healthy);
+        a.priority = 50;
+        let mut b = line("alpha", 2, State::Healthy);
+        b.priority = 200;
+        let mut p = line("mid", 3, State::Healthy);
+        p.priority = 300;
+        p.primary_role = true;
+        let o = order(&c, &[b, a, p]);
+        assert_eq!(
+            o,
+            vec!["mid", "zeta", "alpha"],
+            "global.primary 空时先 primary_role，再按 priority 数值排序"
+        );
+    }
+
+    #[test]
+    fn switch_once_does_not_pollute_persistent_forced() {
+        let c = cfg();
+        let ls = lines();
+        let mut m = Machine::new();
+        let _ = m.decide(&c, &ls, 1_000);
+        m.switch_once("wan3");
+        let d = m.decide(&c, &ls, 2_000);
+        assert_eq!(d.active.as_deref(), Some("wan3"));
+        assert_eq!(m.forced(), None, "一次性切换绝不留持久 forced 标记");
+        // 主线路故障/恢复的自动逻辑后续照常工作，不会被强制标记永久绑死。
+        let mut ls2 = ls.clone();
+        ls2[2].state = State::Failed; // wan3 故障
+        let d2 = m.decide(&c, &ls2, 3_000);
+        assert_ne!(d2.active.as_deref(), Some("wan3"));
+        assert!(d2.reason.contains("wan3 不可用"), "{}", d2.reason);
+    }
+
+    #[test]
+    fn standby_lists_all_other_usable_lines_even_ahead_of_active() {
+        // 手动/不回切状态：当前活动是顺序靠后的 wan2，排在前面的健康 wan1 也应属于待命可回切对象。
+        let mut c = cfg();
+        c.failback = Failback::Manual;
+        c.primary = "wan2".into();
+        c.backup_order = vec!["wan1".into()];
+        // 交换顺序：wan1 是配置第一顺位，手动切到排第二的 wan2 后 wan1 恢复健康
+        c.primary = "wan1".into();
+        c.backup_order = vec!["wan2".into()];
+        let ls = lines();
+        let mut m = Machine::new();
+        m.force("wan2");
+        let d0 = m.decide(&c, &ls, 1_000);
+        assert_eq!(d0.active.as_deref(), Some("wan2"));
+        m.release_forced();
+        let d = m.decide(&c, &ls, 2_000);
+        assert_eq!(d.active.as_deref(), Some("wan2"), "manual 下保持 wan2");
+        let sb = d.standby(&ls);
+        assert!(
+            sb.contains(&"wan1".to_string()),
+            "健康但排在当前线路前面的 wan1 必须在待命列表: {sb:?}"
+        );
     }
 }

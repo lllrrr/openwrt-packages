@@ -473,7 +473,10 @@ fn hash_expr(
         Algorithm::SrcIpDstIp
         | Algorithm::LeastNewConnections
         | Algorithm::LeastTraffic
-        | Algorithm::WeightedHash => {
+        | Algorithm::WeightedHash
+        | Algorithm::WeightedEcmp => {
+            // WeightedEcmp 未实现独立内核多路径：这里落到与 WeightedHash 完全一致的表达式，
+            // 保证任何调用方都不会因为哈希表达式为 None 而漏装桶规则。
             format!("{saddr} . {daddr}")
         }
         Algorithm::SrcIpDstIpDstPort if ports => format!("{saddr} . {daddr} . th dport"),
@@ -483,8 +486,6 @@ fn hash_expr(
             V6 => format!("meta l4proto . {saddr} . th sport . {daddr} . th dport"),
         },
         Algorithm::FullFiveTuple => format!("{saddr} . {daddr}"),
-        // 由内核 nexthop 权重决定出口，不需要 nft 分桶。
-        Algorithm::WeightedEcmp => return None,
     };
     Some((sel, expr))
 }
@@ -493,21 +494,17 @@ fn hash_expr(
 ///
 /// 参数收成一个 `&Input` 而不是 9 个位置参数：这些值本来就同源，拆开传既容易在调用点
 /// 写错顺序（`gen` 与 `seed` 同为整数，换位不会报错），也让签名难以演进。
-fn bucket_rule(
-    input: &Input<'_>,
-    family: Family,
-    chain: &'static str,
-    tag: &str,
-) -> Option<BucketBody> {
-    let alg = input.algorithm;
+/// 生成一个族的数据面桶规则：端口哈希算法在支持 `th_payload` 时返回两条
+/// （TCP/UDP 端口哈希主规则 + 无端口地址哈希兜底规则，覆盖 ICMP 等非 TCP/UDP 流量）。
+/// 每条规则标签唯一，供 `hot_replace` 按 comment 定位 handle 逐条原子替换。
+fn bucket_rules(input: &Input<'_>, family: Family, chain: &'static str) -> Vec<BucketBody> {
+    let alg = input.algorithm.data_plane();
     let caps = input.caps;
     let buckets = input.buckets;
     let ports = matches!(
         alg,
         Algorithm::SrcIpSrcPort | Algorithm::SrcIpDstIpDstPort | Algorithm::FullFiveTuple
     );
-    // 端口参与的算法：先出「有端口」的规则，未命中（其它协议）再落到无端口版本。
-    let (sel, expr) = hash_expr(alg, family, ports && caps.th_payload, caps)?;
     let mut map_txt = String::from("{ ");
     // `build()` 已校验 bucket_map 长度等于 buckets，因此枚举下标即桶号。
     for (b, &slot) in input.bucket_map.iter().enumerate() {
@@ -524,14 +521,42 @@ fn bucket_rule(
     } else {
         String::new()
     };
-    let body = format!(
-        "meta mark == 0 ct state new {sel}meta mark set jhash {expr}{seed_txt} mod {buckets} map {map_txt} ct mark set meta mark accept comment \"{tag}\""
-    );
-    Some(BucketBody {
+    let fam_tag = match family {
+        Family::V4 => "v4",
+        Family::V6 => "v6",
+    };
+    let build_body = |ports_match: bool, tag: &str| -> String {
+        let use_ports = ports && caps.th_payload && ports_match;
+        let (sel, expr) = match hash_expr(alg, family, use_ports, caps) {
+            Some(v) => v,
+            None => {
+                let (sa, da) = match family {
+                    Family::V4 => ("ip saddr", "ip daddr"),
+                    Family::V6 => ("ip6 saddr", "ip6 daddr"),
+                };
+                (String::new(), format!("{sa} . {da}"))
+            }
+        };
+        format!(
+            "meta mark == 0 ct state new {sel}meta mark set jhash {expr}{seed_txt} mod {buckets} map {map_txt} ct mark set meta mark accept comment \"{tag}\""
+        )
+    };
+    let mut out = Vec::new();
+    let main_tag = format!("smw:bucket:{fam_tag}");
+    out.push(BucketBody {
         chain,
-        comment: tag.to_string(),
-        body,
-    })
+        comment: main_tag.clone(),
+        body: build_body(true, &main_tag),
+    });
+    if ports && caps.th_payload {
+        let fb_tag = format!("smw:bucket-np:{fam_tag}");
+        out.push(BucketBody {
+            chain,
+            comment: fb_tag.clone(),
+            body: build_body(false, &fb_tag),
+        });
+    }
+    out
 }
 
 /// 生成完整 nft 程序。
@@ -962,33 +987,29 @@ pub fn build(input: &Input) -> Result<Program> {
             .iter()
             .any(|l| input.bucket_map.contains(&l.slot))
     {
+        if input.algorithm == Algorithm::WeightedEcmp {
+            issues.push(warn(
+                "smartmwan.global.algorithm",
+                "内核加权 ECMP 多路径下发尚未实现，桶规则已自动降级为加权哈希（WeightedHash）".into(),
+                Some("实际下发行为与 weighted_hash 一致，可在均衡页直接选择 weighted_hash 消除本提示".into()),
+            ));
+        }
+        let raw_ports = matches!(
+            input.algorithm,
+            Algorithm::SrcIpSrcPort | Algorithm::SrcIpDstIpDstPort | Algorithm::FullFiveTuple
+        );
+        if raw_ports && !input.caps.th_payload {
+            issues.push(warn(
+                "smartmwan.global.algorithm",
+                "设备 nft 不支持 th_payload 端口匹配，该端口哈希算法已退回无端口地址哈希下发桶规则"
+                    .into(),
+                Some("可改用源地址/源+目的地址哈希，或升级内核 nftables".into()),
+            ));
+        }
         for fam in input.families {
-            if let Some(bb) = bucket_rule(
-                input,
-                *fam,
-                CHAIN_PREROUTING,
-                &format!(
-                    "smw:bucket:{}",
-                    match fam {
-                        Family::V4 => "v4",
-                        Family::V6 => "v6",
-                    }
-                ),
-            ) {
+            for bb in bucket_rules(input, *fam, CHAIN_PREROUTING) {
                 chain_rules.push(bb.body.clone());
                 p.buckets.push(bb);
-            } else if matches!(input.algorithm, Algorithm::WeightedEcmp) {
-                issues.push(warn(
-                    "smartmwan.global.algorithm",
-                    "加权 ECMP 需要内核 nexthop 权重支持，本版本尚未实现".into(),
-                    Some("请改用加权哈希（weighted_hash），行为等价且可观测".into()),
-                ));
-            } else {
-                issues.push(warn(
-                    "smartmwan.global.algorithm",
-                    "设备 nft 不支持该算法所需的哈希/端口语法，普通流量不重新分桶".into(),
-                    Some("退回按链路优先级选路（main 表）".into()),
-                ));
             }
         }
     }
@@ -1848,19 +1869,64 @@ mod tests {
     }
 
     #[test]
-    fn weighted_ecmp_is_reported_unimplemented_not_silently_wrong() {
+    fn weighted_ecmp_is_reported_unimplemented_and_falls_back_to_weighted_hash() {
         let lines = vec![line("wan", 1), line("wan2", 2)];
         let map = map_all(&[1, 2], 4);
         let lan = vec!["br-lan".to_string()];
         let mut inp = input(&lines, &map, &lan);
         inp.algorithm = Algorithm::WeightedEcmp;
         let p = build(&inp).unwrap();
-        assert!(p.buckets.is_empty(), "ECMP 不通过 nft 桶实现");
+        assert_eq!(
+            p.buckets.len(),
+            1,
+            "降级后必须真实下发加权哈希桶规则而不是零条规则"
+        );
         assert!(
-            p.issues.iter().any(|i| i.message.contains("尚未实现")),
-            "必须如实说明未实现: {:?}",
+            p.buckets[0].body.contains("jhash ip saddr . ip daddr"),
+            "{}",
+            p.buckets[0].body
+        );
+        assert!(p.buckets[0].body.contains("comment \"smw:bucket:v4\""));
+        assert!(
+            p.issues
+                .iter()
+                .any(|i| i.message.contains("尚未实现") && i.message.contains("降级")),
+            "必须如实说明未实现且已降级: {:?}",
             p.issues
         );
+    }
+
+    #[test]
+    fn port_algorithms_also_cover_non_tcp_udp_traffic_with_unique_fallback_tag() {
+        let lines = vec![line("wan", 1), line("wan2", 2)];
+        let map = map_all(&[1, 2], 4);
+        let lan = vec!["br-lan".to_string()];
+        let mut inp = input(&lines, &map, &lan);
+        inp.algorithm = Algorithm::SrcIpSrcPort;
+        inp.families = &[Family::V4, Family::V6];
+        let p = build(&inp).unwrap();
+        assert_eq!(
+            p.buckets.len(),
+            4,
+            "每族应有两条桶规则（TCP/UDP + 非 TCP/UDP 兜底）"
+        );
+        assert_eq!(p.buckets[0].comment, "smw:bucket:v4");
+        assert_eq!(p.buckets[1].comment, "smw:bucket-np:v4");
+        assert_eq!(p.buckets[2].comment, "smw:bucket:v6");
+        assert_eq!(p.buckets[3].comment, "smw:bucket-np:v6");
+        assert!(p.buckets[0].body.contains("meta l4proto { tcp, udp }"));
+        assert!(!p.buckets[1].body.contains("l4proto"));
+        assert!(
+            p.buckets[1].body.contains("jhash ip saddr"),
+            "{}",
+            p.buckets[1].body
+        );
+        assert!(!p.buckets[1].body.contains("th sport"));
+        // 标签不得重复：hot_replace 按 comment 定位 handle 依赖唯一性。
+        let mut tags: Vec<&str> = p.tags.iter().map(|t| t.comment.as_str()).collect();
+        tags.sort();
+        tags.dedup();
+        assert_eq!(tags.len(), p.tags.len(), "p.tags 中标签必须唯一");
     }
 
     #[test]

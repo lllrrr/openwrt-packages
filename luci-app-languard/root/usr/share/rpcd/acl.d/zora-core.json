@@ -65,7 +65,8 @@
 					"feedpresets",
 					"featuresget",
 					"customiconsget",
-					"iconsearch"
+					"iconsearch",
+					"geoipstatus"
 				]
 			}
 		},
@@ -156,7 +157,10 @@
 					"storagepolicyset",
 					"wallpaperupload",
 					"domainpause",
-					"featuresset"
+					"featuresset",
+					"geoipset",
+					"geoipdownload",
+					"geoipdel"
 				]
 			}
 		}

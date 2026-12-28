@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::config::schema::{Algorithm, Config, GamePolicy, Mode, WanRole};
 use crate::health::{Snapshot, State};
-use crate::{Error, Result};
+use crate::Result;
 
 use balancing::Load;
 use failover::{LineState, Machine};
@@ -112,6 +112,17 @@ impl Outcome {
 }
 
 /// 有状态的调度器。
+/// 调度器可回滚的内部状态快照：下发内核失败时必须连同桶图、计时器、
+/// 活动线路与 forced 标记一起回滚，避免出现「内核没切、UI 却显示已切」。
+#[derive(Debug, Clone)]
+pub struct StateSnapshot {
+    failover: Machine,
+    buckets: Vec<u8>,
+    last_rebalance_ms: u64,
+    failed_slots: Vec<u8>,
+    history: VecDeque<(u64, String)>,
+}
+
 pub struct Scheduler {
     failover: Machine,
     picker: latency::Picker,
@@ -163,6 +174,31 @@ impl Scheduler {
 
     pub fn forced(&self) -> Option<&str> {
         self.failover.forced()
+    }
+
+    /// 一次性立即切换：不写入持久 forced 标记，下一轮 `decide` 消费一次即失效。
+    pub fn switch_once(&mut self, target: &str) {
+        self.failover.switch_once(target);
+    }
+
+    /// 导出当前内部状态供事务失败回滚使用。
+    pub fn snapshot_state(&self) -> StateSnapshot {
+        StateSnapshot {
+            failover: self.failover.clone(),
+            buckets: self.buckets.clone(),
+            last_rebalance_ms: self.last_rebalance_ms,
+            failed_slots: self.failed_slots.clone(),
+            history: self.history.clone(),
+        }
+    }
+
+    /// 从快照恢复内部状态（用于下发失败回滚）。
+    pub fn restore_state(&mut self, snap: StateSnapshot) {
+        self.failover = snap.failover;
+        self.buckets = snap.buckets;
+        self.last_rebalance_ms = snap.last_rebalance_ms;
+        self.failed_slots = snap.failed_slots;
+        self.history = snap.history;
     }
 
     pub fn last_switch_ms(&self) -> u64 {
@@ -247,7 +283,7 @@ impl Scheduler {
             self.failed_slots.clear();
             return Ok(Outcome {
                 mode: cfg.global.mode,
-                algorithm: cfg.global.algorithm,
+                algorithm: cfg.global.algorithm.data_plane(),
                 buckets: vec![0; bucket_count],
                 changed,
                 active: None,
@@ -283,7 +319,7 @@ impl Scheduler {
         }
         if let Some(m) = failover::missing_from_order(&cfg.global, &lines).first() {
             notes.push(format!(
-                "线路 {m} 未出现在主备顺序中，已按槽位补齐（建议在界面上明确顺序）"
+                "线路 {m} 未显式列入主备顺序，已按优先级/名称自动补齐（可在备用顺位中明确调整）"
             ));
         }
 
@@ -292,6 +328,14 @@ impl Scheduler {
             .mode
         {
             Mode::Failover => {
+                let mut algo_notes: Vec<String> = Vec::new();
+                if cfg.global.algorithm == Algorithm::WeightedEcmp {
+                    algo_notes.push(
+                        "主备模式下单桶图全部指向活动线路；配置的加权 ECMP 在数据面统一按加权哈希桶下发"
+                            .to_string(),
+                    );
+                }
+                notes.extend(algo_notes);
                 let d = self.failover.decide(&cfg.global, &lines, now_ms);
                 let map = d.bucket_map(&slots, bucket_count);
                 let moved = count_moves(&self.buckets, &map);
@@ -319,7 +363,7 @@ impl Scheduler {
                     }
                 }
                 (
-                    cfg.global.algorithm,
+                    cfg.global.algorithm.data_plane(),
                     d.active,
                     st,
                     d.waiting,
@@ -341,28 +385,23 @@ impl Scheduler {
                 } else {
                     None
                 };
+                let used = cfg.global.algorithm.data_plane();
+                if cfg.global.algorithm == Algorithm::WeightedEcmp {
+                    notes.push(
+                        "算法降级：内核加权 ECMP 多路径未实现，本轮按加权哈希（WeightedHash）分配并下发桶规则"
+                            .to_string(),
+                    );
+                }
                 let req = balancing::Request {
-                    algorithm: cfg.global.algorithm,
+                    algorithm: used,
                     buckets: bucket_count,
                     candidates: &cands,
                     previous: prev,
                     smoothing_permille: cfg.global.smoothing_permille,
-                    min_advantage_permille: cfg.score.min_advantage_permille,
+                    min_advantage_permille: cfg.global.min_rebalance_advantage_permille.min(1000),
                     interval_ok,
                 };
-                let mut used = cfg.global.algorithm;
-                let a = match balancing::assign(&req) {
-                    Ok(a) => a,
-                    Err(Error::Unsupported(why)) => {
-                        // 不支持的算法不能让服务退出：降级为加权哈希并如实说明。
-                        notes.push(format!("算法降级：{why}"));
-                        used = Algorithm::WeightedHash;
-                        let mut r2 = req.clone();
-                        r2.algorithm = Algorithm::WeightedHash;
-                        balancing::assign(&r2)?
-                    }
-                    Err(e) => return Err(e),
-                };
+                let a = balancing::assign(&req)?;
                 notes.extend(a.notes.iter().cloned());
                 if a.is_empty() {
                     notes.push(
@@ -512,6 +551,9 @@ fn line_states(
             consec_ok: h.map(|h| h.consec_ok).unwrap_or(0),
             // 没有历史记录时把「进入当前状态的时间」记为现在：稳定计时从零开始。
             state_since_ms: h.map(|h| h.state_since_ms).unwrap_or(now_ms),
+            priority: w.priority,
+            primary_role: w.role == WanRole::Primary,
+            monitor: w.role == WanRole::Monitor,
         });
     }
     out
@@ -1109,7 +1151,7 @@ mod tests {
         let e = s
             .decide(&c, &healthy_all2(), &BTreeMap::new(), 1_000)
             .unwrap_err();
-        assert!(matches!(e, Error::Validate(_)), "{e}");
+        assert!(matches!(e, crate::Error::Validate(_)), "{e}");
         assert!(e.to_string().contains("上限"), "{e}");
     }
 

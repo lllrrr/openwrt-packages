@@ -319,6 +319,212 @@ local function merge_geosite(fd, cats)
 	return made, updated, skipped
 end
 
+local URLPACK_VALID_CLASSES = {
+	social = true, video = true, shopping = true, music = true,
+	work = true, ai = true, cloud = true, game = true, dev = true,
+}
+
+local function map_urlpack_class(cat_name)
+	local s = util.trim(cat_name or ""):lower()
+	if s == "" then return "other" end
+	if URLPACK_VALID_CLASSES[s] then return s end
+	if s:find("人工智能", 1, true) or s:find("大模型", 1, true) or s:find("aigc", 1, true)
+		or s:find("智能助手", 1, true) or s:find("llm", 1, true)
+		or s:match("^ai[%s%-%_%/]") or s:match("[%s%-%_%/]ai$") or s:match("[%s%-%_%/]ai[%s%-%_%/]") then
+		return "ai"
+	end
+	if s:find("游戏", 1, true) or s:find("电竞", 1, true) or s:find("game", 1, true) or s:find("gaming", 1, true) or s:find("esport", 1, true) then
+		return "game"
+	end
+	if s:find("视频", 1, true) or s:find("直播", 1, true) or s:find("影视", 1, true) or s:find("影音", 1, true)
+		or s:find("动漫", 1, true) or s:find("短剧", 1, true) or s:find("video", 1, true) or s:find("stream", 1, true)
+		or s:find("live", 1, true) or s:find("anime", 1, true) or s:find("movie", 1, true) or s:find("media", 1, true) then
+		return "video"
+	end
+	if s:find("音乐", 1, true) or s:find("音频", 1, true) or s:find("播客", 1, true) or s:find("电台", 1, true)
+		or s:find("听书", 1, true) or s:find("小说", 1, true) or s:find("阅读", 1, true)
+		or s:find("music", 1, true) or s:find("audio", 1, true) or s:find("podcast", 1, true) or s:find("book", 1, true) then
+		return "music"
+	end
+	if s:find("社交", 1, true) or s:find("通讯", 1, true) or s:find("聊天", 1, true) or s:find("社区", 1, true)
+		or s:find("论坛", 1, true) or s:find("资讯", 1, true) or s:find("新闻", 1, true) or s:find("博客", 1, true)
+		or s:find("social", 1, true) or s:find("chat", 1, true) or s:find("forum", 1, true)
+		or s:find("community", 1, true) or s:find("messenger", 1, true) or s:find("news", 1, true) or s == "im" then
+		return "social"
+	end
+	if s:find("购物", 1, true) or s:find("电商", 1, true) or s:find("生活", 1, true) or s:find("外卖", 1, true)
+		or s:find("出行", 1, true) or s:find("地图", 1, true) or s:find("旅游", 1, true) or s:find("支付", 1, true)
+		or s:find("金融", 1, true) or s:find("银行", 1, true) or s:find("快递", 1, true) or s:find("物流", 1, true)
+		or s:find("房产", 1, true) or s:find("汽车", 1, true) or s:find("shop", 1, true) or s:find("commerce", 1, true)
+		or s:find("pay", 1, true) or s:find("finance", 1, true) or s:find("bank", 1, true)
+		or s:find("travel", 1, true) or s:find("map", 1, true) or s:find("food", 1, true) or s:find("life", 1, true) then
+		return "shopping"
+	end
+	if s:find("办公", 1, true) or s:find("效率", 1, true) or s:find("协作", 1, true) or s:find("会议", 1, true)
+		or s:find("文档", 1, true) or s:find("邮箱", 1, true) or s:find("邮件", 1, true) or s:find("企业", 1, true)
+		or s:find("教育", 1, true) or s:find("学习", 1, true) or s:find("work", 1, true) or s:find("office", 1, true)
+		or s:find("collab", 1, true) or s:find("meeting", 1, true) or s:find("mail", 1, true)
+		or s:find("edu", 1, true) or s:find("productivity", 1, true) then
+		return "work"
+	end
+	if s:find("云", 1, true) or s:find("网盘", 1, true) or s:find("下载", 1, true) or s:find("存储", 1, true)
+		or s:find("cdn", 1, true) or s:find("nas", 1, true) or s:find("物联网", 1, true) or s:find("智能家居", 1, true)
+		or s:find("cloud", 1, true) or s:find("storage", 1, true) or s:find("drive", 1, true)
+		or s:find("disk", 1, true) or s:find("download", 1, true) or s:find("iot", 1, true) then
+		return "cloud"
+	end
+	if s:find("开发", 1, true) or s:find("编程", 1, true) or s:find("代码", 1, true) or s:find("工具", 1, true)
+		or s:find("系统", 1, true) or s:find("安全", 1, true) or s:find("网络", 1, true) or s:find("科技", 1, true)
+		or s:find("技术", 1, true) or s:find("dev", 1, true) or s:find("code", 1, true) or s:find("git", 1, true)
+		or s:find("tech", 1, true) or s:find("system", 1, true) or s:find("tool", 1, true) or s:find("security", 1, true) then
+		return "dev"
+	end
+	return "other"
+end
+
+local function urlpack_valid_domain(dom)
+	if type(dom) ~= "string" or dom == "" or #dom > 253 or not dom:find(".", 1, true) or dom:find("..", 1, true) then return false end
+	if type(D.is_domain_token) == "function" then return D.is_domain_token(dom) == true end
+	if not dom:match("^[a-z0-9][a-z0-9%.%-]*[a-z0-9]$") then return false end
+	if dom:match("^%d+%.%d+%.%d+%.%d+$") then return false end
+	local tld = dom:match("%.([^%.]+)$")
+	return tld ~= nil and #tld >= 2 and tld:match("^[a-z0-9%-]+$") ~= nil
+end
+
+local function parse_urlpack(raw)
+	local sec, cats, apps, seen_dom = "", {}, {}, {}
+	if type(raw) ~= "string" or raw == "" then return apps end
+	for line in (raw .. "\n"):gmatch("([^\n]*)\n") do
+		line = util.trim(line:gsub("\r$", ""))
+		if line ~= "" and line:sub(1, 1) ~= "#" and line:sub(1, 1) ~= ";" then
+			local hdr = line:match("^%[([^%]]+)%]$")
+			if hdr then
+				sec = util.trim(hdr):lower()
+			elseif sec == "cats" then
+				local cols = {}
+				for part in (line .. "\t"):gmatch("([^\t]*)\t") do cols[#cols + 1] = part end
+				local cid, cname = util.trim(cols[1] or ""), util.trim(cols[2] or "")
+				if cid ~= "" and cname ~= "" then cats[cid] = map_urlpack_class(cname) end
+			elseif sec == "urls" then
+				local cols = {}
+				for part in (line .. "\t"):gmatch("([^\t]*)\t") do cols[#cols + 1] = part end
+				local dom = util.trim(cols[1] or ""):lower():gsub("^%*?%.+", ""):gsub("%.+$", "")
+				local app = util.trim(cols[2] or "")
+				local cid = util.trim(cols[3] or "")
+				if app ~= "" and urlpack_valid_domain(dom) then
+					local ent = apps[app]
+					if not ent then
+						local cls = (cid ~= "" and cats[cid]) or (cid ~= "" and map_urlpack_class(cid)) or "other"
+						ent = { name = app, class = cls, domains = {} }
+						apps[app] = ent
+						seen_dom[app] = {}
+					elseif ent.class == "other" and cid ~= "" then
+						local c2 = cats[cid] or map_urlpack_class(cid)
+						if c2 ~= "other" then ent.class = c2 end
+					end
+					if not seen_dom[app][dom] then
+						seen_dom[app][dom] = true
+						ent.domains[#ent.domains + 1] = dom
+					end
+				end
+			end
+		end
+	end
+	return apps
+end
+
+local function merge_urlpack(fd, parsed)
+	local d, fid, by_name, alias_to_app = D.load_apps(), tostring(fd.id), {}, {}
+	for _, a in ipairs(d.apps) do if a.name then by_name[a.name:lower()] = a end end
+	local okp, presets_mod = pcall(require, "zora.app_presets")
+	if okp and type(presets_mod) == "table" then
+		for _, p in ipairs(presets_mod.presets or {}) do
+			local target = by_name[p.name:lower()]
+			if target then
+				alias_to_app[p.name:lower()] = target
+				for _, al in ipairs(p.aliases or {}) do alias_to_app[al:lower()] = target end
+			end
+		end
+	end
+	local app_names = {}
+	for name in pairs(parsed or {}) do app_names[#app_names + 1] = name end
+	table.sort(app_names)
+	local made, updated, skipped, seen_app = 0, 0, 0, {}
+	for _, app_name in ipairs(app_names) do
+		local entry = parsed[app_name]
+		local domains = (type(entry) == "table" and type(entry.domains) == "table") and entry.domains or {}
+		local cls = (type(entry) == "table" and entry.class and entry.class ~= "other") and entry.class or (fd.cls or "other")
+		local lc = app_name:lower()
+		local generic = (#domains > 300)
+		local ex = alias_to_app[lc] or by_name[lc]
+		if ex then
+			if ex.curated or not ex.feed then
+				skipped = skipped + 1
+			else
+				local excl_set, sigs, seen_sig = {}, {}, {}
+				for _, ek in ipairs(type(ex.excluded) == "table" and ex.excluded or {}) do
+					if type(ek) == "string" then local nk = util.trim(ek):lower(); if nk ~= "" then excl_set[nk] = true end end
+				end
+				for _, dom in ipairs(domains) do
+					local dv = tostring(dom or ""):lower():gsub("^%.+", ""):gsub("%.+$", "")
+					local k = dv .. "|tcp|||"
+					if urlpack_valid_domain(dv) and not excl_set[k] and not excl_set[dv] and not seen_sig[k] then
+						sigs[#sigs + 1] = { proto = "tcp", dport = "", host = dv, dict = "" }; seen_sig[k] = #sigs
+					end
+				end
+				for _, s in ipairs(ex.sigs or {}) do
+					if s.manual == true or (s.ip and s.ip ~= "") then
+						local k = sig_key(s); local pos = seen_sig[k]
+						if not pos then sigs[#sigs + 1] = s; seen_sig[k] = #sigs
+						elseif s.manual then sigs[pos].manual = true end
+					end
+				end
+				if #sigs > 0 or next(excl_set) ~= nil then
+					ex.sigs, ex.feed, ex.generic, seen_app[ex] = sigs, fid, generic, true
+					if cls ~= "other" then ex.class = cls end
+					updated = updated + 1
+				else skipped = skipped + 1 end
+			end
+		else
+			local sigs, seen_sig = {}, {}
+			for _, dom in ipairs(domains) do
+				local dv = tostring(dom or ""):lower():gsub("^%.+", ""):gsub("%.+$", "")
+				local k = dv .. "|tcp|||"
+				if urlpack_valid_domain(dv) and not seen_sig[k] then
+					sigs[#sigs + 1] = { proto = "tcp", dport = "", host = dv, dict = "" }; seen_sig[k] = #sigs
+				end
+			end
+			if #sigs > 0 then
+				d.seq = d.seq + 1
+				local app = { id = d.seq, name = app_name, class = cls, sigs = sigs, feed = fid, generic = generic }
+				d.apps[#d.apps + 1] = app; by_name[lc] = app; seen_app[app] = true; made = made + 1
+			else skipped = skipped + 1 end
+		end
+	end
+	local keep = {}
+	for _, a in ipairs(d.apps) do
+		local lc_name = (a.name or ""):lower()
+		local aliased_target = alias_to_app[lc_name]
+		local should_prune = tostring(a.feed or "") == fid and not a.curated
+			and (not seen_app[a] or (aliased_target ~= nil and aliased_target ~= a))
+		if should_prune then
+			if aliased_target and aliased_target ~= a then
+				append_manual_sigs(aliased_target, a)
+			else
+				local man_sigs = {}
+				for _, s in ipairs(a.sigs or {}) do
+					if s.manual == true or (s.ip and s.ip ~= "") then man_sigs[#man_sigs + 1] = s end
+				end
+				if #man_sigs > 0 then a.sigs = man_sigs; a.feed = nil; keep[#keep + 1] = a end
+			end
+		else
+			keep[#keep + 1] = a
+		end
+	end
+	d.apps = keep; D.save_apps(d)
+	return made, updated, skipped
+end
+
 local function load_feeds()
 	local f = load_jmap(D.FEEDS_FILE, function() return { seq = 0, feeds = {} } end)
 	f.seq = tonumber(f.seq) or 0
@@ -328,18 +534,39 @@ local function load_feeds()
 end
 
 M.ADGUARD_PRESETS = {
-	{ id = "anti-ad", name = "Anti-AD (CN)", kind = "domain", interval = 86400,
+	{ id = "anti-ad", group = "adblock", name = "Anti-AD (CN)", kind = "domain", interval = 86400,
 		url = "https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/anti-ad-domains.txt",
 		desc_zh = "中文高命中广告与追踪过滤，兼顾国内 App 体验", desc_en = "Popular China-focused ad & tracker filter list" },
-	{ id = "adguard-dns", name = "AdGuard DNS Filter", kind = "domain", interval = 86400,
+	{ id = "adguard-dns", group = "adblock", name = "AdGuard DNS Filter", kind = "domain", interval = 86400,
 		url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
 		desc_zh = "AdGuard 官方 DNS 综合规则（支持 ||domain^ 与 @@ 放行）", desc_en = "Official AdGuard DNS filter (||domain^ & @@ allow rules)" },
-	{ id = "hagezi-light", name = "HaGeZi Multi Light", kind = "domain", interval = 86400,
+	{ id = "hagezi-light", group = "adblock", name = "HaGeZi Multi Light", kind = "domain", interval = 86400,
 		url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt",
 		desc_zh = "轻量级低误杀规则，适合低内存路由器", desc_en = "Lightweight low-false-positive list for small routers" },
 }
 
-function M.presets() return ok({ presets = M.ADGUARD_PRESETS }) end
+M.APPID_PRESETS = {
+	{ id = "zora-urlpack-cn", group = "appid", kind = "urlpack", name = "v2fly 中文应用扩展库",
+		desc_zh = "829 个中文应用名 + 16,700+ 域名（MIT · 489 KB · 随时可删）",
+		desc_en = "829 Chinese app names + 16.7k domains (MIT · 489 KB · deletable)",
+		url = "https://raw.githubusercontent.com/appdpi/appdpi/main/rules/appdpi.urlpack", interval = 604800 },
+	{ id = "loyalsoldier-geosite", group = "appid", kind = "geosite", name = "Loyalsoldier GeoSite",
+		desc_zh = "主流社区 V2Ray geosite.dat 扩展识别库（随时可删）",
+		desc_en = "Popular community V2Ray geosite.dat AppID pack (deletable)",
+		url = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat", interval = 604800 },
+	{ id = "v2fly-dlc", group = "appid", kind = "geosite", name = "v2fly 官方 GeoSite (dlc.dat)",
+		desc_zh = "v2fly/domain-list-community 官方上游构建（MIT · 随时可删）",
+		desc_en = "Official v2fly/domain-list-community upstream build (MIT · deletable)",
+		url = "https://github.com/v2fly/domain-list-community/releases/latest/download/dlc.dat", interval = 604800 },
+}
+
+function M.presets()
+	local combined = {}
+	for _, p in ipairs(M.ADGUARD_PRESETS) do combined[#combined + 1] = p end
+	for _, p in ipairs(M.APPID_PRESETS) do combined[#combined + 1] = p end
+	return ok({ presets = combined })
+end
+M.feedpresets = M.presets
 
 -- Parse a single line of AdBlock/AdGuard DNS, Hosts, or plain domain syntax.
 local function parse_adblock_line(line)
@@ -588,7 +815,7 @@ local function refresh_due_feeds(now)
 	local f = load_feeds()
 	local due = find_due_feed(f, now)
 	if not due then return nil end
-	if (due.kind or "ip") == "app" or (due.kind or "ip") == "geosite" then
+	if (due.kind or "ip") == "app" or (due.kind or "ip") == "geosite" or (due.kind or "ip") == "urlpack" then
 		local r = ((D.methods and D.methods.feedrefresh) or M.feedrefresh)(due.id, now)
 		return { id = due.id, name = due.name, app = true, ok = r and r.success or false }
 	end
@@ -624,7 +851,7 @@ function M.feedlist()
 	for _, fd in ipairs(f.feeds) do
 		local fid, kind = tostring(fd.id), fd.kind or "ip"
 		local imp = kind == "domain" and (dom_counts[fid] or 0)
-			or ((kind == "geosite" or kind == "app") and (app_counts[fid] or tonumber(fd.last_count) or 0) or (counts[fid] or 0))
+			or ((kind == "geosite" or kind == "app" or kind == "urlpack") and (app_counts[fid] or tonumber(fd.last_count) or 0) or (counts[fid] or 0))
 		out[#out + 1] = { id = fd.id, name = fd.name, url = fd.url, enabled = fd.enabled ~= false, imported = imp,
 			last = fd.last, last_count = fd.last_count, interval = tonumber(fd.interval) or 0, kind = kind, cls = fd.cls,
 			last_error = fd.last_error, skipped = tonumber(fd.last_skipped) or 0, allow_count = tonumber(fd.last_allow) or 0,
@@ -643,7 +870,7 @@ function M.feedadd(name, url, interval, kind, cls)
 	if iv == nil then iv = 86400 end
 	local f = load_feeds(); f.seq = (tonumber(f.seq) or 0) + 1
 	kind = tostring(kind or "ip")
-	if kind ~= "ip" and kind ~= "domain" and kind ~= "app" and kind ~= "geosite" then kind = "ip" end
+	if kind ~= "ip" and kind ~= "domain" and kind ~= "app" and kind ~= "geosite" and kind ~= "urlpack" then kind = "ip" end
 	f.feeds[#f.feeds + 1] = { id = f.seq, name = (name ~= nil and name ~= "" and name) or url, url = url,
 		enabled = true, interval = iv, kind = kind, cls = (cls ~= nil and cls ~= "" and cls) or nil }
 	save_jmap(D.FEEDS_FILE, f)
@@ -718,6 +945,18 @@ function M.feedrefresh(id, now_override)
 		return ok({ added = made, merged = updated, skipped = skipped, total = made + updated })
 	end
 
+	if (fd.kind or "ip") == "urlpack" then
+		local raw, why = fetch_raw(fd.url, "/tmp/zora-feed." .. tostring(nixio.getpid()) .. ".urlpack", 90)
+		if not raw or #raw < 16 then return fail(why or "download failed") end
+		local parsed, n = parse_urlpack(raw), 0
+		for _ in pairs(parsed) do n = n + 1 end
+		if n == 0 then return fail("no apps in urlpack") end
+		local made, updated, skipped = merge_urlpack(fd, parsed)
+		fd.last, fd.last_count, fd.last_error, fd.last_err_ts = now, made + updated, nil, nil
+		save_jmap(D.FEEDS_FILE, f)
+		return ok({ added = made, merged = updated, skipped = skipped, total = made + updated })
+	end
+
 	if (fd.kind or "ip") == "app" then
 		local raw, why = fetch_raw(fd.url, "/tmp/zora-feed." .. tostring(nixio.getpid()) .. ".txt", 60)
 		if not raw or raw == "" then return fail(why or "download failed") end
@@ -748,6 +987,7 @@ end
 M.feed_skip, M.validate_feed_url, M.parse_adblock_line = feed_skip, validate_feed_url, parse_adblock_line
 M.parse_domain_list, M.merge_app_feed, M.geosite_categories = parse_domain_list, merge_app_feed, geosite_categories
 M.is_routing_geosite, M.merge_geosite, M.load_feeds = is_routing_geosite, merge_geosite, load_feeds
+M.map_urlpack_class, M.parse_urlpack, M.merge_urlpack = map_urlpack_class, parse_urlpack, merge_urlpack
 M.fetch_feed, M.merge_feed_domains, M.refresh_due_feeds, M.has_due_feeds = fetch_feed, merge_feed_domains, refresh_due_feeds, has_due_feeds
 
 return M

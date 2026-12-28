@@ -107,7 +107,7 @@ return view.extend({
 		/* —— 规则管理（可编辑草稿） —— */
 		if (this.base) {
 			var rules = (this.draft || this.base).games || [];
-			var listEl = E('div', { 'class': 'smw-form' }, []);
+			var listEl = E('div', { 'class': 'smw-line-grid' }, []);
 
 			rules.forEach(function(g) {
 				
@@ -128,7 +128,13 @@ return view.extend({
 						g.preset ? E('span', { 'class': 'smw-badge smw-badge-info' }, [ '预置' ])
 							: E('span', { 'class': 'smw-badge smw-badge-muted' }, [ '自定义' ]),
 						g.selection == 'pin' && g.pin_wan ? E('span', { 'class': 'smw-badge smw-badge-warn' }, [ '固定 ' + g.pin_wan ]) : '',
-						E('span', { 'class': 'smw-badge smw-badge-muted' }, [ '命中 ' + (g.hits == null ? '—' : g.hits.packets + ' 包') ])
+						E('span', { 'class': 'smw-badge smw-badge-muted' }, [ '命中 ' + (function() {
+							/* 命中数来自运行时规则状态（hitsByName 按名称索引），
+							 * 不在配置草稿 g 上；后端未采样返回 null 时如实显示 —。 */
+							var rt = hitsByName[g.name];
+							var h = rt ? rt.hits : null;
+							return h == null || h.packets == null ? '—' : h.packets + ' 包';
+						})() ])
 					]),
 					smw.kv(kv),
 					E('div', { 'class': 'smw-line-actions' }, [

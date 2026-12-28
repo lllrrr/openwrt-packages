@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "smartmwan"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "libc",
  "serde",

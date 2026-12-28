@@ -35,31 +35,33 @@
 | `algorithm` | enum | `src_ip_dst_ip` | 见 §1.2 |
 | `game_policy` | enum | `follow` | 主备模式下游戏流量：`follow` 严格跟随主备 / `exception` 允许跨线路择优 |
 | `failback` | enum | `auto` | `auto` 自动回切 / `manual` 仅手动 |
-| `primary` | string | 空 | 主线路段名，全配置最多一条显式 primary |
+| `primary` | string | 空 | 主线路段名；留空时自动取 `role=primary` 的启用线路再按 `priority` 排序（monitor 不可担任） |
 | `backup_order` | list | 空 | 备用顺序（按优先级排列的段名） |
 | `failback_delay_ms` | ms | `60000` | 主线路恢复后至少等待该时间才回切 |
 | `failback_success_threshold` | int | `5` | 回切所需连续成功次数 |
-| `min_switch_interval_ms` | ms | `15000` | 任意两次出口变更的最小间隔（防抖兜底闸门） |
+| `min_switch_interval_ms` | ms | `15000` | 自动回切的最小间隔闸门；故障切出、强制切换与一次性立即回切不受此间隔阻塞 |
+| `min_rebalance_advantage_permille` | ‰ | `150` | 动态均衡常规搬迁所需的剩余容量优势门槛（独立于游戏 `score.min_advantage_permille`） |
 | `conn_sticky` | bool | `1` | 已建立连接保持原出口（ct mark → pkt mark 继承） |
 | `hash_seed` | int | `1397577521`（`0x534d5731`，即 "SMW1"） | 多设备部署时建议改，避免分桶模式雷同 |
 | `buckets` | int | `64` | 允许 `2..=64`；桶数是分流粒度上限，建议 16/32/64 |
 
-主备顺序的确定规则（不会猜）：**显式 `primary` → `backup_order` → 其余线路按
-(`priority`, 段名)**。`primary` 指向不存在的段是校验错误；该值不会被替换成「看起来像主线路」的段。
+主备顺序的确定规则（与调度器决策同源）：**显式 `primary`（留空则先取 `role=primary` 的启用线路）→ `backup_order`
+→ 其余非 monitor 线路按（启用优先、`priority` 数值小优先、段名）自动补齐**。monitor（仅观察）角色永不进入主备顺序；
+`primary` 指向不存在或 monitor 段是校验错误。未显式写进 `backup_order` 的线路仍会在末尾自动补齐，不参与分流应使用 monitor 或停用。
 
 ### 1.2 `algorithm` 取值与真实能力
 
 | 值 | nft 哈希输入 | 能力边界（UI 必须原样展示） |
 |---|---|---|
 | `src_ip` | `ip saddr` | 同一内网 IP 始终同出口；单客户端大流量不会被均分 |
-| `src_ip_src_port` | `ip saddr . sport` | 同连接端口稳定，长连接不会自动迁移；NAT 后源端口会变，跨 NAT 不可复现 |
+| `src_ip_src_port` | `ip saddr . th sport`（非 TCP/UDP 走 `ip saddr` 兜底规则） | 同一客户端不同连接可分散；非 TCP/UDP 自动回退源地址哈希 |
 | `src_ip_dst_ip` | `ip saddr . ip daddr` | 同客户端访问同一目标始终同出口；目标数少时均度差 |
-| `src_ip_dst_ip_dst_port` | `ip saddr . ip daddr . dport` | **不含协议**，同 IP 同端口的 TCP/UDP 走同一出口 |
-| `full_five_tuple` | `saddr . daddr . sport . dport . l4proto` | 均度最好，但同客户端会话可能分散，对会话保持敏感的应用不友好 |
-| `least_new_connections` | `numgen random` + 守护进程重排 | 基于 conntrack 快照与计数器差值，存在采样误差；高连接速率下估算偏晚 |
-| `least_traffic` | `numgen random` + 守护进程重排 | 依据接口字节计数平滑，不感知单条连接；单连接峰值不会立即触发迁移 |
-| `weighted_hash` | `ip saddr . ip daddr` + 按权重分桶 | 权重是桶比例不是带宽占比；单连接仍受限于一条线路，不叠加带宽 |
-| `weighted_ecmp` | 不适用（内核多路径） | 需内核多路径与 ip-full；能力探测失败时**拒绝启用**，不会伪造生效 |
+| `src_ip_dst_ip_dst_port` | `ip saddr . ip daddr . th dport`（非 TCP/UDP 走地址对兜底规则） | 仅 TCP/UDP 匹配端口；非 TCP/UDP 自动回退地址对哈希，不再漏出桶规则 |
+| `full_five_tuple` | `ip protocol . ip saddr . th sport . ip daddr . th dport`（v6 用 `meta l4proto`；非 TCP/UDP 回退地址对） | 均度最好，但同客户端会话可能分散，对会话保持敏感的应用不友好 |
+| `least_new_connections` | `ip saddr . ip daddr` + 守护进程重排桶映射 | 设了单线连接上限按利用率，未设上限按并发连接相对压力分配；连接快照未就绪时退回配置权重并注明采样不可信 |
+| `least_traffic` | `ip saddr . ip daddr` + 守护进程重排桶映射 | 设了带宽上限按利用率，未设上限按各线流量相对压力分配；已建连接默认保持原出口，不感知单连接迁移 |
+| `weighted_hash` | `ip saddr . ip daddr` + 按权重分桶 | 所有均衡算法均按有效权重分配桶比例；权重是桶比例不是带宽叠加，单连接仍走单线 |
+| `weighted_ecmp` | 自动降级为 `ip saddr . ip daddr`（加权哈希桶规则） | 独立内核多路径 ECMP 尚未实现；保存后真实下发加权哈希桶规则并附带降级 warning，绝不留下空桶 |
 
 ### 1.3 健康探测（全局默认，可被线路覆盖）
 

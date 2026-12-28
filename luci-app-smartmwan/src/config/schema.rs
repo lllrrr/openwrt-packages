@@ -120,14 +120,23 @@ impl Algorithm {
     pub fn nft_hash_expr(self) -> &'static str {
         match self {
             Algorithm::SrcIp => "ip saddr",
-            Algorithm::SrcIpSrcPort => "ip saddr . .sport",
+            Algorithm::SrcIpSrcPort => "ip saddr . th sport",
             Algorithm::SrcIpDstIp => "ip saddr . ip daddr",
-            Algorithm::SrcIpDstIpDstPort => "ip saddr . ip daddr . ip dport",
-            Algorithm::FullFiveTuple => "ip saddr . ip daddr . .sport . ip dport . meta l4proto",
-            // 动态算法用递增计数器打散，再由桶映射决定出口
-            Algorithm::LeastNewConnections | Algorithm::LeastTraffic => "numgen random",
+            Algorithm::SrcIpDstIpDstPort => "ip saddr . ip daddr . th dport",
+            Algorithm::FullFiveTuple => "ip protocol . ip saddr . th sport . ip daddr . th dport",
+            // 动态算法同样按源+目的哈希进桶，重排的是桶到槽位的映射（不是 numgen random）
+            Algorithm::LeastNewConnections | Algorithm::LeastTraffic => "ip saddr . ip daddr",
             Algorithm::WeightedHash => "ip saddr . ip daddr",
             Algorithm::WeightedEcmp => "not-applicable",
+        }
+    }
+
+    /// 数据面（nft 桶规则）实际采用的算法：加权 ECMP 未实现时统一走加权哈希兜底，
+    /// 保证任何模式下桶映射规则都会被真实安装，而不是因 `hash_expr` 返回 None 而缺席。
+    pub fn data_plane(self) -> Algorithm {
+        match self {
+            Algorithm::WeightedEcmp => Algorithm::WeightedHash,
+            other => other,
         }
     }
 
@@ -139,10 +148,10 @@ impl Algorithm {
             Algorithm::SrcIpDstIp => "同客户端访问同一目标服务器始终同出口；目标数量少时均度差。",
             Algorithm::SrcIpDstIpDstPort => "不含协议字段，同 IP 同端口的 TCP 与 UDP 会走同一出口。",
             Algorithm::FullFiveTuple => "含协议的完整五元组，均度最好，但同客户端会话可能分散到多条线路，对会话保持敏感的应用不友好。",
-            Algorithm::LeastNewConnections => "统计基于 conntrack 标记快照与 nft 计数器差值，存在采样误差；连接速率很高时窗口内估算会偏晚。",
-            Algorithm::LeastTraffic => "依据接口字节计数器按窗口平滑，不感知单条连接；单连接峰值不会立即触发迁移，且已建立连接保持原出口。",
-            Algorithm::WeightedHash => "权重控制的是桶分配比例，不等于实际带宽占比；单连接仍受限于一条线路，不会叠加带宽。",
-            Algorithm::WeightedEcmp => "依赖内核多路径与 ip-full；单个连接由内核选一条下一跳，不会聚合带宽；探测不到能力时该算法会被拒绝启用。",
+            Algorithm::LeastNewConnections => "按连接负载分配新建连接桶：设了单线连接上限时按上限利用率，未设上限时按各线并发连接相对权重的压力计算；受最小重排间隔与单轮搬动预算约束，已建立连接保持原出口。",
+            Algorithm::LeastTraffic => "按接口实时吞吐分配新建连接桶：填了带宽上限按带宽利用率计算，未填带宽上限也能按各线流量相对权重的压力动态分配；已建立连接保持原出口。",
+            Algorithm::WeightedHash => "所有均衡算法均按权重分配桶比例（哈希类算法只是哈希字段不同）；权重控制的是桶比例而非实际带宽占比，单连接不叠加带宽。",
+            Algorithm::WeightedEcmp => "本版本未实现独立的内核多路径 nexthop ECMP：下发时会真实降级为加权哈希（WeightedHash）桶规则并保留降级说明，不会留下空规则断流。",
         }
     }
 }
@@ -339,7 +348,7 @@ pub struct GlobalConfig {
     pub failback_delay_ms: u64,
     /// 回切需连续成功次数。
     pub failback_success_threshold: u32,
-    /// 任意两次出口变更之间的最小间隔（毫秒）—— 防抖的兜底闸门。
+    /// 自动回切的最小间隔（毫秒）：仅约束主线路恢复后的自动回切；故障切出与手动立即切换为保业务优先不受此限制。
     pub min_switch_interval_ms: u64,
     /// 是否保持已建立连接的出口（数据平面 sticky）。
     pub conn_sticky: bool,
@@ -355,6 +364,9 @@ pub struct GlobalConfig {
     pub rebalance_interval_ms: u64,
     /// 线路负载平滑系数（千分比，越大越平滑）。
     pub smoothing_permille: u32,
+    /// 动态均衡触发一次常规搬迁所需的「目标相对源」最小剩余容量优势（千分比）。
+    /// 独立于 score.min_advantage_permille（那是游戏择优滞回），避免调游戏参数顺带改变负载均衡。
+    pub min_rebalance_advantage_permille: u32,
     /// 单条线路允许的最大并发连接数（0=不限制），用于最小切换保护。
     pub max_connections_per_wan: u32,
     /// 绝不参与分流的内网源地址/网段（管理口、VPN 回段等），防失联。
@@ -402,6 +414,7 @@ impl Default for GlobalConfig {
             sample_window_ms: 10_000,
             rebalance_interval_ms: 2_000,
             smoothing_permille: 700,
+            min_rebalance_advantage_permille: 150,
             max_connections_per_wan: 0,
             protected_src: vec![
                 // 保留地址段永不分流：链路本地 + 站点本地常见管理段，避免误伤。

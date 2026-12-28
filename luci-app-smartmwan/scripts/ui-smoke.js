@@ -731,6 +731,20 @@ async function smokeDrawerSheet() {
 	check(dr.el.querySelector('.smw-overlay-body').children.length > 0, '内容已挂载');
 	dr.close(); await dr.promise;
 
+	/* 动作按钮在 onClick 内触发「走守卫关闭」：不得被动作自身的 busy 守卫拦住。 */
+	const drGuard = overlay.Drawer.open({
+		title: '守卫关闭',
+		body: E('textarea', {}, []),
+		beforeClose: function() { return true; },
+		actions: [ {
+			label: '关闭', variant: 'text',
+			onClick: function(ctl) { ctl.closeViaGuard(null, 'button'); return false; }
+		} ]
+	});
+	findButtons(drGuard.el.querySelector('.smw-overlay-actions'))[0].click();
+	const drGuardVal = await Promise.race([drGuard.promise, new Promise(function(r) { setTimeout(function() { r('TIMEOUT'); }, 500); })]);
+	check(drGuardVal !== 'TIMEOUT', 'Drawer 关闭动作调用 closeViaGuard 不被 busy 拦截');
+
 	const sh = overlay.Sheet.open({
 		title: '快捷操作',
 		actions: [
@@ -1201,9 +1215,30 @@ function smokeStatic() {
 			check(mk.indexOf(f) >= 0, 'Makefile 安装 ' + f);
 		});
 
-	/* 诚实性：命中数读不到时显示「—」，绝不用 0 冒充「没命中过」。 */
+	/* 诚实性：命中数读不到时显示「—」，绝不用 0 冒充「没命中过」；
+	 * 命中数必须取自运行时规则表（hitsByName）而非配置草稿 g.hits。 */
 	const gamesSrc = fs.readFileSync(path.join(RES, 'view/smartmwan/games.js'), 'utf8');
-	check(gamesSrc.indexOf("g.hits == null ? '—'") >= 0, 'games 命中数 null 显示「—」而非 0');
+	check(gamesSrc.indexOf('hitsByName[g.name]') >= 0 && gamesSrc.indexOf('g.hits') < 0,
+		'games 命中数取自运行时 hitsByName 而非配置草稿 g.hits');
+	check(gamesSrc.indexOf("== null || h.packets == null ? '—'") >= 0,
+		'games 命中数 null 显示「—」而非 0');
+
+	/* 回归护栏：本次审计修复的前端缺陷不得复发 */
+	const balanceSrc = fs.readFileSync(path.join(RES, 'view/smartmwan/balance.js'), 'utf8');
+	check(!/onchange:\s*function\s*\(\s*v\s*\)\s*\{[^}]*\bev\.target/.test(balanceSrc),
+		'balance onchange(v) 不使用未定义的 ev.target');
+	check(balanceSrc.indexOf('smw-change-list') >= 0, 'balance 变更列表不再把 <ul> 塞进 <p>');
+	const linesSrc = fs.readFileSync(path.join(RES, 'view/smartmwan/lines.js'), 'utf8');
+	check(linesSrc.indexOf('env.data.ok !== false') >= 0, 'lines 维护操作检查事务回执 env.data.ok');
+	const foSrc = fs.readFileSync(path.join(RES, 'view/smartmwan/failover.js'), 'utf8');
+	check(foSrc.indexOf('applied === false') >= 0 && foSrc.indexOf('receipt.ok === false') >= 0,
+		'failover setPrimary/reorder 检查下发回执 ok');
+	const cfgSrc = fs.readFileSync(path.join(RES, 'view/smartmwan/config.js'), 'utf8');
+	check(cfgSrc.indexOf('if (r.ok)\n\t\t\t\t\t\ttask.done(') >= 0 || cfgSrc.indexOf('if (r.ok)') >= 0,
+		'config handleApply 仅事务成功才 task.done');
+	const formSrc2 = fs.readFileSync(path.join(RES, 'smwform.js'), 'utf8');
+	check(formSrc2.indexOf("'此项为必填项'") >= 0, 'Form.field required 空值参与校验');
+	check(formSrc2.indexOf("setAttribute('aria-checked', ev.target.checked") >= 0, 'Form.switch 切换同步 aria-checked');
 
 	/* 安全：全项目不得有 innerHTML 赋值 */
 	const files = [ 'smartmwan.js', 'smwcore.js', 'smwoverlay.js', 'smwfeedback.js', 'smwform.js', 'smwpopover.js' ];

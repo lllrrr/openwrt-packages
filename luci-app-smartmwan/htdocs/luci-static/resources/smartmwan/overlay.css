@@ -356,12 +356,15 @@
 
 /* ==================== Toast ==================== */
 
-/* 通知容器：桌面右下、手机底部。层级固定高于弹层，
- * 因为弹层里的操作也要给反馈，不能被自己的遮罩盖住。 */
+/* 通知容器：桌面左下、手机顶部。层级固定高于弹层，
+ * 因为弹层里的操作也要给反馈，不能被自己的遮罩盖住。
+ * 避开右下/底部右侧：右侧 Drawer 的「关闭 / 保存」动作按钮就在右下角，
+ * 底部全宽 Sheet 的主操作也在底部拇指区，通知盖上去会拦截点击。 */
 .smw-toasts {
 	position: fixed;
 	z-index: var(--smw-z-toast);
-	right: 24px;
+	left: 24px;
+	right: auto;
 	bottom: 24px;
 	display: flex;
 	flex-direction: column-reverse;
@@ -776,11 +779,12 @@
 		line-height: 26px;
 	}
 
-	/* 通知贴底全宽，避开手势条。 */
+	/* 通知贴顶全宽：底部全宽 Drawer/Sheet 的操作按钮不再被通知盖住。 */
 	.smw-toasts {
 		left: 12px;
 		right: 12px;
-		bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+		top: calc(12px + env(safe-area-inset-top, 0px));
+		bottom: auto;
 		width: auto;
 	}
 

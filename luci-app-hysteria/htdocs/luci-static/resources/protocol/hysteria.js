@@ -838,6 +838,49 @@ return network.registerProtocol('hysteria', {
 		o.depends('port_hop_enabled', '1');
 		o.validate = validate_hop_interval;
 
+		o = s.taboption('general', form.ListValue, 'transport', _('Transport'),
+			_('Underlying wire transport for Hysteria 2 QUIC datagrams. <em>Dual (UDP + Fake-TCP)</em> dials every server over both native UDP and raw-socket Fake-TCP into one Multilink PPP bundle so line-wide UDP cuts and per-address TCP blocks do not interrupt the tunnel.'));
+		o.value('udp', _('UDP only'));
+		o.value('dual', _('Dual (UDP + Fake-TCP)'));
+		o.value('faketcp', _('Fake-TCP only'));
+		o.default = 'udp';
+		o.cfgvalue = function(section_id) {
+			var v = uci.get('network', section_id, 'transport');
+			if (v == 'both' || v == 'BOTH' || v == 'DUAL')
+				return 'dual';
+			if (v == 'tcp' || v == 'fake-tcp' || v == 'FAKETCP')
+				return 'faketcp';
+			if (v == 'UDP' || !v)
+				return 'udp';
+			return v;
+		};
+
+		o = s.taboption('general', form.Value, 'faketcp_port', _('Fake-TCP port override'),
+			_('Optional single TCP port for Fake-TCP links (for example, <code>443</code>). Leave empty to follow each server\'s port or the configured port-hopping range.'));
+		o.placeholder = '443';
+		o.datatype = 'port';
+		o.depends('transport', 'dual');
+		o.depends('transport', 'faketcp');
+
+		o = s.taboption('general', form.Value, 'faketcp_sni', _('Fake-TCP TLS SNI'),
+			_('Optional domain name presented in a synthetic TLS 1.3 handshake before Fake-TCP data begins (for example, <code>www.bing.com</code>). Leave empty for plain raw Fake-TCP.'));
+		o.placeholder = 'www.bing.com';
+		o.depends('transport', 'dual');
+		o.depends('transport', 'faketcp');
+
+		o = s.taboption('advanced', form.Value, 'faketcp_secret', _('Fake-TCP secret'),
+			_('Optional base64 pre-shared key authenticating the Fake-TCP Fake-SNI handshake. <strong>Normally leave this empty</strong>: it is derived automatically from the camouflage secret or Hysteria 2 authentication credential, matching the server.'));
+		o.password = true;
+		o.depends('transport', 'dual');
+		o.depends('transport', 'faketcp');
+		o.validate = function(section_id, value) {
+			if (value == null || value === '')
+				return true;
+			if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value))
+				return _('Not base64. Leave this field empty to derive the key automatically.');
+			return true;
+		};
+
 		/* Shared by every link, and that is not merely a simplification. The
 		 * concentrator chooses an LNS by hashing this identity, which is what makes
 		 * two independent concentrators pick the same one; two identities can hash
@@ -1035,9 +1078,12 @@ return network.registerProtocol('hysteria', {
 			_('Use this YAML file verbatim instead of generating one, for anything this page does not cover. It must set <code>ppp.mode: nospawn</code>, otherwise the client spawns its own pppd and the interface will not come up. When set, every setting above except the PPP account is ignored, and it cannot be combined with additional servers or DNS service discovery: the file names one server, and the other links have nowhere to take their address from.'));
 		o.datatype = 'file';
 		o.validate = function(section_id, value) {
+			var tr;
 			if (value == null || String(value).trim() == '')
 				return true;
-			if (option_value(this.map, section_id, 'dns_discovery') == '1')
+			tr = option_value(this.map, section_id, 'transport');
+			if (option_value(this.map, section_id, 'dns_discovery') == '1' ||
+			    (tr != null && tr !== '' && tr !== 'udp' && tr !== 'UDP'))
 				return hy.REASONS.MLPPP_CONFIG_FILE_CONFLICT;
 			return true;
 		};

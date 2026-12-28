@@ -177,12 +177,12 @@ permission/unsupported/timeout/no_route/io/json`），前端据此区分「可�
 | 9 | `smartmwan.getConnections` | 读 | conntrack 按槽位/类别统计（有上限，超限如实标注截断） |
 | 10 | `smartmwan.getTraffic` | 读 | 接口计数器与平滑后的吞吐 |
 | 11 | `smartmwan.getLogs` | 读 | `logging::recent(level, limit)`，只读环形缓冲 |
-| 12 | `smartmwan.getConfig` | 读 | 当前生效配置 + schema 版本 + 与 last-good 的差异 |
+| 12 | `smartmwan.getConfig` | 读 | 当前**已保存配置**（`saved_cfg`，可能尚未下发到内核）+ schema 版本 + 与已应用快照的差异 |
 | 13 | `smartmwan.getCapabilities` | 读 | nft 版本与各项语法探测结果（含降级说明） |
 | 14 | `smartmwan.validate` | 读 | 对提交的配置跑校验，不写文件、不碰内核 |
-| 15 | `smartmwan.save` | 写 | 写 `/etc/config/smartmwan`，返回 diff，**不下发** |
+| 15 | `smartmwan.save` | 写 | 在 `save_lock` 内写 `/etc/config/smartmwan` 并更新 `saved_cfg`，返回 diff，**绝不下发** |
 | 16 | `smartmwan.diff` | 读 | 待下发变更摘要（应用前确认用） |
-| 17 | `smartmwan.apply` | 写 | 一次事务：`Coordinator::submit()` → 八阶段回执 `Receipt`（阶段记录、issues、pending、rollback、摘要、nft 通道种类）；失败自动逆序回滚。**响应必须回传回执，不得压缩成 bool** |
+| 17 | `smartmwan.apply` | 写 | 由主循环从磁盘读取已保存配置并跑一轮事务：`Coordinator::submit()` → 八阶段回执 `Receipt`（阶段记录、issues、pending、rollback、摘要、nft 通道种类）；失败自动逆序回滚且保留旧生效 `cfg`。**响应必须回传回执，不得压缩成 bool** |
 | 18 | `smartmwan.rollback` | 写 | 恢复 last-good 并重新下发 |
 | 19 | `smartmwan.forceWan` | 写 | 强制指定出口（带二次确认标志） |
 | 20 | `smartmwan.releaseForced` | 写 | 取消强制，回到自动决策 |
@@ -193,14 +193,20 @@ permission/unsupported/timeout/no_route/io/json`），前端据此区分「可�
 | 25 | `smartmwan.setPrimary` | 写 | 设置主线路；拒绝不存在的、已停用的、以及已排在 `backup_order` 里的线路 |
 | 26 | `smartmwan.setBackupOrder` | 写 | 设置备用顺序（越靠前越优先）；拒绝空表、重复项、未知线路与主线路 |
 | 27 | `smartmwan.setAlgorithm` | 写 | 设置均衡算法；`weighted_ecmp` 能力可能不足，响应带 `hint` 说明会降级 |
-| 28 | `smartmwan.failback` | 写 | 手动回切（**即时动作**）：主线路此刻够格才切，不够格如实返回 `switched=false`，**不留**将来生效的指令 |
+| 28 | `smartmwan.failback` | 写 | 一次性立即回切（`switch_once`）：主线路此刻够格且不在持久强制中时切一次，**不写持久 `forced`**；失败整体回滚调度器状态；已在主线路返回 `already_active` |
 | 29 | `smartmwan.diagnostics` | 读 | 聚合只读诊断（版本/uptime/校验/能力降级/线路/conntrack/DNS/最近回执/近期告警）；**零副作用** |
 
 > 24–28 是「便捷形态」：数据模型与事务原本就支持这些设置，这里补的是
 > 「不必先 `getConfig` 再整份 `save`」的入口。它们共用 `mutate_global()` 骨架：
-> 改一个 `global` 字段 → 落盘（内含校验）→ 替换共享槽并同步追踪器 → 请主循环跑一轮事务。
+> 在 `save_lock` 内读盘改 `global` 字段 → 落盘（内含校验）→ 更新 `saved_cfg` → 发 `Command::Apply` 请主循环按磁盘配置跑一轮事务。
+> 主循环持有唯一的内核生效配置 `cfg`（`st.cfg`）：周期 `tick`、调度器与 `dns_loop` 只读 `cfg`；
+> 只有 `apply` / `reload` / 事务型便捷入口在主循环内提交成功后才切换 `cfg` 并复位调度器状态，
+> 因此「只保存未应用」的改动绝不会被 200ms 周期 tick 或自动负载均衡顺带提交进内核。
+> 此外 RPC 接收端超时断开后（`oneshot` `is_closed()`），`cycle` 在写内核前取消提交，杜绝「RPC 已报超时、稍后内核仍被改写」。
 > `failback` 与 `forceWan` 的区别必须分清：`forceWan` 表达**持久意志**
-> （目标暂不可用也保留指令，恢复后立即生效），回切是**即时动作**。
+> （写入 `Machine.forced`，目标暂不可用也保留指令，恢复后立即生效，直到 `releaseForced`），
+> `failback` 是一次性动作（`Machine.switch_once` 只写 `once`，下一轮 `decide` 消费即清，
+> 事务失败时连同 `active`/`last_switch_ms`/`buckets` 从 `StateSnapshot` 整体回滚）。
 
 并发：`transaction::Coordinator` 内部一把 `AsyncMutex` 串行化全部 `plan`/`submit`/`reclaim`（M6 已实现，
 `is_busy()` 供 RPC 即时回答）；读方法不取写锁，但读 `Scheduler` 状态用短临界区快照，避免「读到半更新的状态」。

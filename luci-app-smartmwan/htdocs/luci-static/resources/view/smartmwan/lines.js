@@ -57,6 +57,9 @@ return view.extend({
 				parsed.data.measured ? '' : 'warn')
 		]));
 
+		/* 卡片网格：PC 多列等宽等高、动作按钮贴底对齐，移动端单列。 */
+		var cardGrid = E('div', { 'class': 'smw-line-grid' }, []);
+		root.appendChild(cardGrid);
 		lines.forEach(function(l) {
 			var m = l.metrics || {};
 			var card = E('div', { 'class': 'smw-line-card' }, [
@@ -94,7 +97,7 @@ return view.extend({
 					click: ui.createHandlerFn(self, 'handleMaintenance', l.name, !l.maintenance)
 				})
 			]));
-			root.appendChild(card);
+			cardGrid.appendChild(card);
 		});
 
 		if (!parsed.data.measured)
@@ -108,13 +111,16 @@ return view.extend({
 	handleMaintenance: function(wan, on) {
 		var self = this;
 		call('setMaintenance', { wan: '', on: true })({ wan: wan, on: on }).then(function(env) {
-			if (env && env.ok)
+			/* setMaintenance 返回事务 Receipt：外层 ok 只代表 RPC 到达，
+			 * 必须同时检查回执本身的 ok，否则下发失败也会报「已进入维护」。 */
+			if (env && env.ok && env.data && env.data.ok !== false)
 				smartmwan.notify(E('p', [
 					'线路 ' + wan + (on ? ' 已进入' : ' 已退出') + '维护模式'
 				]), 'info');
 			else
 				smartmwan.notify(E('p', [
-					'操作失败：' + ((env && env.error && env.error.message) || '未知错误')
+					'操作失败：' + ((env && env.data && (env.data.error || env.data.summary)) ||
+						(env && env.error && env.error.message) || '事务未成功')
 				]), 'error');
 			smartmwan.refresh(self, ROOT);
 		}).catch(function(e) {

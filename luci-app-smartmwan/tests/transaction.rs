@@ -33,6 +33,7 @@ fn cfg_two_lines() -> Config {
 /// 决策：桶交替落在两条线路上。
 fn decision(bucket_map: Vec<u8>) -> Decision {
     Decision {
+        algorithm: smartmwan::config::schema::Algorithm::SrcIpDstIp,
         bucket_map,
         picks: Default::default(),
         failed_slots: Vec::new(),

@@ -308,6 +308,11 @@ fn decode_global(sec: &Section) -> Result<GlobalConfig> {
         sample_window_ms: number(sec, "sample_window_ms", d.sample_window_ms),
         rebalance_interval_ms: number(sec, "rebalance_interval_ms", d.rebalance_interval_ms),
         smoothing_permille: number(sec, "smoothing_permille", d.smoothing_permille),
+        min_rebalance_advantage_permille: number(
+            sec,
+            "min_rebalance_advantage_permille",
+            d.min_rebalance_advantage_permille,
+        ),
         max_connections_per_wan: number(sec, "max_connections_per_wan", d.max_connections_per_wan),
         protected_src: sec.list("protected_src"),
         bypass_dst: if sec.list("bypass_dst").is_empty() {
@@ -455,6 +460,10 @@ fn encode_global(sec: &mut Section, g: &GlobalConfig) {
         &g.rebalance_interval_ms.to_string(),
     );
     sec.set_option("smoothing_permille", &g.smoothing_permille.to_string());
+    sec.set_option(
+        "min_rebalance_advantage_permille",
+        &g.min_rebalance_advantage_permille.to_string(),
+    );
     sec.set_option(
         "max_connections_per_wan",
         &g.max_connections_per_wan.to_string(),
@@ -797,6 +806,12 @@ pub fn diff(old: &Config, new: &Config) -> Vec<Change> {
         "global.buckets",
         old.global.buckets.to_string(),
         new.global.buckets.to_string(),
+        false,
+    );
+    cmp(
+        "global.min_rebalance_advantage_permille",
+        old.global.min_rebalance_advantage_permille.to_string(),
+        new.global.min_rebalance_advantage_permille.to_string(),
         false,
     );
     // 改 seed 会重排全部新建连接的落线，必须在应用前的变更清单里看得见；

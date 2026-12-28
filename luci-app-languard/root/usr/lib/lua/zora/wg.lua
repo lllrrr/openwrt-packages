@@ -53,6 +53,7 @@ function M.setup(opts)
 	cfg.lan_dns = cfg.lan_dns or "192.168.1.1"
 	cfg.lan_subnet = cfg.lan_subnet or "192.168.1.0/24"
 	cfg.server_public_key = cfg.server_public_key or ""
+	cfg.geo_short = (type(cfg.geo_short) == "function") and cfg.geo_short or nil
 	_ver_cache = nil
 	M.invalidate_cache()
 end
@@ -691,6 +692,15 @@ function S.resolve_server_pub(meta, ep, tele)
 	return (ep.private_key and ep.private_key ~= "") and (S.derive_pubkey(ep.private_key) or "") or ""
 end
 
+function S.extract_endpoint_ip(ep)
+	if type(ep) ~= "string" or ep == "" then return nil end
+	local v6 = ep:match("^%[([^%]]+)%]")
+	if v6 and v6 ~= "" then return v6 end
+	local v4 = ep:match("^([^:]+):%d+$")
+	if v4 and v4 ~= "" then return v4 end
+	return ep
+end
+
 function M.get(force)
 	local daemon = rawget(_G, "ZORA_DAEMON") == true
 	if force == true then M.invalidate_cache() end
@@ -714,10 +724,19 @@ function M.get(force)
 		local hs = t and t.last_handshake or 0; local is_on = (hs > 0 and (now - hs) <= 180)
 		if is_on then online_cnt = online_cnt + 1 end
 		local mname = (meta.peers[p.public_key] or {}).name
+		local ep_str = t and t.endpoint or ""
+		local ep_geo = ""
+		if ep_str ~= "" and type(cfg.geo_short) == "function" then
+			local eip = S.extract_endpoint_ip(ep_str)
+			if eip and eip ~= "" then
+				local ok_g, g = pcall(cfg.geo_short, eip)
+				if ok_g and type(g) == "string" then ep_geo = g end
+			end
+		end
 		peers[#peers + 1] = {
 			name = (mname and mname ~= "") and mname or (p.description or ""),
 			public_key = p.public_key, allowed_ips = p.allowed_ips or {}, tunnel_ip = (first:gsub("/%d+$", "")),
-			endpoint = t and t.endpoint or "", last_handshake = hs,
+			endpoint = ep_str, endpoint_geo = ep_geo, last_handshake = hs,
 			rx_bytes = t and t.rx_bytes or 0, tx_bytes = t and t.tx_bytes or 0, online = is_on,
 		}
 	end

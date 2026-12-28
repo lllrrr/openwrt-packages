@@ -146,8 +146,11 @@ impl StageRecord {
 ///
 /// 事务层**不自己分桶、不自己择优**：那两处逻辑在 `scheduler` 里已经各有一份实现，
 /// 在这里再算一次就等于「界面显示一套、内核下发另一套」。
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Decision {
+    /// 数据面实际使用的算法（调度器降级后的结果，不是未降级的配置原值）。
+    /// 事务层据此生成 nft 桶规则，保证界面报告的生效算法与内核规则严格一致。
+    pub algorithm: crate::config::schema::Algorithm,
     /// 桶号 → 槽位，长度必须等于 `global.buckets`；`0` 表示该桶不分流。
     pub bucket_map: Vec<u8>,
     /// 游戏规则名 → 选定槽位。`rules::compile` 用它判断 `selection = best` 能否下发。
@@ -159,6 +162,19 @@ pub struct Decision {
     pub gen: u8,
     /// 本轮决策时间（写进摘要，便于把内核状态和日志对上）。
     pub now_ms: u64,
+}
+
+impl Default for Decision {
+    fn default() -> Self {
+        Decision {
+            algorithm: crate::config::schema::Algorithm::SrcIpDstIp,
+            bucket_map: Vec::new(),
+            picks: BTreeMap::new(),
+            failed_slots: Vec::new(),
+            gen: 0,
+            now_ms: 0,
+        }
+    }
 }
 
 // ==================== nft 侧执行通道 ====================
@@ -865,7 +881,7 @@ impl Coordinator {
             let prot = matchers::split_normalize(&cfg.global.protected_src, "受保护来源")?;
             let byp = matchers::split_normalize(&cfg.global.bypass_dst, "旁路目的")?;
             let inp = firewall::Input {
-                algorithm: cfg.global.algorithm,
+                algorithm: d.algorithm,
                 buckets: cfg.global.buckets,
                 bucket_map: &d.bucket_map,
                 gen: d.gen,
@@ -1741,6 +1757,7 @@ mod tests {
     fn decision(cfg: &Config) -> Decision {
         let n = cfg.global.buckets as usize;
         Decision {
+            algorithm: cfg.global.algorithm.data_plane(),
             bucket_map: (0..n).map(|i| if i % 2 == 0 { 1 } else { 2 }).collect(),
             picks: BTreeMap::new(),
             failed_slots: Vec::new(),

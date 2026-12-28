@@ -77,7 +77,9 @@ var RPC_DEFS = {
 	callAppDel: ['appdel', 'id,confirm', 1], callStorageStatus: ['storagestatus'],
 	callStorageClean: ['storageclean', 'target,confirm', 1], callStoragePolicySet: ['storagepolicyset', 'payload', 1],
 	callDomainPause: ['domainpause', 'seconds', 1], callAdguardStatus: ['adguardstatus'], callFeedPresets: ['feedpresets'],
-	callFeaturesGet: ['featuresget'], callFeaturesSet: ['featuresset', 'payload', 1]
+	callFeaturesGet: ['featuresget'], callFeaturesSet: ['featuresset', 'payload', 1],
+	callGeoipStatus: ['geoipstatus'], callGeoipSet: ['geoipset', 'payload', 1],
+	callGeoipDownload: ['geoipdownload', 'id,url', 1], callGeoipDel: ['geoipdel', 'target', 1]
 };
 
 function declareMap(defs) {

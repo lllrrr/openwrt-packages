@@ -31,6 +31,7 @@
  * @property {number} slot Position in the server pool.
  * @property {string} [server] Server address, when known.
  * @property {string} [origin] Domain name this slot was discovered from, when applicable.
+ * @property {string} [transport] Transport carrying this slot ("udp" or "faketcp"), when known.
  * @property {string} [role] "holder" or "member", when known.
  * @property {string} state One of the keys of STATES.
  * @property {number} [for] Seconds in this state, when known.
@@ -248,6 +249,8 @@ var REASONS = {
 	PORT_HOP_RANGE_INVALID: _('Invalid port hopping range: specify a range or comma-separated ports covering at least two ports between 1 and 65535 (for example, 20000-50000)'),
 	HOP_INTERVAL_INVALID: _('Invalid port hop interval: specify at least 5 seconds, or a min-max range such as 10s-30s'),
 	BANDWIDTH_INVALID: _('Invalid bandwidth: specify a positive rate with units such as 10 mbps or 500 kbps, or 0 / bbr to use BBR congestion control'),
+	TRANSPORT_INVALID: _('Invalid transport mode: use udp, dual, or faketcp'),
+	FAKETCP_PORT_INVALID: _('Invalid Fake-TCP port: specify a port between 1 and 65535'),
 
 	AUTH_TOPEER_FAILED: _('The far end refused the PPP user name or password. Check the PAP/CHAP username and the PAP/CHAP password of this interface'),
 	PEER_AUTH_FAILED: _('The far end did not prove its identity to this router, and pppd is set to require that'),
