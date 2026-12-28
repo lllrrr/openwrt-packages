@@ -22,12 +22,12 @@ var PAIRS = {
 	'card.qos.title': ['队列', 'QoS'],
 
 	// 14 Card Badges
-	'card.clients.badge': ['4-Way · 终端管控', '4-Way · Control'],
+	'card.clients.badge': ['分流 · 终端管控', 'Split · Control'],
 	'card.orb.badge': ['网关 · 服务状态', 'Host · Services'],
 	'card.live_chart.badge': ['对称波形', 'Mirrored'],
 	'card.proxy_map.badge': ['拓扑 · 账本 · WG', 'Map · Ledger · WG'],
 	'card.device_timeline.badge': ['24h 状态', '24h State'],
-	'card.trend.badge': ['4-Way · 趋势', '4-Way · Totals'],
+	'card.trend.badge': ['分流 · 趋势', 'Split · Totals'],
 	'card.wan_pulse.badge': ['RTT · 抖动 · 丢包', 'RTT · Jitter · Loss'],
 	'card.apps.badge': ['AppID · DSCP', 'AppID · DSCP'],
 	'card.live_flows.badge': ['逐流分析', 'Per-Flow'],
@@ -40,7 +40,7 @@ var PAIRS = {
 	// 14 Card Descriptions
 	'card.clients.desc': ['全局直连与代理分流比例，以及 LAN 终端实时速率、限速与阻断控制', 'Global direct/proxy split and per-client live rates, throttling, and blocking'],
 	'card.orb.desc': ['网关硬件规格、CPU/内存/连接数负载、WAN/LAN 服务矩阵及快捷开关', 'Gateway hardware specs, CPU/memory/conntrack load, service status, and quick controls'],
-	'card.live_chart.desc': ['上传与下载对称实时吞吐波形，支持四路分层、单位切换与游标回看', 'Mirrored real-time throughput waveform with 4-way split, unit toggle, and cursor scrub'],
+	'card.live_chart.desc': ['上传与下载对称实时吞吐波形，支持全部/代理/直连切换、单位切换与游标回看', 'Mirrored real-time throughput waveform with All/Proxy/Direct toggle, unit toggle, and cursor scrub'],
 	'card.proxy_map.desc': ['路由器 WAN、反代/WireGuard 节点、全球代理流向与节点倍率账本', 'WAN egress, reverse proxy/WireGuard endpoints, global flow map, and node ledger'],
 	'card.device_timeline.desc': ['按 15 分钟粒度记录全网终端过去 24 小时的在线、活跃与离线变更', '15-minute resolution log of client online, active, and offline transitions over 24h'],
 	'card.trend.desc': ['按日、周、月或自定义区间统计直连与代理堆叠流量趋势', 'Stacked direct and proxy traffic totals across daily, weekly, monthly, or custom ranges'],

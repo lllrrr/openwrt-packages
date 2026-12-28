@@ -574,7 +574,7 @@ return baseclass.extend({
 		self._lastScaleBtnSig = self.scaleMode + '|' + (en ? 'en' : 'zh');
 
 		var modeSeg = E('div', { 'class': 'seg-control zora-mini-seg', id: 'zora-lc-modes' }, [
-			{ k: '4way', l: en ? '4-Way' : '四路' }, { k: 'proxy', l: en ? 'Proxy' : '代理' }, { k: 'direct', l: en ? 'Direct' : '直连' }
+			{ k: '4way', l: en ? 'All' : '全部' }, { k: 'proxy', l: en ? 'Proxy' : '代理' }, { k: 'direct', l: en ? 'Direct' : '直连' }
 		].map(function(o) {
 			return E('button', {
 				type: 'button', 'class': 'seg-btn' + (self.mode === o.k ? ' is-active' : ''), 'data-lc-mode': o.k,
@@ -649,7 +649,7 @@ return baseclass.extend({
 
 		var modeEl = byId(ov, 'zora-lc-modes');
 		if (modeEl) {
-			var modeLabels = { '4way': en ? '4-Way' : '四路', proxy: en ? 'Proxy' : '代理', direct: en ? 'Direct' : '直连' };
+			var modeLabels = { '4way': en ? 'All' : '全部', proxy: en ? 'Proxy' : '代理', direct: en ? 'Direct' : '直连' };
 			modeEl.querySelectorAll('[data-lc-mode]').forEach(function(btn) {
 				var k = btn.getAttribute('data-lc-mode');
 				if (modeLabels[k]) setTextIf(btn, modeLabels[k]);

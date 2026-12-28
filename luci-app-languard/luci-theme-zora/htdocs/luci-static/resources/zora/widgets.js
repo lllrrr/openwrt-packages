@@ -1006,7 +1006,7 @@ return baseclass.extend({
 				if (!self.flowsFrozen) self.refreshLiveFlows(false, true);
 				toast(self.flowsFrozen ? (isEn ? 'Live flows paused' : '实时流已暂停') : (isEn ? 'Live flows resumed' : '实时流已恢复'));
 			});
-			return shell(meta.title || zi18n.t('card.live_flows.title'), [E('span', { 'class': 'badge-pill is-accent', id: 'zora-lf-mode' }, '4-Way')], [
+			return shell(meta.title || zi18n.t('card.live_flows.title'), [E('span', { 'class': 'badge-pill is-accent', id: 'zora-lf-mode' }, en ? 'Split' : '分流')], [
 				E('div', { 'class': 'seg-control zora-mini-seg', id: 'zora-lf-filters' }, [
 					{ k: 'all', l: en ? 'All' : '全部' }, { k: 'proxy', l: en ? 'Proxy' : '代理' }, { k: 'direct', l: en ? 'Direct' : '直连' }, { k: 'final', l: 'Final' }
 				].map(function(o) {
@@ -2583,7 +2583,7 @@ return baseclass.extend({
 		var modeEl = ov.byId('zora-lf-mode');
 		if (modeEl) {
 			var nextCls = isDirectOnly ? 'badge-pill' : 'badge-pill is-accent';
-			var nextTxt = isDirectOnly ? (en ? 'Direct Only · Conntrack' : '纯直连 · Conntrack') : ('4-Way · ' + (d.engine_label || caps.proxy_label || 'Honk'));
+			var nextTxt = isDirectOnly ? (en ? 'Direct Only · Conntrack' : '纯直连 · Conntrack') : ((en ? 'Split · ' : '分流 · ') + (d.engine_label || caps.proxy_label || 'Honk'));
 			if (modeEl.className !== nextCls) modeEl.className = nextCls;
 			if (modeEl.textContent !== nextTxt) modeEl.textContent = nextTxt;
 		}
@@ -2932,7 +2932,7 @@ return baseclass.extend({
 				dom.setTitleIf(pill, loadTip); pill.setAttribute('data-tip', loadTip); pill.setAttribute('aria-label', loadTip);
 			} else {
 				var dnssecOk = !!d.dnssec_proxy, learnOk = !!d.dns_learn_active;
-				var dnssecTxt = dnssecOk ? (en ? 'DNSSEC Passed' : 'DNSSEC 已透传') : (en ? 'DNSSEC Off' : 'DNSSEC 未开启');
+				var dnssecTxt = dnssecOk ? (en ? 'DNSSEC Proxy: Enabled' : 'DNSSEC 透传：已启用') : (en ? 'DNSSEC Proxy: Off' : 'DNSSEC 透传：未启用');
 				var learnTxt = learnOk ? (en ? ('DNS Learn ' + Number(d.learned_count || 0) + ' IPs') : ('DNS 学习 ' + Number(d.learned_count || 0) + ' IP')) : (en ? ('DNS Learn ' + (d.dns_learn_reason || 'Off')) : ('DNS 学习 ' + (d.dns_learn_reason || '未启用')));
 				var shortTxt = (dnssecOk ? 'DNSSEC' : (en ? 'DNSSEC Off' : 'DNSSEC 未开')) + ' · ' + (learnOk ? (en ? ('Learn ' + Number(d.learned_count || 0)) : ('学习 ' + Number(d.learned_count || 0))) : (en ? 'Learn Off' : '学习 未开'));
 				pill.className = 'zora-card-status';

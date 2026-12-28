@@ -1295,7 +1295,7 @@ return view.extend({
 						E('div', { 'class': 'wan-capsule tabular', 'id': 'zora-wan-meta' }, [
 							E('span', { 'class': 'mono wan-iface zora-wan-if zora-muted-note', 'id': 'zora-wan-iface' }, this.getWanDev()),
 							E('span', { 'class': 'zora-wan-mode-sep', 'style': 'opacity:0.35;' }, '·'),
-							E('span', { 'id': 'zora-wan-mode', 'class': 'badge-pill is-accent' }, Ltxt('四维', '4-Way'))
+							E('span', { 'id': 'zora-wan-mode', 'class': 'badge-pill is-accent' }, Ltxt('分流', 'Split'))
 						])
 					]),
 					E('div', { 'class': 'card-head-right' }, [
@@ -1456,7 +1456,7 @@ return view.extend({
 					E('div', { 'class': 'card-head-left' }, [E('h2', { 'class': 'card-title' }, meta.title), E('span', { 'class': 'badge-pill is-accent', 'id': 'zora-tr-gran' }, Ltxt('按小时', 'Hourly')), E('span', { 'class': 'zora-tr-head-summary tabular zora-muted-note', 'id': 'zora-tr-head-summary' }, '')]),
 					E('div', { 'class': 'card-head-right' }, [
 						E('button', { 'type': 'button', 'class': 'micro-pill zora-range-trigger', 'id': 'zora-tr-range-btn', 'data-range-trigger': '1', 'click': function(ev) { self.toggleRangePopover(ev.currentTarget); } }, self.getRangePillText()),
-						E('button', { 'type': 'button', 'class': 'micro-pill' + (self.trendMode === 'direct' ? ' is-active' : ''), 'id': 'zora-tr-mode-btn', 'aria-pressed': self.trendMode === 'direct' ? 'true' : 'false', 'title': Ltxt('切换流量维度：四维 / 直连', 'Toggle traffic mode: 4-Way / Direct'), 'click': function() { self.trendMode = (self.trendMode === '4way') ? 'direct' : '4way'; zrpc.syncRemotePrefs({ trend_mode: self.trendMode }); self.updateTrendHeader(); self.updateTrendCard(); } }, [E('span', { 'class': 'pill-mini-dot', 'aria-hidden': 'true' }), E('span', { 'id': 'zora-tr-mode-lbl' }, self.trendMode === 'direct' ? Ltxt('直连', 'Direct') : Ltxt('四维', '4-Way'))])
+						E('button', { 'type': 'button', 'class': 'micro-pill' + (self.trendMode === 'direct' ? ' is-active' : ''), 'id': 'zora-tr-mode-btn', 'aria-pressed': self.trendMode === 'direct' ? 'true' : 'false', 'title': Ltxt('切换视图：分流 / 直连', 'Toggle view: Split / Direct'), 'click': function() { self.trendMode = (self.trendMode === '4way') ? 'direct' : '4way'; zrpc.syncRemotePrefs({ trend_mode: self.trendMode }); self.updateTrendHeader(); self.updateTrendCard(); } }, [E('span', { 'class': 'pill-mini-dot', 'aria-hidden': 'true' }), E('span', { 'id': 'zora-tr-mode-lbl' }, self.trendMode === 'direct' ? Ltxt('直连', 'Direct') : Ltxt('分流', 'Split'))])
 					])
 				]),
 				trendBody
@@ -1698,7 +1698,7 @@ return view.extend({
 		if (upEl) tweenNum(this._tweens, 'wan-up', upEl, Number(s.up_bps) || 0, fmtRate, 240);
 		var wanModeEl = this.byId('zora-wan-mode');
 		if (wanModeEl) {
-			wanModeEl.textContent = honkOn ? Ltxt('四维', '4-Way') : Ltxt('二维', '2-Way');
+			wanModeEl.textContent = honkOn ? Ltxt('分流', 'Split') : Ltxt('纯直连', 'Direct Only');
 			wanModeEl.className = 'badge-pill' + (honkOn ? ' is-accent' : '');
 		}
 		setTextIf(this.byId('zora-cl-range-btn'), this.getRangePillText());
@@ -2121,7 +2121,7 @@ return view.extend({
 			var dnsTip = [
 				'Dnsmasq',
 				Ltxt('广告防护: ', 'Adblock: ') + (adFeatOff ? Ltxt('模块未启用', 'module off') : (adBypassed ? Ltxt('放行中', 'bypassed') : (adCnt + Ltxt(' 条规则', ' rules')))),
-				'DNSSEC: ' + (dnssecOn ? Ltxt('已启用', 'Enabled') : Ltxt('未配置', 'Off')),
+				Ltxt('DNSSEC 透传：', 'DNSSEC Proxy: ') + (dnssecOn ? Ltxt('已启用', 'Enabled') : Ltxt('未启用', 'Off')),
 				dnsMsRaw != null ? (Ltxt('本地解析: ', 'Local DNS: ') + dnsMsRaw + 'ms') : ''
 			].filter(Boolean).join(' · ');
 			var dnsStatusHtml = '<span class="orb-nat-val ' + dnsMainCls + '" title="' + esc(dnsTip) + '">' + esc(dnsMainTxt) + '</span>' +
@@ -2232,7 +2232,7 @@ return view.extend({
 		var isDirect = this.trendMode === 'direct';
 		var modeBtn = this.byId('zora-tr-mode-btn');
 		var modeLbl = (modeBtn && modeBtn.querySelector('#zora-tr-mode-lbl')) || this.byId('zora-tr-mode-lbl');
-		setTextIf(modeLbl, isDirect ? Ltxt('直连', 'Direct') : Ltxt('四维', '4-Way'));
+		setTextIf(modeLbl, isDirect ? Ltxt('直连', 'Direct') : Ltxt('分流', 'Split'));
 		if (modeBtn) {
 			modeBtn.classList.toggle('is-active', isDirect);
 			setAttrIf(modeBtn, 'aria-pressed', isDirect ? 'true' : 'false');
