@@ -8,7 +8,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-switch-manager
-PKG_VERSION:=1.7.0
+PKG_VERSION:=1.8.0
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only
@@ -17,7 +17,7 @@ PKG_MAINTAINER:=Arthur97172 <Arthur97172@users.noreply.github.com>
 
 LUCI_TITLE:=LuCI Switch Manager
 LUCI_DESCRIPTION:=DSA switch discovery, port, bridge and VLAN management
-LUCI_DEPENDS:=+luci-base +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-rtnl +ip-full
+LUCI_DEPENDS:=+luci-base +rpcd-mod-ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-rtnl +ip-full +curl +jsonfilter
 LUCI_PKGARCH:=all
 LUCI_MAINTAINER:=Arthur97172 <Arthur97172@users.noreply.github.com>
 LUCI_URL:=https://github.com/Arthur97172/luci-app-switch-manager
@@ -29,6 +29,15 @@ PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
 # properties, grid and env(). Ship the sources as tested instead.
 LUCI_MINIFY_CSS:=0
 LUCI_MINIFY_JS:=0
+
+define Package/luci-app-switch-manager/postinst
+#!/bin/sh
+# Stamp the package version into the LuCI self-update card.
+# Single source of truth = PKG_VERSION above; bumping it updates the UI automatically.
+sed -i 's/@@PKG_VERSION@@/$(PKG_VERSION)-r$(PKG_RELEASE)/' \
+	"$${IPKG_INSTROOT}/www/luci-static/resources/switch-manager/js/update.js" 2>/dev/null
+exit 0
+endef
 
 include $(TOPDIR)/feeds/luci/luci.mk
 

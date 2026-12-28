@@ -10,8 +10,9 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -280,6 +281,12 @@ struct DomainMetaSlim {
     enabled: Option<bool>,
     #[serde(default, deserialize_with = "de_u64_lenient")]
     paused_until: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    src_mtime: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    src_size: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    src_ino: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1111,10 +1118,24 @@ fn extract_auth_method(detail: &str) -> Option<&str> {
 // =============================================================================
 
 impl ZoraDispatcher {
-    fn read_domain_active_meta(&self) -> (bool, u64) {
+    pub(crate) fn read_domain_active_meta(&self) -> (bool, u64) {
+        let dom_path = self.state_path("domains.json");
         if let Some(meta) = read_json_typed::<DomainMetaSlim>(&self.state_path("domains.meta.json"))
         {
-            return (meta.enabled.unwrap_or(true), meta.paused_until);
+            let has_stat = meta.src_mtime > 0 || meta.src_size > 0 || meta.src_ino > 0;
+            if !has_stat {
+                return (meta.enabled.unwrap_or(true), meta.paused_until);
+            }
+            if let Ok(st) = fs::metadata(&dom_path) {
+                let mtime = st.mtime().max(0) as u64;
+                if st.is_file()
+                    && meta.src_mtime == mtime
+                    && meta.src_size == st.len()
+                    && meta.src_ino == st.ino()
+                {
+                    return (meta.enabled.unwrap_or(true), meta.paused_until);
+                }
+            }
         }
         // Fallback: stream only top-level `enabled` / `paused_until` from `domains.json`
         // (never materializing `names` or `allow`).
@@ -1161,7 +1182,7 @@ impl ZoraDispatcher {
                 Ok((true, 0))
             }
         }
-        stream_json_seed(&self.state_path("domains.json"), TopMetaSeed).unwrap_or((true, 0))
+        stream_json_seed(&dom_path, TopMetaSeed).unwrap_or((true, 0))
     }
 
     fn build_domainhits_doc(&self, limit: usize, range_raw: &str, now: u64) -> Value {

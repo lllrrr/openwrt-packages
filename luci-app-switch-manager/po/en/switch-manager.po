@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-switch-manager 1.7.0\n"
+"Project-Id-Version: luci-app-switch-manager 1.8.0\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-09 00:00+0000\n"
 "PO-Revision-Date: 2026-12-09 00:00+0000\n"
@@ -690,8 +690,8 @@ msgstr "Available"
 msgid "Missing"
 msgstr "Missing"
 
-msgid "Backup Management"
-msgstr "Backup Management"
+msgid "Backup & Upgrade"
+msgstr "Backup & Upgrade"
 
 msgid "Unable to load configuration backups."
 msgstr "Unable to load configuration backups."
@@ -875,3 +875,109 @@ msgstr "The selected spanning tree protocol is not valid."
 
 msgid "RSTP requires the ustp package, which is not installed."
 msgstr "RSTP requires the ustp package, which is not installed."
+
+msgctxt "switch-manager"
+msgid "LuCI Update"
+msgstr "LuCI Update"
+
+msgctxt "switch-manager"
+msgid "Installed version"
+msgstr "Installed version"
+
+msgctxt "switch-manager"
+msgid "Latest version"
+msgstr "Latest version"
+
+msgctxt "switch-manager"
+msgid "Project URL"
+msgstr "Project URL"
+
+msgctxt "switch-manager"
+msgid "Check update"
+msgstr "Check update"
+
+msgctxt "switch-manager"
+msgid "Install update"
+msgstr "Install update"
+
+msgctxt "switch-manager"
+msgid "Checking for update…"
+msgstr "Checking for update…"
+
+msgctxt "switch-manager"
+msgid "Update available"
+msgstr "Update available"
+
+msgctxt "switch-manager"
+msgid "Already up to date"
+msgstr "Already up to date"
+
+msgctxt "switch-manager"
+msgid "Updating…"
+msgstr "Updating…"
+
+msgctxt "switch-manager"
+msgid "Update installed — reloading…"
+msgstr "Update installed — reloading…"
+
+msgctxt "switch-manager"
+msgid "Current version is newer than latest release. Downgrade and reinstall?"
+msgstr "Current version is newer than latest release. Downgrade and reinstall?"
+
+msgctxt "switch-manager"
+msgid "Error: %s"
+msgstr "Error: %s"
+
+msgctxt "switch-manager"
+msgid "Unable to reach GitHub"
+msgstr "Unable to reach GitHub"
+
+msgctxt "switch-manager"
+msgid "Invalid release information"
+msgstr "Invalid release information"
+
+msgctxt "switch-manager"
+msgid "No matching package found in latest release"
+msgstr "No matching package found in latest release"
+
+msgctxt "switch-manager"
+msgid "Unsupported package manager"
+msgstr "Unsupported package manager"
+
+msgctxt "switch-manager"
+msgid "Update already in progress"
+msgstr "Update already in progress"
+
+msgctxt "switch-manager"
+msgid "Invalid version"
+msgstr "Invalid version"
+
+msgctxt "switch-manager"
+msgid "Invalid update action"
+msgstr "Invalid update action"
+
+msgctxt "switch-manager"
+msgid "Unable to create temporary directory"
+msgstr "Unable to create temporary directory"
+
+msgctxt "switch-manager"
+msgid "Download failed"
+msgstr "Download failed"
+
+msgctxt "switch-manager"
+msgid "Checksum verification failed"
+msgstr "Checksum verification failed"
+
+msgctxt "switch-manager"
+msgid "Package installation failed"
+msgstr "Package installation failed"
+
+msgctxt "switch-manager"
+msgid "Update command failed"
+msgstr "Update command failed"
+
+msgid "Continue"
+msgstr "Continue"
+
+msgid "The latest release is older than the installed version. Continuing will downgrade and reinstall the package."
+msgstr "The latest release is older than the installed version. Continuing will downgrade and reinstall the package."

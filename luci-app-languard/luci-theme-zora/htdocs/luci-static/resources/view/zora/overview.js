@@ -929,7 +929,7 @@ return view.extend({
 			toast(Ltxt('已恢复默认 12 列平衡布局', 'Default layout restored'), 'ok');
 		});
 		this.editToolbarEl.querySelector('#zora-bento-done-btn').addEventListener('click', function() {
-			zrpc.saveBentoLayout(self.layout); self.setEditMode(false);
+			zrpc.saveBentoLayout(self.layout, false, true); self.setEditMode(false);
 			toast(Ltxt('Bento 布局已保存', 'Bento layout saved'), 'ok');
 		});
 	},
@@ -1293,9 +1293,9 @@ return view.extend({
 					E('div', { 'class': 'card-head-left' }, [
 						E('h2', { 'class': 'card-title' }, meta.title),
 						E('div', { 'class': 'wan-capsule tabular', 'id': 'zora-wan-meta' }, [
-							E('span', { 'class': 'mono wan-iface zora-wan-if', 'id': 'zora-wan-iface' }, this.getWanDev()),
+							E('span', { 'class': 'mono wan-iface zora-wan-if zora-muted-note', 'id': 'zora-wan-iface' }, this.getWanDev()),
 							E('span', { 'class': 'zora-wan-mode-sep', 'style': 'opacity:0.35;' }, '·'),
-							E('span', { 'id': 'zora-wan-mode', 'class': 'zora-card-status', 'style': 'color:var(--accent);' }, Ltxt('四维', '4-Way'))
+							E('span', { 'id': 'zora-wan-mode', 'class': 'badge-pill is-accent' }, Ltxt('四维', '4-Way'))
 						])
 					]),
 					E('div', { 'class': 'card-head-right' }, [
@@ -1347,7 +1347,7 @@ return view.extend({
 			var orbSyncBtn = E('button', { 'type': 'button', 'class': 'orb-action-pill', 'id': 'zora-act-sync', 'data-orb-act': 'sync', 'title': Ltxt('重新下发并校验防火墙规则', 'Re-apply and verify firewall rules'), 'click': function(ev) { self.handleSync(ev.currentTarget); } });
 			orbSyncBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>' + esc(Ltxt('刷新规则', 'Sync Rules')) + '</span>';
 			var orbAdBtn = E('button', { 'type': 'button', 'class': 'orb-action-pill', 'id': 'zora-act-adblock', 'data-orb-act': 'adblock', 'title': Ltxt('点击停用 DNS 广告防护（持续放行，再次点击恢复）', 'Disable DNS adblock persistently until toggled off'), 'click': function(ev) { self.handleToggleAdblock(ev.currentTarget); } }, [E('span', { 'class': 'pill-dot' }), E('span', { 'id': 'zora-act-adblock-lbl' }, Ltxt('广告放行', 'Allow Ads'))]);
-			var orbUpdPill = E('button', { 'type': 'button', 'class': 'badge-pill is-ok', 'id': 'zora-orb-upd-pill', 'hidden': 'hidden', 'style': 'cursor:pointer;border:none;', 'click': function() { if (window.ZoraShell && window.ZoraShell.openUpdateModal) window.ZoraShell.openUpdateModal(self.updateInfo); } });
+			var orbUpdPill = E('button', { 'type': 'button', 'class': 'badge-pill is-ok', 'id': 'zora-orb-upd-pill', 'hidden': 'hidden', 'style': 'cursor:pointer;', 'click': function() { if (window.ZoraShell && window.ZoraShell.openUpdateModal) window.ZoraShell.openUpdateModal(self.updateInfo); } });
 			var specsEl = E('div', { 'class': 'orb-specs', 'id': 'zora-orb-specs' });
 			specsEl.addEventListener('click', function(ev) {
 				var t = ev.target && ev.target.closest;
@@ -1366,11 +1366,11 @@ return view.extend({
 					E('div', { 'class': 'orb-heading-wrap' }, [
 						E('div', { 'class': 'orb-title-row' }, [
 							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, meta.title),
-							E('span', { 'class': 'mono zora-muted-note', 'id': 'zora-orb-ver', 'style': 'font-size:var(--fs-xs);font-weight:500;white-space:nowrap;' }, 'v4.1.1'),
+							E('span', { 'class': 'mono zora-muted-note zora-orb-ver', 'id': 'zora-orb-ver' }, 'v4.1.2'),
 							E('span', { 'style': 'opacity:0.35;font-size:11px;' }, '·'),
 							orbUpdPill,
 							E('span', { 'class': 'zora-card-status', 'id': 'zora-orb-status-pill', 'style': 'color:var(--ok);' }, [E('span', { 'class': 'zora-status-dot' }), E('span', {}, T('common.healthy'))]),
-							E('span', { 'class': 'orb-live-tag mono tabular', 'id': 'zora-orb-live-tag' }, self.pollSec + 's ' + T('common.live'))
+							E('span', { 'class': 'orb-live-tag mono tabular zora-muted-note', 'id': 'zora-orb-live-tag' }, self.pollSec + 's ' + T('common.live'))
 						]),
 						E('div', { 'class': 'orb-hw-line mono tabular', 'id': 'zora-orb-hw-line' }, 'Load -- · Up --')
 					])
@@ -1453,7 +1453,7 @@ return view.extend({
 			return E('div', { 'class': 'bento-inner' }, [
 				E('div', { 'class': 'card-head' }, [
 					/* space #1: compact total/peak summary lives in the card header at normal heights */
-					E('div', { 'class': 'card-head-left' }, [E('h2', { 'class': 'card-title' }, meta.title), E('span', { 'class': 'badge-pill is-accent', 'id': 'zora-tr-gran' }, Ltxt('按小时', 'Hourly')), E('span', { 'class': 'zora-tr-head-summary tabular', 'id': 'zora-tr-head-summary' }, '')]),
+					E('div', { 'class': 'card-head-left' }, [E('h2', { 'class': 'card-title' }, meta.title), E('span', { 'class': 'badge-pill is-accent', 'id': 'zora-tr-gran' }, Ltxt('按小时', 'Hourly')), E('span', { 'class': 'zora-tr-head-summary tabular zora-muted-note', 'id': 'zora-tr-head-summary' }, '')]),
 					E('div', { 'class': 'card-head-right' }, [
 						E('button', { 'type': 'button', 'class': 'micro-pill zora-range-trigger', 'id': 'zora-tr-range-btn', 'data-range-trigger': '1', 'click': function(ev) { self.toggleRangePopover(ev.currentTarget); } }, self.getRangePillText()),
 						E('button', { 'type': 'button', 'class': 'micro-pill' + (self.trendMode === 'direct' ? ' is-active' : ''), 'id': 'zora-tr-mode-btn', 'aria-pressed': self.trendMode === 'direct' ? 'true' : 'false', 'title': Ltxt('切换流量维度：四维 / 直连', 'Toggle traffic mode: 4-Way / Direct'), 'click': function() { self.trendMode = (self.trendMode === '4way') ? 'direct' : '4way'; zrpc.syncRemotePrefs({ trend_mode: self.trendMode }); self.updateTrendHeader(); self.updateTrendCard(); } }, [E('span', { 'class': 'pill-mini-dot', 'aria-hidden': 'true' }), E('span', { 'id': 'zora-tr-mode-lbl' }, self.trendMode === 'direct' ? Ltxt('直连', 'Direct') : Ltxt('四维', '4-Way'))])
@@ -1480,7 +1480,7 @@ return view.extend({
 			});
 			return E('div', { 'class': 'bento-inner' }, [
 				E('div', { 'class': 'card-head' }, [
-					E('h2', { 'class': 'card-title' }, meta.title),
+					E('div', { 'class': 'card-head-left' }, [E('h2', { 'class': 'card-title' }, meta.title)]),
 					E('div', { 'class': 'card-head-right' }, [
 						E('div', { 'class': 'seg-control zora-mini-seg' }, [{ k: 'app', l: T('apps.mode_app') }, { k: 'device', l: T('apps.mode_device') }].map(function(o) {
 							return E('button', { 'type': 'button', 'class': 'seg-btn' + (self.appsViewMode === o.k ? ' is-active' : ''), 'data-app-mode': o.k, 'click': function() { self.appsViewMode = o.k; self.updateAppsHeader(); self.updateAppsCard(); } }, o.l);
@@ -1575,8 +1575,10 @@ return view.extend({
 		if (id === 'qos') {
 			return E('div', { 'class': 'bento-inner' }, [
 				E('div', { 'class': 'card-head' }, [
-					E('h2', { 'class': 'card-title' }, meta.title),
-					makeIconBtn(SVG_SETTINGS_SM, 'micro-pill zora-icon-pill', Ltxt('QoS 设置', 'QoS Settings'), function() { self.switchSurface('settings', false, 'qos'); })
+					E('div', { 'class': 'card-head-left' }, [E('h2', { 'class': 'card-title' }, meta.title)]),
+					E('div', { 'class': 'card-head-right' }, [
+						makeIconBtn(SVG_SETTINGS_SM, 'micro-pill zora-icon-pill', Ltxt('QoS 设置', 'QoS Settings'), function() { self.switchSurface('settings', false, 'qos'); })
+					])
 				]),
 				E('div', { 'class': 'bento-body', 'id': 'zora-qos-widget-body' })
 			]);
@@ -1694,7 +1696,11 @@ return view.extend({
 		var dnEl = this.byId('zora-wan-dn'), upEl = this.byId('zora-wan-up');
 		if (dnEl) tweenNum(this._tweens, 'wan-dn', dnEl, Number(s.dn_bps) || 0, fmtRate, 240);
 		if (upEl) tweenNum(this._tweens, 'wan-up', upEl, Number(s.up_bps) || 0, fmtRate, 240);
-		setTextIf(this.byId('zora-wan-mode'), honkOn ? Ltxt('四维', '4-Way') : Ltxt('二维', '2-Way'));
+		var wanModeEl = this.byId('zora-wan-mode');
+		if (wanModeEl) {
+			wanModeEl.textContent = honkOn ? Ltxt('四维', '4-Way') : Ltxt('二维', '2-Way');
+			wanModeEl.className = 'badge-pill' + (honkOn ? ' is-accent' : '');
+		}
 		setTextIf(this.byId('zora-cl-range-btn'), this.getRangePillText());
 		var sortEl = this.byId('zora-clients-sort');
 		if (sortEl && sortEl.value !== this.clientsSort) sortEl.value = this.clientsSort;
@@ -2013,7 +2019,7 @@ return view.extend({
 		if (orb) { setAttrIf(orb, 'data-gw-state', gwState); setAttrIf(orb, 'data-orb-state', gwState); }
 		var orbMeta = zrpc.getWidgetMeta('orb');
 		setTextIf(this.byId('zora-orb-title'), (orbMeta && orbMeta.title) || Ltxt('网关', 'Gateway'));
-		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '4.1.1'));
+		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '4.1.2'));
 		if (updPill) {
 			if (this.updateInfo && this.updateInfo.has_update && this.updateInfo.latest) {
 				if (updPill.hidden) updPill.hidden = false;

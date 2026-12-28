@@ -299,6 +299,67 @@
 	flex: none;
 }
 
+/* LuCI update --------------------------------------------------------- */
+
+.sm-update-meta {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+
+.sm-update-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px 10px;
+	min-width: 0;
+}
+
+.sm-update-label {
+	flex: 0 0 7rem;
+	font-size: 0.78rem;
+	color: var(--sm-text-low);
+}
+
+.sm-update-value {
+	flex: 1 1 12rem;
+	min-width: 0;
+	font-size: 0.86rem;
+	font-weight: 600;
+	color: var(--sm-text);
+	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
+}
+
+.sm-update-link {
+	color: var(--sm-accent);
+	font-weight: 500;
+	text-decoration: none;
+}
+
+.sm-update-link:hover {
+	text-decoration: underline;
+}
+
+.sm-update-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.sm-update-status {
+	margin-top: 10px;
+	font-size: 0.82rem;
+	color: var(--sm-text-low);
+	overflow-wrap: anywhere;
+}
+
+.sm-update-status:empty {
+	display: none;
+}
+
 /* Cards and grids ------------------------------------------------------ */
 
 .sm-grid {

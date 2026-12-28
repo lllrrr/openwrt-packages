@@ -316,6 +316,20 @@ function normalizeBentoLayout(parsed) {
 }
 
 var _remotePrefsCache = {}, _remotePrefsUpdatedAt = 0, _prefsSyncTimer = null;
+var REMOTE_CADENCE_SPEC = {
+	poll_sec: { tiers: [1, 2, 5], def: 2 },
+	slow_poll_sec: { tiers: [5, 15, 30], def: 15 },
+	dns_poll_sec: { tiers: [0, 1, 3, 10], def: 3 },
+	history_poll_sec: { tiers: [5, 15, 30], def: 15 },
+	site_probe_sec: { tiers: [0, 15, 30, 60], def: 30 },
+	evlog_poll_sec: { tiers: [1, 3, 10], def: 3 }
+};
+function sanitizeRemoteCadence(key, value) {
+	var spec = REMOTE_CADENCE_SPEC[key];
+	if (!spec) return value;
+	var n = Number(value);
+	return spec.tiers.indexOf(n) !== -1 ? n : spec.def;
+}
 
 function hasZoraCore() {
 	if (typeof window !== 'undefined' && window.__ZORA_CORE === false) return false;
@@ -326,7 +340,9 @@ function hasZoraCore() {
 function syncRemotePrefs(patch, immediate) {
 	if (!hasZoraCore()) return;
 	if (patch && typeof patch === 'object') {
-		Object.keys(patch).forEach(function(k) { _remotePrefsCache[k] = patch[k]; });
+		Object.keys(patch).forEach(function(k) {
+			_remotePrefsCache[k] = REMOTE_CADENCE_SPEC[k] ? sanitizeRemoteCadence(k, patch[k]) : patch[k];
+		});
 		_remotePrefsUpdatedAt = Math.floor(Date.now() / 1000);
 		_remotePrefsCache.updated_at = _remotePrefsUpdatedAt;
 	}
@@ -335,10 +351,17 @@ function syncRemotePrefs(patch, immediate) {
 		if (!hasZoraCore()) return;
 		try {
 			var payload = {};
-			Object.keys(_remotePrefsCache).forEach(function(k) { if (k !== 'updated_at') payload[k] = _remotePrefsCache[k]; });
+			Object.keys(_remotePrefsCache).forEach(function(k) {
+				if (k === 'updated_at') return;
+				payload[k] = REMOTE_CADENCE_SPEC[k] ? sanitizeRemoteCadence(k, _remotePrefsCache[k]) : _remotePrefsCache[k];
+			});
 			rpcApi.callPrefsSet(JSON.stringify(payload)).then(function(res) {
+				if (res && res.success === false) {
+					console.warn('[zora] prefsset rejected:', res.error || res);
+					return;
+				}
 				if (res && res.prefs && res.prefs.updated_at) _remotePrefsCache.updated_at = _remotePrefsUpdatedAt = Number(res.prefs.updated_at) || _remotePrefsUpdatedAt;
-			}).catch(function() {});
+			}).catch(function(err) { console.warn('[zora] prefsset failed:', err && err.message ? err.message : err); });
 		} catch (e) {}
 	};
 	if (_prefsSyncTimer) { clearTimeout(_prefsSyncTimer); _prefsSyncTimer = null; }
@@ -357,29 +380,40 @@ function hydrateRemotePrefs() {
 		Object.keys(newer ? p : _remotePrefsCache).forEach(function(k) { merged[k] = (newer ? p : _remotePrefsCache)[k]; });
 		_remotePrefsCache = merged;
 		if (newer) {
+			if (p.poll_sec !== undefined && p.poll_sec !== null && p.poll_sec !== '') {
+				var pp = Number(p.poll_sec);
+				var ppNorm = (pp === 1 || pp === 2 || pp === 5) ? pp : 2;
+				_remotePrefsCache.poll_sec = ppNorm; p.poll_sec = ppNorm;
+				if (ppNorm !== getPollIntervalSec()) setPollIntervalSec(ppNorm, true);
+			}
 			if (p.slow_poll_sec !== undefined && p.slow_poll_sec !== null && p.slow_poll_sec !== '') {
 				var sp = Number(p.slow_poll_sec);
 				var spNorm = (sp === 5 || sp === 15 || sp === 30) ? sp : 15;
+				_remotePrefsCache.slow_poll_sec = spNorm; p.slow_poll_sec = spNorm;
 				if (spNorm !== getSlowPollIntervalSec()) setSlowPollIntervalSec(spNorm, true);
 			}
 			if (p.dns_poll_sec !== undefined && p.dns_poll_sec !== null && p.dns_poll_sec !== '') {
 				var dp = Number(p.dns_poll_sec);
 				var dpNorm = (dp === 0 || dp === 1 || dp === 3 || dp === 10) ? dp : 3;
+				_remotePrefsCache.dns_poll_sec = dpNorm; p.dns_poll_sec = dpNorm;
 				if (dpNorm !== getDnsPollSec()) setDnsPollSec(dpNorm, true);
 			}
 			if (p.history_poll_sec !== undefined && p.history_poll_sec !== null && p.history_poll_sec !== '') {
 				var hp = Number(p.history_poll_sec);
 				var hpNorm = (hp === 5 || hp === 15 || hp === 30) ? hp : 15;
+				_remotePrefsCache.history_poll_sec = hpNorm; p.history_poll_sec = hpNorm;
 				if (hpNorm !== getHistoryPollSec()) setHistoryPollSec(hpNorm, true);
 			}
 			if (p.site_probe_sec !== undefined && p.site_probe_sec !== null && p.site_probe_sec !== '') {
 				var wp = Number(p.site_probe_sec);
 				var wpNorm = (wp === 0 || wp === 15 || wp === 30 || wp === 60) ? wp : 30;
+				_remotePrefsCache.site_probe_sec = wpNorm; p.site_probe_sec = wpNorm;
 				if (wpNorm !== getSiteProbeSec()) setSiteProbeSec(wpNorm, true);
 			}
 			if (p.evlog_poll_sec !== undefined && p.evlog_poll_sec !== null && p.evlog_poll_sec !== '') {
 				var ep = Number(p.evlog_poll_sec);
 				var epNorm = (ep === 1 || ep === 3 || ep === 10) ? ep : 3;
+				_remotePrefsCache.evlog_poll_sec = epNorm; p.evlog_poll_sec = epNorm;
 				if (epNorm !== getEvlogPollSec()) setEvlogPollSec(epNorm, true);
 			}
 			if (p.palette_custom !== undefined) {
@@ -425,9 +459,9 @@ function loadBentoLayout() {
 		return defaults;
 	} catch (e) { return defaults; }
 }
-function saveBentoLayout(layout, skipRemote) {
+function saveBentoLayout(layout, skipRemote, immediate) {
 	try { localStorage.setItem(BENTO_STORAGE_KEY, JSON.stringify(layout)); } catch (e) {}
-	if (!skipRemote) syncRemotePrefs({ bento: layout });
+	if (!skipRemote) syncRemotePrefs({ bento: layout }, immediate);
 }
 function resetBentoLayout() { var def = defaultBentoLayout(); saveBentoLayout(def, true); syncRemotePrefs({ bento: def }); return def; }
 function readCadenceSec(storageKey, allowed, fallback) {

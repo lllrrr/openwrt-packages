@@ -135,8 +135,53 @@ function section(title, build) {
 	];
 }
 
+// The overview stays clean on a healthy device: the panel is only built when
+// something needs attention. Optional pieces (ethtool, ustp, the bridge tool,
+// vendor providers), an unsupported RSTP without ustp and a board without a
+// DSA switch are all normal configurations with their own notices or form
+// hints, so they must not reveal the panel by themselves.
+var REQUIRED_PROVIDERS = { 'ip': true, 'rtnl': true, 'ubus.network.device': true };
+var BRIDGE_FEATURES = [ 'vlanFiltering', 'stp', 'igmpSnooping', 'portIsolation' ];
+
+function needsAttention(caps) {
+	var i;
+	var providers = Array.isArray(caps.providers) ? caps.providers : [];
+
+	for (i = 0; i < providers.length; i++) {
+		var provider = providers[i];
+
+		if (provider && REQUIRED_PROVIDERS[provider.name] === true && provider.available !== true)
+			return true;
+	}
+
+	var switching = Array.isArray(caps.switching) ? caps.switching : [];
+
+	for (i = 0; i < switching.length; i++) {
+		var entry = switching[i];
+
+		// The SSDK descriptor is always listed and marked read-only even when
+		// SSDK is not installed; only a provider that actually detected a
+		// switch is worth surfacing here.
+		if (entry && entry.switchDetected === true && entry.readOnly === true)
+			return true;
+	}
+
+	if (caps.bridges && typeof caps.bridges === 'object' && Object.keys(caps.bridges).length) {
+		var global = caps.global || {};
+
+		for (i = 0; i < BRIDGE_FEATURES.length; i++) {
+			var feature = global[BRIDGE_FEATURES[i]];
+
+			if (!feature || feature.state !== 'supported')
+				return true;
+		}
+	}
+
+	return false;
+}
+
 function build(caps) {
-	if (!caps || typeof caps !== 'object')
+	if (!caps || typeof caps !== 'object' || !needsAttention(caps))
 		return null;
 
 	var children = [];

@@ -1,6 +1,6 @@
 'use strict';
 
-// Configuration backup list for the Backup Management page. Creating a backup
+// Configuration backup list for the Backup & Upgrade page. Creating a backup
 // is a read-only snapshot of /etc/config/network; restoring one replaces the
 // whole file, so it goes through the same server-side rollback timer as a
 // normal change and the user has to confirm the dialog first.

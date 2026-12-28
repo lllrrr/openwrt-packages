@@ -16,7 +16,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.join(BASE_DIR, "root")
 DIST_DIR = os.path.join(BASE_DIR, "dist")
 CURRENT_TIME = int(time.time())
-VERSION = "1.1.2"
+VERSION = "1.4.0"
 PKG_RELEASE = "1"
 MAINTAINER = "shamisen-dev"
 REPO_URL = "https://github.com/shamisen-dev/luci-app-autosign"
@@ -27,15 +27,22 @@ FILES = [
     "usr/share/autosign/autosign.sh",
     "usr/share/luci/menu.d/luci-app-autosign.json",
     "usr/share/rpcd/acl.d/luci-app-autosign.json",
-    "www/luci-static/resources/view/autosign/tasks.js",
+    "www/luci-static/resources/view/autosign/tasks_140.js",
 ]
 
-POSTINST = """#!/bin/sh
+CLEAN_OLD_VIEWS = (
+    "rm -f /www/luci-static/resources/view/autosign/tasks.js "
+    "/www/luci-static/resources/view/autosign/tasks_120.js "
+    "/www/luci-static/resources/view/autosign/tasks_130.js 2>/dev/null"
+)
+
+POSTINST = f"""#!/bin/sh
 chmod +x /etc/init.d/autosign
 chmod +x /usr/share/autosign/autosign.sh
 /etc/init.d/autosign enable
 /etc/init.d/autosign reload
-rm -f /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null
+{CLEAN_OLD_VIEWS}
+rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null
 /etc/init.d/rpcd reload 2>/dev/null || /etc/init.d/rpcd restart 2>/dev/null
 exit 0
 """
@@ -48,15 +55,141 @@ exit 0
 
 POSTRM = """#!/bin/sh
 rm -f /var/log/autosign.log /tmp/autosign_status.txt
-rm -f /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null
+rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null
 /etc/init.d/rpcd reload 2>/dev/null || /etc/init.d/rpcd restart 2>/dev/null
 exit 0
 """
 
 
-def read_unix(filepath):
-    with open(filepath, "rb") as f:
-        return f.read().replace(b"\r\n", b"\n")
+def minify_js(src: str) -> str:
+    """安全压缩 JS：去除注释与多余空白，保留字符串/正则与必要换行以避免 ASI 风险。"""
+    out = []
+    n = len(src)
+    i = 0
+    prev_sig = ""
+    regex_prev = set("=(:,[!&|?{};\n")
+    punct_no_space = set("{}()[];,:?=&|!<>+-*/")
+
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+
+        if ch in ("'", '"'):
+            q = ch
+            buf = [ch]
+            i += 1
+            while i < n:
+                c = src[i]
+                buf.append(c)
+                if c == "\\" and i + 1 < n:
+                    i += 1
+                    buf.append(src[i])
+                elif c == q:
+                    i += 1
+                    break
+                i += 1
+            out.append("".join(buf))
+            prev_sig = q
+            continue
+
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+
+        if ch == "/" and (not prev_sig or prev_sig in regex_prev):
+            buf = [ch]
+            i += 1
+            in_class = False
+            while i < n:
+                c = src[i]
+                buf.append(c)
+                if c == "\\" and i + 1 < n:
+                    i += 1
+                    buf.append(src[i])
+                elif c == "[":
+                    in_class = True
+                elif c == "]":
+                    in_class = False
+                elif c == "/" and not in_class:
+                    i += 1
+                    while i < n and src[i].isalpha():
+                        buf.append(src[i])
+                        i += 1
+                    break
+                i += 1
+            out.append("".join(buf))
+            prev_sig = "/"
+            continue
+
+        if ch in (" ", "\t"):
+            while i < n and src[i] in (" ", "\t"):
+                i += 1
+            nxt_non = src[i] if i < n else ""
+            if prev_sig and nxt_non and prev_sig not in punct_no_space and nxt_non not in punct_no_space and nxt_non != "\n":
+                out.append(" ")
+            continue
+
+        out.append(ch)
+        if not ch.isspace():
+            prev_sig = ch
+        elif ch == "\n":
+            prev_sig = "\n"
+        i += 1
+
+    # 去除空行，并在安全分隔符后合并行以进一步减小体积
+    join_after = set("{;,([:=?&|")
+    merged = []
+    for line in "".join(out).splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if merged and merged[-1][-1] in join_after and not s.startswith("'require "):
+            merged[-1] += s
+        else:
+            merged.append(s)
+    return "\n".join(merged) + "\n"
+
+
+def minify_sh(src: str) -> str:
+    """安全精简 Shell 脚本：保留 shebang 与多行字符串，去除独立注释、空行与前导缩进。"""
+    lines = src.splitlines()
+    out = []
+    in_single = False
+    for idx, line in enumerate(lines):
+        if idx == 0 and line.startswith("#!"):
+            out.append(line)
+            continue
+        stripped = line.strip()
+        if not in_single:
+            if not stripped or stripped.startswith("#"):
+                continue
+            out.append(stripped)
+        else:
+            out.append(line.rstrip())
+        # 粗略追踪单引号跨行（如 IFS='\n' 和 awk '...'）
+        if line.count("'") % 2 == 1:
+            in_single = not in_single
+    return "\n".join(out) + "\n"
+
+
+def read_package_file(rel_path: str) -> bytes:
+    full_path = os.path.join(ROOT_DIR, rel_path.replace("/", os.sep))
+    with open(full_path, "rb") as f:
+        raw = f.read().replace(b"\r\n", b"\n")
+    if rel_path.endswith(".js"):
+        return minify_js(raw.decode("utf-8")).encode("utf-8")
+    if rel_path.endswith(".sh") or rel_path.startswith("etc/init.d/"):
+        return minify_sh(raw.decode("utf-8")).encode("utf-8")
+    return raw
 
 
 def add_tar_file(tar, name, data, mode):
@@ -84,104 +217,115 @@ def add_tar_dir(tar, name):
     tar.addfile(info)
 
 
-def build_run(out_path):
-    lines = [
-        "#!/bin/sh",
-        f"# luci-app-autosign {VERSION}-{PKG_RELEASE}",
-        "",
-        'ACTION="${1:-install}"',
-        "",
-        "do_install() {",
-        f'    echo "正在安装 luci-app-autosign {VERSION}..."',
-        "    mkdir -p /etc/config /etc/init.d /usr/share/autosign \\",
-        "        /usr/share/luci/menu.d /usr/share/rpcd/acl.d \\",
-        "        /www/luci-static/resources/view/autosign",
-        "",
-    ]
-
-    for rel_path in FILES:
-        full_path = os.path.join(ROOT_DIR, rel_path.replace("/", os.sep))
-        content = read_unix(full_path).decode("utf-8").rstrip("\n")
-        target = "/" + rel_path
-        if rel_path == "etc/config/autosign":
-            lines.append(f"    if [ ! -f {target} ]; then")
-            lines.append(f"        cat << '__AUTOSIGN_EOF__' > {target}")
-            lines.append(content)
-            lines.append("__AUTOSIGN_EOF__")
-            lines.append("    fi")
-        else:
-            lines.append(f"    cat << '__AUTOSIGN_EOF__' > {target}")
-            lines.append(content)
-            lines.append("__AUTOSIGN_EOF__")
-
-    lines.extend([
-        "",
-        "    chmod 755 /etc/init.d/autosign /usr/share/autosign/autosign.sh",
-        "    /etc/init.d/autosign enable",
-        "    /etc/init.d/autosign reload",
-        "    rm -f /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null",
-        "    /etc/init.d/rpcd restart 2>/dev/null",
-        '    echo "安装完成，刷新页面后在「服务 -> 定时签到」中配置。"',
-        "    exit 0",
-        "}",
-        "",
-        "do_uninstall() {",
-        '    echo "正在卸载 luci-app-autosign..."',
-        "    /etc/init.d/autosign stop 2>/dev/null",
-        "    /etc/init.d/autosign disable 2>/dev/null",
-        "    sed -i '/autosign.sh/d' /etc/crontabs/root 2>/dev/null",
-        "    rm -f /usr/share/autosign/autosign.sh",
-        "    rmdir /usr/share/autosign 2>/dev/null || true",
-        "    rm -rf /www/luci-static/resources/view/autosign",
-        "    rm -f /usr/share/luci/menu.d/luci-app-autosign.json \\",
-        "          /usr/share/rpcd/acl.d/luci-app-autosign.json \\",
-        "          /etc/init.d/autosign /etc/config/autosign \\",
-        "          /var/log/autosign.log /tmp/autosign_status.txt",
-        "    rm -f /tmp/luci-indexcache /tmp/luci-modulecache/* 2>/dev/null",
-        "    /etc/init.d/rpcd restart 2>/dev/null",
-        '    echo "卸载完成。"',
-        "    exit 0",
-        "}",
-        "",
-        'case "$ACTION" in',
-        '    install|dotrun|run|"")',
-        "        do_install",
-        "        ;;",
-        "    uninstall|remove)",
-        "        do_uninstall",
-        "        ;;",
-        "    *)",
-        '        echo "Usage: $0 [install|uninstall]"',
-        "        exit 1",
-        "        ;;",
-        "esac",
-        "",
-    ])
-
-    with open(out_path, "wb") as f:
-        f.write("\n".join(lines).encode("utf-8"))
-
-
-def build_apk(out_path, arch="aarch64"):
-    data_buf = io.BytesIO()
+def build_payload_targz(prefix=""):
+    buf = io.BytesIO()
     uncompressed_size = 0
-    with tarfile.open(fileobj=data_buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as tar:
+    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.USTAR_FORMAT, compresslevel=9) as tar:
+        if prefix == "./":
+            add_tar_dir(tar, ".")
         dirs_added = set()
         for rel_path in FILES:
             parts = rel_path.split("/")
             for i in range(1, len(parts)):
-                dpath = "/".join(parts[:i])
+                dpath = prefix + "/".join(parts[:i])
                 if dpath not in dirs_added:
                     dirs_added.add(dpath)
                     add_tar_dir(tar, dpath)
 
-            full_path = os.path.join(ROOT_DIR, rel_path.replace("/", os.sep))
-            data = read_unix(full_path)
+            data = read_package_file(rel_path)
             uncompressed_size += len(data)
             mode = 0o755 if (rel_path.startswith("etc/init.d/") or rel_path.endswith(".sh")) else 0o644
-            add_tar_file(tar, rel_path, data, mode)
+            add_tar_file(tar, prefix + rel_path, data, mode)
+    return buf.getvalue(), uncompressed_size
 
-    data_tar = data_buf.getvalue()
+
+def build_run(out_path):
+    payload_gz, _ = build_payload_targz(prefix="")
+    header = f"""#!/bin/sh
+# luci-app-autosign {VERSION}-{PKG_RELEASE} (compressed self-extracting installer)
+
+ACTION="${{1:-install}}"
+
+do_install() {{
+    echo "正在安装 luci-app-autosign {VERSION}..."
+    TMP_DIR="/tmp/autosign_inst.$$"
+    mkdir -p "$TMP_DIR"
+    ARCHIVE_LINE=$(awk '/^__ARCHIVE_BELOW__$/{{print NR + 1; exit 0;}}' "$0")
+    if [ -z "$ARCHIVE_LINE" ]; then
+        echo "安装包损坏，无法定位数据段。"
+        rm -rf "$TMP_DIR"
+        exit 1
+    fi
+    tail -n +"$ARCHIVE_LINE" "$0" | tar -xzf - -C "$TMP_DIR" || {{
+        echo "解压安装包失败。"
+        rm -rf "$TMP_DIR"
+        exit 1
+    }}
+
+    mkdir -p /etc/config /etc/init.d /usr/share/autosign \\
+        /usr/share/luci/menu.d /usr/share/rpcd/acl.d \\
+        /www/luci-static/resources/view/autosign
+
+    if [ ! -f /etc/config/autosign ] && [ -f "$TMP_DIR/etc/config/autosign" ]; then
+        cp -f "$TMP_DIR/etc/config/autosign" /etc/config/autosign
+    fi
+    cp -f "$TMP_DIR/etc/init.d/autosign" /etc/init.d/autosign
+    cp -f "$TMP_DIR/usr/share/autosign/autosign.sh" /usr/share/autosign/autosign.sh
+    cp -f "$TMP_DIR/usr/share/luci/menu.d/luci-app-autosign.json" /usr/share/luci/menu.d/luci-app-autosign.json
+    cp -f "$TMP_DIR/usr/share/rpcd/acl.d/luci-app-autosign.json" /usr/share/rpcd/acl.d/luci-app-autosign.json
+    cp -f "$TMP_DIR/www/luci-static/resources/view/autosign/tasks_140.js" /www/luci-static/resources/view/autosign/tasks_140.js
+    rm -rf "$TMP_DIR"
+
+    chmod 755 /etc/init.d/autosign /usr/share/autosign/autosign.sh
+    {CLEAN_OLD_VIEWS}
+    /etc/init.d/autosign enable
+    /etc/init.d/autosign reload
+    rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null
+    /etc/init.d/rpcd restart 2>/dev/null
+    echo "安装完成，刷新页面后在「服务 -> 定时签到」中配置。"
+    exit 0
+}}
+
+do_uninstall() {{
+    echo "正在卸载 luci-app-autosign..."
+    /etc/init.d/autosign stop 2>/dev/null
+    /etc/init.d/autosign disable 2>/dev/null
+    sed -i '/autosign.sh/d' /etc/crontabs/root 2>/dev/null
+    rm -f /usr/share/autosign/autosign.sh
+    rmdir /usr/share/autosign 2>/dev/null || true
+    rm -rf /www/luci-static/resources/view/autosign
+    rm -f /usr/share/luci/menu.d/luci-app-autosign.json \\
+          /usr/share/rpcd/acl.d/luci-app-autosign.json \\
+          /etc/init.d/autosign /etc/config/autosign \\
+          /var/log/autosign.log /tmp/autosign_status.txt
+    rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null
+    /etc/init.d/rpcd restart 2>/dev/null
+    echo "卸载完成。"
+    exit 0
+}}
+
+case "$ACTION" in
+    install|dotrun|run|"")
+        do_install
+        ;;
+    uninstall|remove)
+        do_uninstall
+        ;;
+    *)
+        echo "Usage: $0 [install|uninstall]"
+        exit 1
+        ;;
+esac
+exit 0
+__ARCHIVE_BELOW__
+"""
+    with open(out_path, "wb") as f:
+        f.write(header.encode("utf-8"))
+        f.write(payload_gz)
+
+
+def build_apk(out_path, arch="aarch64"):
+    data_tar, uncompressed_size = build_payload_targz(prefix="")
     data_hash = hashlib.sha256(data_tar).hexdigest()
 
     pkginfo = (
@@ -199,7 +343,7 @@ def build_apk(out_path, arch="aarch64"):
     ).encode("utf-8")
 
     ctrl_buf = io.BytesIO()
-    with tarfile.open(fileobj=ctrl_buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as tar:
+    with tarfile.open(fileobj=ctrl_buf, mode="w:gz", format=tarfile.USTAR_FORMAT, compresslevel=9) as tar:
         add_tar_file(tar, ".PKGINFO", pkginfo, 0o644)
         for name, script in ((".post-install", POSTINST), (".pre-deinstall", PRERM), (".post-deinstall", POSTRM)):
             add_tar_file(tar, name, script.replace("\r\n", "\n").encode("utf-8"), 0o755)
@@ -223,32 +367,17 @@ def build_ipk(out_path, arch="all"):
     )
 
     ctrl_buf = io.BytesIO()
-    with tarfile.open(fileobj=ctrl_buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as tar:
+    with tarfile.open(fileobj=ctrl_buf, mode="w:gz", format=tarfile.USTAR_FORMAT, compresslevel=9) as tar:
         add_tar_file(tar, "./control", control_text.encode("utf-8"), 0o644)
         for name, script in (("postinst", POSTINST), ("prerm", PRERM), ("postrm", POSTRM)):
             add_tar_file(tar, f"./{name}", script.replace("\r\n", "\n").encode("utf-8"), 0o755)
 
-    data_buf = io.BytesIO()
-    with tarfile.open(fileobj=data_buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as tar:
-        add_tar_dir(tar, ".")
-        dirs_added = set()
-        for rel_path in FILES:
-            parts = rel_path.split("/")
-            for i in range(1, len(parts)):
-                dpath = "./" + "/".join(parts[:i])
-                if dpath not in dirs_added:
-                    dirs_added.add(dpath)
-                    add_tar_dir(tar, dpath)
-
-            full_path = os.path.join(ROOT_DIR, rel_path.replace("/", os.sep))
-            data = read_unix(full_path)
-            mode = 0o755 if (rel_path.startswith("etc/init.d/") or rel_path.endswith(".sh")) else 0o644
-            add_tar_file(tar, f"./{rel_path}", data, mode)
+    data_tar, _ = build_payload_targz(prefix="./")
 
     members = [
         ("debian-binary", b"2.0\n", 0o100644),
         ("control.tar.gz", ctrl_buf.getvalue(), 0o100644),
-        ("data.tar.gz", data_buf.getvalue(), 0o100644),
+        ("data.tar.gz", data_tar, 0o100644),
     ]
     with open(out_path, "wb") as f:
         f.write(b"!<arch>\n")
@@ -269,6 +398,13 @@ def main():
     run_path = os.path.join(DIST_DIR, f"luci-app-autosign-{VERSION}.run")
     apk_path = os.path.join(DIST_DIR, f"luci-app-autosign-{VERSION}-r{PKG_RELEASE}.apk")
     ipk_path = os.path.join(DIST_DIR, f"luci-app-autosign_{VERSION}-{PKG_RELEASE}_all.ipk")
+
+    raw_js_size = os.path.getsize(os.path.join(ROOT_DIR, "www", "luci-static", "resources", "view", "autosign", "tasks_140.js"))
+    min_js_size = len(read_package_file("www/luci-static/resources/view/autosign/tasks_140.js"))
+    raw_sh_size = os.path.getsize(os.path.join(ROOT_DIR, "usr", "share", "autosign", "autosign.sh"))
+    min_sh_size = len(read_package_file("usr/share/autosign/autosign.sh"))
+    print(f"JS minified: {raw_js_size} -> {min_js_size} bytes (-{(raw_js_size - min_js_size) * 100 // raw_js_size}%)")
+    print(f"SH compacted: {raw_sh_size} -> {min_sh_size} bytes (-{(raw_sh_size - min_sh_size) * 100 // raw_sh_size}%)")
 
     build_run(run_path)
     build_apk(apk_path)

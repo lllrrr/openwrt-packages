@@ -1,6 +1,6 @@
 [package]
 name = "zora-api"
-version = "4.1.1"
+version = "4.1.2"
 edition = "2021"
 license = "MIT"
 description = "Authenticated HTTP/WebSocket RPC server for zorad"

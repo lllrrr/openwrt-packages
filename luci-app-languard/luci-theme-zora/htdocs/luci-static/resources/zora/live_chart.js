@@ -50,8 +50,8 @@ function fmtRateCompact(bytesPerSec) {
 }
 
 function mkSvg(sz, attrs, body) { return '<svg width="' + sz + '" height="' + sz + '" viewBox="0 0 24 24" ' + attrs + ' aria-hidden="true">' + body + '</svg>'; }
-var SVG_PAUSE_ICON = mkSvg(10, 'fill="currentColor"', '<rect x="5" y="4" width="5" height="16" rx="1.2"/><rect x="14" y="4" width="5" height="16" rx="1.2"/>');
-var SVG_PLAY_ICON = mkSvg(10, 'fill="currentColor"', '<polygon points="6 4 20 12 6 20 6 4"/>');
+var SVG_PAUSE_ICON = mkSvg(13, 'fill="currentColor"', '<rect x="5" y="4" width="5" height="16" rx="1.2"/><rect x="14" y="4" width="5" height="16" rx="1.2"/>');
+var SVG_PLAY_ICON = mkSvg(13, 'fill="currentColor"', '<polygon points="6 4 20 12 6 20 6 4"/>');
 var SVG_SCALE_SYM = mkSvg(13, 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"', '<line x1="3" y1="12" x2="21" y2="12"/><polyline points="8 7 12 3 16 7"/><line x1="12" y1="3" x2="12" y2="9"/><polyline points="8 17 12 21 16 17"/><line x1="12" y1="21" x2="12" y2="15"/>');
 var SVG_SCALE_SPLIT = mkSvg(13, 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"', '<line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="2 2"/><polyline points="5 6 8 3 11 6"/><line x1="8" y1="3" x2="8" y2="10"/><polyline points="13 18 16 21 19 18"/><line x1="16" y1="21" x2="16" y2="14"/>');
 var ZB_ATTRS = 'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"';
@@ -60,6 +60,7 @@ var SVG_CHEVRON_RIGHT = mkSvg(11, ZB_ATTRS, '<polyline points="9 18 15 12 9 6"/>
 var SVG_MINUS = mkSvg(11, ZB_ATTRS, '<line x1="5" y1="12" x2="19" y2="12"/>');
 var SVG_PLUS = mkSvg(11, ZB_ATTRS, '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>');
 var SVG_TS_INSPECT = mkSvg(13, 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"', '<circle cx="12" cy="12" r="7"/><path d="M12 8v8M8 12h8"/><path d="m17.6 17.6 2.9 2.9"/>');
+var SVG_CALENDAR = mkSvg(12, 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"', '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>');
 
 function byId(ov, id) { return (ov && typeof ov.byId === 'function') ? ov.byId(id) : document.getElementById(id); }
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -149,59 +150,14 @@ function syncSpans(el, labels, clsFn) {
 	}
 }
 
-/* Shared rAF tween scheduler (30fps throttle, auto-snaps offscreen/hidden elements) */
-var activeTweens = new Map(), tweenRafId = 0, tweenLastTick = 0;
-function stopTweenLoopIfEmpty() {
-	if (activeTweens.size === 0 && tweenRafId) { cancelAnimationFrame(tweenRafId); tweenRafId = 0; tweenLastTick = 0; }
-}
-function runTweenFrame(now) {
-	tweenRafId = 0;
-	if (activeTweens.size === 0) { tweenLastTick = 0; return; }
-	if (tweenLastTick && (now - tweenLastTick) < 32) { tweenRafId = requestAnimationFrame(runTweenFrame); return; }
-	tweenLastTick = now;
-	var hidden = !!document.hidden;
-	activeTweens.forEach(function(item, el) {
-		if (!item.store || item.store[item.key] !== item.state) { activeTweens.delete(el); return; }
-		if (hidden || !el.isConnected || !isElInView(el)) {
-			item.state.cur = item.to; activeTweens.delete(el);
-			if (el.isConnected) { var snapStr = String(item.fmt(item.to)); if (snapStr !== item.lastText) { setTextIf(el, snapStr); item.lastText = snapStr; } }
-			return;
-		}
-		if (!item.start) item.start = now;
-		var t = Math.min(1, Math.max(0, (now - item.start) / item.dur));
-		var val = (t >= 1) ? item.to : (item.from + (item.to - item.from) * (1 - Math.pow(1 - t, 3)));
-		item.state.cur = val;
-		var str = String(item.fmt(val));
-		if (str !== item.lastText) { setTextIf(el, str); item.lastText = str; }
-		if (t >= 1) { item.state.cur = item.to; activeTweens.delete(el); }
-	});
-	if (activeTweens.size > 0) tweenRafId = requestAnimationFrame(runTweenFrame);
-	else tweenLastTick = 0;
-}
-function cancelTween(store, key) {
-	if (!store || !store[key]) return;
-	var prev = store[key];
-	if (prev.el) { var act = activeTweens.get(prev.el); if (act && act.store === store && act.key === key) activeTweens.delete(prev.el); }
-	delete store[key]; stopTweenLoopIfEmpty();
-}
+function cancelTween(store, key) { if (store) delete store[key]; }
 function cancelTweens(store, keys) { for (var i = 0; i < keys.length; i++) cancelTween(store, keys[i]); }
 function cancelAllTweens(store) { if (store) cancelTweens(store, Object.keys(store)); }
-function tweenNum(store, key, el, targetVal, fmtFn, durMs) {
+function tweenNum(store, key, el, targetVal, fmtFn) {
 	if (!el || !store) return;
 	var target = Number(targetVal); if (!isFinite(target)) target = 0;
-	var prev = store[key];
-	if (prev && prev.el && prev.el !== el) { var oldAct = activeTweens.get(prev.el); if (oldAct && oldAct.store === store && oldAct.key === key) activeTweens.delete(prev.el); }
-	var startVal = (prev && typeof prev.cur === 'number' && prev.el === el) ? prev.cur : NaN;
-	var finalStr = String(fmtFn(target)), curText = readFastText(el);
-	if (!prev || !isFinite(startVal) || prefersReducedMotion() || document.hidden || !el.isConnected || !isElInView(el) || Math.abs(target - startVal) < 0.01 || curText === finalStr) {
-		activeTweens.delete(el); stopTweenLoopIfEmpty(); store[key] = { cur: target, el: el };
-		if (curText !== finalStr) setTextIf(el, finalStr);
-		return;
-	}
-	var dur = (typeof durMs === 'number' && durMs > 0) ? Math.min(durMs, 240) : 240;
-	var state = { cur: startVal, el: el }; store[key] = state;
-	activeTweens.set(el, { store: store, key: key, state: state, from: startVal, to: target, start: (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0, dur: dur, fmt: fmtFn, lastText: curText });
-	if (!tweenRafId) tweenRafId = requestAnimationFrame(runTweenFrame);
+	store[key] = { cur: target, el: el };
+	setTextIf(el, fmtFn(target));
 }
 
 function normalizeSample(raw) {
@@ -408,7 +364,21 @@ return baseclass.extend({
 		}
 		var overlays = document.getElementById('zora-overlays-root') || document.body;
 		var pop = E('div', { id: 'zora-lc-cal-pop', 'class': 'glass-popover zora-range-popover glass-overlay-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': en ? 'Custom chart date range' : '自定义实时图表区间' });
+		var presetDefs = [
+			{ k: '30d', zh: '30d', en: '30d' },
+			{ k: '90d', zh: '90d', en: '90d' },
+			{ k: '180d', zh: '半年', en: '180d' },
+			{ k: 'all', zh: '全部', en: 'All' }
+		];
+		var presetRow = E('div', { 'class': 'zora-lc-cal-presets' }, presetDefs.map(function(o) {
+			var act = !self.zoomWindow && self.span === o.k;
+			return E('button', {
+				type: 'button', 'class': 'micro-pill is-xs' + (act ? ' is-active' : ''), 'data-lc-span-preset': o.k,
+				click: function() { closePop(); self._setSpan(o.k); }
+			}, en ? o.en : o.zh);
+		}));
 		var host = E('div', {});
+		pop.appendChild(presetRow);
 		pop.appendChild(host);
 		var closed = false;
 		var closePop = function() {
@@ -579,9 +549,6 @@ return baseclass.extend({
 		var self = this; if (cfg) this._cfg = cfg; meta = meta || {};
 		var en = zi18n.isEn(); this.span = normalizeSpan(this.span); this.mode = normalizeMode(this.mode);
 
-		var spanSel = E('select', { id: 'zora-lc-span-sel', 'class': 'micro-pill zora-sort-select', 'aria-label': en ? 'Time range' : '时间范围', title: en ? 'Select time range' : '选择时间范围', change: function(ev) { self._setSpan(ev.target.value, { fromDropdown: true }); } },
-			SPAN_OPTIONS.map(function(o) { var opt = E('option', { value: o.k }, en ? o.en : o.zh); if (self.span === o.k) opt.selected = true; return opt; }));
-
 		var pauseTip = self.paused ? (en ? 'Paused · Click to resume' : '已暂停 · 点击恢复') : (en ? 'Live · Click to pause' : '实时刷新中 · 点击暂停');
 		var pauseBtn = E('button', {
 			type: 'button', 'class': 'micro-pill zora-icon-pill ' + (self.paused ? 'is-paused' : 'is-live'), id: 'zora-lc-pause-btn',
@@ -626,7 +593,7 @@ return baseclass.extend({
 		return E('div', { 'class': 'bento-inner' }, [
 			E('div', { 'class': 'card-head' }, [
 				E('div', { 'class': 'card-head-left' }, [E('h2', { 'class': 'card-title' }, meta.title || zi18n.t('card.live_chart.title'))]),
-				E('div', { 'class': 'card-head-right' }, [spanSel, modeSeg, scaleBtn, pauseBtn])
+				E('div', { 'class': 'card-head-right' }, [modeSeg, scaleBtn, pauseBtn])
 			]),
 			E('div', { 'class': 'bento-body', id: 'zora-live-chart-body' }, [customBar])
 		]);
@@ -636,17 +603,20 @@ return baseclass.extend({
 		var self = this, ov = this.ov, en = zi18n.isEn(), isLive = this._isLiveMode();
 		this.span = normalizeSpan(this.span); this.mode = normalizeMode(this.mode);
 
-		var spanSel = byId(ov, 'zora-lc-span-sel');
-		if (spanSel) {
-			var selChanged = false;
-			for (var oi = 0; oi < SPAN_OPTIONS.length && oi < spanSel.options.length; oi++) {
-				var lbl = en ? SPAN_OPTIONS[oi].en : SPAN_OPTIONS[oi].zh;
-				if (spanSel.options[oi].textContent !== lbl) { spanSel.options[oi].textContent = lbl; selChanged = true; }
-			}
-			setAttrIf(spanSel, 'aria-label', en ? 'Time range' : '时间范围');
-			setTitleIf(spanSel, en ? 'Select time range' : '选择时间范围');
-			if (spanSel.value !== this.span) { spanSel.value = this.span; selChanged = true; }
-			if (selChanged && spanSel._zoraCSelect && typeof spanSel._zoraCSelect.sync === 'function') spanSel._zoraCSelect.sync();
+		var rangesEl = byId(ov, 'zora-lc-ranges');
+		if (rangesEl) {
+			var quickKeys = ['3m', '1h', '24h', '7d'];
+			var activeKey = (!this.zoomWindow && quickKeys.indexOf(this.span) !== -1) ? this.span : '';
+			rangesEl.querySelectorAll('[data-lc-range]').forEach(function(btn) {
+				var k = btn.getAttribute('data-lc-range');
+				var act = k === 'cal' ? !activeKey : k === activeKey;
+				btn.classList.toggle('is-active', act);
+				btn.setAttribute('aria-selected', act ? 'true' : 'false');
+				if (k === 'cal') {
+					var tip = en ? 'More ranges & custom dates' : '更多区间与自定义日期';
+					setTitleIf(btn, tip); setAttrIf(btn, 'aria-label', tip);
+				}
+			});
 		}
 
 		var customBar = byId(ov, 'zora-lc-custom-bar');
@@ -777,8 +747,7 @@ return baseclass.extend({
 		this._lastHoverDetailSig = ''; this._scrubSparkSig = ''; this._scrubSelSig = '';
 		cancelAllTweens(this._tweens);
 
-		var zbBtnStyle = 'display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;min-width:24px;padding:0;line-height:0;';
-		var zbBtn = function(act, lbl, svg) { return '<button type="button" class="btn-ghost is-xs" data-lc-zb="' + act + '" title="' + esc(lbl) + '" aria-label="' + esc(lbl) + '" style="' + zbBtnStyle + '">' + svg + '</button>'; };
+		var zbBtn = function(act, lbl, svg) { return '<button type="button" class="btn-ghost is-xs zora-zb-btn" data-lc-zb="' + act + '" title="' + esc(lbl) + '" aria-label="' + esc(lbl) + '">' + svg + '</button>'; };
 		var kpiBox = function(cls, lblId, lblTxt, valId, valCls, valTxt, subId, subTxt) {
 			return '<div class="zora-lc-kpi' + cls + '"><span class="zora-kpi-lbl"' + (lblId ? ' id="' + lblId + '"' : '') + '>' + lblTxt + '</span><strong class="zora-kpi-val' + valCls + ' tabular" id="' + valId + '">' + valTxt + '</strong><span class="zora-lc-kpi-sub tabular" id="' + subId + '">' + subTxt + '</span></div>';
 		};
@@ -795,15 +764,24 @@ return baseclass.extend({
 					kpiBox('', '', (en ? 'Peak' : '峰值') + ' ↓ / ↑', 'zora-lc-kpi-peak', '', '-', 'zora-lc-kpi-peak-sub', en ? 'Window peak' : '窗口峰值') +
 					kpiBox('', '', en ? 'Split' : '分流', 'zora-lc-kpi-split', '', '-', 'zora-lc-kpi-split-sub', '-') +
 				'</div>' +
-				'<div class="zora-lc-detail tabular" id="zora-lc-detail"></div>' +
-				'<div class="zora-lc-zoombar" id="zora-lc-zoombar" hidden style="display:none;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:2px 2px 5px;border-bottom:1px solid var(--hairline);font-size:var(--fs-xs);color:var(--ink-secondary);flex-shrink:0;">' +
-					'<div style="display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;"><span class="zlc-d-badge is-scrub mono tabular" id="zora-lc-zb-info">-</span><span class="zlc-d-span" id="zora-lc-zb-hint" style="overflow:hidden;text-overflow:ellipsis;"></span></div>' +
-					'<div style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">' +
+				'<div class="zora-lc-chart-head">' +
+					'<div class="zora-lc-detail tabular" id="zora-lc-detail"></div>' +
+					'<div class="zora-wp-ranges zora-lc-ranges" id="zora-lc-ranges" role="tablist" aria-label="' + esc(en ? 'Chart range' : '图表时间范围') + '">' +
+						['3m', '1h', '24h', '7d'].map(function(k) {
+							var act = !self.zoomWindow && self.span === k;
+							return '<button type="button" class="zora-wp-range-btn' + (act ? ' is-active' : '') + '" data-lc-range="' + k + '" role="tab" aria-selected="' + (act ? 'true' : 'false') + '" title="' + esc(en ? ('Range ' + k) : ('时间范围 ' + k)) + '">' + k + '</button>';
+						}).join('') +
+						'<button type="button" class="zora-wp-range-btn zora-wp-cal-btn zora-lc-cal-btn' + ((!self.zoomWindow && ['3m', '1h', '24h', '7d'].indexOf(self.span) !== -1) ? '' : ' is-active') + '" data-lc-range="cal" title="' + esc(en ? 'More ranges & custom dates' : '更多区间与自定义日期') + '" aria-label="' + esc(en ? 'More ranges & custom dates' : '更多区间与自定义日期') + '">' + SVG_CALENDAR + '</button>' +
+					'</div>' +
+				'</div>' +
+				'<div class="zora-chart-zoombar" id="zora-lc-zoombar" hidden>' +
+					'<div class="zora-zb-info"><span class="zora-zb-badge mono tabular" id="zora-lc-zb-info">-</span><span class="zlc-d-span" id="zora-lc-zb-hint"></span></div>' +
+					'<div class="zora-zb-acts">' +
 						zbBtn('pan-left', en ? 'Pan earlier (50%)' : '向前平移 50%', SVG_CHEVRON_LEFT) +
 						zbBtn('pan-right', en ? 'Pan later (50%)' : '向后平移 50%', SVG_CHEVRON_RIGHT) +
 						zbBtn('zoom-out', en ? 'Zoom out 2×' : '缩小 2×', SVG_MINUS) +
 						zbBtn('zoom-in', en ? 'Zoom in 2×' : '放大 2×', SVG_PLUS) +
-						'<button type="button" class="micro-pill is-xs is-live" data-lc-zb="live" title="' + (en ? 'Back to live 3m stream' : '一键返回 3 分钟实时波形') + '">' + (en ? 'Live' : '返回实时') + '</button>' +
+						'<button type="button" class="micro-pill is-xs is-live zora-zb-live" data-lc-zb="live" title="' + (en ? 'Back to live 3m stream' : '一键返回 3 分钟实时波形') + '">' + esc(en ? 'Back to Live' : '● 返回实时') + '</button>' +
 					'</div>' +
 				'</div>' +
 				'<div class="zora-lc-plot">' +
@@ -843,18 +821,19 @@ return baseclass.extend({
 							'<span class="zora-lc-edge-dot is-up" id="zora-lc-edge-up" style="left:0;top:0;" aria-hidden="true"></span>' +
 							'<span class="zora-lc-hover-dot is-dn" id="zora-lc-hover-dot-dn" style="left:0;top:0;" aria-hidden="true"></span>' +
 							'<span class="zora-lc-hover-dot is-up" id="zora-lc-hover-dot-up" style="left:0;top:0;" aria-hidden="true"></span>' +
-							'<span class="zora-lc-click-hint" id="zora-lc-click-hint" aria-hidden="true">' + esc(en ? 'Click any point to inspect' : '点击任意时刻可透视') + '</span>' +
 						'</div>' +
 						'<div class="zora-lc-xaxis mono tabular" id="zora-lc-xaxis"></div>' +
 					'</div>' +
 				'</div>' +
 				'<div class="zora-lc-scrubber" id="zora-lc-scrubber" role="region" aria-label="' + esc(en ? 'Historical timeline scrubber — click to jump or drag to brush a range' : '历史时间轴标尺 — 点击跳转或拖拽框选任意时间段') + '">' +
-					'<svg class="zora-lc-scrub-svg" id="zora-lc-scrub-svg" viewBox="0 0 ' + SCRUB_SVG_W + ' ' + SCRUB_SVG_H + '" preserveAspectRatio="none" aria-hidden="true">' +
-						'<path class="zora-lc-scrub-area" id="zora-lc-scrub-area" d="" fill="var(--accent)" fill-opacity="0.13"/>' +
-						'<path class="zora-lc-scrub-line" id="zora-lc-scrub-line" d="" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-opacity="0.46" vector-effect="non-scaling-stroke"/>' +
-					'</svg>' +
-					'<div class="zora-lc-scrub-sel" id="zora-lc-scrub-sel" hidden style="display:none;"></div>' +
-					'<div class="zora-lc-scrub-hover" id="zora-lc-scrub-hover" hidden style="display:none;"></div>' +
+					'<div class="zora-lc-scrub-track">' +
+						'<svg class="zora-lc-scrub-svg" id="zora-lc-scrub-svg" viewBox="0 0 ' + SCRUB_SVG_W + ' ' + SCRUB_SVG_H + '" preserveAspectRatio="none" aria-hidden="true">' +
+							'<path class="zora-lc-scrub-area" id="zora-lc-scrub-area" d="" fill="var(--accent)" fill-opacity="0.13"/>' +
+							'<path class="zora-lc-scrub-line" id="zora-lc-scrub-line" d="" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-opacity="0.46" vector-effect="non-scaling-stroke"/>' +
+						'</svg>' +
+						'<div class="zora-lc-scrub-sel" id="zora-lc-scrub-sel" hidden style="display:none;"></div>' +
+						'<div class="zora-lc-scrub-hover" id="zora-lc-scrub-hover" hidden style="display:none;"></div>' +
+					'</div>' +
 					'<div class="zora-lc-scrub-ticks mono tabular" id="zora-lc-scrub-ticks"></div>' +
 					'<div class="zora-lc-scrub-tip mono tabular" id="zora-lc-scrub-tip" hidden style="display:none;"></div>' +
 				'</div>' +
@@ -971,6 +950,14 @@ return baseclass.extend({
 			else if (self.span !== '3m') self._resetToLive();
 		});
 
+		var rangesEl = byId(this.ov, 'zora-lc-ranges');
+		if (rangesEl) rangesEl.addEventListener('click', function(e) {
+			var btn = e.target && e.target.closest ? e.target.closest('[data-lc-range]') : null;
+			if (!btn) return;
+			var act = btn.getAttribute('data-lc-range');
+			if (act === 'cal') self._openCustomCalPopover(btn);
+			else self._setSpan(act);
+		});
 		var zoombar = byId(this.ov, 'zora-lc-zoombar');
 		if (zoombar) zoombar.addEventListener('click', function(e) {
 			var btn = e.target && e.target.closest ? e.target.closest('[data-lc-zb]') : null;
@@ -1186,7 +1173,7 @@ return baseclass.extend({
 	_updateZoombar: function(ps) {
 		var ov = this.ov, zoombar = byId(ov, 'zora-lc-zoombar'); if (!zoombar) return;
 		var isLive = this._isLiveMode();
-		zoombar.hidden = isLive; setStyleIf(zoombar, 'display', isLive ? 'none' : 'flex');
+		zoombar.hidden = isLive; setStyleIf(zoombar, 'display', isLive ? 'none' : '');
 		if (isLive) return;
 		var en = zi18n.isEn(), res = (ps && ps.resolution) || '1m', bounds = this._getViewBounds();
 		var winStart = (ps && ps.viewStart) || bounds.start, winEnd = (ps && ps.viewEnd) || bounds.end, winSec = Math.max(1, winEnd - winStart);
@@ -1196,7 +1183,7 @@ return baseclass.extend({
 		var setDis = function(act, dis) { var el = zoombar.querySelector('[data-lc-zb="' + act + '"]'); if (el) el.disabled = dis; };
 		setDis('pan-left', winStart <= bounds.minAllowed + 10); setDis('pan-right', winEnd >= bounds.now - 10);
 		setDis('zoom-out', winSec >= maxDur - 10); setDis('zoom-in', winSec <= MIN_ZOOM_SEC + 5);
-		setTextIf(zoombar.querySelector('[data-lc-zb="live"]'), en ? 'Live' : '返回实时');
+		setTextIf(zoombar.querySelector('[data-lc-zb="live"]'), en ? 'Back to Live' : '● 返回实时');
 	},
 
 	_renderDetailHtml: function(hoverIdx) {
@@ -1221,9 +1208,8 @@ return baseclass.extend({
 				'<span class="zlc-d-item">' + (en ? 'Peak ' : '峰值 ') + '<strong>' + fmtRate(ps.peakBps) + '</strong></span>';
 		}
 		if (!pts.length) return '';
-		var last = pts[pts.length - 1], spanSec = pts.length > 1 ? Math.max(0, last.ts - pts[0].ts) : 0, spanMins = spanSec >= 240 ? Math.round(spanSec / 60) : 3;
+		var last = pts[pts.length - 1];
 		return '<span class="' + (this.paused ? 'zlc-d-badge is-paused' : 'zlc-d-badge is-live') + '">' + (this.paused ? (en ? 'Paused' : '暂停') : (en ? 'Live' : '实时')) + '</span>' +
-			'<span class="zlc-d-span">' + (en ? ('Last ' + spanMins + 'm (' + pts.length + ' pts)') : ('最近 ' + spanMins + ' 分钟 (' + pts.length + ' 采样)')) + '</span>' + sep +
 			'<span class="zlc-d-item">' + dot('var(--direct-down)') + directLbl + ' ↓ ' + fmtRate(last.dd) + '</span>' +
 			'<span class="zlc-d-item">' + dot('var(--proxy-down)') + proxyLbl + ' ↓ ' + fmtRate(last.pd) + '</span>' + sep +
 			'<span class="zlc-d-item">' + dot('var(--direct-up)') + directLbl + ' ↑ ' + fmtRate(last.du) + '</span>' +
@@ -1250,13 +1236,11 @@ return baseclass.extend({
 		if (detailEl.getAttribute('data-detail-mode') !== modeSig) {
 			var directLbl = en ? 'Direct' : '直连', proxyLbl = en ? 'Proxy' : '代理';
 			var dtItem = function(col, lbl, arr, k) { return '<span class="zlc-d-item"><span class="cbd-dot" style="background:' + col + '"></span>' + lbl + ' ' + arr + ' <span class="tabular" data-dt="' + k + '"></span></span>'; };
-			detailEl.innerHTML = '<span class="' + (this.paused ? 'zlc-d-badge is-paused' : 'zlc-d-badge is-live') + '">' + (this.paused ? (en ? 'Paused' : '暂停') : (en ? 'Live' : '实时')) + '</span><span class="zlc-d-span" data-dt="span"></span><span class="ztd-sep">·</span>' +
+			detailEl.innerHTML = '<span class="' + (this.paused ? 'zlc-d-badge is-paused' : 'zlc-d-badge is-live') + '">' + (this.paused ? (en ? 'Paused' : '暂停') : (en ? 'Live' : '实时')) + '</span>' +
 				dtItem('var(--direct-down)', directLbl, '↓', 'dd') + dtItem('var(--proxy-down)', proxyLbl, '↓', 'pd') + '<span class="ztd-sep">·</span>' +
 				dtItem('var(--direct-up)', directLbl, '↑', 'du') + dtItem('var(--proxy-up)', proxyLbl, '↑', 'pu');
 			detailEl.setAttribute('data-detail-mode', modeSig);
 		}
-		var spanSec = pts.length > 1 ? Math.max(0, last.ts - pts[0].ts) : 0, spanMins = spanSec >= 240 ? Math.round(spanSec / 60) : 3;
-		setTextIf(detailEl.querySelector('[data-dt="span"]'), en ? ('Last ' + spanMins + 'm (' + pts.length + ' pts)') : ('最近 ' + spanMins + ' 分钟 (' + pts.length + ' 采样)'));
 		['dd', 'pd', 'du', 'pu'].forEach(function(k) { tweenNum(this._tweens, 'dt-' + k, detailEl.querySelector('[data-dt="' + k + '"]'), last[k], fmtRate, 240); }, this);
 	},
 

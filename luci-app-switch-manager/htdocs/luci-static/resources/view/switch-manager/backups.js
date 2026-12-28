@@ -4,6 +4,7 @@
 'require switch-manager.js.api as api';
 'require switch-manager.js.backups as backups';
 'require switch-manager.js.pending as pending';
+'require switch-manager.js.update as update';
 
 function loadStyles() {
 	[ 'common.css', 'responsive.css' ].forEach(function(name) {
@@ -23,7 +24,7 @@ function errorView() {
 	return E('div', { 'class': 'sm-app' }, [
 		E('div', { 'class': 'sm-header' }, [
 			E('div', {}, [
-				E('h2', { 'class': 'sm-title' }, _('Backup Management'))
+				E('h2', { 'class': 'sm-title' }, _('Backup & Upgrade'))
 			])
 		]),
 		E('div', { 'class': 'sm-error' }, [
@@ -62,7 +63,7 @@ return view.extend({
 		var children = [
 			E('div', { 'class': 'sm-header' }, [
 				E('div', {}, [
-					E('h2', { 'class': 'sm-title' }, _('Backup Management'))
+					E('h2', { 'class': 'sm-title' }, _('Backup & Upgrade'))
 				]),
 				E('button', {
 					'class': 'btn cbi-button',
@@ -77,6 +78,7 @@ return view.extend({
 		if (status.pending)
 			children.push(pending.banner(status.pending));
 
+		children = children.concat(update.build());
 		children = children.concat(backups.build(backupData, function() {
 			window.location.reload();
 		}));

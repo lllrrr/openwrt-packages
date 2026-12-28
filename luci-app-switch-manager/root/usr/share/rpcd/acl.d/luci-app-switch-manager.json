@@ -2,7 +2,15 @@
 	"luci-app-switch-manager": {
 		"description": "Grant access to Switch Manager status and configuration",
 		"read": {
+			"file": {
+				"/usr/libexec/switch-manager-update": [
+					"exec"
+				]
+			},
 			"ubus": {
+				"file": [
+					"exec"
+				],
 				"switch-manager": [
 					"getStatus",
 					"getDevices",
@@ -19,7 +27,15 @@
 			}
 		},
 		"write": {
+			"file": {
+				"/usr/libexec/switch-manager-update": [
+					"exec"
+				]
+			},
 			"ubus": {
+				"file": [
+					"exec"
+				],
 				"switch-manager": [
 					"validateConfig",
 					"backupConfig",

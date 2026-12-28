@@ -250,7 +250,7 @@ function makeFakeElement(tag = 'div') {
 	};
 }
 
-function createLuciSandbox() {
+function createLuciSandbox(opts = {}) {
 	const storageMap = new Map();
 	const docEl = makeFakeElement('html');
 	const bodyEl = makeFakeElement('body');
@@ -340,7 +340,16 @@ function createLuciSandbox() {
 		},
 		rpc: {
 			declare(spec) {
-				const fn = function() { return Promise.resolve({}); };
+				const fn = function(...args) {
+					if (opts.rpcHandlers && typeof opts.rpcHandlers[spec.method] === 'function') {
+						const r = opts.rpcHandlers[spec.method](...args);
+						if (r && r.__syncThenable) {
+							return { then(cb) { cb(r.value); return Promise.resolve(r.value); } };
+						}
+						return Promise.resolve(r);
+					}
+					return Promise.resolve({});
+				};
 				fn._spec = spec;
 				return fn;
 			}
@@ -1759,10 +1768,10 @@ check('P6.9a Space-saving UI: History/Security/Domains/Topology/Real-Time', () =
 	assert.ok(overviewSrc.includes('data-ev-open-logs') && overviewSrc.includes('data-ev-open-ips'), 'Security actions must remain available');
 	assert.ok(/\.zora-heal-banner\.is-compact|#zora-sunburst-heal\.is-compact/.test(css), 'Security compact banner CSS missing');
 	// #5 Domains: health pill in header, body status strip removed, suffix hint tooltip
-	assert.ok(widgetsSrc.includes('zora-dr-health-pill'), 'Domains header health pill missing');
+	assert.ok(widgetsSrc.includes("id: 'zora-dr-health-pill'") && widgetsSrc.includes("'class': 'zora-card-status', id: 'zora-dr-health-pill'"), 'Domains header health status must use .zora-card-status');
 	assert.ok(!widgetsSrc.includes('class="zora-dr-health tabular"'), 'Domains body health strip must be removed');
 	assert.ok(/zora-dr-meta-hint" title=/.test(widgetsSrc), 'Domains suffix hint must move to tooltip');
-	assert.ok(/\.zora-dr-health-pill\s*\{/.test(css), 'Domains health pill CSS missing');
+	assert.ok(!/\.zora-dr-health-pill\s*\{/.test(css) && /#zora-dr-health-pill\s*\{/.test(css), 'Domains health pill box CSS must be replaced by id layout only');
 	// #6 Topology: chips row gone; Proxy Egress / Direct pills open the right-side drawer
 	assert.ok(!proxySrc.includes('zora-pm-chips') && !proxySrc.includes('showChips'), 'Topology layout-shifting chips row must be removed');
 	assert.ok(proxySrc.includes('data-pm-open-kind="egress" data-pm-open-key=""') && proxySrc.includes('data-pm-open-kind="direct" data-pm-open-key=""'), 'Topology egress/direct pills must open drawer');
@@ -1805,6 +1814,7 @@ check('P6.10a No undefined Ltxt() helper calls in standalone widget modules', ()
 	}
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	assert.ok(/\bfunction L\(zh, en\)/.test(widgetsSrc), 'widgets.js must define L(zh, en)');
+	assert.ok(!/[^a-zA-Z0-9_$.](?:setTextIf|setTitleIf|setAttrIf|setStyleIf)\s*\(/.test(widgetsSrc), 'widgets.js must call dom.setTextIf/setTitleIf/setAttrIf/setStyleIf, not bare undefined helpers');
 });
 
 check('P6.10d Gateway 4 action buttons use strict 1-row 4-column grid with compact spacing', () => {
@@ -2241,7 +2251,7 @@ check('P6.17 Time-Slice drill-down: snapshotslice RPC, click-vs-drag dispatch, d
 	assert.ok(liveSrc.includes('data-lc-ts-inspect=') && liveSrc.includes('zora-ts-inspect-btn') && liveSrc.includes('SVG_TS_INSPECT') && liveSrc.includes("title=\"' + esc(inspectLabel) + '\" aria-label=\"' + esc(inspectLabel) + '\""), 'Real-Time tooltip readout needs compact icon Inspect moment button with title + aria-label');
 	assert.ok(!liveSrc.includes("'Inspect moment →'") && !liveSrc.includes("'透视此时刻 →'"), 'Real-Time inspect button must use icon instead of long text label');
 	assert.ok(liveSrc.includes('var SVG_TS_INSPECT = mkSvg(13,') && liveSrc.includes('stroke="currentColor" stroke-width="2"') && liveSrc.includes('aria-hidden="true"'), 'Real-Time inspect icon must be 13px currentColor stroke-width 2 aria-hidden SVG');
-	assert.ok(liveSrc.includes('zora-lc-click-hint') && liveSrc.includes('Click any point to inspect') && liveSrc.includes('点击任意时刻可透视'), 'Real-Time desktop discoverability hint missing');
+	assert.ok(liveSrc.includes("aria-label=\"' + esc(en ? 'Real-time traffic chart — Click any point to inspect' : '实时流量曲线 — 点击任意时刻可透视')") && !liveSrc.includes('zora-lc-click-hint') && !liveSrc.includes('id="zora-lc-click-hint"'), 'Real-Time stage must keep aria-label hint but remove visible click-hint watermark');
 	// Latency chart: touch tap shows readout + inspect button; desktop short click dispatches; scrubber jumps window.
 	assert.ok((widgetsSrc.match(/new CustomEvent\('zora:time-slice'/g) || []).length >= 2, 'widgets must dispatch from Latency chart + Inspect moment button');
 	assert.ok((widgetsSrc.match(/source: 'latency'/g) || []).length >= 2, 'widgets dispatch must mark source latency');
@@ -2250,7 +2260,35 @@ check('P6.17 Time-Slice drill-down: snapshotslice RPC, click-vs-drag dispatch, d
 	assert.ok(widgetsSrc.includes('data-wp-ts-inspect=') && widgetsSrc.includes('zora-ts-inspect-btn') && widgetsSrc.includes('SVG_TS_INSPECT') && widgetsSrc.includes("title=\"' + esc(inspectLabel) + '\" aria-label=\"' + esc(inspectLabel) + '\""), 'Latency readout needs compact icon Inspect moment button with title + aria-label');
 	assert.ok(!widgetsSrc.includes("'Inspect moment →'") && !widgetsSrc.includes("'透视此时刻 →'"), 'Latency inspect button must use icon instead of long text label');
 	assert.ok(widgetsSrc.includes('var SVG_TS_INSPECT = mkSvg(13, S_STROKE,') && widgetsSrc.includes('stroke="currentColor" stroke-width="2"') && widgetsSrc.includes('aria-hidden="true"'), 'Latency inspect icon must be 13px currentColor stroke-width 2 aria-hidden SVG');
-	assert.ok(widgetsSrc.includes('zora-wp-click-hint') && widgetsSrc.includes('Click any point to inspect') && widgetsSrc.includes('点击任意时刻可透视'), 'Latency desktop discoverability hint missing');
+	assert.ok(widgetsSrc.includes("aria-label=\"' + esc(en ? 'WAN latency timeline — Click any point to inspect' : 'WAN 延迟趋势 — 点击任意时刻可透视')") && !widgetsSrc.includes('zora-wp-click-hint') && !widgetsSrc.includes('id="zora-wp-click-hint"'), 'Latency stage must keep aria-label hint but remove visible click-hint watermark');
+	assert.ok(liveSrc.includes('zora-chart-zoombar') && liveSrc.includes('zora-zb-info') && liveSrc.includes('zora-zb-badge') && liveSrc.includes('zora-zb-acts') && liveSrc.includes('zora-zb-btn') && liveSrc.includes('zora-zb-live'), 'Real-Time zoombar must use shared .zora-chart-zoombar/.zora-zb-* classes');
+	assert.ok(liveSrc.includes('class="zora-chart-zoombar" id="zora-lc-zoombar" hidden') && !liveSrc.includes('zora-lc-zoombar" hidden style='), 'Real-Time zoombar must use shared CSS + hidden attr with no inline style/border-bottom override');
+	assert.ok(liveSrc.includes("zoombar.hidden = isLive; setStyleIf(zoombar, 'display', isLive ? 'none' : '');"), 'Real-Time zoombar show/hide must toggle hidden + style.display cleanly');
+	assert.ok(liveSrc.includes("'Back to Live'") && liveSrc.includes("'● 返回实时'"), 'Real-Time live button must keep Back to Live label');
+	assert.ok(widgetsSrc.includes('zora-chart-zoombar') && widgetsSrc.includes('zora-zb-info') && widgetsSrc.includes('zora-zb-badge') && widgetsSrc.includes('zora-zb-acts') && widgetsSrc.includes('zora-zb-btn') && widgetsSrc.includes('zora-zb-live'), 'Latency zoombar must use shared .zora-chart-zoombar/.zora-zb-* classes');
+	// Latency header symmetry: no uptime status, icon buttons, 3-way mode toggle + site dimming.
+	assert.ok(!widgetsSrc.includes('zora-wp-status') && !css.includes('#zora-wp-status'), 'wan_pulse online uptime badge must be removed from header/CSS');
+	assert.ok(widgetsSrc.includes('var SVG_WP_SPLIT = mkSvg(13,') && widgetsSrc.includes('stroke-width="1.8"') && widgetsSrc.includes("'class': 'micro-pill zora-icon-pill', id: 'zora-wp-split-btn'"), 'Latency split must be compact zora-icon-pill 13px SVG button');
+	assert.ok(!widgetsSrc.includes('zora-wp-probe-btn') && !widgetsSrc.includes('SVG_WP_PROBE') && !widgetsSrc.includes('wpProbeBtn'), 'Latency header probe button + dead SVG/lookup must be removed');
+	assert.ok(widgetsSrc.includes('data-sp-reprobe-sites="1"') && widgetsSrc.includes('self.probeAllSites(true, reprobeBtn)'), 'Split drawer Probe All action must stay wired');
+	assert.ok(widgetsSrc.includes('出口分流自检（国内 / 海外 / ASN）') && widgetsSrc.includes("'Split-Routing IP Check'"), 'Latency split icon title/aria copy missing');
+	assert.ok(!widgetsSrc.includes('pBtn.textContent') && widgetsSrc.includes("pBtn.classList.add('is-spinning')") && widgetsSrc.includes("pBtn.classList.remove('is-spinning')") && widgetsSrc.includes("'Probing…'") && widgetsSrc.includes("'测速中…'"), 'probe must use spinning/disabled state without clobbering SVG');
+	assert.ok(widgetsSrc.includes("id: 'zora-wp-modes'") && widgetsSrc.includes("'data-wp-mode': o.k") && widgetsSrc.includes("_wpMode: 'all'") && widgetsSrc.includes('_setWpMode') && widgetsSrc.includes('_syncWpModeVisibility'), 'Latency 3-way mode toggle/state missing');
+	assert.ok(widgetsSrc.includes("data-wp-grp=\"' + (s.group === 'cn' ? 'direct' : 'proxy')") && widgetsSrc.includes('_syncWpModeSiteDim') && widgetsSrc.includes('is-mode-proxy') && widgetsSrc.includes('is-mode-direct'), 'Latency site card data-wp-grp/dimming sync missing');
+	// Real-Time header symmetry: no span select, segmented range row + calendar presets.
+	assert.ok(!liveSrc.includes('zora-lc-span-sel'), 'Real-Time span <select> must be removed');
+	assert.ok(liveSrc.includes("E('div', { 'class': 'card-head-right' }, [modeSeg, scaleBtn, pauseBtn])"), 'Real-Time header must order mode/scale/pause controls');
+	assert.ok(widgetsSrc.includes("wpModeSeg, wpSplitBtn, wpPauseBtn"), 'Latency header must order mode/split/pause controls (matching Real-Time twin)');
+	assert.ok(widgetsSrc.includes("id: 'zora-wp-pause-btn'") && widgetsSrc.includes('_wpPaused: false') && widgetsSrc.includes("if (this._wpPaused && !this._wpForceRender)") && widgetsSrc.includes('this._wpLiveDirty = true;') && widgetsSrc.includes('self._wpLiveDirty = false; self.updateWanPulse();'), 'Latency pause button/state/_wpPaused guard missing');
+	assert.ok(/syncFreezeBtn\(ov\.byId\('zora-wp-pause-btn'\), this\._wpPaused, '_wpPauseSig'\)/.test(widgetsSrc), 'Latency pause button must reuse syncFreezeBtn states');
+	assert.ok(/svg_pause|SVG_PAUSE/.test(widgetsSrc) && /SVG_PAUSE_ICON/.test(liveSrc), 'pause/play SVG assets missing');
+	assert.ok(liveSrc.includes('zora-lc-chart-head') && liveSrc.includes('zora-wp-ranges zora-lc-ranges') && liveSrc.includes('data-lc-range="') && liveSrc.includes("['3m', '1h', '24h', '7d'].map") && liveSrc.includes('SVG_CALENDAR'), 'Real-Time segmented range toggle + calendar icon missing');
+	assert.ok(liveSrc.includes("if (act === 'cal') self._openCustomCalPopover(btn);") && liveSrc.includes('else self._setSpan(act);'), 'Real-Time range button handlers missing');
+	assert.ok(liveSrc.includes('zora-lc-cal-presets') && liveSrc.includes("'30d'") && liveSrc.includes("'90d'") && liveSrc.includes("'180d'") && liveSrc.includes("'all'") && liveSrc.includes("zh: '半年'") && liveSrc.includes("zh: '全部'"), 'Real-Time calendar popover quick presets missing');
+	assert.ok(liveSrc.includes('activeKey = (!this.zoomWindow && quickKeys.indexOf(this.span) !== -1) ? this.span : \'\''), 'Real-Time range active sync missing');
+	assert.ok(!liveSrc.includes("最近 ' + spanMins + ' 分钟") && !liveSrc.includes("Last ' + spanMins + 'm"), 'Real-Time live detail compact span must be removed');
+	assert.ok(widgetsSrc.includes("fmtWpWindowRange(winStart, winEnd, resolution) + ' · ' + resolution") && widgetsSrc.includes('id="zora-wp-zb-range"') && !widgetsSrc.includes('zora-wp-zb-res'), 'Latency zoombar must combine range + resolution into one .zora-zb-badge pill');
+	assert.ok(widgetsSrc.includes("'Back to Live'") && widgetsSrc.includes("'● 返回实时'") && widgetsSrc.includes("'● 实时'"), 'Latency live button must keep Back to Live / Live labels');
 	assert.ok(widgetsSrc.includes('var calcClickSlice = function(ratio)') && widgetsSrc.includes('var target = wasDrag ? calcBrush(startX, curX) : calcClickSlice(Math.max(0, Math.min(1, curX / rect.width)));'), 'Latency scrubber short click must restore calcClickSlice window jump');
 	assert.ok(!widgetsSrc.includes('/* short click on scrubber -> inspect Time Slice drawer instead of zooming */'), 'Latency scrubber must not open Time Slice drawer');
 	assert.ok(widgetsSrc.includes("点击跳转时间窗或拖拽框选任意时间段") && widgetsSrc.includes("click to jump window or drag to brush a range"), 'Latency scrubber aria-label must describe window jump not time-slice');
@@ -2294,13 +2332,35 @@ check('P6.17 Time-Slice drill-down: snapshotslice RPC, click-vs-drag dispatch, d
 	assert.ok(/\.zora-ts-inspect-btn\s*\{[^}]*width:\s*22px[^}]*height:\s*22px[^}]*min-width:\s*22px[^}]*min-height:\s*22px[^}]*padding:\s*0[^}]*border-radius:\s*999px[^}]*border:\s*1px solid color-mix\(in srgb, var\(--accent\) 45%[^}]*background:\s*rgba\(var\(--accent-rgb\),\s*0\.20\)[^}]*color:\s*var\(--accent-bright/.test(css), 'desktop Inspect icon button must be 22x22 circle with soft-accent fill + accent border/color');
 	assert.ok(/\.zora-ts-inspect-btn svg\s*\{[^}]*width:\s*13px[^}]*height:\s*13px/.test(css), 'Inspect icon SVG must be 13px');
 	assert.ok(/@media \(hover: none\), \(pointer: coarse\)\s*\{[\s\S]*?\.zora-ts-inspect-btn\s*\{[^}]*width:\s*32px[^}]*height:\s*32px[^}]*min-width:\s*32px[^}]*min-height:\s*32px/.test(css), 'touch Inspect icon button must be 32x32 target');
+	// Shared chart zoombar design across Real-Time + Latency.
+	assert.ok(/\.zora-chart-zoombar\s*\{[^}]*display:\s*flex[^}]*padding:\s*3px 6px[^}]*border-radius:\s*10px[^}]*background:\s*var\(--surface-recessed\)[^}]*border:\s*1px solid var\(--hairline\)[^}]*flex-shrink:\s*0/.test(css) && /\.zora-chart-zoombar\[hidden\]\s*\{[^}]*display:\s*none\s*!important/.test(css), 'shared .zora-chart-zoombar styling + hidden guard missing');
+	assert.ok(/\.zora-zb-info\s*\{[^}]*display:\s*inline-flex[^}]*min-width:\s*0[^}]*flex:\s*1 1 auto[^}]*overflow:\s*hidden[^}]*white-space:\s*nowrap/.test(css), 'shared .zora-zb-info missing');
+	assert.ok(/\.zora-zb-badge\s*\{[^}]*background:\s*var\(--accent-soft\)[^}]*color:\s*var\(--accent\)[^}]*font-family:\s*var\(--font-mono\)[^}]*border-radius:\s*999px[^}]*text-overflow:\s*ellipsis[^}]*max-width:\s*100%/.test(css), 'shared .zora-zb-badge styling missing');
+	assert.ok(/\.zora-zb-acts\s*\{[^}]*display:\s*inline-flex[^}]*gap:\s*3px[^}]*flex-shrink:\s*0/.test(css), 'shared .zora-zb-acts missing');
+	assert.ok(/\.zora-zb-btn,\s*\.btn-ghost\.zora-zb-btn\s*\{[^}]*width:\s*24px[^}]*height:\s*24px[^}]*padding:\s*0[^}]*border-radius:\s*999px/.test(css) && /\.zora-zb-btn svg[^{]*\{[^}]*width:\s*12px[^}]*height:\s*12px/.test(css), 'shared .zora-zb-btn 24x24 + 12x12 SVG missing');
+	assert.ok(/\.zora-zb-live\s*\{[^}]*height:\s*24px[^}]*min-height:\s*24px[^}]*padding:\s*0 9px[^}]*border-radius:\s*var\(--radius-pill\)[^}]*font-size:\s*var\(--fs-micro\)[^}]*font-weight:\s*600/.test(css), 'shared .zora-zb-live pill missing');
+	assert.ok(/html\[data-zora-mode="dark"\]\s+\.zora-zb-badge[^{]*\{[^}]*color:\s*var\(--accent-bright/.test(css) && /html\[data-zora-mode="dark"\]\s+\.zora-chart-zoombar[^{]*\{/.test(css), 'shared zoombar/badge need dark-mode contrast overrides');
+	assert.ok(!/\.zora-lc-zoombar\s*\{/.test(css) && !/\.zora-wp-zoombar\s*\{/.test(css) && !/\.zora-wp-zb-/.test(css), 'duplicate divergent chart zoombar CSS must be removed');
 	assert.ok(/\.zora-ts-inspect-btn:hover\s*\{[^}]*box-shadow:/.test(css), 'Inspect icon button needs smooth hover glow');
+	assert.ok(/\.zora-lc-xaxis \.is-now\s*\{[^}]*color:\s*var\(--ink-muted\)[^}]*font-weight:\s*400/.test(css), 'Real-Time Now axis label must be muted regular matching Latency');
 	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-ts-inspect-btn\s*\{/.test(css), 'Inspect moment button needs dark theme tint');
 	// Fixed single-line Real-Time detail bar: zero hover height shift, pinned badge/button, ellipsis text.
 	assert.ok(/\.zora-lc-detail\s*\{[^}]*height:\s*28px/.test(css) && /\.zora-lc-detail\s*\{[^}]*min-height:\s*28px/.test(css) && /\.zora-lc-detail\s*\{[^}]*max-height:\s*28px/.test(css) && /\.zora-lc-detail\s*\{[^}]*flex-wrap:\s*nowrap/.test(css) && /\.zora-lc-detail\s*\{[^}]*overflow:\s*hidden/.test(css) && /\.zora-lc-detail\s*\{[^}]*white-space:\s*nowrap/.test(css), 'Real-Time detail bar must be fixed 28px single-line height with nowrap/hidden overflow');
 	assert.ok(liveSrc.includes('zlc-d-text') && /\.zlc-d-text\s*\{[^}]*min-width:\s*0[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis/.test(css), 'hover readout text span needs min-width 0 + ellipsis overflow');
 	assert.ok(/\.zora-lc-detail \.zlc-d-badge,\s*\.zora-lc-detail \.zora-ts-inspect-btn,\s*\.zora-lc-detail \.ztd-sep\s*\{[^}]*flex-shrink:\s*0/.test(css), 'badge + Inspect button must stay pinned/unclipped in detail bar');
-	assert.ok(/\.zora-lc-click-hint,\s*\.zora-wp-click-hint\s*\{/.test(css), 'desktop click-to-inspect corner hint CSS missing');
+	assert.ok(!/\.zora-lc-click-hint/.test(css) && !/\.zora-wp-click-hint/.test(css), 'visible click-hint watermark CSS must be removed');
+	assert.ok(/\.zora-tooltip\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.97\)[^}]*backdrop-filter:\s*blur\(20px\)/.test(css), 'global tooltip needs opaque light glass surface + blur(20px)');
+	assert.ok(/html\[data-zora-mode="dark"\]\s+\.zora-tooltip[^{]*\{[^}]*background:\s*rgba\(24,\s*24,\s*22,\s*0\.96\)[^}]*backdrop-filter:\s*blur\(20px\)/.test(css), 'global tooltip needs opaque dark glass surface + blur(20px)');
+	assert.ok(/\.zora-pm-tooltip\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.97\)[^}]*backdrop-filter:\s*blur\(20px\)/.test(css) && /html\[data-zora-mode="dark"\]\s+\.zora-pm-tooltip[^{]*\{[^}]*background:\s*rgba\(24,\s*24,\s*22,\s*0\.96\)[^}]*backdrop-filter:\s*blur\(20px\)/.test(css), 'topology tooltip needs opaque light/dark glass surface + blur');
+	assert.ok(/\.cbi-tooltip\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.97\)[^}]*backdrop-filter:\s*blur\(20px\)/.test(css), 'stock OpenWrt tooltip needs opaque light glass surface + blur');
+	assert.ok(/\.zora-wp-scrub-track,\s*\.zora-lc-scrub-track\s*\{[^}]*height:\s*22px[^}]*background:\s*transparent[^}]*border:\s*0/.test(css), 'both scrubber tracks must share 22px transparent borderless style');
+	assert.ok(/\.zora-lc-scrub-sel\.is-live\s*\{[^}]*rgba\(22,\s*163,\s*74,\s*0\.16\)[^}]*var\(--ok\)/.test(css) && /\.zora-wp-scrub-sel\.is-live\s*\{[^}]*rgba\(22,\s*163,\s*74,\s*0\.16\)[^}]*var\(--ok\)/.test(css), 'both scrubbers must use green live selection tint');
+	assert.ok(!/\.zora-lc-scrubber\s*\{[^}]*height:\s*28px/.test(css) && /\.zora-wp-scrubber\s*\{[^}]*gap:\s*2px/.test(css) && /\.zora-lc-scrubber\s*\{[^}]*gap:\s*2px/.test(css), 'scrubbers must align with gap 2px and no fixed 28px height');
+	assert.ok(/\.zora-wp-scrub-ticks,\s*\.zora-lc-scrub-ticks\s*\{[^}]*font-size:\s*9\.5px[^}]*line-height:\s*11px/.test(css), 'both scrubbers must share 3-tick mono row typography');
+	assert.ok(liveSrc.includes('zora-lc-scrub-track') && liveSrc.includes('zora-lc-scrub-ticks') && liveSrc.includes('fmtScrubTick') && widgetsSrc.includes('zora-wp-scrub-ticks') && widgetsSrc.includes('fmtWpScrubTick'), 'both charts must render 3-tick scrubber rows');
+	assert.ok(/\.zora-lc-chart-head\s*\{[^}]*display:\s*flex[^}]*justify-content:\s*space-between[^}]*height:\s*28px/.test(css) && /\.zora-lc-chart-head,\s*\.zora-lc-detail\s*\{[^}]*height:\s*36px/.test(css), 'Real-Time detail+ranges row must match Latency layout and keep fixed height');
+	assert.ok(/\.zora-wp-sites\.is-mode-proxy\s+\.zora-wp-site\[data-wp-grp="direct"\][^{]*\{[^}]*opacity:\s*0\.32[^}]*filter:\s*saturate\(0\.25\)/.test(css) && /\.zora-wp-sites\.is-mode-direct\s+\.zora-wp-site\[data-wp-grp="proxy"\]/.test(css), 'Latency site dimming CSS missing');
+	assert.ok(/\.zora-icon-pill\.is-spinning svg\s*\{[^}]*animation:/.test(css) && /@keyframes zoraWpSpin/.test(css) && /prefers-reduced-motion[\s\S]*?zoraWpSpin/.test(css), 'probe spinning animation + reduced-motion guard missing');
 	assert.ok(/\.zora-ts-view-seg\s*\{/.test(css) && /\.zora-ts-dev-card\s*\{/.test(css) && /\.zora-ts-app-card\s*\{/.test(css), 'hierarchical Time-Slice card CSS missing');
 	assert.ok(/\.zora-ts-app\s*\{/.test(css) && /\.zora-ts-app-flows\s*\{/.test(css) && /\.zora-ts-subflow\s*\{/.test(css), 'nested app/flow CSS missing');
 	assert.ok(/\.zora-ts-route-pill\.is-direct\s*\{[^}]*var\(--direct-down\)/.test(css) && /\.zora-ts-route-pill\.is-proxy\s*\{[^}]*var\(--proxy-down\)/.test(css) && /\.zora-ts-route-pill\.is-mixed\s*\{/.test(css), 'route pill semantic CSS missing');
@@ -2632,6 +2692,83 @@ check('P6.19 Semantic traffic palettes + multi-WAN/LAN/VLAN colors: CSS light/da
 	assert.ok(rpcRust.includes('const PREF_KEYS: [&str; 16]'), 'PREF_KEYS length must be 16');
 	assert.ok(rpcRust.includes('fn is_hex_rgb(s: &str) -> bool') && rpcRust.includes('obj.len() > 32') && rpcRust.includes('"invalid palette_custom"') && rpcRust.includes('"invalid iface_colors"'), 'Rust validation for palette_custom/iface_colors missing');
 	assert.ok(rpcRust.includes('test_prefsset_palette_custom_and_iface_colors_validation'), 'Rust palette validation test missing');
+});
+
+check('P6.22 Bento layout save never poisoned by legacy cadence + immediate Done flush', () => {
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	// Hydrate normalizes cadence values back into _remotePrefsCache.
+	for (const pair of [
+		['poll_sec', 'ppNorm'], ['slow_poll_sec', 'spNorm'], ['dns_poll_sec', 'dpNorm'],
+		['history_poll_sec', 'hpNorm'], ['site_probe_sec', 'wpNorm'], ['evlog_poll_sec', 'epNorm']
+	]) {
+		assert.ok(rpcSrc.includes(`_remotePrefsCache.${pair[0]} = ${pair[1]};`), `hydrateRemotePrefs must write normalized ${pair[0]} back to cache`);
+	}
+	// Outgoing prefsset sanitizes cadence keys and surfaces backend rejections.
+	assert.ok(rpcSrc.includes('var REMOTE_CADENCE_SPEC =') && rpcSrc.includes('function sanitizeRemoteCadence(key, value)'), 'cadence sanitizer missing');
+	assert.ok(rpcSrc.includes('res && res.success === false') && rpcSrc.includes("console.warn('[zora] prefsset rejected:'") && rpcSrc.includes("console.warn('[zora] prefsset failed:'"), 'prefsset failures must warn instead of silently swallowing');
+	assert.ok(rpcSrc.includes('function saveBentoLayout(layout, skipRemote, immediate)') && rpcSrc.includes('syncRemotePrefs({ bento: layout }, immediate)'), 'saveBentoLayout must support immediate flush');
+	assert.ok(overviewSrc.includes('zrpc.saveBentoLayout(self.layout, false, true);'), 'Done editing must flush bento layout immediately');
+
+	// Runtime: legacy remote slow_poll_sec=10 gets normalized; bento save sends valid payload.
+	const sent = [];
+	const sb = createLuciSandbox({
+		rpcHandlers: {
+			prefsget: () => ({ __syncThenable: true, value: { prefs: { slow_poll_sec: 10, bento: [{ id: 'clients', w: 4, h: 2, visible: true }], updated_at: 100 } } }),
+			prefsset: (payload) => { sent.push(JSON.parse(payload)); return { success: true, prefs: { updated_at: 101 } }; }
+		}
+	});
+	const zrpc = sb.load('zora.rpc');
+	zrpc.hydrateRemotePrefs();
+	const layout = [{ id: 'clients', w: 4, h: 2, visible: true }];
+	zrpc.syncRemotePrefs({ bento: layout }, true);
+	assert.equal(sent.length, 1, 'immediate prefsset must fire synchronously');
+	assert.equal(sent[0].slow_poll_sec, 15, 'legacy slow_poll_sec=10 must be coerced to 15 before sending');
+	assert.equal(sent[0].bento[0].id, 'clients', 'bento payload must survive');
+	// Invalid cadence patch is sanitized on cache write and in outgoing payload.
+	zrpc.syncRemotePrefs({ bento: layout, slow_poll_sec: 10, dns_poll_sec: 999 }, true);
+	assert.equal(sent.length, 2);
+	assert.equal(sent[1].slow_poll_sec, 15);
+	assert.equal(sent[1].dns_poll_sec, 3);
+	// saveBentoLayout(..., true) flushes immediately without waiting for debounce timer.
+	sent.length = 0;
+	const newLayout = [{ id: 'gateway', w: 4, h: 2, visible: true }];
+	zrpc.saveBentoLayout(newLayout, false, true);
+	assert.equal(sent.length, 1, 'saveBentoLayout immediate=true must flush now');
+	assert.equal(sent[0].bento[0].id, 'gateway');
+	assert.equal(sent[0].slow_poll_sec, 15);
+	zrpc.saveBentoLayout(newLayout, false);
+	assert.equal(sent.length, 1, 'debounced save must not flush synchronously');
+});
+
+check('P6.23 Dashboard header-left 3-tier primitives: live status, unified badge-pill, muted meta, Apps/QoS wrappers', () => {
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const proxySrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/proxy_map.js'), 'utf8');
+	// Live status tier: Latency + Domains use .zora-card-status + .zora-status-dot (no bespoke pill box).
+	assert.ok(widgetsSrc.includes("'class': 'zora-card-status', id: 'zora-wp-grade'") && widgetsSrc.includes("E('span', { 'class': 'zora-status-dot', 'aria-hidden': 'true' })") && widgetsSrc.includes("gradeEl.className = 'zora-card-status'"), 'Latency #zora-wp-grade must use .zora-card-status + dot');
+	assert.ok(!/\.zora-wp-grade\s*\{/.test(css) && !/\.zora-wp-grade\.is-(ok|warn|danger)/.test(css), 'Latency grade bespoke pill CSS must be removed');
+	assert.ok(widgetsSrc.includes('if (gradeEl) gradeEl.hidden = true;'), 'Latency grade must hide cleanly in history mode');
+	assert.ok(widgetsSrc.includes("'class': 'zora-card-status', id: 'zora-dr-health-pill'") && widgetsSrc.includes("pill.className = 'zora-card-status'"), 'Domains #zora-dr-health-pill must use .zora-card-status');
+	assert.ok(!/\.zora-dr-health-pill\s*\{/.test(css), 'Domains bespoke health pill box CSS must be removed');
+	assert.ok(widgetsSrc.includes("role: 'status', tabindex: '0'") && widgetsSrc.includes("pill.setAttribute('data-tip', fullTip)"), 'Domains health status must keep role/tabindex/data-tip');
+	// Mode/engine/granularity tier: unified .badge-pill 20px flat soft tint.
+	assert.ok(overviewSrc.includes("'id': 'zora-wan-mode', 'class': 'badge-pill is-accent'") && overviewSrc.includes("wanModeEl.className = 'badge-pill' + (honkOn ? ' is-accent' : '')") && !/zora-wan-mode[^\n]*zora-card-status/.test(overviewSrc), 'Clients #zora-wan-mode must use .badge-pill.is-accent/neutral, not .zora-card-status');
+	assert.ok(/\.badge-pill,\s*\.status-pill\s*\{[^}]*height:\s*20px[^}]*min-height:\s*20px[^}]*border-radius:\s*999px[^}]*font-size:\s*var\(--fs-xs\)[^}]*line-height:\s*18px[^}]*box-shadow:\s*none/.test(css), 'unified .badge-pill must be 20px height, 999px radius, fs-xs, flat no heavy shadow');
+	assert.ok(/\.badge-pill\.is-accent,\s*\.status-pill\.is-accent\s*\{[^}]*background:\s*var\(--accent-soft\)[^}]*box-shadow:\s*none/.test(css), 'badge-pill semantic variants must use flat soft tint');
+	for (const id of ['zora-pm-engine-badge', 'zora-tr-gran', 'zora-lf-mode', 'zora-ad-mode', 'zora-orb-upd-pill']) {
+		assert.ok((overviewSrc + widgetsSrc + proxySrc).includes(id), `mode/engine badge missing: ${id}`);
+	}
+	// Secondary meta tier: muted plain text + CSS-class AutoDirect help icon.
+	assert.ok(overviewSrc.includes("'class': 'mono wan-iface zora-wan-if zora-muted-note', 'id': 'zora-wan-iface'") && overviewSrc.includes("'class': 'orb-live-tag mono tabular zora-muted-note', 'id': 'zora-orb-live-tag'") && overviewSrc.includes("'class': 'zora-tr-head-summary tabular zora-muted-note', 'id': 'zora-tr-head-summary'") && overviewSrc.includes("'class': 'mono zora-muted-note zora-orb-ver', 'id': 'zora-orb-ver'"), 'secondary meta elements must carry .zora-muted-note');
+	assert.ok(/#zora-orb-ver,\s*#zora-orb-live-tag,\s*#zora-tr-head-summary,\s*#zora-wan-iface\s*\{[^}]*font-size:\s*var\(--fs-xs\)[^}]*color:\s*var\(--ink-muted\)/.test(css), 'secondary meta must stay fs-xs muted');
+	assert.ok(widgetsSrc.includes("'class': 'zora-ad-hint', id: 'zora-ad-hint', title: adHint, 'aria-label': adHint, tabindex: '0'") && !widgetsSrc.includes("id: 'zora-ad-hint', title: adHint, 'aria-label': adHint, tabindex: '0', style:"), 'AutoDirect help icon must use CSS class instead of inline styles');
+	assert.ok(/\.zora-ad-hint\s*\{[^}]*width:\s*15px[^}]*height:\s*15px[^}]*border-radius:\s*50%[^}]*color:\s*var\(--ink-muted\)/.test(css), 'AutoDirect help icon CSS missing');
+	// Header-left structural parity + Apps/QoS wrappers.
+	assert.ok(/\.card-head-left\s*\{[^}]*display:\s*flex[^}]*align-items:\s*center[^}]*gap:\s*6px[^}]*flex-wrap:\s*nowrap[^}]*min-width:\s*0/.test(css), 'card-head-left alignment must be unified flex/center/gap6/nowrap');
+	assert.ok(/E\('div', \{ 'class': 'card-head-left' \}, \[E\('h2', \{ 'class': 'card-title' \}, meta\.title\)\]\)[\s\S]{0,3000}?appsBody/.test(overviewSrc), 'Apps h2.card-title must be wrapped in .card-head-left');
+	assert.ok(/if \(id === 'qos'\) \{[\s\S]*?E\('div', \{ 'class': 'card-head-left' \}, \[E\('h2', \{ 'class': 'card-title' \}, meta\.title\)\]\)[\s\S]*?zora-qos-widget-body/.test(overviewSrc), 'QoS h2.card-title must be wrapped in .card-head-left');
 });
 
 // ============================================================================

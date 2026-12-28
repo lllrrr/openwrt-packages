@@ -34,9 +34,11 @@ use crate::snapshot::SnapshotHub;
 use crate::state::{
     de_bool_map_or_empty, de_bool_or_false, de_dev_4way_map, de_map_or_empty, de_opt_bool,
     de_opt_map, de_opt_number, de_opt_string, de_opt_u64_lenient, de_string_or_default,
-    de_u64_lenient, de_u64_map_or_empty, de_vec_or_empty, detect_wan_dev, extract_ep_ip,
+    de_u64_lenient, de_u64_map_or_empty, de_vec_or_empty, collect_lan_devs, detect_wan_dev,
+    detect_wan_devs, extract_ep_ip,
     format_local_day, format_local_hour, is_excluded_lan_dev, is_private_or_special_ip,
-    is_private_or_special_ipv6, list_sys_net_devs, local_day_start_ts, local_tm,
+    is_private_or_special_ipv6, list_sys_net_dev_states, list_sys_net_devs, local_day_start_ts,
+    local_tm,
     memory_pressure_label, normalize_mac, now_unix_secs, parse_day_ts, parse_wg_ini, pid_alive,
     proc_find_pid_by_cmdline, proc_find_pid_by_name, read_arp_entries, read_conntrack_entries,
     read_conntrack_stat, read_dhcp_leases, read_gateway_static, read_global_ipv6,
@@ -900,6 +902,7 @@ impl ZoraDispatcher {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(detect_wan_dev);
+        let wan_devs = detect_wan_devs(&wan_dev, &self.cfg.uci_dir.join("network"));
 
         let oper = read_sys_net_attr(&wan_dev, "operstate").unwrap_or_default();
         let carrier = read_sys_net_attr(&wan_dev, "carrier").unwrap_or_default();
@@ -1169,6 +1172,7 @@ impl ZoraDispatcher {
             "lan_ip": lan_info.primary_ip,
             "lan_mac": lan_mac,
             "wan_dev": &wan_dev,
+            "wan_devs": &wan_devs,
             "wan_phys": wan_phys,
             "wan_up": wan_up,
             "wan_ip": wan_ip,
@@ -1188,6 +1192,7 @@ impl ZoraDispatcher {
             "running": true,
             "ts": now,
             "wan_dev": &wan_dev,
+            "wan_devs": &wan_devs,
             "lan_dev": &lan_dev,
             "conntrack": {
                 "count": ct_count,
@@ -4061,6 +4066,11 @@ impl ZoraDispatcher {
     }
 
     pub(crate) fn read_lan_info(&self) -> LanInfo {
+        let net_uci_path = self.cfg.uci_dir.join("network");
+        let uci_raw = read_string_bounded(&net_uci_path, 128 * 1024);
+        let sys_devs = list_sys_net_dev_states();
+        let wan_devs = detect_wan_devs(&detect_wan_dev(), &net_uci_path);
+
         if let Some(doc) = self.cache.load(&self.tmp_path("zora-lan.json")) {
             let primary_dev = doc
                 .get("primary_dev")
@@ -4074,7 +4084,7 @@ impl ZoraDispatcher {
                 .and_then(|v| v.as_str())
                 .unwrap_or("192.168.1.1")
                 .to_string();
-            let devs = doc
+            let seed_devs = doc
                 .get("devs")
                 .and_then(|v| v.as_array())
                 .map(|a| {
@@ -4084,6 +4094,13 @@ impl ZoraDispatcher {
                 })
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| vec![primary_dev.clone()]);
+            let devs = collect_lan_devs(
+                &primary_dev,
+                &seed_devs,
+                uci_raw.as_deref(),
+                &sys_devs,
+                &wan_devs,
+            );
             let subnets = doc
                 .get("subnets")
                 .and_then(|v| v.as_array())
@@ -4116,12 +4133,13 @@ impl ZoraDispatcher {
             return LanInfo::new(primary_dev, primary_ip, devs, subnets);
         }
 
-        let primary_ip = read_uci_option(&self.cfg.uci_dir.join("network"), "lan", "ipaddr")
+        let primary_ip = read_uci_option(&net_uci_path, "lan", "ipaddr")
             .unwrap_or_else(|| "192.168.1.1".to_string());
-        let primary_dev = read_uci_option(&self.cfg.uci_dir.join("network"), "lan", "device")
-            .or_else(|| read_uci_option(&self.cfg.uci_dir.join("network"), "lan", "ifname"))
+        let primary_dev = read_uci_option(&net_uci_path, "lan", "device")
+            .or_else(|| read_uci_option(&net_uci_path, "lan", "ifname"))
             .unwrap_or_else(|| "br-lan".to_string());
-        LanInfo::new(primary_dev.clone(), primary_ip, vec![primary_dev], Vec::new())
+        let devs = collect_lan_devs(&primary_dev, &[], uci_raw.as_deref(), &sys_devs, &wan_devs);
+        LanInfo::new(primary_dev, primary_ip, devs, Vec::new())
     }
 
     pub(crate) fn load_alias_map(&self) -> HashMap<String, String> {

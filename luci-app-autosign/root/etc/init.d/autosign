@@ -6,6 +6,30 @@ USE_PROCD=1
 CRON_FILE="/etc/crontabs/root"
 AUTOSIGN_BIN="/usr/share/autosign/autosign.sh"
 
+strip_leading_zero() {
+	local v="$1"
+	while [ "${#v}" -gt 1 ] && [ "${v#0}" != "$v" ]; do
+		v="${v#0}"
+	done
+	echo "${v:-0}"
+}
+
+is_valid_cron() {
+	local expr="$1"
+	case "$expr" in
+		*[\;\|\&\`\$\>\<\"\'\\]*) return 1 ;;
+	esac
+	printf '%s\n' "$expr" | awk '
+	NR > 1 { exit 1 }
+	{
+		if (NF != 5) exit 1
+		for (i = 1; i <= 5; i++) {
+			if ($i !~ /^[0-9*,\/-]+$/) exit 1
+		}
+	}
+	END { if (NR != 1) exit 1 }'
+}
+
 add_task_cron() {
 	local section="$1"
 	local enabled name run_hour run_minute custom_cron
@@ -17,21 +41,19 @@ add_task_cron() {
 	config_get run_minute "$section" run_minute "30"
 	config_get custom_cron "$section" custom_cron ""
 
-	custom_cron=$(printf '%s' "$custom_cron" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+	custom_cron=$(printf '%s' "$custom_cron" | tr '\r\n' '  ' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
 
 	if [ -n "$custom_cron" ]; then
-		echo "$custom_cron $AUTOSIGN_BIN run $section >/dev/null 2>&1" >> "$CRON_FILE"
-		logger -t autosign "已添加任务 [$name]，自定义计划: $custom_cron"
+		if is_valid_cron "$custom_cron"; then
+			echo "$custom_cron $AUTOSIGN_BIN run $section >/dev/null 2>&1" >> "$CRON_FILE"
+			logger -t autosign "已添加任务 [$name]，自定义计划: $custom_cron"
+		else
+			logger -t autosign "任务 [$name] 的自定义 Cron 表达式无效，已跳过: $custom_cron"
+			return 0
+		fi
 	else
-		[ -z "$run_hour" ] && run_hour="08"
-		[ -z "$run_minute" ] && run_minute="30"
-
-		# 去掉前导 0，避免部分 cron 实现解析异常
-		local cron_min=$(echo "$run_minute" | sed 's/^0*//')
-		[ -z "$cron_min" ] && cron_min=0
-		local cron_hour=$(echo "$run_hour" | sed 's/^0*//')
-		[ -z "$cron_hour" ] && cron_hour=0
-
+		local cron_min=$(strip_leading_zero "${run_minute:-30}")
+		local cron_hour=$(strip_leading_zero "${run_hour:-08}")
 		echo "$cron_min $cron_hour * * * $AUTOSIGN_BIN run $section >/dev/null 2>&1" >> "$CRON_FILE"
 		logger -t autosign "已添加任务 [$name]，每天 $cron_hour:$cron_min 执行"
 	fi
@@ -39,9 +61,12 @@ add_task_cron() {
 }
 
 update_cron() {
-	local global_enabled
+	local global_enabled daily_summary summary_hour summary_minute
 	config_load autosign
 	config_get_bool global_enabled global enabled 0
+	config_get_bool daily_summary global daily_summary 0
+	config_get summary_hour global summary_hour "21"
+	config_get summary_minute global summary_minute "00"
 
 	mkdir -p /etc/crontabs
 	touch "$CRON_FILE"
@@ -51,6 +76,13 @@ update_cron() {
 	if [ "$global_enabled" = "1" ]; then
 		CRON_COUNT=0
 		config_foreach add_task_cron task
+
+		if [ "$daily_summary" = "1" ]; then
+			local s_min=$(strip_leading_zero "${summary_minute:-00}")
+			local s_hour=$(strip_leading_zero "${summary_hour:-21}")
+			echo "$s_min $s_hour * * * $AUTOSIGN_BIN summary >/dev/null 2>&1" >> "$CRON_FILE"
+			logger -t autosign "已启用每日汇总推送: 每天 $s_hour:$s_min"
+		fi
 
 		if [ "$CRON_COUNT" -eq 0 ]; then
 			logger -t autosign "已启用，当前没有开启的任务"

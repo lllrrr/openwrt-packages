@@ -3646,15 +3646,20 @@ impl ZoraDispatcher {
         let feat = self.load_features();
         let mut adblock_resumed = false;
         if self.feature_enabled(&feat, "adblock") {
-            let dom_path = self.state_path("domains.json");
-            let mut dom = read_json_object_fresh(&dom_path);
-            let pu = val_u64(dom.get("paused_until"));
+            // Read only top-level paused_until via domains.meta.json (or zero-DOM streaming fallback)
+            // so normal 55s ticks never parse a multi-MB domains.json DOM into musl heap.
+            let (_dom_enabled, pu) = self.read_domain_active_meta();
             if pu > 0 && now >= pu {
-                dom.insert("paused_until".to_string(), json!(0));
-                if write_json_atomic(&dom_path, &Value::Object(dom), 0o644).is_ok() {
-                    self.invalidate_path(&dom_path);
-                    let _ = self.reconcile_dnsmasq_domains().await;
-                    adblock_resumed = true;
+                let dom_path = self.state_path("domains.json");
+                let mut dom = read_json_object_fresh(&dom_path);
+                let live_pu = val_u64(dom.get("paused_until"));
+                if live_pu > 0 && now >= live_pu {
+                    dom.insert("paused_until".to_string(), json!(0));
+                    if write_json_atomic(&dom_path, &Value::Object(dom), 0o644).is_ok() {
+                        self.invalidate_path(&dom_path);
+                        let _ = self.reconcile_dnsmasq_domains().await;
+                        adblock_resumed = true;
+                    }
                 }
             }
         }
@@ -6514,5 +6519,88 @@ exec sleep 60
         let res = disp.rpc_honkpoll().await;
         assert_eq!(res["success"], json!(true));
         assert!(!legacy_pend.exists(), "stale zora-honk-pending.json must be removed");
+    }
+
+    #[tokio::test]
+    async fn test_rpc_tick_skips_domains_dom_when_unpaused_or_future_and_resumes_expired() {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = TestDir::new("tick-domains-zero-dom");
+        let dom_path = dir.state().join("domains.json");
+        let meta_path = dir.state().join("domains.meta.json");
+        write_json_atomic(&dir.state().join("features.json"), &json!({"adblock": true, "feeds": false}), 0o644).unwrap();
+
+        // Case 1: unpaused (paused_until=0) with matching sidecar meta.
+        // Deliberately write non-JSON stub to prove rpc_tick NEVER parses domains.json DOM.
+        fs::write(&dom_path, "NOT-PARSED-MULTI-MB-STUB").unwrap();
+        let st = fs::metadata(&dom_path).unwrap();
+        write_json_atomic(
+            &meta_path,
+            &json!({
+                "enabled": true,
+                "paused_until": 0,
+                "src_mtime": st.mtime().max(0) as u64,
+                "src_size": st.len(),
+                "src_ino": st.ino(),
+            }),
+            0o644,
+        )
+        .unwrap();
+        let disp = build_test_dispatcher(&dir, false).await;
+        let r1 = disp.rpc_tick().await;
+        assert_eq!(r1["success"], json!(true));
+        assert_eq!(r1["adblock_resumed"], json!(false));
+
+        // Case 2: future paused_until with matching sidecar meta -> also skips DOM parse.
+        let future = now_unix_secs() + 3600;
+        write_json_atomic(
+            &meta_path,
+            &json!({
+                "enabled": true,
+                "paused_until": future,
+                "src_mtime": st.mtime().max(0) as u64,
+                "src_size": st.len(),
+                "src_ino": st.ino(),
+            }),
+            0o644,
+        )
+        .unwrap();
+        let r2 = disp.rpc_tick().await;
+        assert_eq!(r2["success"], json!(true));
+        assert_eq!(r2["adblock_resumed"], json!(false));
+
+        // Case 3: expired paused_until with stale sidecar meta (says paused_until=0, wrong src_size).
+        // Streaming fallback MUST detect the real expired paused_until and auto-resume.
+        let expired = now_unix_secs().saturating_sub(30);
+        write_json_atomic(
+            &dom_path,
+            &json!({
+                "enabled": true,
+                "paused_until": expired,
+                "names": { "ads.example.com": { "source": "manual" } },
+                "allow": {},
+            }),
+            0o644,
+        )
+        .unwrap();
+        write_json_atomic(
+            &meta_path,
+            &json!({
+                "enabled": true,
+                "paused_until": 0,
+                "src_mtime": 1,
+                "src_size": 1,
+                "src_ino": 1,
+            }),
+            0o644,
+        )
+        .unwrap();
+        let r3 = disp.rpc_tick().await;
+        assert_eq!(r3["success"], json!(true));
+        assert_eq!(r3["adblock_resumed"], json!(true));
+        let updated_dom = read_json_object_fresh(&dom_path);
+        assert_eq!(val_u64(updated_dom.get("paused_until")), 0);
+        let updated_meta = read_json_object_fresh(&meta_path);
+        assert_eq!(val_u64(updated_meta.get("paused_until")), 0);
     }
 }

@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-switch-manager 1.7.0\n"
+"Project-Id-Version: luci-app-switch-manager 1.8.0\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-09 00:00+0000\n"
 "PO-Revision-Date: 2026-12-09 00:00+0000\n"
@@ -689,8 +689,8 @@ msgstr "可用"
 msgid "Missing"
 msgstr "缺失"
 
-msgid "Backup Management"
-msgstr "备份管理"
+msgid "Backup & Upgrade"
+msgstr "备份升级"
 
 msgid "Unable to load configuration backups."
 msgstr "无法加载配置备份。"
@@ -874,3 +874,109 @@ msgstr "所选生成树协议无效。"
 
 msgid "RSTP requires the ustp package, which is not installed."
 msgstr "RSTP 需要 ustp 软件包，但该软件包未安装。"
+
+msgctxt "switch-manager"
+msgid "LuCI Update"
+msgstr "LuCI 更新"
+
+msgctxt "switch-manager"
+msgid "Installed version"
+msgstr "已安装版本"
+
+msgctxt "switch-manager"
+msgid "Latest version"
+msgstr "最新版本"
+
+msgctxt "switch-manager"
+msgid "Project URL"
+msgstr "项目地址"
+
+msgctxt "switch-manager"
+msgid "Check update"
+msgstr "检查更新"
+
+msgctxt "switch-manager"
+msgid "Install update"
+msgstr "安装更新"
+
+msgctxt "switch-manager"
+msgid "Checking for update…"
+msgstr "正在检查更新…"
+
+msgctxt "switch-manager"
+msgid "Update available"
+msgstr "发现新版本"
+
+msgctxt "switch-manager"
+msgid "Already up to date"
+msgstr "已是最新版本"
+
+msgctxt "switch-manager"
+msgid "Updating…"
+msgstr "正在更新…"
+
+msgctxt "switch-manager"
+msgid "Update installed — reloading…"
+msgstr "更新完成，正在刷新页面…"
+
+msgctxt "switch-manager"
+msgid "Current version is newer than latest release. Downgrade and reinstall?"
+msgstr "当前版本高于最新 Release，将降级并重新安装，是否继续？"
+
+msgctxt "switch-manager"
+msgid "Error: %s"
+msgstr "错误：%s"
+
+msgctxt "switch-manager"
+msgid "Unable to reach GitHub"
+msgstr "无法连接 GitHub"
+
+msgctxt "switch-manager"
+msgid "Invalid release information"
+msgstr "Release 信息无效"
+
+msgctxt "switch-manager"
+msgid "No matching package found in latest release"
+msgstr "最新 Release 中未找到匹配的安装包"
+
+msgctxt "switch-manager"
+msgid "Unsupported package manager"
+msgstr "不支持的包管理器"
+
+msgctxt "switch-manager"
+msgid "Update already in progress"
+msgstr "更新正在进行中"
+
+msgctxt "switch-manager"
+msgid "Invalid version"
+msgstr "版本号无效"
+
+msgctxt "switch-manager"
+msgid "Invalid update action"
+msgstr "无效的更新操作"
+
+msgctxt "switch-manager"
+msgid "Unable to create temporary directory"
+msgstr "无法创建临时目录"
+
+msgctxt "switch-manager"
+msgid "Download failed"
+msgstr "下载失败"
+
+msgctxt "switch-manager"
+msgid "Checksum verification failed"
+msgstr "文件校验失败"
+
+msgctxt "switch-manager"
+msgid "Package installation failed"
+msgstr "软件包安装失败"
+
+msgctxt "switch-manager"
+msgid "Update command failed"
+msgstr "更新命令执行失败"
+
+msgid "Continue"
+msgstr "继续"
+
+msgid "The latest release is older than the installed version. Continuing will downgrade and reinstall the package."
+msgstr "最新 Release 版本低于已安装版本。继续将降级并重新安装软件包。"

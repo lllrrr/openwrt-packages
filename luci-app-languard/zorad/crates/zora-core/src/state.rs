@@ -2147,6 +2147,232 @@ pub fn detect_wan_dev() -> String {
     "eth1".to_string()
 }
 
+fn is_wan_uci_section(section: &str) -> bool {
+    let lower = section.trim().to_ascii_lowercase();
+    lower == "wan"
+        || (lower.starts_with("wan") && !lower.ends_with("v6") && !lower.ends_with('6'))
+}
+
+fn is_obvious_lan_dev(name: &str) -> bool {
+    let d = name.trim().to_ascii_lowercase();
+    d == "br-lan"
+        || d.starts_with("br-lan.")
+        || d.starts_with("vlan")
+        || d.starts_with("lan")
+}
+
+/// Returns `true` when `/sys/class/net/<dev>` exists and is operationally up.
+pub fn is_sys_net_dev_up(dev: &str) -> bool {
+    let Some(oper) = read_sys_net_attr(dev, "operstate") else {
+        return false;
+    };
+    let carrier = read_sys_net_attr(dev, "carrier").unwrap_or_default();
+    oper == "up"
+        || carrier == "1"
+        || (oper == "unknown" && (dev.starts_with("ppp") || dev.starts_with("br-")))
+}
+
+/// Parse OpenWrt `/etc/config/network` `config interface` blocks into `(section, proto, device)`.
+/// Handles both `option`/`list` `device`/`ifname`, quotes, and inline `#` comments.
+pub fn parse_uci_interface_devices(uci_raw: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    let mut section = String::new();
+    let mut proto = String::new();
+    let mut devs: Vec<String> = Vec::new();
+
+    let flush = |sec: &mut String,
+                 pr: &mut String,
+                 ds: &mut Vec<String>,
+                 dst: &mut Vec<(String, String, String)>| {
+        if !sec.is_empty() {
+            for d in ds.drain(..) {
+                if !d.is_empty() && d != "lo" && !d.starts_with('@') {
+                    dst.push((sec.clone(), pr.clone(), d));
+                }
+            }
+        } else {
+            ds.clear();
+        }
+        sec.clear();
+        pr.clear();
+    };
+
+    for raw_line in uci_raw.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (kw, rest) = split_uci_token(line);
+        match kw {
+            "config" => {
+                flush(&mut section, &mut proto, &mut devs, &mut out);
+                let (stype, name_rest) = split_uci_token(rest);
+                if stype == "interface" {
+                    let sname = parse_uci_value(name_rest);
+                    if !sname.is_empty() {
+                        section = sname;
+                    }
+                }
+            }
+            "option" | "list" if !section.is_empty() => {
+                let (key, val_raw) = split_uci_token(rest);
+                let val = parse_uci_value(val_raw);
+                match key {
+                    "proto" => proto = val.to_ascii_lowercase(),
+                    "device" | "ifname" => {
+                        for tok in val.split_ascii_whitespace() {
+                            if !tok.is_empty() {
+                                devs.push(tok.to_string());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    flush(&mut section, &mut proto, &mut devs, &mut out);
+    out
+}
+
+/// Pure multi-WAN merge helper: keeps `primary` first, then appends deduplicated sorted extras
+/// from default routes in `/proc/net/route` and up non-IPv6 `wan*` UCI interface sections.
+pub fn collect_wan_devs(
+    primary: &str,
+    proc_route_raw: Option<&str>,
+    uci_raw: Option<&str>,
+    is_up: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let primary = primary.trim();
+    let mut out = Vec::new();
+    if !primary.is_empty() && primary != "lo" && !primary.starts_with('@') {
+        out.push(primary.to_string());
+    }
+
+    let mut extras: Vec<String> = Vec::new();
+    if let Some(raw) = proc_route_raw {
+        for line in raw.lines().skip(1) {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() >= 4 && cols[1] == "00000000" {
+                let flags = u32::from_str_radix(cols[3], 16).unwrap_or(0);
+                let iface = cols[0];
+                if (flags & 1) == 1 && !iface.is_empty() && iface != "lo" {
+                    extras.push(iface.to_string());
+                }
+            }
+        }
+    }
+    if let Some(raw) = uci_raw {
+        for (sec, proto, dev) in parse_uci_interface_devices(raw) {
+            if !is_wan_uci_section(&sec) {
+                continue;
+            }
+            if proto == "pppoe" {
+                // Report the PPPoE logical device (e.g. pppoe-wan), never the raw parent NIC.
+                let ppp = format!("pppoe-{sec}");
+                if is_up(&ppp) {
+                    extras.push(ppp);
+                }
+            } else if is_up(&dev) {
+                extras.push(dev);
+            }
+        }
+    }
+
+    extras.sort();
+    extras.dedup();
+    for d in extras {
+        if d != primary {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// Detect all up WAN devices (primary first, sorted deduped extras).
+pub fn detect_wan_devs(primary: &str, uci_path: &Path) -> Vec<String> {
+    let route_raw = read_string_bounded(Path::new("/proc/net/route"), 64 * 1024);
+    let uci_raw = read_string_bounded(uci_path, 128 * 1024);
+    collect_wan_devs(
+        primary,
+        route_raw.as_deref(),
+        uci_raw.as_deref(),
+        is_sys_net_dev_up,
+    )
+}
+
+/// Pure multi-LAN/VLAN merge helper: preserves `primary_dev` first, merges non-excluded
+/// seed devices, up non-WAN UCI interface devices, and up non-slave obvious LAN/VLAN sysfs
+/// devices (`br-lan`, `br-lan.<id>`, `vlan*`, `lan*`).
+pub fn collect_lan_devs(
+    primary_dev: &str,
+    seed_devs: &[String],
+    uci_raw: Option<&str>,
+    sys_devs: &[(String, bool, bool)],
+    wan_devs: &[String],
+) -> Vec<String> {
+    let primary = primary_dev.trim();
+    let wan_set: std::collections::HashSet<&str> = wan_devs.iter().map(String::as_str).collect();
+    let has_sys = !sys_devs.is_empty();
+    let sys_up: std::collections::HashSet<&str> = sys_devs
+        .iter()
+        .filter(|(_, up, _)| *up)
+        .map(|(n, _, _)| n.as_str())
+        .collect();
+
+    let allowed = |d: &str| -> bool {
+        !d.is_empty()
+            && !d.starts_with('@')
+            && !is_excluded_lan_dev(d)
+            && !wan_set.contains(d)
+    };
+
+    let mut out = Vec::new();
+    if !primary.is_empty() {
+        out.push(primary.to_string());
+    }
+
+    let mut extras: Vec<String> = Vec::new();
+    for d in seed_devs {
+        let dt = d.trim();
+        if allowed(dt) {
+            extras.push(dt.to_string());
+        }
+    }
+    if let Some(raw) = uci_raw {
+        for (sec, proto, dev) in parse_uci_interface_devices(raw) {
+            let sec_l = sec.to_ascii_lowercase();
+            if sec_l == "loopback"
+                || sec_l.starts_with("wan")
+                || matches!(
+                    proto.as_str(),
+                    "pppoe" | "wireguard" | "pptp" | "l2tp" | "tailscale"
+                )
+            {
+                continue;
+            }
+            if allowed(&dev) && (!has_sys || sys_up.contains(dev.as_str())) {
+                extras.push(dev);
+            }
+        }
+    }
+    for (name, is_up, has_master) in sys_devs {
+        if *is_up && !*has_master && allowed(name) && is_obvious_lan_dev(name) {
+            extras.push(name.clone());
+        }
+    }
+
+    extras.sort();
+    extras.dedup();
+    for d in extras {
+        if d != primary {
+            out.push(d);
+        }
+    }
+    out
+}
+
 /// Read global unicast IPv6 addresses from `/proc/net/if_inet6` (pure `/proc`, zero forks).
 /// Returns `(dev, canonical_ipv6_string)` pairs.
 pub fn read_global_ipv6(dev_filter: Option<&str>) -> Vec<(String, String)> {
@@ -2499,6 +2725,24 @@ pub fn list_sys_net_devs() -> Vec<String> {
         }
     }
     out.sort();
+    out
+}
+
+/// Returns `(name, is_up, has_master)` tuples from `/sys/class/net` (empty on non-Linux hosts).
+pub fn list_sys_net_dev_states() -> Vec<(String, bool, bool)> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/class/net") else {
+        return out;
+    };
+    for ent in entries.flatten() {
+        let Some(name) = ent.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let is_up = is_sys_net_dev_up(&name);
+        let has_master = ent.path().join("master").exists();
+        out.push((name, is_up, has_master));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
     out
 }
 
@@ -3188,6 +3432,124 @@ config host
                 "expected '{allowed}' to be allowed LAN dev"
             );
         }
+    }
+
+    #[test]
+    fn test_collect_wan_devs_multi_wan_and_pppoe() {
+        let route_raw = "\
+Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT
+eth1\t00000000\t01010101\t0003\t0\t0\t0\t00000000\t0\t0\t0
+eth2\t00000000\t02020202\t0003\t0\t0\t10\t00000000\t0\t0\t0
+br-lan.1\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0
+";
+        let uci_raw = r#"
+config device
+	option name 'br-lan'
+	option type 'bridge'
+
+config interface 'wan'
+	option proto 'dhcp'
+	option device 'eth1' # primary
+
+config interface 'wan6'
+	option proto 'dhcpv6'
+	option device '@wan'
+
+config interface 'wan2'
+	option proto 'static'
+	option device 'eth2'
+
+config interface 'wan3'
+	option proto 'dhcp'
+	option ifname 'eth3'
+
+config interface 'wan4'
+	option proto 'dhcp'
+	option device 'eth4'
+"#;
+        let devs = collect_wan_devs("eth1", Some(route_raw), Some(uci_raw), |d| {
+            matches!(d, "eth1" | "eth2" | "eth4")
+        });
+        // eth1 stays primary, eth2 deduped, eth3 down so skipped, eth4 added via UCI (e.g. mwan3 table)
+        assert_eq!(devs, vec!["eth1", "eth2", "eth4"]);
+
+        // PPPoE must report pppoe-wan rather than raw parent NIC eth1.
+        let pppoe_uci = r#"
+config interface 'wan'
+	option proto 'pppoe'
+	option device 'eth1'
+
+config interface 'wan2'
+	option proto 'dhcp'
+	option device 'eth2'
+"#;
+        let pppoe_devs = collect_wan_devs("pppoe-wan", None, Some(pppoe_uci), |d| {
+            matches!(d, "pppoe-wan" | "eth1" | "eth2")
+        });
+        assert_eq!(pppoe_devs, vec!["pppoe-wan", "eth2"]);
+    }
+
+    #[test]
+    fn test_collect_lan_devs_multi_vlan_skips_virtual_and_wan() {
+        let uci_raw = r#"
+config interface 'loopback'
+	option device 'lo'
+	option proto 'static'
+
+config interface 'lan'
+	option device 'br-lan.1'
+	option proto 'static'
+
+config interface 'vlan10'
+	option device 'br-lan.10'
+	option proto 'static'
+
+config interface 'vlan20'
+	option device 'br-lan.20'
+	option proto 'static'
+
+config interface 'guest'
+	option device 'br-guest'
+	option proto 'static'
+
+config interface 'vpn'
+	option device 'wg0'
+	option proto 'wireguard'
+
+config interface 'wan'
+	option device 'eth1'
+	option proto 'dhcp'
+
+config interface 'wan2'
+	option device 'eth2'
+	option proto 'dhcp'
+"#;
+        let sys_devs = vec![
+            ("lo".to_string(), true, false),
+            ("br-lan".to_string(), true, false),
+            ("br-lan.1".to_string(), true, false),
+            ("br-lan.10".to_string(), true, false),
+            ("br-lan.20".to_string(), true, false),
+            ("br-guest".to_string(), false, false), // down -> skipped
+            ("eth0".to_string(), true, true),       // bridge slave -> skipped
+            ("eth1".to_string(), true, false),      // WAN -> skipped
+            ("eth2".to_string(), true, false),      // WAN -> skipped
+            ("lan2".to_string(), true, false),      // obvious up LAN -> included
+            ("vlan30".to_string(), true, false),    // obvious up VLAN -> included
+            ("wg0".to_string(), true, false),       // virtual/tunnel -> skipped
+            ("docker0".to_string(), true, false),
+            ("veth1234".to_string(), true, false),
+            ("tailscale0".to_string(), true, false),
+            ("utun0".to_string(), true, false),
+            ("br-a1b2c3d4e5f6".to_string(), true, false),
+        ];
+        let wan_devs = vec!["eth1".to_string(), "eth2".to_string()];
+        let seed_devs = vec!["br-lan.1".to_string(), "wg0".to_string()];
+        let devs = collect_lan_devs("br-lan.1", &seed_devs, Some(uci_raw), &sys_devs, &wan_devs);
+        assert_eq!(
+            devs,
+            vec!["br-lan.1", "br-lan", "br-lan.10", "br-lan.20", "lan2", "vlan30"]
+        );
     }
 
     #[test]

@@ -83,7 +83,7 @@
 	},
 
 	"admin/network/switch-manager/backups": {
-		"title": "Backup Management",
+		"title": "Backup & Upgrade",
 		"order": 70,
 		"action": {
 			"type": "view",
