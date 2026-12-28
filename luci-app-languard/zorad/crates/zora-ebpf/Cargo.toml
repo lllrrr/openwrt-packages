@@ -1,0 +1,18 @@
+[package]
+name = "zora-ebpf"
+version = "4.0.0"
+edition = "2021"
+license = "MIT"
+description = "Pure-Rust Aya TCX eBPF loader and hardened DNS wire parser for Zora v4"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "1"
+tokio = { version = "1", features = ["rt", "sync", "time", "net", "macros"] }
+tracing = "0.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+aya = "0.16"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+aya-obj = "0.6"

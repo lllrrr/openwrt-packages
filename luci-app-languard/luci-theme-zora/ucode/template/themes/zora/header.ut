@@ -19,6 +19,7 @@
 	let srv_wp = 'solid';
 	let srv_wp_url = '';
 	let srv_bing_url = '';
+	let srv_lang = 'auto';
 	try {
 		const pr = fs.readfile('/etc/zora/ui_prefs.json');
 		if (pr) {
@@ -28,6 +29,8 @@
 					srv_wp = pj.wallpaper;
 				if (type(pj.wallpaper_url) == 'string' && match(pj.wallpaper_url, /^(https?:\/\/|\/luci-static\/)[^\s"'()\\<>]+$/))
 					srv_wp_url = pj.wallpaper_url;
+				if (pj.lang == 'auto' || pj.lang == 'zh' || pj.lang == 'en')
+					srv_lang = pj.lang;
 			}
 		}
 	} catch (e) {}
@@ -38,10 +41,10 @@
 				srv_wp_url = `/luci-static/zora/custom-wallpaper.jpg?t=${cst.mtime ?? 1}`;
 		} catch (e) {}
 	}
-	let css_v = '3.10.1';
+	let css_v = '4.0.0';
 	try {
 		const cst_css = fs.stat('/www/luci-static/zora/cascade.css');
-		if (cst_css && cst_css.mtime) css_v = '3.10.1-' + cst_css.mtime;
+		if (cst_css && cst_css.mtime) css_v = '4.0.0-' + cst_css.mtime;
 	} catch (e) {}
 	try {
 		const br = fs.readfile('/etc/zora/bing.json');
@@ -60,7 +63,7 @@
 -%}
 
 <!DOCTYPE html>
-<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-core="{{ has_zora_core ? '1' : '0' }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="auto" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}"{% if (wp_inline_style): %} style="{{ wp_inline_style }}"{% endif %}>
+<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-core="{{ has_zora_core ? '1' : '0' }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="{{ srv_lang }}" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}"{% if (wp_inline_style): %} style="{{ wp_inline_style }}"{% endif %}>
 	<head>
 		<meta charset="utf-8">
 		<title>{{ entityencode(striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`), true) }}</title>
@@ -72,8 +75,10 @@
 					var luciLang = String(r.getAttribute('data-luci-lang') || '').trim();
 					var lastLuciLang = localStorage.getItem('zora_last_luci_lang') || '';
 					var savedLang = localStorage.getItem('zora_lang');
+					var savedLangTs = Number(localStorage.getItem('zora_lang_ts') || '0') || 0;
+					var isFreshZoraChoice = savedLangTs > 0 && (Date.now() - savedLangTs) < 60000;
 					if (luciLang && luciLang.toLowerCase() !== 'auto') {
-						if (lastLuciLang && lastLuciLang.toLowerCase() !== luciLang.toLowerCase()) {
+						if (!isFreshZoraChoice && savedLang && savedLang !== 'auto' && lastLuciLang && lastLuciLang.toLowerCase() !== luciLang.toLowerCase()) {
 							savedLang = /^zh/i.test(luciLang) ? 'zh' : 'en';
 							localStorage.setItem('zora_lang', savedLang);
 						}
@@ -86,7 +91,9 @@
 						var nav = String(navigator.language || navigator.userLanguage || '').trim();
 						return /^zh/i.test(nav) ? 'zh' : 'en';
 					};
-					var langPref = (savedLang === 'zh' || savedLang === 'en') ? savedLang : 'auto';
+					var srvLang = r.getAttribute('data-zora-lang-pref') || 'auto';
+					var rawPref = (savedLang === 'zh' || savedLang === 'en' || savedLang === 'auto') ? savedLang : srvLang;
+					var langPref = (rawPref === 'zh' || rawPref === 'en') ? rawPref : 'auto';
 					var resolvedLang = (langPref === 'auto') ? resolveSystemLang() : langPref;
 					r.setAttribute('data-zora-lang-pref', langPref);
 					r.setAttribute('data-zora-lang', resolvedLang);
@@ -133,7 +140,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=3.10.1"></script>
+		<script src="{{ resource }}/cbi.js?v=4.0.0"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">
@@ -164,7 +171,7 @@
 						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
 					</button>
 
-					<button type="button" class="tactile-pill zora-lang-btn" id="zora-btn-lang-toggle" title="切换语言 (中文 / English)" aria-label="Switch Language">中 / EN</button>
+					<button type="button" class="tactile-pill zora-lang-btn" id="zora-btn-lang-toggle" title="切换语言 (中文 / English / 自动)" aria-label="Switch Language">Auto</button>
 
 					<button type="button" class="tactile-pill zora-theme-cycle-btn" id="zora-btn-mode-toggle" title="切换主题外观 (自动 / 浅色 / 深色)" aria-label="切换主题外观">
 						<span class="zora-theme-ico" id="zora-theme-ico" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></span>
@@ -172,7 +179,7 @@
 					</button>
 				</div>
 			</header>
-			<script>(function(){try{var r=document.documentElement,p=r.getAttribute('data-zora-pref')||'auto',en=r.getAttribute('data-zora-lang')==='en',i=document.getElementById('zora-theme-ico'),l=document.getElementById('zora-theme-lbl');if(i&&l){var s={light:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',dark:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',auto:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg>'};i.innerHTML=s[p]||s.auto;l.textContent=p==='light'?(en?'Light':'浅色'):(p==='dark'?(en?'Dark':'深色'):(en?'Auto':'自动'));}if(en){var dn=document.querySelector('[data-zora-nav="dashboard"]');if(dn)dn.textContent='Overview';}}catch(e){}})();</script>
+			<script>(function(){try{var r=document.documentElement,p=r.getAttribute('data-zora-pref')||'auto',lp=r.getAttribute('data-zora-lang-pref')||'auto',en=r.getAttribute('data-zora-lang')==='en',i=document.getElementById('zora-theme-ico'),l=document.getElementById('zora-theme-lbl'),lb=document.getElementById('zora-btn-lang-toggle');if(lb)lb.textContent=lp==='zh'?'中':(lp==='en'?'EN':'Auto');if(i&&l){var s={light:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',dark:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',auto:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg>'};i.innerHTML=s[p]||s.auto;l.textContent=p==='light'?(en?'Light':'浅色'):(p==='dark'?(en?'Dark':'深色'):(en?'Auto':'自动'));}if(en){var dn=document.querySelector('[data-zora-nav="dashboard"]');if(dn)dn.textContent='Overview';}}catch(e){}})();</script>
 
 			<div id="maincontent" class="zora-maincontent container">
 				{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}

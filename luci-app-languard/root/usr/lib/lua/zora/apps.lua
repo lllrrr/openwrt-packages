@@ -7,7 +7,7 @@ local util = require "zora.util"
 
 local M, D = {}, {}
 local COMMON_TLDS = { com = true, net = true, org = true, cn = true, io = true, edu = true, gov = true, co = true, tv = true, me = true }
-local PREF_KEYS = { bento = true, poll_sec = true, sort = true, trend_mode = true, theme_mode = true, lang = true, wallpaper = true, wallpaper_url = true }
+local PREF_KEYS = { bento = true, poll_sec = true, slow_poll_sec = true, dns_poll_sec = true, history_poll_sec = true, site_probe_sec = true, evlog_poll_sec = true, sort = true, trend_mode = true, theme_mode = true, lang = true, wallpaper = true, wallpaper_url = true }
 
 function M.setup(deps) D = deps or {} end
 
@@ -332,6 +332,26 @@ function M.prefsset(payload)
 				local n = tonumber(v)
 				if not n or n ~= n or n < 1 or n > 30 then return D.err("invalid poll_sec") end
 				clean[k] = math.floor(n)
+			elseif k == "slow_poll_sec" then
+				local n = tonumber(v)
+				if not n or n ~= n or (n ~= 10 and n ~= 15 and n ~= 30) then return D.err("invalid slow_poll_sec") end
+				clean[k] = n
+			elseif k == "dns_poll_sec" then
+				local n = tonumber(v)
+				if not n or n ~= n or (n ~= 0 and n ~= 3 and n ~= 5 and n ~= 10) then return D.err("invalid dns_poll_sec") end
+				clean[k] = n
+			elseif k == "history_poll_sec" then
+				local n = tonumber(v)
+				if not n or n ~= n or (n ~= 15 and n ~= 30 and n ~= 60) then return D.err("invalid history_poll_sec") end
+				clean[k] = n
+			elseif k == "site_probe_sec" then
+				local n = tonumber(v)
+				if not n or n ~= n or (n ~= 0 and n ~= 30 and n ~= 60 and n ~= 120) then return D.err("invalid site_probe_sec") end
+				clean[k] = n
+			elseif k == "evlog_poll_sec" then
+				local n = tonumber(v)
+				if not n or n ~= n or (n ~= 3 and n ~= 5 and n ~= 10) then return D.err("invalid evlog_poll_sec") end
+				clean[k] = n
 			elseif k == "bento" then
 				if type(v) ~= "table" or #v > 32 then return D.err("invalid bento") end
 				clean[k] = v

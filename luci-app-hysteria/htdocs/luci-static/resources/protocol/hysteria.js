@@ -472,6 +472,20 @@ function validate_bandwidth(section_id, value) {
 		: hy.REASONS.BANDWIDTH_INVALID;
 }
 
+function validate_max_links(section_id, value) {
+	var spec = (value == null) ? '' : String(value).trim(), n;
+
+	if (spec == '' || /^(0|auto)$/i.test(spec))
+		return true;
+
+	if (!/^[1-9]\d?$/.test(spec))
+		return hy.REASONS.MAX_LINKS_INVALID;
+
+	n = parseInt(spec, 10);
+
+	return (n >= 1 && n <= 16) ? true : hy.REASONS.MAX_LINKS_INVALID;
+}
+
 /**
  * The validator of the two server fields. It refuses a repeated address with
  * a sentence and changes no field.
@@ -1056,6 +1070,13 @@ return network.registerProtocol('hysteria', {
 		o.value('1', _('Always'));
 		o.value('0', _('Disabled'));
 		o.default = 'auto';
+
+		o = s.taboption('advanced', form.Value, 'max_links', _('Maximum links'),
+			_('Maximum number of concurrent links in this bundle (1–16). Leave empty (or enter <code>auto</code>) to size automatically from the router\'s RAM so Dual transport does not exhaust memory on smaller routers.'));
+		o.placeholder = 'auto';
+		o.depends('multilink', 'auto');
+		o.depends('multilink', '1');
+		o.validate = validate_max_links;
 
 		/* Both of these have defaults derived from the interface name and the PPP
 		 * account, which is what an operator wants unless the LNS has an opinion.

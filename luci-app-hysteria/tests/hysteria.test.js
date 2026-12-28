@@ -669,12 +669,12 @@ test('the rpc stand-in refuses a declaration that it has no model of', function(
 	assert.throws(function() { s.rpc.declare({ object: 'hysteria', method: 'status', filter: function() {} }); }, /filter/);
 });
 
-test('connectivity accepts schema 1 and refuses another format', async function() {
+test('connectivity accepts schema 2 and refuses another format', async function() {
 	const f = fresh();
 	let reply;
 
 	f.s.answer = function() {
-		return { schema: 1, global: 'portal', global_reason: 'portal_redirect', uplinks: { wan: { name: 'wan', state: 'portal' } } };
+		return { schema: 2, global: 'portal', global_reason: 'portal_redirect', uplinks: { wan: { name: 'wan', state: 'portal' } } };
 	};
 	reply = await f.hy.connectivity();
 	assert.equal(reply.ok, true);
@@ -682,22 +682,22 @@ test('connectivity accepts schema 1 and refuses another format', async function(
 	assert.equal(f.s.calls[0].object, 'connectivity');
 	assert.equal(f.s.calls[0].method, 'status');
 
-	f.s.answer = function() { return { schema: 2, uplinks: {} }; };
+	f.s.answer = function() { return { schema: 1, uplinks: {} }; };
 	reply = await f.hy.connectivity();
 	assert.equal(reply.ok, false);
 	assert.equal(reply.fault.kind, 'malformed');
 
-	f.s.answer = function() { return { schema: 1 }; };
+	f.s.answer = function() { return { schema: 2 }; };
 	reply = await f.hy.connectivity();
 	assert.equal(reply.fault.kind, 'malformed');
 
-	f.s.answer = function() { return { schema: 1, uplinks: { wan: { state: 'full' }, wwan: null, lte: 'full' } }; };
+	f.s.answer = function() { return { schema: 2, uplinks: { wan: { state: 'full' }, wwan: null, lte: 'full' } }; };
 	reply = await f.hy.connectivity();
 	assert.equal(reply.ok, false);
 	assert.equal(reply.fault.kind, 'malformed');
 	assert.match(reply.fault.text, /2 of 3 entries/);
 
-	f.s.answer = function() { return { schema: 1, uplinks: {} }; };
+	f.s.answer = function() { return { schema: 2, uplinks: {} }; };
 	reply = await f.hy.connectivity();
 	assert.equal(reply.ok, true);
 	assert.deepEqual(reply.doc.uplinks, {});
@@ -714,7 +714,7 @@ test('uplinks gives the names of the daemon', async function() {
 	const f = fresh();
 	let reply;
 
-	f.s.answer = function() { return { schema: 1, uplinks: [ 'wan', 'wwan', '', 7 ] }; };
+	f.s.answer = function() { return { schema: 2, uplinks: [ 'wan', 'wwan', '', 7 ] }; };
 	reply = await f.hy.uplinks();
 	assert.equal(reply.ok, true);
 	assert.deepEqual(reply.names, [ 'wan', 'wwan' ]);

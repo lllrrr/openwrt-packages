@@ -964,6 +964,30 @@ function connStateCell(state, probing) {
 	];
 }
 
+function matrixLine(label, targetRow) {
+	var methods = (L.isObject(targetRow) && L.isObject(targetRow.methods)) ? targetRow.methods : {},
+	    kinds = [ [ 'http', 'HTTP' ], [ 'https', 'HTTPS' ], [ 'dns', 'DNS' ], [ 'ping', 'Ping' ], [ 'tcp', 'TCP' ] ],
+	    nodes = [ E('strong', {}, [ label + ': ' ]) ],
+	    i, cell, st, shown = 0;
+
+	for (i = 0; i < kinds.length; i++) {
+		cell = methods[kinds[i][0]];
+		if (!L.isObject(cell))
+			continue;
+		st = cell.state;
+		if (shown > 0)
+			nodes.push(' · ');
+		nodes.push(E('span', { 'class': 'hy-led hy-' + hy.connSeverity(st) }));
+		nodes.push(' ' + kinds[i][1] + ' ' + hy.connStateText(st));
+		shown++;
+	}
+
+	if (!shown)
+		return null;
+
+	return E('div', { 'style': 'font-size:0.9em;margin-top:2px' }, nodes);
+}
+
 /**
  * Fills the row of one uplink.
  *
@@ -981,6 +1005,17 @@ function updateUplinkRow(panel, r, u) {
 
 	if (typeof u.portal_host == 'string' && u.portal_host != '')
 		reason.push(' · ' + _('portal host %s').format(u.portal_host));
+
+	if (L.isObject(u.matrix)) {
+		[ [ 'global', _('Global') ], [ 'chinamainland', _('China mainland') ] ].forEach(function(pair) {
+			var line;
+			if (L.isObject(u.matrix[pair[0]])) {
+				line = matrixLine(pair[1], u.matrix[pair[0]]);
+				if (line)
+					reason.push(line);
+			}
+		});
+	}
 
 	if (advice) {
 		reason.push(E('br'));

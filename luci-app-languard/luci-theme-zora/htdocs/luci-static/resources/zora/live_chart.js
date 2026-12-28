@@ -7,7 +7,10 @@
 var esc = zrpc.esc, fmtRate = zrpc.fmtRate, fmtBytes = zrpc.fmtBytes;
 
 var MAX_SAMPLES = 180, MIN_ZOOM_SEC = 180, MAX_ZOOM_SEC = 365 * 86400;
-var SERIES_REFRESH_MS = 15000, SERIES_CACHE_TTL_SPAN = 8000, SERIES_CACHE_TTL_ZOOM = 30000;
+var SERIES_CACHE_TTL_SPAN = 8000, SERIES_CACHE_TTL_ZOOM = 30000;
+function getSeriesRefreshMs() {
+	return ((typeof zrpc.getHistoryPollSec === 'function') ? zrpc.getHistoryPollSec() : 15) * 1000;
+}
 var SCRUB_CACHE_TTL_MS = 5 * 60 * 1000, SCRUB_FAIL_BACKOFF_MS = 30000, SCRUB_MAX_SPAN_SEC = 180 * 86400;
 var SCRUB_SVG_W = 540, SCRUB_SVG_H = 28;
 var SVG_W = 540, SVG_PAD_R = 12, SVG_PLOT_W = SVG_W - SVG_PAD_R, SVG_H = 180, SVG_MID_Y = 90, SVG_PAD_Y = 6, SVG_MIN_Y = 4, SVG_MAX_Y = 176;
@@ -300,8 +303,16 @@ return baseclass.extend({
 			_scrubData: null, _scrubLoading: false, _scrubLastAttemptAt: 0, _scrubCleanup: null, _scrubSparkSig: '', _scrubSelSig: '',
 			mode: '4way', scaleMode: 'sym', paused: false, _cfg: { w: 6, h: 2 }, _lastTrafficRes: null, _hoverIdx: null, _plotState: null,
 			_renderedH: null, _renderedW: null, _renderedLang: null, _lastHoverDetailSig: '', _lastPauseBtnSig: '', _lastScaleBtnSig: '',
-			_emptyLoadingSig: '', _dirtyRender: false, _inViewCard: null, _onInView: null, _onResize: null, _tweens: {}
+			_emptyLoadingSig: '', _dirtyRender: false, _inViewCard: null, _onInView: null, _onResize: null, _onPollChanged: null, _tweens: {}
 		});
+		inst._onPollChanged = function(ev) {
+			var k = ev && ev.detail && ev.detail.key;
+			if (k && k !== 'history_poll_sec') return;
+			inst.onHistoryPollChanged();
+		};
+		if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+			window.addEventListener('zora:poll-changed', inst._onPollChanged);
+		}
 		return inst;
 	},
 
@@ -334,6 +345,20 @@ return baseclass.extend({
 		if (this._inViewCard && this._onInView) this._inViewCard.removeEventListener('zora:in-view', this._onInView);
 		this._inViewCard = null; this._onInView = null;
 		if (this._onResize) { window.removeEventListener('resize', this._onResize); this._onResize = null; }
+		if (this._onPollChanged && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+			window.removeEventListener('zora:poll-changed', this._onPollChanged);
+			this._onPollChanged = null;
+		}
+	},
+
+	onHistoryPollChanged: function() {
+		if (this._isLiveMode() || this.zoomWindow || this.span === 'custom' || this._seriesLoading) return;
+		if (typeof document !== 'undefined' && document.hidden) return;
+		var ov = this.ov;
+		if (ov && (ov.surface !== 'dashboard' || ov.livePaused || (typeof ov.isWidgetVisible === 'function' && !ov.isWidgetVisible('live_chart')))) return;
+		if ((Date.now() - this._seriesLastFetchAt) >= getSeriesRefreshMs()) {
+			this._fetchSeries({ silent: !!this.seriesData });
+		}
 	},
 
 	_getViewBounds: function() {
@@ -1383,7 +1408,7 @@ return baseclass.extend({
 		this._ensureScrubData();
 
 		if (!isLive) {
-			if (!this.zoomWindow && this.span !== 'custom' && !this._seriesLoading && (Date.now() - this._seriesLastFetchAt) >= SERIES_REFRESH_MS) {
+			if (!this.zoomWindow && this.span !== 'custom' && !this._seriesLoading && (Date.now() - this._seriesLastFetchAt) >= getSeriesRefreshMs()) {
 				this._fetchSeries({ silent: !!this.seriesData });
 			}
 			var sd = this.seriesData;

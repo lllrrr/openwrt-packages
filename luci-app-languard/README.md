@@ -470,7 +470,7 @@ flowchart TB
 
 #### 后端 (`zora-core`)
 
-- **主插件与版本**：`/usr/libexec/rpcd/zora.core`（注册 `ubus` 对象 `zora.core`）、`/etc/zora/version`（与 `version.lua` 同步版本字符串 `3.10.1`）。
+- **主插件与版本**：`/usr/libexec/rpcd/zora.core`（注册 `ubus` 对象 `zora.core`）、`/etc/zora/version`（与 `version.lua` 同步版本字符串 `4.0.0`）。
 - **19 个纯 Lua 5.1 核心模块（`root/usr/lib/lua/zora/*.lua`）**：
   - `apps.lua` / `app_presets.lua`：被动应用识别引擎、双层防碰撞 IP 反查、载荷指纹与 101 项预设特征库。
   - `devapps.lua`：单终端应用使用时长与 24h 明细、应用端点透视（`appendpoints`）及跨夜定时双平面封禁渲染。
@@ -584,8 +584,18 @@ PBT_RUNS=80 lua test/pbt_lua.lua
 node test/pbt_js.mjs
 ```
 
+## 🚀 Zora v4.0 路线图（Pure Rust + CO-RE eBPF）
+
+- **稳定分支不变**：`main` 分支继续保持生产稳定的 **`v3.10.x`**（纯 Lua 5.1 + 零构建 Liquid Glass 前端），常规修复与小版本发布仍在 `main` 进行。
+- **独立分支开发**：下一代 **`Zora v4.0`（`zorad`）** 在独立分支 **`v4/rust-ebpf-core`** 推进，目标是编译为**单一静态 `musl` 二进制**（零 Lua / 零 `ucode` 后端 / 零 `zora-watch` / 零 `tcpdump` / 零 `libubus.so` & `libbpf.so` 运行时依赖）。
+- **核心架构演进**：
+  - **双传输层**：纯 Rust `zora-ubus`（直连 `/var/run/ubus/ubus.sock`，M1/M2 先以 `zora.v4` 旁路并行验证，M3 完整接管 `zora.core`）+ `axum 0.8` 外部面板 API（默认仅监听 `127.0.0.1:9530` 供 Lucky 反代，支持 SHA-256 Bearer Token、`readonly/admin` 权限隔离、首帧 WS 鉴权与严格 Origin/CORS 防护）。
+  - **CO-RE eBPF (`aya`) 与 `honk` 共存**：按 `ARPHRD_ETHER`（`br-lan`/VLAN）与 `ARPHRD_NONE`（`wg0` 裸 L3）分轨挂载 TCX 钩子，强制 `BPF_F_BEFORE` + 无条件 `TCX_NEXT (-1)` 被动观测，跳过网桥从属口与 `pppoe-wan`，缺失 BTF 时自动降级回 conntrack。
+  - **三阶段迁移（M3 代码完成）**：`M1`（18 个只读 RPC + `ebpfstats`）→ `M2`（46 个全量遥测只读 RPC）→ `M3`（88 个写操作与内核对账 RPC + 10 个内部 RPC / Tokio 后台调度器，**`162/162` RPC 已全部实现**；10 个内部 RPC 在 `:9530` 永不对外暴露，支持 `--read-only` 影子烤机模式后再切换至 `zora.core`）。详见 [`docs/v4-architecture.md`](docs/v4-architecture.md)。
+
 ## 📚 相关文档
 
+- [`docs/v4-architecture.md`](docs/v4-architecture.md) — Zora v4.0（Pure Rust + CO-RE eBPF）双传输架构、安全模型与 161-RPC 迁移图谱
 - [`GLOSSARY.md`](GLOSSARY.md) — 领域术语表与核心概念约定
 - [`ADR-0001: Zero-React Hybrid LuCI Theme Shell`](docs/adr/0001-zero-react-hybrid-luci-theme-shell.md) — 零构建混合 LuCI 主题壳架构决策
 - [`ADR-0002: Two-Package Capability-Adaptive Architecture`](docs/adr/0002-two-package-capability-adaptive-architecture.md) — 双包能力自适应架构决策

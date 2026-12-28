@@ -1,0 +1,3330 @@
+//! Milestone 3A write RPC handlers on [`ZoraDispatcher`]:
+//! configuration, preferences, features, icons, device naming/trust,
+//! event log control, storage cleanup/policy, backup import, wallpaper,
+//! hot update apply, and traffic reset (16 write RPCs).
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::net::IpAddr;
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Map, Value};
+
+use crate::params::{param_bool, param_str};
+use crate::rpc::ZoraDispatcher;
+use crate::state::{
+    local_tm, normalize_mac, now_unix_secs, pid_alive, read_storage_policy, read_string_bounded,
+    read_trimmed, StoragePolicy,
+};
+use crate::write_util::{
+    append_evlog, http_download_to_file, read_json_object_fresh, read_json_value_fresh,
+    resolve_safe_existing_child_path, run_cmd_bounded, write_bytes_atomic, write_json_atomic,
+    write_text_atomic,
+};
+
+const MAX_PREFS_PAYLOAD_BYTES: usize = 32 * 1024;
+const MAX_FEATURES_PAYLOAD_BYTES: usize = 2048;
+const MAX_POLICY_PAYLOAD_BYTES: usize = 4096;
+const MAX_IMPORT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CUSTOM_ICONS: usize = 128;
+const MAX_SVG_BODY_BYTES: usize = 4096;
+const WALLPAPER_MAX_BYTES: usize = 8 * 1024 * 1024;
+const WALLPAPER_MAX_B64: usize = WALLPAPER_MAX_BYTES.div_ceil(3) * 4;
+const BING_API_URL: &str =
+    "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=zh-CN";
+const BING_TTL_SECS: u64 = 6 * 3600;
+const BING_MIN_BYTES: usize = 20_000;
+const BING_STATIC_PATH: &str = "/www/luci-static/zora/bing-daily.jpg";
+const CUSTOM_WP_STATIC_PATH: &str = "/www/luci-static/zora/custom-wallpaper.jpg";
+const UPDATE_BIN_PATH: &str = "/usr/sbin/zora-update";
+
+const FEATURE_KEYS: [&str; 8] = [
+    "adblock",
+    "feeds",
+    "dns_learn",
+    "dns_radar",
+    "appid",
+    "game_qos",
+    "presence",
+    "wg",
+];
+
+const PREF_KEYS: [&str; 13] = [
+    "bento",
+    "poll_sec",
+    "slow_poll_sec",
+    "dns_poll_sec",
+    "history_poll_sec",
+    "site_probe_sec",
+    "evlog_poll_sec",
+    "sort",
+    "trend_mode",
+    "theme_mode",
+    "lang",
+    "wallpaper",
+    "wallpaper_url",
+];
+
+const ALLOWED_SVG_TAGS: [&str; 8] = [
+    "path", "circle", "rect", "line", "polyline", "polygon", "ellipse", "g",
+];
+
+const FORBIDDEN_SVG_SUBSTRINGS: [&str; 16] = [
+    "<script",
+    "javascript:",
+    "vbscript:",
+    "data:",
+    "<foreignobject",
+    "<iframe",
+    "<object",
+    "<embed",
+    "<image",
+    "<use",
+    "<animate",
+    "<set",
+    "href",
+    "xlink:",
+    "<!",
+    "<?",
+];
+
+const VALID_DSCP: [&str; 8] = ["cs5", "ef", "cs4", "af41", "cs0", "af11", "cs2", "cs1"];
+
+/// Safe config keys allowed by `importconfig` mapped to `(filename, file_mode)`.
+const SAFE_IMPORT_FILES: [(&str, &str, u32); 28] = [
+    ("aliases", "aliases.json", 0o644),
+    ("known_devices", "known_devices.json", 0o644),
+    ("blocked", "blocked.json", 0o644),
+    ("blocked_ips", "blocked_ips.json", 0o644),
+    ("groups", "groups.json", 0o644),
+    ("schedules", "schedule.json", 0o644),
+    ("schedule", "schedule.json", 0o644),
+    ("ports", "ports.json", 0o644),
+    ("whitelist", "whitelist.json", 0o644),
+    ("trusted_proxies", "trusted_proxies.json", 0o644),
+    ("ui_prefs", "ui_prefs.json", 0o644),
+    ("features", "features.json", 0o644),
+    ("custom_icons", "custom_icons.json", 0o644),
+    ("device_icons", "device_icons.json", 0o644),
+    ("notify", "notify.json", 0o600),
+    ("alert_cfg", "alert_cfg.json", 0o644),
+    ("feeds", "feeds.json", 0o644),
+    ("qos", "app_qos.json", 0o644),
+    ("app_qos", "app_qos.json", 0o644),
+    ("storage_policy", "storage_policy.json", 0o644),
+    ("geoip", "geoip.json", 0o644),
+    ("names", "names.json", 0o644),
+    ("auto", "auto.json", 0o644),
+    ("apps", "apps.json", 0o644),
+    ("app_ips", "app_ips.json", 0o644),
+    ("domains", "domains.json", 0o644),
+    ("panic", "panic.json", 0o644),
+    ("tick", "tick.json", 0o644),
+];
+
+fn err_resp(msg: impl Into<String>) -> Value {
+    json!({
+        "success": false,
+        "running": true,
+        "error": msg.into(),
+    })
+}
+
+fn feature_default_bool(full: bool, key: &str) -> bool {
+    if full {
+        true
+    } else {
+        matches!(key, "presence" | "wg")
+    }
+}
+
+fn compute_features_profile(obj: &Map<String, Value>) -> &'static str {
+    let all_full = FEATURE_KEYS
+        .iter()
+        .all(|k| obj.get(*k).and_then(Value::as_bool) == Some(true));
+    if all_full {
+        return "full";
+    }
+    let all_light = FEATURE_KEYS
+        .iter()
+        .all(|k| obj.get(*k).and_then(Value::as_bool) == Some(feature_default_bool(false, k)));
+    if all_light {
+        "light"
+    } else {
+        "custom"
+    }
+}
+
+fn utf8_trunc(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn parse_finite_f64(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64().filter(|f| f.is_finite()),
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                trimmed.parse::<f64>().ok().filter(|f| f.is_finite())
+            }
+        }
+        _ => None,
+    }
+}
+
+fn parse_allowed_u64(v: &Value, allowed: &[u64]) -> Option<u64> {
+    parse_finite_f64(v).and_then(|f| {
+        if !(0.0..=1_000_000.0).contains(&f) || f.fract() != 0.0 {
+            return None;
+        }
+        let u = f as u64;
+        allowed.contains(&u).then_some(u)
+    })
+}
+
+fn parse_payload_object(
+    params: &Value,
+    key: &str,
+    max_bytes: usize,
+) -> Result<Map<String, Value>, String> {
+    match params.get(key) {
+        Some(Value::String(s)) => {
+            if s.is_empty() || s.len() > max_bytes {
+                return Err("invalid payload".to_string());
+            }
+            match serde_json::from_str::<Value>(s) {
+                Ok(Value::Object(m)) => Ok(m),
+                _ => Err("invalid json payload".to_string()),
+            }
+        }
+        Some(Value::Object(m)) => {
+            let est = serde_json::to_string(m).map(|s| s.len()).unwrap_or(usize::MAX);
+            if est > max_bytes {
+                return Err("invalid payload".to_string());
+            }
+            Ok(m.clone())
+        }
+        _ => Err("invalid payload".to_string()),
+    }
+}
+
+fn is_valid_custom_icon_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 32
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn is_valid_device_icon_id(icon: &str) -> bool {
+    if icon.is_empty() || icon.len() > 64 {
+        return false;
+    }
+    let bytes = icon.as_bytes();
+    if !(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit()) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn is_valid_hex_color(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_valid_viewbox(s: &str) -> bool {
+    let parts: Vec<&str> = s.split(' ').collect();
+    parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn has_attr_assignment(lower: &str, prefix: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let pbytes = prefix.as_bytes();
+    if bytes.len() < pbytes.len() + 1 {
+        return false;
+    }
+    for i in 0..=bytes.len() - pbytes.len() {
+        if &bytes[i..i + pbytes.len()] == pbytes {
+            // Ensure attribute name boundary before prefix
+            if i > 0 {
+                let prev = bytes[i - 1];
+                if prev.is_ascii_alphanumeric() || prev == b'-' || prev == b'_' {
+                    continue;
+                }
+            }
+            let mut j = i + pbytes.len();
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'=' {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn has_event_handler_attr(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    if bytes.len() < 4 {
+        return false;
+    }
+    for i in 0..bytes.len().saturating_sub(2) {
+        if bytes[i] == b'o' && bytes[i + 1] == b'n' {
+            if i > 0 {
+                let prev = bytes[i - 1];
+                if prev.is_ascii_alphanumeric() || prev == b'-' || prev == b'_' {
+                    continue;
+                }
+            }
+            let mut j = i + 2;
+            let start_word = j;
+            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                j += 1;
+            }
+            if j == start_word {
+                continue;
+            }
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'=' {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Strict SVG body validator matching v3 `IDX.valid_svg_body` plus hardened XSS guards.
+fn is_valid_svg_body(body: &str) -> bool {
+    if body.is_empty() || body.len() > MAX_SVG_BODY_BYTES {
+        return false;
+    }
+    if body.bytes().any(|b| b == 0) {
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    for pat in FORBIDDEN_SVG_SUBSTRINGS {
+        if lower.contains(pat) {
+            return false;
+        }
+    }
+    if has_attr_assignment(&lower, "style") || has_event_handler_attr(&lower) {
+        return false;
+    }
+
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    let mut open_tags = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            i += 1;
+            let is_close = if i < bytes.len() && bytes[i] == b'/' {
+                i += 1;
+                true
+            } else {
+                false
+            };
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let tag_start = i;
+            if i >= bytes.len() || !bytes[i].is_ascii_alphabetic() {
+                return false;
+            }
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric()
+                    || bytes[i] == b'_'
+                    || bytes[i] == b'-'
+                    || bytes[i] == b':')
+            {
+                i += 1;
+            }
+            let tag = body[tag_start..i].to_ascii_lowercase();
+            if !ALLOWED_SVG_TAGS.contains(&tag.as_str()) {
+                return false;
+            }
+            if !is_close {
+                open_tags += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    open_tags > 0
+}
+
+fn normalize_ip_or_cidr(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 64 {
+        return None;
+    }
+    if let Some((ip_part, prefix_part)) = s.split_once('/') {
+        let ip: IpAddr = ip_part.parse().ok()?;
+        if ip.is_unspecified() {
+            return None;
+        }
+        let max_bits: u8 = match ip {
+            IpAddr::V4(_) => 32,
+            IpAddr::V6(_) => 128,
+        };
+        let plen: u8 = prefix_part.parse().ok()?;
+        if !(1..=max_bits).contains(&plen) {
+            return None;
+        }
+        if plen == max_bits {
+            Some(ip.to_string())
+        } else {
+            Some(format!("{ip}/{plen}"))
+        }
+    } else {
+        let ip: IpAddr = s.parse().ok()?;
+        if ip.is_unspecified() {
+            return None;
+        }
+        Some(ip.to_string())
+    }
+}
+
+fn is_valid_domain_token(raw: &str) -> bool {
+    let s = raw.trim().trim_end_matches('.');
+    if s.is_empty() || s.len() > 253 || !s.contains('.') {
+        return false;
+    }
+    for label in s.split('.') {
+        if label.is_empty() || label.len() > 63 {
+            return false;
+        }
+        let bytes = label.as_bytes();
+        if bytes[0] == b'-' || bytes[bytes.len() - 1] == b'-' {
+            return false;
+        }
+        if !bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_valid_semver_tag(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 32 {
+        return None;
+    }
+    let body = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    let parts: Vec<&str> = body.split('.').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    for p in &parts {
+        if p.is_empty() || p.len() > 8 || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    Some(body.to_string())
+}
+
+fn b64_val(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+/// Strict pure-Rust RFC 4648 base64 decoder (zero external crate dependencies).
+fn b64_decode(input: &str) -> Option<Vec<u8>> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .collect();
+    let (chunks, rem) = clean.as_chunks::<4>();
+    if chunks.is_empty() || !rem.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(chunks.len() * 3);
+    let total_chunks = chunks.len();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let is_last = idx + 1 == total_chunks;
+        let v1 = b64_val(chunk[0])?;
+        let v2 = b64_val(chunk[1])?;
+        let c3 = chunk[2];
+        let c4 = chunk[3];
+        if !is_last && (c3 == b'=' || c4 == b'=') {
+            return None;
+        }
+        if c3 == b'=' && c4 != b'=' {
+            return None;
+        }
+        let v3 = if c3 == b'=' { 0 } else { b64_val(c3)? };
+        let v4 = if c4 == b'=' { 0 } else { b64_val(c4)? };
+        let trip =
+            ((v1 as u32) << 18) | ((v2 as u32) << 12) | ((v3 as u32) << 6) | (v4 as u32);
+        out.push(((trip >> 16) & 0xFF) as u8);
+        if c3 != b'=' {
+            out.push(((trip >> 8) & 0xFF) as u8);
+        }
+        if c4 != b'=' {
+            out.push((trip & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn valid_image_magic(raw: &[u8]) -> bool {
+    if raw.len() < 16 {
+        return false;
+    }
+    raw.starts_with(&[0xFF, 0xD8])
+        || raw.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+        || (&raw[0..4] == b"RIFF" && &raw[8..12] == b"WEBP")
+}
+
+fn stat_file_bytes(path: &Path) -> u64 {
+    fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .unwrap_or(0)
+}
+
+fn trim_lines_to_limits(lines: &[String], max_lines: usize, max_bytes: usize) -> Vec<String> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let n = lines.len();
+    let start_i = if max_lines > 0 && n > max_lines {
+        n - max_lines
+    } else {
+        0
+    };
+    let mut bytes = 0usize;
+    let mut first_kept = n - 1;
+    for i in (start_i..n).rev() {
+        let add = lines[i].len() + 1;
+        if max_bytes > 0 && bytes > 0 && bytes + add > max_bytes {
+            break;
+        }
+        bytes += add;
+        first_kept = i;
+    }
+    lines[first_kept..n].to_vec()
+}
+
+fn trim_text_log_cap(path: &Path, max_lines: usize, max_bytes: usize) -> bool {
+    if stat_file_bytes(path) <= max_bytes as u64 {
+        return true;
+    }
+    let Some(raw) = read_string_bounded(path, 8 * 1024 * 1024) else {
+        return true;
+    };
+    let lines: Vec<String> = raw
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    if lines.len() <= max_lines && raw.len() <= max_bytes {
+        return true;
+    }
+    let kept = trim_lines_to_limits(&lines, max_lines, max_bytes);
+    let mut content = kept.join("\n");
+    if !content.is_empty() {
+        content.push('\n');
+    }
+    write_text_atomic(path, &content, 0o600).is_ok()
+}
+
+fn prune_oldest_object_keys(obj: &mut Map<String, Value>, max_keep: usize) -> bool {
+    if obj.len() <= max_keep {
+        return false;
+    }
+    let mut keys: Vec<String> = obj.keys().cloned().collect();
+    keys.sort();
+    let remove_n = keys.len().saturating_sub(max_keep);
+    for k in keys.into_iter().take(remove_n) {
+        obj.remove(&k);
+    }
+    true
+}
+
+fn first_non_empty<'a>(a: &'a str, b: &'a str) -> &'a str {
+    let at = a.trim();
+    if !at.is_empty() {
+        at
+    } else {
+        b.trim()
+    }
+}
+
+fn validate_import_data(data: &mut Map<String, Value>) -> Result<(), String> {
+    // Validate blocked (MAC -> object)
+    if let Some(val) = data.get("blocked").cloned() {
+        let Some(map) = val.as_object() else {
+            return Err("invalid blocked table".to_string());
+        };
+        let mut clean = Map::new();
+        for (k, meta) in map {
+            let Some(nk) = normalize_mac(k) else {
+                return Err("invalid entry in blocked".to_string());
+            };
+            if !meta.is_object() {
+                return Err("invalid entry in blocked".to_string());
+            }
+            clean.insert(nk, meta.clone());
+        }
+        data.insert("blocked".to_string(), Value::Object(clean));
+    }
+
+    // Validate blocked_ips (IP/CIDR -> object)
+    if let Some(val) = data.get("blocked_ips").cloned() {
+        let Some(map) = val.as_object() else {
+            return Err("invalid blocked_ips table".to_string());
+        };
+        let mut clean = Map::new();
+        for (k, meta) in map {
+            let Some(nk) = normalize_ip_or_cidr(k) else {
+                return Err("invalid entry in blocked_ips".to_string());
+            };
+            if !meta.is_object() {
+                return Err("invalid entry in blocked_ips".to_string());
+            }
+            clean.insert(nk, meta.clone());
+        }
+        data.insert("blocked_ips".to_string(), Value::Object(clean));
+    }
+
+    // Validate ports
+    if let Some(val) = data.get_mut("ports") {
+        let Some(map) = val.as_object_mut() else {
+            return Err("invalid ports table".to_string());
+        };
+        if let Some(rules_val) = map.get_mut("rules") {
+            let Some(rules) = rules_val.as_array_mut() else {
+                return Err("invalid ports rules".to_string());
+            };
+            for r in rules.iter_mut() {
+                let Some(robj) = r.as_object_mut() else {
+                    return Err("invalid port rule".to_string());
+                };
+                let mac_s = robj.get("mac").and_then(Value::as_str).unwrap_or("");
+                let Some(nm) = normalize_mac(mac_s) else {
+                    return Err("invalid MAC in ports".to_string());
+                };
+                robj.insert("mac".to_string(), Value::String(nm));
+                let proto = robj.get("proto").and_then(Value::as_str).unwrap_or("");
+                if proto != "tcp" && proto != "udp" {
+                    return Err("invalid proto in ports".to_string());
+                }
+                let pn = robj.get("port").and_then(parse_finite_f64);
+                let Some(p) = pn.filter(|f| *f == f.floor() && (1.0..=65535.0).contains(f)) else {
+                    return Err("invalid port number in ports".to_string());
+                };
+                robj.insert("port".to_string(), json!(p as u16));
+            }
+        }
+    }
+
+    // Validate qos / app_qos
+    for qos_key in ["app_qos", "qos"] {
+        if let Some(val) = data.get_mut(qos_key) {
+            let Some(map) = val.as_object_mut() else {
+                return Err(format!("invalid {qos_key} table"));
+            };
+            if let Some(rules_val) = map.get_mut("rules") {
+                let Some(rules) = rules_val.as_array_mut() else {
+                    return Err(format!("invalid {qos_key} rules"));
+                };
+                for r in rules.iter_mut() {
+                    let Some(robj) = r.as_object_mut() else {
+                        return Err(format!("invalid {qos_key} rule"));
+                    };
+                    if let Some(ip_v) = robj.get("ip").and_then(Value::as_str) {
+                        if !ip_v.is_empty() {
+                            let Some(ni) = normalize_ip_or_cidr(ip_v) else {
+                                return Err(format!("invalid IP in {qos_key}"));
+                            };
+                            robj.insert("ip".to_string(), Value::String(ni));
+                        }
+                    }
+                    if let Some(app_v) = robj.get("app") {
+                        if !app_v.is_null() {
+                            let Some(app_s) = app_v.as_str() else {
+                                return Err(format!("invalid app name in {qos_key}"));
+                            };
+                            if app_s.len() > 64
+                                || app_s.bytes().any(|b| {
+                                    b < 0x20
+                                        || b == 0x7f
+                                        || matches!(b, b'\\' | b'"' | b';' | b'{' | b'}')
+                                })
+                            {
+                                return Err(format!("invalid app name in {qos_key}"));
+                            }
+                        }
+                    }
+                    let action = robj.get("action").and_then(Value::as_str).unwrap_or("");
+                    if action != "block"
+                        && robj
+                            .get("dscp")
+                            .and_then(Value::as_str)
+                            .is_some_and(|d| !d.is_empty() && !VALID_DSCP.contains(&d))
+                    {
+                        return Err(format!("invalid dscp in {qos_key}"));
+                    }
+                }
+            }
+        }
+    }
+
+    // Validate domains
+    if let Some(val) = data.get_mut("domains") {
+        let Some(map) = val.as_object_mut() else {
+            return Err("invalid domains table".to_string());
+        };
+        if let Some(names_val) = map.get("names").cloned() {
+            let Some(names_map) = names_val.as_object() else {
+                return Err("invalid domains names".to_string());
+            };
+            let mut clean = Map::new();
+            for (dom, meta) in names_map {
+                if !meta.is_object() && !meta.is_string() {
+                    return Err("invalid entry in domains".to_string());
+                }
+                let dl = dom.to_ascii_lowercase();
+                if !is_valid_domain_token(&dl) {
+                    return Err("invalid domain token in domains".to_string());
+                }
+                clean.insert(dl, meta.clone());
+            }
+            map.insert("names".to_string(), Value::Object(clean));
+        }
+    }
+
+    // Validate custom_icons against SVG XSS
+    if let Some(val) = data.get("custom_icons") {
+        let Some(map) = val.as_object() else {
+            return Err("invalid custom_icons table".to_string());
+        };
+        if map.len() > MAX_CUSTOM_ICONS {
+            return Err("custom icon limit reached".to_string());
+        }
+        for (k, entry) in map {
+            if !is_valid_custom_icon_key(k) {
+                return Err("invalid custom icon key".to_string());
+            }
+            let Some(eobj) = entry.as_object() else {
+                return Err("invalid custom icon entry".to_string());
+            };
+            let body = eobj.get("body").and_then(Value::as_str).unwrap_or("");
+            if !is_valid_svg_body(body) {
+                return Err("invalid svg body in custom_icons".to_string());
+            }
+        }
+    }
+
+    Ok(())
+}
+
+impl ZoraDispatcher {
+    // =========================================================================
+    // 1. prefsset
+    // =========================================================================
+    pub(crate) fn rpc_prefsset(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("prefsset") {
+            return json!({"success": false, "error": e});
+        }
+        let incoming = match parse_payload_object(params, "payload", MAX_PREFS_PAYLOAD_BYTES) {
+            Ok(m) => m,
+            Err(e) => return err_resp(e),
+        };
+
+        let mut clean = Map::new();
+        for (k, v) in incoming {
+            if !PREF_KEYS.contains(&k.as_str()) {
+                continue;
+            }
+            match k.as_str() {
+                "poll_sec" => {
+                    let Some(n) = parse_finite_f64(&v).filter(|n| (1.0..=30.0).contains(n)) else {
+                        return err_resp("invalid poll_sec");
+                    };
+                    clean.insert(k, json!(n.floor() as u64));
+                }
+                "slow_poll_sec" => {
+                    let Some(n) = parse_allowed_u64(&v, &[10, 15, 30]) else {
+                        return err_resp("invalid slow_poll_sec");
+                    };
+                    clean.insert(k, json!(n));
+                }
+                "dns_poll_sec" => {
+                    let Some(n) = parse_allowed_u64(&v, &[0, 3, 5, 10]) else {
+                        return err_resp("invalid dns_poll_sec");
+                    };
+                    clean.insert(k, json!(n));
+                }
+                "history_poll_sec" => {
+                    let Some(n) = parse_allowed_u64(&v, &[15, 30, 60]) else {
+                        return err_resp("invalid history_poll_sec");
+                    };
+                    clean.insert(k, json!(n));
+                }
+                "site_probe_sec" => {
+                    let Some(n) = parse_allowed_u64(&v, &[0, 30, 60, 120]) else {
+                        return err_resp("invalid site_probe_sec");
+                    };
+                    clean.insert(k, json!(n));
+                }
+                "evlog_poll_sec" => {
+                    let Some(n) = parse_allowed_u64(&v, &[3, 5, 10]) else {
+                        return err_resp("invalid evlog_poll_sec");
+                    };
+                    clean.insert(k, json!(n));
+                }
+                "bento" => {
+                    let valid = match &v {
+                        Value::Array(a) => a.len() <= 32,
+                        Value::Object(o) => o.len() <= 32,
+                        _ => false,
+                    };
+                    if !valid {
+                        return err_resp("invalid bento");
+                    }
+                    clean.insert(k, v);
+                }
+                "lang" => {
+                    let Some(s) = v.as_str() else {
+                        return err_resp("invalid lang");
+                    };
+                    if !matches!(s, "auto" | "zh" | "en") {
+                        return err_resp("invalid lang");
+                    }
+                    clean.insert(k, Value::String(s.to_string()));
+                }
+                "wallpaper" => {
+                    let Some(s) = v.as_str() else {
+                        return err_resp("invalid wallpaper");
+                    };
+                    if !matches!(s, "bing" | "solid" | "custom") {
+                        return err_resp("invalid wallpaper");
+                    }
+                    clean.insert(k, Value::String(s.to_string()));
+                }
+                "wallpaper_url" => {
+                    let Some(s) = v.as_str() else {
+                        return err_resp("invalid wallpaper_url");
+                    };
+                    if s.len() > 512 {
+                        return err_resp("invalid wallpaper_url");
+                    }
+                    if !s.is_empty() {
+                        let scheme_ok = s.starts_with("http://")
+                            || s.starts_with("https://")
+                            || s.starts_with("/luci-static/");
+                        let has_bad = s.bytes().any(|b| {
+                            b <= 0x20
+                                || b == 0x7f
+                                || matches!(b, b'"' | b'\'' | b'(' | b')' | b'\\' | b'<' | b'>')
+                        });
+                        if !scheme_ok || has_bad {
+                            return err_resp("invalid wallpaper_url");
+                        }
+                    }
+                    clean.insert(k, Value::String(s.to_string()));
+                }
+                _ => {
+                    let Some(s) = v.as_str() else {
+                        return err_resp(format!("invalid {k}"));
+                    };
+                    if s.len() > 32 {
+                        return err_resp(format!("invalid {k}"));
+                    }
+                    clean.insert(k, Value::String(s.to_string()));
+                }
+            }
+        }
+
+        let path = self.state_path("ui_prefs.json");
+        let mut prefs = read_json_object_fresh(&path);
+        for (k, v) in clean {
+            prefs.insert(k, v);
+        }
+        prefs.insert("updated_at".to_string(), json!(now_unix_secs()));
+
+        let doc = Value::Object(prefs);
+        if let Err(e) = write_json_atomic(&path, &doc, 0o644) {
+            return err_resp(format!("cannot save prefs: {e}"));
+        }
+        self.invalidate_path(&path);
+        append_evlog(&self.cfg.tmp_dir, "info", "action", "prefsset: updated ui_prefs");
+
+        json!({
+            "success": true,
+            "running": true,
+            "prefs": doc,
+        })
+    }
+
+    // =========================================================================
+    // 2. featuresset
+    // =========================================================================
+    pub(crate) fn rpc_featuresset(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("featuresset") {
+            return json!({"success": false, "error": e});
+        }
+
+        let incoming_map: Map<String, Value> = match params.get("payload") {
+            Some(Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed == "light" || trimmed == "full" {
+                    let mut m = Map::new();
+                    m.insert("profile".to_string(), Value::String(trimmed.to_string()));
+                    m
+                } else {
+                    match parse_payload_object(params, "payload", MAX_FEATURES_PAYLOAD_BYTES) {
+                        Ok(m) => m,
+                        Err(e) => return err_resp(e),
+                    }
+                }
+            }
+            Some(Value::Object(_)) => {
+                match parse_payload_object(params, "payload", MAX_FEATURES_PAYLOAD_BYTES) {
+                    Ok(m) => m,
+                    Err(e) => return err_resp(e),
+                }
+            }
+            _ => return err_resp("invalid features payload"),
+        };
+
+        let path = self.state_path("features.json");
+        let existing_markers = [
+            "domains.json",
+            "apps.json",
+            "feeds.json",
+            "gameqos.json",
+            "domainblock.json",
+        ];
+        let is_existing = existing_markers.iter().any(|m| self.state_path(m).exists());
+        let cur = read_json_object_fresh(&path);
+
+        let profile_override = incoming_map
+            .get("profile")
+            .and_then(Value::as_str)
+            .filter(|p| matches!(*p, "light" | "full"));
+
+        let mut out = Map::new();
+        for key in FEATURE_KEYS {
+            let val = if let Some(b) = incoming_map.get(key).and_then(Value::as_bool) {
+                b
+            } else if let Some(prof) = profile_override {
+                feature_default_bool(prof == "full", key)
+            } else {
+                cur.get(key)
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| feature_default_bool(is_existing, key))
+            };
+            out.insert(key.to_string(), Value::Bool(val));
+        }
+
+        let profile = compute_features_profile(&out).to_string();
+        out.insert("profile".to_string(), Value::String(profile.clone()));
+        out.insert("updated_at".to_string(), json!(now_unix_secs()));
+
+        let doc = Value::Object(out);
+        if let Err(e) = write_json_atomic(&path, &doc, 0o644) {
+            return err_resp(format!("save failed: {e}"));
+        }
+        self.invalidate_path(&path);
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            &format!("featuresset: profile={profile}"),
+        );
+
+        json!({
+            "success": true,
+            "running": true,
+            "ok": true,
+            "features": doc,
+            "profile": profile,
+        })
+    }
+
+    // =========================================================================
+    // 3. customiconset
+    // =========================================================================
+    pub(crate) fn rpc_customiconset(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("customiconset") {
+            return json!({"success": false, "error": e});
+        }
+        let key = param_str(params, "key", "");
+        if !is_valid_custom_icon_key(&key) {
+            return err_resp("invalid key");
+        }
+
+        let body = match params.get("body") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(s)) => s.clone(),
+            _ => return err_resp("invalid svg body"),
+        };
+
+        let path = self.state_path("custom_icons.json");
+        if body.is_empty() {
+            let mut icons = read_json_object_fresh(&path);
+            icons.remove(&key);
+            if let Err(e) = write_json_atomic(&path, &Value::Object(icons), 0o644) {
+                return err_resp(format!("cannot write custom icons: {e}"));
+            }
+            self.invalidate_path(&path);
+            append_evlog(
+                &self.cfg.tmp_dir,
+                "info",
+                "action",
+                &format!("customiconset: deleted {key}"),
+            );
+            return json!({
+                "success": true,
+                "running": true,
+                "key": key,
+                "deleted": true,
+            });
+        }
+
+        let bg = param_str(params, "bg", "#2C2C2E");
+        if !is_valid_hex_color(&bg) {
+            return err_resp("invalid bg");
+        }
+        let vb = param_str(params, "vb", "0 0 24 24");
+        if !is_valid_viewbox(&vb) {
+            return err_resp("invalid viewBox");
+        }
+        if !is_valid_svg_body(&body) {
+            return err_resp("invalid svg body");
+        }
+
+        let label_raw = param_str(params, "label", "");
+        let label = utf8_trunc(label_raw.trim(), 40).to_string();
+        let is_stroke = param_bool(params, "stroke", false);
+
+        let mut icons = read_json_object_fresh(&path);
+        if !icons.contains_key(&key) && icons.len() >= MAX_CUSTOM_ICONS {
+            return err_resp("custom icon limit reached");
+        }
+
+        let entry = json!({
+            "label": label,
+            "bg": bg,
+            "stroke": is_stroke,
+            "body": body,
+            "vb": vb,
+        });
+        icons.insert(key.clone(), entry.clone());
+        if let Err(e) = write_json_atomic(&path, &Value::Object(icons), 0o644) {
+            return err_resp(format!("cannot write custom icons: {e}"));
+        }
+        self.invalidate_path(&path);
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            &format!("customiconset: saved {key}"),
+        );
+
+        json!({
+            "success": true,
+            "running": true,
+            "key": key,
+            "icon": entry,
+        })
+    }
+
+    // =========================================================================
+    // 4. deviceiconset
+    // =========================================================================
+    pub(crate) fn rpc_deviceiconset(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("deviceiconset") {
+            return json!({"success": false, "error": e});
+        }
+        let Some(mac) = normalize_mac(&param_str(params, "mac", "")) else {
+            return err_resp("invalid mac");
+        };
+        let icon = match params.get("icon") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(s)) => s.clone(),
+            _ => return err_resp("invalid icon"),
+        };
+        if !icon.is_empty() && !is_valid_device_icon_id(&icon) {
+            return err_resp("invalid icon");
+        }
+
+        let path = self.state_path("device_icons.json");
+        let mut icons = read_json_object_fresh(&path);
+        if icon.is_empty() {
+            icons.remove(&mac);
+        } else {
+            icons.insert(mac.clone(), Value::String(icon.clone()));
+        }
+        if let Err(e) = write_json_atomic(&path, &Value::Object(icons), 0o644) {
+            return err_resp(format!("cannot write device icons: {e}"));
+        }
+        self.invalidate_path(&path);
+        let devmeta = self.tmp_path("zora-devmeta.json");
+        let _ = fs::remove_file(&devmeta);
+        self.invalidate_path(&devmeta);
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            &format!("deviceiconset: {mac} -> {icon}"),
+        );
+
+        json!({
+            "success": true,
+            "running": true,
+            "mac": mac,
+            "icon": icon,
+        })
+    }
+
+    // =========================================================================
+    // 5. rename
+    // =========================================================================
+    pub(crate) fn rpc_rename(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("rename") {
+            return json!({"success": false, "error": e});
+        }
+        let Some(mac) = normalize_mac(&param_str(params, "mac", "")) else {
+            return err_resp("invalid MAC");
+        };
+        let raw_name = param_str(params, "name", "");
+        let name: String = raw_name
+            .trim()
+            .chars()
+            .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
+            .collect();
+
+        // Update blocked.json host field if this MAC is currently blocked
+        let blocked_path = self.state_path("blocked.json");
+        let mut blocked = read_json_object_fresh(&blocked_path);
+        if let Some(Value::Object(prev)) = blocked.get_mut(&mac) {
+            if name.is_empty() {
+                prev.remove("host");
+            } else {
+                prev.insert("host".to_string(), Value::String(name.clone()));
+            }
+            if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(blocked), 0o644) {
+                return err_resp(format!("cannot write state: {e}"));
+            }
+            self.invalidate_path(&blocked_path);
+        }
+
+        // Persist device alias in names.json
+        let names_path = self.state_path("names.json");
+        let mut names = read_json_object_fresh(&names_path);
+        if name.is_empty() {
+            names.remove(&mac);
+        } else {
+            names.insert(mac.clone(), Value::String(name.clone()));
+        }
+        if let Err(e) = write_json_atomic(&names_path, &Value::Object(names), 0o644) {
+            return err_resp(format!("cannot write names: {e}"));
+        }
+        self.invalidate_path(&names_path);
+
+        // Clear cached devmeta
+        let devmeta = self.tmp_path("zora-devmeta.json");
+        let _ = fs::remove_file(&devmeta);
+        self.invalidate_path(&devmeta);
+
+        // Best-effort update presence name in tmpfs & flash presence docs
+        for p_path in [
+            self.tmp_path("zora-presence.json"),
+            self.state_path("presence.json"),
+        ] {
+            if let Some(Value::Object(mut doc)) = read_json_value_fresh(&p_path) {
+                let mut changed = false;
+                if let Some(Value::Object(devs)) = doc.get_mut("devs") {
+                    for (k, v) in devs.iter_mut() {
+                        if normalize_mac(k).as_deref() == Some(mac.as_str()) {
+                            if let Some(dobj) = v.as_object_mut() {
+                                dobj.insert("name".to_string(), Value::String(name.clone()));
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed && write_json_atomic(&p_path, &Value::Object(doc), 0o644).is_ok() {
+                    self.invalidate_path(&p_path);
+                }
+            }
+        }
+
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            &format!("rename: {mac} -> {name}"),
+        );
+        json!({
+            "success": true,
+            "running": true,
+            "mac": mac,
+            "name": name,
+        })
+    }
+
+    // =========================================================================
+    // 6. knownadd
+    // =========================================================================
+    pub(crate) fn rpc_knownadd(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("knownadd") {
+            return json!({"success": false, "error": e});
+        }
+        let Some(mac) = normalize_mac(&param_str(params, "mac", "")) else {
+            return err_resp("invalid MAC");
+        };
+
+        let known_path = self.state_path("known_devices.json");
+        let pending_path = self.state_path("pending.json");
+        let mut known = read_json_object_fresh(&known_path);
+        let mut pending = read_json_object_fresh(&pending_path);
+
+        let prev_first = known
+            .get(&mac)
+            .and_then(|v| v.get("first"))
+            .and_then(Value::as_u64);
+        let pend_first = pending
+            .get(&mac)
+            .and_then(|v| v.get("first"))
+            .and_then(Value::as_u64);
+        let first = prev_first.or(pend_first).unwrap_or_else(now_unix_secs);
+        let assumed = known
+            .get(&mac)
+            .and_then(|v| v.get("assumed"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        known.insert(
+            mac.clone(),
+            json!({
+                "first": first,
+                "assumed": assumed,
+            }),
+        );
+        if let Err(e) = write_json_atomic(&known_path, &Value::Object(known), 0o644) {
+            return err_resp(format!("cannot save known_devices: {e}"));
+        }
+        self.invalidate_path(&known_path);
+
+        pending.remove(&mac);
+        if let Err(e) = write_json_atomic(&pending_path, &Value::Object(pending), 0o644) {
+            return err_resp(format!("cannot save pending: {e}"));
+        }
+        self.invalidate_path(&pending_path);
+
+        // Clear any pending device block for the trusted MAC
+        let blocked_path = self.state_path("blocked.json");
+        let mut blocked = read_json_object_fresh(&blocked_path);
+        if blocked.remove(&mac).is_some()
+            && write_json_atomic(&blocked_path, &Value::Object(blocked), 0o644).is_ok()
+        {
+            self.invalidate_path(&blocked_path);
+        }
+
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            &format!("knownadd: trusted {mac}"),
+        );
+        json!({
+            "success": true,
+            "running": true,
+            "mac": mac,
+        })
+    }
+
+    // =========================================================================
+    // 7. evlogclear
+    // =========================================================================
+    pub(crate) fn rpc_evlogclear(&self) -> Value {
+        if let Err(e) = self.ensure_writable("evlogclear") {
+            return json!({"success": false, "error": e});
+        }
+        let path = self.tmp_path("zora-events.log");
+        if let Err(e) = write_text_atomic(&path, "", 0o600) {
+            return err_resp(format!("cannot clear event log: {e}"));
+        }
+        self.invalidate_path(&path);
+        append_evlog(&self.cfg.tmp_dir, "info", "action", "event log cleared");
+        json!({
+            "success": true,
+            "running": true,
+            "ok": true,
+        })
+    }
+
+    // =========================================================================
+    // 8. evlogdebug
+    // =========================================================================
+    pub(crate) fn rpc_evlogdebug(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("evlogdebug") {
+            return json!({"success": false, "error": e});
+        }
+        let enabled = param_bool(params, "enabled", false);
+        let flag_path = self.tmp_path("zora-debug.flag");
+        if enabled {
+            if let Err(e) = write_text_atomic(&flag_path, "1\n", 0o644) {
+                return err_resp(format!("cannot enable debug flag: {e}"));
+            }
+        } else {
+            let _ = fs::remove_file(&flag_path);
+        }
+        self.invalidate_path(&flag_path);
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            if enabled {
+                "debug logging enabled"
+            } else {
+                "debug logging disabled"
+            },
+        );
+        json!({
+            "success": true,
+            "running": true,
+            "ok": true,
+            "debug": enabled,
+        })
+    }
+
+    // =========================================================================
+    // 9. storageclean
+    // =========================================================================
+    pub(crate) fn rpc_storageclean(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("storageclean") {
+            return json!({"success": false, "error": e});
+        }
+        if !param_bool(params, "confirm", false) {
+            return err_resp("confirmation required: confirm=yes");
+        }
+        let target = param_str(params, "target", "").trim().to_ascii_lowercase();
+        let freed = match self.clean_storage_target(&target) {
+            Ok(bytes) => bytes,
+            Err(e) => return err_resp(e),
+        };
+        self.cache.clear();
+        self.summaries.clear();
+        self.snapshots.clear();
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            &format!("storageclean: target={target} freed_bytes={freed}"),
+        );
+        json!({
+            "success": true,
+            "running": true,
+            "ok": true,
+            "target": target,
+            "cleaned": true,
+            "freed_bytes": freed,
+        })
+    }
+
+    fn remove_paths_counting(&self, paths: &[PathBuf]) -> u64 {
+        let mut freed = 0u64;
+        for p in paths {
+            let sz = stat_file_bytes(p);
+            if sz > 0 || p.exists() {
+                let _ = fs::remove_file(p);
+                self.invalidate_path(p);
+                freed = freed.saturating_add(sz);
+            }
+        }
+        freed
+    }
+
+    fn truncate_paths_counting(&self, paths: &[PathBuf]) -> u64 {
+        let mut freed = 0u64;
+        for p in paths {
+            let sz = stat_file_bytes(p);
+            if (sz > 0 || p.exists()) && write_text_atomic(p, "", 0o600).is_ok() {
+                self.invalidate_path(p);
+                freed = freed.saturating_add(sz);
+            }
+        }
+        freed
+    }
+
+    fn clean_storage_target(&self, target: &str) -> Result<u64, String> {
+        let sd = &self.cfg.state_dir;
+        let td = &self.cfg.tmp_dir;
+        let wd = &self.cfg.wal_dir;
+
+        match target {
+            "traffic" => {
+                let paths = self.traffic_storage_paths();
+                let before: u64 = paths.iter().map(|p| stat_file_bytes(p)).sum();
+                self.reset_traffic_files_inner()?;
+                let after: u64 = paths.iter().map(|p| stat_file_bytes(p)).sum();
+                Ok(before.saturating_sub(after))
+            }
+            "presence" => Ok(self.remove_paths_counting(&[
+                td.join("zora-presence.json"),
+                sd.join("presence.json"),
+            ])),
+            "devapps" => Ok(self.remove_paths_counting(&[
+                td.join("zora-devapps.json"),
+                td.join("zora-app-dests.json"),
+                sd.join("devapps.json"),
+            ])),
+            "loginlog" => Ok(self.truncate_paths_counting(&[
+                sd.join("login.log"),
+                sd.join("block-audit.log"),
+            ])),
+            "logs" => Ok(self.truncate_paths_counting(&[
+                sd.join("login.log"),
+                sd.join("block-audit.log"),
+                sd.join("autodirect.log"),
+                td.join("zora-events.log"),
+                td.join("zora-update.log"),
+            ])),
+            "evlog" | "events" => {
+                let p = td.join("zora-events.log");
+                let before = stat_file_bytes(&p);
+                write_text_atomic(&p, "", 0o600)
+                    .map_err(|e| format!("cannot clear event log: {e}"))?;
+                self.invalidate_path(&p);
+                Ok(before)
+            }
+            "dnshits" => Ok(self.remove_paths_counting(&[
+                sd.join("dnshits.json"),
+                td.join("zora-dnshits-cursor.json"),
+                td.join("zora-dnshits-cache.json"),
+            ])),
+            "dns_log" | "dnslog" | "dns-log" => {
+                let paths = [td.join("zora-dns-log.jsonl"), sd.join("dns-log.jsonl")];
+                let before: u64 = paths.iter().map(|p| stat_file_bytes(p)).sum();
+                if let Ok(mut g) = self.dns_log.lock() {
+                    g.clear(false);
+                }
+                for p in &paths {
+                    if p.exists() {
+                        let _ = fs::remove_file(p);
+                    }
+                    self.invalidate_path(p);
+                }
+                let after: u64 = paths.iter().map(|p| stat_file_bytes(p)).sum();
+                Ok(before.saturating_sub(after))
+            }
+            "flow_log" | "flowlog" | "flow-log" => {
+                let paths = [td.join("zora-flow-log.jsonl"), sd.join("flow-log.jsonl")];
+                let before: u64 = paths.iter().map(|p| stat_file_bytes(p)).sum();
+                if let Ok(mut g) = self.flow_log.lock() {
+                    g.clear(false);
+                }
+                for p in &paths {
+                    if p.exists() {
+                        let _ = fs::remove_file(p);
+                    }
+                    self.invalidate_path(p);
+                }
+                let after: u64 = paths.iter().map(|p| stat_file_bytes(p)).sum();
+                Ok(before.saturating_sub(after))
+            }
+            "wan_pulse" => Ok(self.remove_paths_counting(&[
+                td.join("zora-wan-pulse.json"),
+                td.join("zora-wan-pulse-mins.json"),
+                td.join("zora-wan-pulse-mincur.json"),
+                sd.join("wan_pulse.json"),
+                sd.join("wan_pulse_mins.json"),
+            ])),
+            "legacy" => Ok(self.remove_paths_counting(&[
+                sd.join("fakeip.json"),
+                sd.join("ct_seen.json"),
+                sd.join("honk_pending.json"),
+                sd.join("honk_seen.json"),
+            ])),
+            "proxyledger" => {
+                let appstat = sd.join("appstats.json");
+                let before = stat_file_bytes(&appstat);
+                if appstat.exists() {
+                    let mut st = read_json_object_fresh(&appstat);
+                    st.remove("proxy");
+                    st.remove("node");
+                    st.remove("ph");
+                    st.remove("pdays");
+                    write_json_atomic(&appstat, &Value::Object(st), 0o644)
+                        .map_err(|e| format!("cannot save appstats: {e}"))?;
+                    self.invalidate_path(&appstat);
+                }
+                Ok(before.saturating_sub(stat_file_bytes(&appstat)))
+            }
+            "appstats" => {
+                let appstat = sd.join("appstats.json");
+                let appips = sd.join("app_ips.json");
+                let before = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appips));
+                let mut st = read_json_object_fresh(&appstat);
+                // Preserve proxy ledger fields (proxy, node, ph, pdays)
+                for k in [
+                    "apps", "dev", "hist", "apps_up", "apps_dn", "dev_up", "dev_dn", "apps_4w",
+                    "dev_4w",
+                ] {
+                    st.insert(k.to_string(), json!({}));
+                }
+                st.remove("low");
+                write_json_atomic(&appstat, &Value::Object(st), 0o644)
+                    .map_err(|e| format!("cannot save appstats: {e}"))?;
+                write_json_atomic(&appips, &json!({}), 0o644)
+                    .map_err(|e| format!("cannot save app_ips: {e}"))?;
+                self.invalidate_path(&appstat);
+                self.invalidate_path(&appips);
+                let after = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appips));
+                Ok(before.saturating_sub(after))
+            }
+            "wal" => Ok(self.remove_paths_counting(&[
+                wd.join("snapshot.bin"),
+                wd.join("snapshot.bin.tmp"),
+                wd.join("delta.wal"),
+                wd.join("delta.wal.tmp"),
+            ])),
+            "all" => {
+                let mut total = 0u64;
+                for sub in [
+                    "traffic",
+                    "presence",
+                    "devapps",
+                    "logs",
+                    "dnshits",
+                    "dns_log",
+                    "flow_log",
+                    "wan_pulse",
+                    "legacy",
+                    "proxyledger",
+                    "appstats",
+                    "wal",
+                ] {
+                    total = total.saturating_add(self.clean_storage_target(sub)?);
+                }
+                Ok(total)
+            }
+            _ => Err(format!("invalid target: {target}")),
+        }
+    }
+
+    // =========================================================================
+    // 10. storagepolicyset
+    // =========================================================================
+    pub(crate) fn rpc_storagepolicyset(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("storagepolicyset") {
+            return json!({"success": false, "error": e});
+        }
+        let raw = match parse_payload_object(params, "payload", MAX_POLICY_PAYLOAD_BYTES) {
+            Ok(m) => m,
+            Err(e) => return err_resp(e),
+        };
+
+        let mut pol: StoragePolicy = read_storage_policy(&self.cfg.state_dir);
+        for (k, v) in raw {
+            let Some(f) = parse_finite_f64(&v) else {
+                return err_resp(format!("invalid value for {k}"));
+            };
+            let n = if f <= 0.0 {
+                0u64
+            } else {
+                (f + 0.5).floor() as u64
+            };
+            match k.as_str() {
+                "traffic_1m_days" => pol.traffic_1m_days = n.clamp(1, 90),
+                "traffic_1h_days" => pol.traffic_1h_days = n.clamp(7, 365),
+                "traffic_1d_days" => pol.traffic_1d_days = n.clamp(30, 730),
+                "ledger_days" => pol.ledger_days = n.clamp(7, 365),
+                "app_days" => pol.app_days = n.clamp(3, 365),
+                "presence_days" => pol.presence_days = n.clamp(1, 365),
+                "dnshits_days" => pol.dnshits_days = n.clamp(1, 365),
+                "wan_pulse_days" => pol.wan_pulse_days = n.clamp(1, 90),
+                "log_max_kb" => pol.log_max_kb = n.clamp(64, 16384),
+                "evlog_max_lines" => pol.evlog_max_lines = n.clamp(200, 20000),
+                "dns_log_max_rows" => pol.dns_log_max_rows = n.clamp(500, 20000),
+                "flow_log_max_rows" => pol.flow_log_max_rows = n.clamp(500, 20000),
+                _ => return err_resp(format!("unknown policy field: {k}")),
+            }
+        }
+
+        let path = self.state_path("storage_policy.json");
+        let pol_val = match serde_json::to_value(&pol) {
+            Ok(v) => v,
+            Err(e) => return err_resp(format!("serialize policy failed: {e}")),
+        };
+        if let Err(e) = write_json_atomic(&path, &pol_val, 0o644) {
+            return err_resp(format!("save failed: {e}"));
+        }
+        self.invalidate_path(&path);
+
+        // Apply immediate retention pruning where applicable
+        let mut warnings: Vec<&'static str> = Vec::new();
+        let appstat_path = self.state_path("appstats.json");
+        if appstat_path.exists() {
+            let mut st = read_json_object_fresh(&appstat_path);
+            let mut changed = false;
+            if let Some(Value::Object(pdays)) = st.get_mut("pdays") {
+                changed |= prune_oldest_object_keys(pdays, pol.ledger_days as usize);
+            }
+            if let Some(Value::Object(hist)) = st.get_mut("hist") {
+                changed |= prune_oldest_object_keys(hist, pol.app_days as usize);
+            }
+            if changed {
+                if write_json_atomic(&appstat_path, &Value::Object(st), 0o644).is_err() {
+                    warnings.push("appstat");
+                } else {
+                    self.invalidate_path(&appstat_path);
+                }
+            }
+        }
+
+        let cap_bytes = (pol.log_max_kb as usize).saturating_mul(1024);
+        let login_log = self.state_path("login.log");
+        if !trim_text_log_cap(&login_log, 5000, cap_bytes) {
+            warnings.push("login_log");
+        } else {
+            self.invalidate_path(&login_log);
+        }
+        let audit_log = self.state_path("block-audit.log");
+        if !trim_text_log_cap(&audit_log, 1000, cap_bytes) {
+            warnings.push("audit_log");
+        } else {
+            self.invalidate_path(&audit_log);
+        }
+        let evlog = self.tmp_path("zora-events.log");
+        if !trim_text_log_cap(&evlog, pol.evlog_max_lines as usize, cap_bytes) {
+            warnings.push("evlog");
+        } else {
+            self.invalidate_path(&evlog);
+        }
+
+        let now = now_unix_secs();
+        if let Ok(mut g) = self.dns_log.lock() {
+            g.resize(pol.dns_log_max_rows as usize);
+            g.flush_tmp_if_due(now, 0, true, false);
+        }
+        self.invalidate_path(&self.tmp_path("zora-dns-log.jsonl"));
+        if let Ok(mut g) = self.flow_log.lock() {
+            g.resize(pol.flow_log_max_rows as usize);
+            g.flush_tmp_if_due(now, 0, true, false);
+        }
+        self.invalidate_path(&self.tmp_path("zora-flow-log.jsonl"));
+
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            "storagepolicyset: updated storage policy",
+        );
+
+        let mut resp = Map::new();
+        resp.insert("success".to_string(), Value::Bool(true));
+        resp.insert("running".to_string(), Value::Bool(true));
+        resp.insert("ok".to_string(), Value::Bool(true));
+        resp.insert("policy".to_string(), pol_val);
+        resp.insert("storage".to_string(), self.rpc_storagestatus());
+        if !warnings.is_empty() {
+            resp.insert("warnings".to_string(), json!(warnings));
+        }
+        Value::Object(resp)
+    }
+
+    // =========================================================================
+    // 11. importconfig
+    // =========================================================================
+    pub(crate) fn rpc_importconfig(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("importconfig") {
+            return json!({"success": false, "error": e});
+        }
+        let parsed: Value = match params.get("payload") {
+            Some(Value::String(s)) => {
+                if s.is_empty() || s.len() > MAX_IMPORT_BYTES {
+                    return err_resp("invalid JSON");
+                }
+                match serde_json::from_str::<Value>(s) {
+                    Ok(v) => v,
+                    Err(_) => return err_resp("invalid JSON"),
+                }
+            }
+            Some(v @ Value::Object(_)) => v.clone(),
+            _ => return err_resp("invalid JSON"),
+        };
+        self.importconfig_value(parsed)
+    }
+
+    fn importconfig_value(&self, parsed: Value) -> Value {
+        let Some(root_obj) = parsed.as_object() else {
+            return err_resp("invalid JSON");
+        };
+
+        // Support both v3 wrapped `{ "version": 1, "data": { ... } }` and direct safe-key objects
+        let mut data: Map<String, Value> = if let Some(d_val) = root_obj.get("data") {
+            let Some(d_map) = d_val.as_object() else {
+                return err_resp("missing data");
+            };
+            d_map.clone()
+        } else {
+            let has_known = SAFE_IMPORT_FILES
+                .iter()
+                .any(|(k, _, _)| root_obj.contains_key(*k));
+            if !has_known {
+                return err_resp("missing data");
+            }
+            root_obj.clone()
+        };
+
+        if let Err(e) = validate_import_data(&mut data) {
+            return err_resp(e);
+        }
+
+        // Preserve live unmasked notify secrets when backup contains masked "***"
+        if let Some(Value::Object(notify_obj)) = data.get_mut("notify") {
+            if let Some(Value::Array(channels)) = notify_obj.get_mut("channels") {
+                let live_notify = read_json_object_fresh(&self.state_path("notify.json"));
+                let mut live_by_id: Map<String, Value> = Map::new();
+                if let Some(Value::Array(live_chs)) = live_notify.get("channels") {
+                    for ch in live_chs {
+                        if let Some(id_v) = ch.get("id") {
+                            let id_s = match id_v {
+                                Value::String(s) => s.clone(),
+                                Value::Number(n) => n.to_string(),
+                                _ => continue,
+                            };
+                            live_by_id.insert(id_s, ch.clone());
+                        }
+                    }
+                }
+                for ch in channels.iter_mut() {
+                    let Some(cobj) = ch.as_object_mut() else {
+                        continue;
+                    };
+                    let id_s = match cobj.get("id") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Number(n)) => n.to_string(),
+                        _ => String::new(),
+                    };
+                    let live = live_by_id.get(&id_s);
+                    if cobj.get("token").and_then(Value::as_str) == Some("***") {
+                        if let Some(tok) = live.and_then(|l| l.get("token")).cloned() {
+                            cobj.insert("token".to_string(), tok);
+                        } else {
+                            cobj.remove("token");
+                        }
+                    }
+                    if let Some(u) = cobj.get("url").and_then(Value::as_str) {
+                        if u.contains("***") {
+                            if let Some(orig) = live.and_then(|l| l.get("url")).cloned() {
+                                cobj.insert("url".to_string(), orig);
+                            } else {
+                                cobj.remove("url");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut imported = 0usize;
+        let mut imported_keys: Vec<String> = Vec::new();
+        for &(key, filename, mode) in &SAFE_IMPORT_FILES {
+            let Some(val) = data.get(key) else {
+                continue;
+            };
+            if !val.is_object() && !val.is_array() {
+                continue;
+            }
+            let dest = self.state_path(filename);
+            if let Err(e) = write_json_atomic(&dest, val, mode) {
+                return err_resp(format!("failed to restore {key}: {e}"));
+            }
+            self.invalidate_path(&dest);
+            imported += 1;
+            imported_keys.push(key.to_string());
+        }
+
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            &format!("importconfig: restored {imported} config file(s)"),
+        );
+        json!({
+            "success": true,
+            "running": true,
+            "imported": imported,
+            "keys": imported_keys,
+        })
+    }
+
+    // =========================================================================
+    // 12. importfile
+    // =========================================================================
+    pub(crate) fn rpc_importfile(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("importfile") {
+            return json!({"success": false, "error": e});
+        }
+        let raw_name = param_str(params, "name", "zora-backup.json");
+        let name = raw_name.trim();
+        if !name.ends_with(".json")
+            || name.contains("..")
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        {
+            return err_resp("bad file name");
+        }
+        let uploads_dir = self.state_path("uploads");
+        let path = match resolve_safe_existing_child_path(&uploads_dir, name) {
+            Ok(p) => p,
+            Err(e) if e.contains("symlink") || e.contains("escapes") => {
+                return err_resp("bad file name");
+            }
+            Err(_) => return err_resp("upload not found"),
+        };
+        let Some(raw) = read_string_bounded(&path, MAX_IMPORT_BYTES) else {
+            return err_resp("upload not found");
+        };
+        if raw.trim().is_empty() {
+            let _ = fs::remove_file(&path);
+            return err_resp("upload not found");
+        }
+        let parsed: Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(_) => {
+                let _ = fs::remove_file(&path);
+                return err_resp("invalid JSON");
+            }
+        };
+        let res = self.importconfig_value(parsed);
+        let _ = fs::remove_file(&path);
+        self.invalidate_path(&path);
+        res
+    }
+
+    // =========================================================================
+    // 13. wallpaperrefresh
+    // =========================================================================
+    pub(crate) async fn rpc_wallpaperrefresh(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("wallpaperrefresh") {
+            return json!({"success": false, "error": e});
+        }
+        let force = param_bool(params, "force", false);
+        let bing_img = if self.cfg.state_dir == Path::new("/etc/zora") {
+            PathBuf::from(BING_STATIC_PATH)
+        } else {
+            self.state_path("bing-daily.jpg")
+        };
+        self.wallpaperrefresh_with_paths(force, &bing_img, BING_API_URL)
+            .await
+    }
+
+    pub(crate) async fn wallpaperrefresh_with_paths(
+        &self,
+        force: bool,
+        bing_img: &Path,
+        api_url: &str,
+    ) -> Value {
+        let meta_path = self.state_path("bing.json");
+        let cache_path = self.tmp_path("zora-bing.json");
+        let now = now_unix_secs();
+        let (y, m, d, _, _) = local_tm(now as i64);
+        let today = format!("{y:04}{m:02}{d:02}");
+
+        if !force && stat_file_bytes(bing_img) > 0 {
+            if let Some(Value::Object(meta)) = read_json_value_fresh(&meta_path)
+                .or_else(|| read_json_value_fresh(&cache_path))
+            {
+                let ts = meta.get("ts").and_then(Value::as_u64).unwrap_or(0);
+                let sd = meta
+                    .get("startdate")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if now.saturating_sub(ts) < BING_TTL_SECS && sd == today {
+                    let title = meta.get("title").and_then(Value::as_str).unwrap_or("");
+                    let copyright = meta.get("copyright").and_then(Value::as_str).unwrap_or("");
+                    return json!({
+                        "success": true,
+                        "running": true,
+                        "ready": true,
+                        "cached": true,
+                        "url": format!("/luci-static/zora/bing-daily.jpg?d={today}"),
+                        "title": title,
+                        "copyright": copyright,
+                        "startdate": today,
+                        "ts": ts,
+                    });
+                }
+            }
+        }
+
+        let pid = std::process::id();
+        let api_tmp = self.tmp_path(&format!("zora-bing-api.{pid}.json"));
+        let _ = fs::remove_file(&api_tmp);
+        if let Err(e) = http_download_to_file(api_url, &api_tmp, 256 * 1024, 12).await {
+            let _ = fs::remove_file(&api_tmp);
+            return err_resp(format!("bing api fetch failed: {e}"));
+        }
+        let api_doc = read_json_value_fresh(&api_tmp);
+        let _ = fs::remove_file(&api_tmp);
+
+        let Some(img) = api_doc
+            .as_ref()
+            .and_then(|d| d.get("images"))
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(Value::as_object)
+        else {
+            return err_resp("invalid bing metadata");
+        };
+
+        let raw_url = img
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if raw_url.is_empty() {
+            return err_resp("invalid bing metadata");
+        }
+        let img_url = if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+            raw_url.to_string()
+        } else if raw_url.starts_with('/') {
+            format!("https://www.bing.com{raw_url}")
+        } else {
+            format!("https://www.bing.com/{raw_url}")
+        };
+        if img_url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+            return err_resp("invalid bing image url");
+        }
+
+        let title = img
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let copyright = img
+            .get("copyright")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let startdate = img
+            .get("startdate")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .map(str::to_string)
+            .unwrap_or(today);
+
+        let img_tmp = self.tmp_path(&format!("zora-bing-img.{pid}.tmp"));
+        let _ = fs::remove_file(&img_tmp);
+        if let Err(e) =
+            http_download_to_file(&img_url, &img_tmp, WALLPAPER_MAX_BYTES as u64, 25).await
+        {
+            let _ = fs::remove_file(&img_tmp);
+            return err_resp(format!("bing image download failed: {e}"));
+        }
+        let raw_bytes = match fs::read(&img_tmp) {
+            Ok(b) => b,
+            Err(_) => {
+                let _ = fs::remove_file(&img_tmp);
+                return err_resp("bing image download failed");
+            }
+        };
+        let _ = fs::remove_file(&img_tmp);
+        if raw_bytes.len() <= BING_MIN_BYTES || !raw_bytes.starts_with(&[0xFF, 0xD8]) {
+            return err_resp("invalid bing image");
+        }
+
+        if let Err(e) = write_bytes_atomic(bing_img, &raw_bytes, 0o644) {
+            return err_resp(format!("cannot install bing image: {e}"));
+        }
+        self.invalidate_path(bing_img);
+
+        let url = format!("/luci-static/zora/bing-daily.jpg?d={startdate}");
+        let meta = json!({
+            "startdate": startdate,
+            "title": title,
+            "copyright": copyright,
+            "url": url,
+            "ts": now,
+        });
+        let _ = write_json_atomic(&meta_path, &meta, 0o644);
+        let _ = write_json_atomic(&cache_path, &meta, 0o644);
+        self.invalidate_path(&meta_path);
+        self.invalidate_path(&cache_path);
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            &format!("wallpaperrefresh: updated bing daily ({startdate})"),
+        );
+
+        json!({
+            "success": true,
+            "running": true,
+            "ready": true,
+            "cached": false,
+            "url": url,
+            "title": title,
+            "copyright": copyright,
+            "startdate": startdate,
+            "ts": now,
+        })
+    }
+
+    // =========================================================================
+    // 14. wallpaperupload
+    // =========================================================================
+    pub(crate) fn rpc_wallpaperupload(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("wallpaperupload") {
+            return json!({"success": false, "error": e});
+        }
+        let action = param_str(params, "action", "").trim().to_ascii_lowercase();
+        let staging = self.tmp_path("zora-custom-wp.b64");
+        let wp_path = self.state_path("wallpaper.jpg");
+        let mirror_static = self.cfg.state_dir == Path::new("/etc/zora");
+
+        match action.as_str() {
+            "clear" => {
+                let _ = fs::remove_file(&staging);
+                let _ = fs::remove_file(&wp_path);
+                self.invalidate_path(&staging);
+                self.invalidate_path(&wp_path);
+                if mirror_static {
+                    let static_p = Path::new(CUSTOM_WP_STATIC_PATH);
+                    let _ = fs::remove_file(static_p);
+                    self.invalidate_path(static_p);
+                }
+                append_evlog(
+                    &self.cfg.tmp_dir,
+                    "info",
+                    "action",
+                    "wallpaperupload: cleared custom wallpaper",
+                );
+                json!({
+                    "success": true,
+                    "running": true,
+                    "custom_ready": false,
+                    "custom_url": "",
+                    "custom_size": 0,
+                })
+            }
+            "start" | "chunk" => {
+                let raw_data = param_str(params, "data", "");
+                let clean: String = raw_data
+                    .chars()
+                    .filter(|c| !matches!(c, ' ' | '\t' | '\r' | '\n'))
+                    .collect();
+                if !clean
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+                {
+                    let _ = fs::remove_file(&staging);
+                    return err_resp("invalid base64 data");
+                }
+                let cur: usize = if action == "chunk" {
+                    match fs::symlink_metadata(&staging) {
+                        Ok(m) if m.file_type().is_symlink() => {
+                            return err_resp("symlink temp file is forbidden");
+                        }
+                        Ok(m) if m.is_file() => m.len() as usize,
+                        _ => return err_resp("upload session missing"),
+                    }
+                } else {
+                    0
+                };
+                if cur.saturating_add(clean.len()) > WALLPAPER_MAX_B64 {
+                    if action == "chunk" {
+                        let _ = fs::remove_file(&staging);
+                    }
+                    return err_resp("wallpaper too large");
+                }
+                if action == "start" {
+                    if let Err(e) = write_text_atomic(&staging, &clean, 0o600) {
+                        return err_resp(format!("cannot open temp file: {e}"));
+                    }
+                } else {
+                    #[cfg(unix)]
+                    if fs::symlink_metadata(&staging).is_ok_and(|m| m.file_type().is_symlink()) {
+                        return err_resp("symlink temp file is forbidden");
+                    }
+                    let mut opts = OpenOptions::new();
+                    opts.append(true);
+                    #[cfg(unix)]
+                    opts.custom_flags(libc::O_NOFOLLOW);
+                    let mut f = match opts.open(&staging) {
+                        Ok(f) => f,
+                        Err(e) => return err_resp(format!("cannot append temp file: {e}")),
+                    };
+                    if !clean.is_empty() && f.write_all(clean.as_bytes()).is_err() {
+                        let _ = fs::remove_file(&staging);
+                        return err_resp("cannot append temp file");
+                    }
+                    #[cfg(unix)]
+                    let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+                }
+                self.invalidate_path(&staging);
+                json!({
+                    "success": true,
+                    "running": true,
+                    "accepted": clean.len(),
+                    "total": cur.saturating_add(clean.len()),
+                })
+            }
+            "commit" => {
+                #[cfg(unix)]
+                if fs::symlink_metadata(&staging).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return err_resp("symlink temp file is forbidden");
+                }
+                let b64 = read_string_bounded(&staging, WALLPAPER_MAX_B64 + 16).unwrap_or_default();
+                let _ = fs::remove_file(&staging);
+                self.invalidate_path(&staging);
+                if b64.trim().is_empty() {
+                    return err_resp("empty upload");
+                }
+                let Some(raw) = b64_decode(&b64) else {
+                    return err_resp("invalid base64 data");
+                };
+                if raw.len() <= 100 || raw.len() > WALLPAPER_MAX_BYTES {
+                    return err_resp("invalid wallpaper size");
+                }
+                if !valid_image_magic(&raw) {
+                    return err_resp("unsupported image format");
+                }
+                if let Err(e) = write_bytes_atomic(&wp_path, &raw, 0o644) {
+                    return err_resp(format!("cannot write wallpaper: {e}"));
+                }
+                self.invalidate_path(&wp_path);
+                if mirror_static {
+                    let static_p = Path::new(CUSTOM_WP_STATIC_PATH);
+                    if static_p.parent().is_some_and(Path::is_dir) {
+                        let _ = write_bytes_atomic(static_p, &raw, 0o644);
+                        self.invalidate_path(static_p);
+                    }
+                }
+                append_evlog(
+                    &self.cfg.tmp_dir,
+                    "info",
+                    "action",
+                    &format!("wallpaperupload: saved custom wallpaper ({} bytes)", raw.len()),
+                );
+                json!({
+                    "success": true,
+                    "running": true,
+                    "custom_ready": true,
+                    "custom_url": format!("/luci-static/zora/custom-wallpaper.jpg?t={}", now_unix_secs()),
+                    "custom_size": raw.len(),
+                })
+            }
+            _ => err_resp("invalid upload action"),
+        }
+    }
+
+    // =========================================================================
+    // 15. updateapply
+    // =========================================================================
+    pub(crate) async fn rpc_updateapply(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("updateapply") {
+            return json!({"success": false, "error": e});
+        }
+        self.updateapply_with_bin(params, Path::new(UPDATE_BIN_PATH))
+            .await
+    }
+
+    pub(crate) async fn updateapply_with_bin(&self, params: &Value, bin_path: &Path) -> Value {
+        let cur = self.current_version();
+        let mut raw_tag = param_str(params, "version", "").trim().to_string();
+        if raw_tag.is_empty() {
+            let chk = self.rpc_updatecheck(&json!({"force": false})).await;
+            let has_update = chk
+                .get("has_update")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let latest = chk
+                .get("latest")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !has_update || latest.is_empty() {
+                let reason = chk
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("no update available");
+                return err_resp(reason);
+            }
+            raw_tag = latest;
+        }
+
+        let Some(ver) = is_valid_semver_tag(&raw_tag) else {
+            return err_resp("invalid version tag");
+        };
+
+        // Guard against concurrent updates via lock file PID check
+        let lock_path = self.tmp_path("zora-update.lock");
+        if read_trimmed(&lock_path)
+            .and_then(|s| s.parse::<u32>().ok())
+            .is_some_and(|lpid| lpid > 0 && pid_alive(lpid))
+        {
+            return err_resp("update already running");
+        }
+
+        if !bin_path.is_file() {
+            return json!({
+                "success": false,
+                "running": true,
+                "error": format!("updater binary '{}' not found", bin_path.display()),
+                "target": ver,
+                "current": cur,
+            });
+        }
+
+        let status_path = self.tmp_path("zora-update-status.json");
+        let start_status = json!({
+            "state": "starting",
+            "progress": 5,
+            "target": ver,
+            "current": cur,
+            "ts": now_unix_secs(),
+            "message": "Starting update",
+        });
+        let _ = write_json_atomic(&status_path, &start_status, 0o644);
+        self.invalidate_path(&status_path);
+        if let Ok(mut guard) = self.update_cache.lock() {
+            *guard = None;
+        }
+
+        let bin_str = bin_path.to_string_lossy().to_string();
+        match run_cmd_bounded(&bin_str, &[&ver], 60).await {
+            Ok((0, _, _)) => {
+                append_evlog(
+                    &self.cfg.tmp_dir,
+                    "info",
+                    "action",
+                    &format!("updateapply: started apply {ver} from {cur}"),
+                );
+                json!({
+                    "success": true,
+                    "running": true,
+                    "started": true,
+                    "target": ver,
+                    "current": cur,
+                })
+            }
+            Ok((code, out, err_s)) => {
+                let detail = first_non_empty(&err_s, &out);
+                let msg = if detail.is_empty() {
+                    format!("update failed (rc={code})")
+                } else {
+                    format!("update failed (rc={code}): {detail}")
+                };
+                let fail_status = json!({
+                    "state": "error",
+                    "progress": 0,
+                    "target": ver,
+                    "current": cur,
+                    "ts": now_unix_secs(),
+                    "message": msg,
+                });
+                let _ = write_json_atomic(&status_path, &fail_status, 0o644);
+                self.invalidate_path(&status_path);
+                json!({
+                    "success": false,
+                    "running": true,
+                    "error": msg,
+                    "target": ver,
+                    "current": cur,
+                })
+            }
+            Err(e) => {
+                let fail_status = json!({
+                    "state": "error",
+                    "progress": 0,
+                    "target": ver,
+                    "current": cur,
+                    "ts": now_unix_secs(),
+                    "message": e,
+                });
+                let _ = write_json_atomic(&status_path, &fail_status, 0o644);
+                self.invalidate_path(&status_path);
+                json!({
+                    "success": false,
+                    "running": true,
+                    "error": e,
+                    "target": ver,
+                    "current": cur,
+                })
+            }
+        }
+    }
+
+    // =========================================================================
+    // 16. trafficreset
+    // =========================================================================
+    pub(crate) fn rpc_trafficreset(&self) -> Value {
+        if let Err(e) = self.ensure_writable("trafficreset") {
+            return json!({"success": false, "error": e});
+        }
+        if let Err(e) = self.reset_traffic_files_inner() {
+            return err_resp(e);
+        }
+        self.cache.clear();
+        self.summaries.clear();
+        self.snapshots.clear();
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            "trafficreset: reset traffic history and tmpfs caches",
+        );
+        json!({
+            "success": true,
+            "running": true,
+            "ok": true,
+            "reset": true,
+        })
+    }
+
+    fn traffic_storage_paths(&self) -> Vec<PathBuf> {
+        let sd = &self.cfg.state_dir;
+        let td = &self.cfg.tmp_dir;
+        vec![
+            sd.join("traffic_history.json"),
+            sd.join("traffic_mins.json"),
+            td.join("zora-traffic-live.json"),
+            td.join("zora-traffic-hist.json"),
+            td.join("zora-traffic-mins.json"),
+            td.join("zora-traffic-mincur.json"),
+            td.join("zora-traffic-honk.json"),
+            td.join("zora-traffic-ct.json"),
+            td.join("zora-traffic-wan.json"),
+            td.join("zora-ct-app.json"),
+            td.join("zora-traffic-flush.ts"),
+        ]
+    }
+
+    fn reset_traffic_files_inner(&self) -> Result<(), String> {
+        let empty = json!({
+            "hours": {},
+            "days": {},
+            "updated": now_unix_secs(),
+        });
+        let hist_tmp = self.tmp_path("zora-traffic-hist.json");
+        let hist_flash = self.state_path("traffic_history.json");
+        write_json_atomic(&hist_tmp, &empty, 0o644)
+            .map_err(|e| format!("cannot reset tmp traffic history: {e}"))?;
+        write_json_atomic(&hist_flash, &empty, 0o644)
+            .map_err(|e| format!("cannot reset flash traffic history: {e}"))?;
+        self.invalidate_path(&hist_tmp);
+        self.invalidate_path(&hist_flash);
+
+        for p in [
+            self.tmp_path("zora-traffic-mins.json"),
+            self.tmp_path("zora-traffic-mincur.json"),
+            self.state_path("traffic_mins.json"),
+            self.tmp_path("zora-traffic-honk.json"),
+            self.tmp_path("zora-traffic-ct.json"),
+            self.tmp_path("zora-ct-app.json"),
+            self.tmp_path("zora-traffic-wan.json"),
+            self.tmp_path("zora-traffic-live.json"),
+            self.tmp_path("zora-traffic-flush.ts"),
+        ] {
+            let _ = fs::remove_file(&p);
+            self.invalidate_path(&p);
+        }
+        Ok(())
+    }
+}
+
+// =============================================================================
+// Offline Unit Tests (All 16 M3A Config/Storage/Logs/Wallpaper/Update Write RPCs)
+// =============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rpc::ZoraConfig;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use tokio::sync::watch;
+    use zora_ebpf::{EbpfConfig, EbpfRuntime};
+    use zora_geoip::{GeoIpConfig, GeoIpManager};
+
+    static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDir {
+        root: PathBuf,
+    }
+
+    impl TestDir {
+        fn new(tag: &str) -> Self {
+            let n = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!(
+                "zora-wcfg-test-{tag}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).unwrap();
+            Self { root }
+        }
+
+        fn state_dir(&self) -> PathBuf {
+            let p = self.root.join("state");
+            fs::create_dir_all(&p).unwrap();
+            p
+        }
+
+        fn tmp_dir(&self) -> PathBuf {
+            let p = self.root.join("tmp");
+            fs::create_dir_all(&p).unwrap();
+            p
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    async fn build_dispatcher(td: &TestDir, read_only: bool) -> ZoraDispatcher {
+        let state_dir = td.state_dir();
+        let tmp_dir = td.tmp_dir();
+        let geo_cfg = GeoIpConfig {
+            cfg_file: state_dir.join("geoip.json"),
+            managed_dir: state_dir.join("ipdb"),
+            dl_status_file: tmp_dir.join("zora-geoip-dl.json"),
+            v4_candidates: vec![],
+            v6_candidates: vec![],
+            overlay_path: state_dir.clone(),
+        };
+        let geoip = Arc::new(GeoIpManager::new(geo_cfg));
+        let (_tx, rx) = watch::channel(false);
+        let ebpf = Arc::new(
+            EbpfRuntime::start(
+                EbpfConfig {
+                    enabled: false,
+                    ..EbpfConfig::default()
+                },
+                rx,
+            )
+            .await,
+        );
+        let cfg = ZoraConfig {
+            state_dir,
+            tmp_dir: tmp_dir.clone(),
+            wal_dir: tmp_dir.join(".wal"),
+            wal_flush_secs: 120,
+            leases_path: tmp_dir.join("dhcp.leases"),
+            dhcp_uci_path: tmp_dir.join("uci").join("dhcp"),
+            arp_path: tmp_dir.join("arp"),
+            conntrack_path: tmp_dir.join("nf_conntrack"),
+            wg_conf_path: td.root.join("wg0.conf"),
+            wg_sb_conf_path: td.root.join("wg-config.json"),
+            wg_sock_path: tmp_dir.join("wg0.sock"),
+            rule_file: tmp_dir.join("90-zora-block.nft"),
+            watch_pid_file: tmp_dir.join("zora-watch.pid"),
+            daemon_timers_file: tmp_dir.join("zora-daemon.timers"),
+            dispatcher_uc_path: tmp_dir.join("dispatcher.uc"),
+            uci_dir: tmp_dir.join("uci"),
+            run_nft_selfcheck: false,
+            read_only,
+        };
+        ZoraDispatcher::new(cfg, geoip, ebpf)
+    }
+
+    fn b64_encode(bytes: &[u8]) -> String {
+        const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+        for chunk in bytes.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+            let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+            let trip = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TBL[((trip >> 18) & 0x3F) as usize] as char);
+            out.push(TBL[((trip >> 12) & 0x3F) as usize] as char);
+            out.push(if chunk.len() > 1 {
+                TBL[((trip >> 6) & 0x3F) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                TBL[(trip & 0x3F) as usize] as char
+            } else {
+                '='
+            });
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn test_read_only_rejects_all_16_write_rpcs() {
+        let td = TestDir::new("ro");
+        let disp = build_dispatcher(&td, true).await;
+
+        let checks = [
+            ("prefsset", disp.rpc_prefsset(&json!({"payload": "{}"}))),
+            ("featuresset", disp.rpc_featuresset(&json!({"payload": "full"}))),
+            (
+                "customiconset",
+                disp.rpc_customiconset(&json!({"key": "router", "body": "<path d=\"M0 0\"/>"})),
+            ),
+            (
+                "deviceiconset",
+                disp.rpc_deviceiconset(&json!({"mac": "aa:bb:cc:dd:ee:ff", "icon": "phone"})),
+            ),
+            (
+                "rename",
+                disp.rpc_rename(&json!({"mac": "aa:bb:cc:dd:ee:ff", "name": "MyPhone"})),
+            ),
+            (
+                "knownadd",
+                disp.rpc_knownadd(&json!({"mac": "aa:bb:cc:dd:ee:ff"})),
+            ),
+            ("evlogclear", disp.rpc_evlogclear()),
+            ("evlogdebug", disp.rpc_evlogdebug(&json!({"enabled": true}))),
+            (
+                "storageclean",
+                disp.rpc_storageclean(&json!({"target": "all", "confirm": "yes"})),
+            ),
+            (
+                "storagepolicyset",
+                disp.rpc_storagepolicyset(&json!({"payload": "{\"app_days\":14}"})),
+            ),
+            (
+                "importconfig",
+                disp.rpc_importconfig(&json!({"payload": {"data": {}}})),
+            ),
+            (
+                "importfile",
+                disp.rpc_importfile(&json!({"name": "backup.json"})),
+            ),
+            (
+                "wallpaperrefresh",
+                disp.rpc_wallpaperrefresh(&json!({"force": false})).await,
+            ),
+            (
+                "wallpaperupload",
+                disp.rpc_wallpaperupload(&json!({"action": "clear"})),
+            ),
+            (
+                "updateapply",
+                disp.rpc_updateapply(&json!({"version": "3.10.2"})).await,
+            ),
+            ("trafficreset", disp.rpc_trafficreset()),
+        ];
+
+        for (name, res) in checks {
+            assert_eq!(
+                res.get("success"),
+                Some(&Value::Bool(false)),
+                "{name} must reject in --read-only mode"
+            );
+            let err = res.get("error").and_then(Value::as_str).unwrap_or("");
+            assert!(
+                err.contains("--read-only"),
+                "{name} error should mention --read-only, got '{err}'"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_prefsset_validation_and_roundtrip() {
+        let td = TestDir::new("prefs");
+        let disp = build_dispatcher(&td, false).await;
+
+        let bad_poll = disp.rpc_prefsset(&json!({"payload": "{\"poll_sec\":99}"}));
+        assert_eq!(bad_poll["success"], false);
+
+        let bad_url = disp.rpc_prefsset(
+            &json!({"payload": {"wallpaper_url": "javascript:alert(1)"}}),
+        );
+        assert_eq!(bad_url["success"], false);
+
+        let ok = disp.rpc_prefsset(&json!({
+            "payload": {
+                "poll_sec": 5,
+                "lang": "en",
+                "wallpaper": "custom",
+                "wallpaper_url": "/luci-static/zora/custom-wallpaper.jpg",
+                "theme_mode": "dark",
+                "bento": ["clients", "gateway"],
+                "ignored_unknown": "nope"
+            }
+        }));
+        assert_eq!(ok["success"], true);
+        assert_eq!(ok["prefs"]["poll_sec"], 5);
+        assert_eq!(ok["prefs"]["lang"], "en");
+        assert!(ok["prefs"].get("ignored_unknown").is_none());
+
+        let got = disp.rpc_prefsget();
+        assert_eq!(got["prefs"]["theme_mode"], "dark");
+        assert!(got["prefs"]["updated_at"].as_u64().unwrap_or(0) > 0);
+    }
+
+    #[tokio::test]
+    async fn test_prefsset_slow_poll_sec_validation() {
+        let td = TestDir::new("prefs-slow-poll");
+        let disp = build_dispatcher(&td, false).await;
+
+        for valid in [10u64, 15, 30] {
+            let res = disp.rpc_prefsset(&json!({"payload": {"slow_poll_sec": valid}}));
+            assert_eq!(res["success"], true);
+            assert_eq!(res["prefs"]["slow_poll_sec"], valid);
+            let got = disp.rpc_prefsget();
+            assert_eq!(got["prefs"]["slow_poll_sec"], valid);
+        }
+
+        for bad in [json!(5), json!(20), json!("abc"), json!(10.5)] {
+            let res = disp.rpc_prefsset(&json!({"payload": {"slow_poll_sec": bad}}));
+            assert_eq!(res["success"], false);
+            assert_eq!(res["error"], "invalid slow_poll_sec");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_prefsset_cadence_keys_validation() {
+        let td = TestDir::new("prefs-cadence-keys");
+        let disp = build_dispatcher(&td, false).await;
+
+        let cases: [(&str, &[u64], Vec<Value>); 4] = [
+            (
+                "dns_poll_sec",
+                &[0, 3, 5, 10],
+                vec![json!(1), json!(2), json!(15), json!(-3), json!(3.5), json!("abc")],
+            ),
+            (
+                "history_poll_sec",
+                &[15, 30, 60],
+                vec![json!(0), json!(10), json!(45), json!(120), json!(15.5), json!("abc")],
+            ),
+            (
+                "site_probe_sec",
+                &[0, 30, 60, 120],
+                vec![json!(10), json!(45), json!(180), json!(-30), json!(30.5), json!("abc")],
+            ),
+            (
+                "evlog_poll_sec",
+                &[3, 5, 10],
+                vec![json!(0), json!(1), json!(15), json!(-5), json!(5.5), json!("abc")],
+            ),
+        ];
+
+        for (key, valids, invalids) in cases {
+            for &valid in valids {
+                let mut map = Map::new();
+                map.insert(key.to_string(), json!(valid));
+                let res = disp.rpc_prefsset(&json!({"payload": Value::Object(map)}));
+                assert_eq!(res["success"], true, "{key}={valid} should succeed");
+                assert_eq!(res["prefs"][key], valid);
+                let got = disp.rpc_prefsget();
+                assert_eq!(got["prefs"][key], valid);
+            }
+            let expected_err = format!("invalid {key}");
+            for bad in invalids {
+                let bad_dbg = bad.to_string();
+                let mut map = Map::new();
+                map.insert(key.to_string(), bad);
+                let res = disp.rpc_prefsset(&json!({"payload": Value::Object(map)}));
+                assert_eq!(res["success"], false, "{key}={bad_dbg} should fail");
+                assert_eq!(res["error"], expected_err);
+            }
+        }
+
+        let batch = disp.rpc_prefsset(&json!({
+            "payload": {
+                "dns_poll_sec": 0,
+                "history_poll_sec": 30,
+                "site_probe_sec": 60,
+                "evlog_poll_sec": 3
+            }
+        }));
+        assert_eq!(batch["success"], true);
+        let got = disp.rpc_prefsget();
+        assert_eq!(got["prefs"]["dns_poll_sec"], 0);
+        assert_eq!(got["prefs"]["history_poll_sec"], 30);
+        assert_eq!(got["prefs"]["site_probe_sec"], 60);
+        assert_eq!(got["prefs"]["evlog_poll_sec"], 3);
+    }
+
+    #[tokio::test]
+    async fn test_featuresset_presets_and_ce17b_override() {
+        let td = TestDir::new("feat");
+        let disp = build_dispatcher(&td, false).await;
+
+        let full = disp.rpc_featuresset(&json!({"payload": "full"}));
+        assert_eq!(full["success"], true);
+        assert_eq!(full["profile"], "full");
+        assert_eq!(full["features"]["adblock"], true);
+
+        // CE-17b: light preset with explicit boolean override yields custom profile
+        let custom = disp.rpc_featuresset(&json!({
+            "payload": "{\"profile\":\"light\",\"adblock\":true}"
+        }));
+        assert_eq!(custom["success"], true);
+        assert_eq!(custom["profile"], "custom");
+        assert_eq!(custom["features"]["adblock"], true);
+        assert_eq!(custom["features"]["appid"], false);
+        assert_eq!(custom["features"]["wg"], true);
+
+        let got = disp.rpc_featuresget();
+        assert_eq!(got["profile"], "custom");
+        assert_eq!(got["features"]["adblock"], true);
+    }
+
+    #[tokio::test]
+    async fn test_customiconset_xss_and_key_validation() {
+        let td = TestDir::new("icons");
+        let disp = build_dispatcher(&td, false).await;
+
+        // Invalid keys
+        for bad_key in [
+            "",
+            "UpperCase",
+            "../evil",
+            "a/b",
+            "has space",
+            "a_very_long_key_name_exceeding_32_characters_total",
+        ] {
+            let r = disp.rpc_customiconset(&json!({
+                "key": bad_key,
+                "body": "<path d=\"M0 0h24v24H0z\"/>"
+            }));
+            assert_eq!(r["success"], false, "must reject key '{bad_key}'");
+        }
+
+        // XSS SVG bodies
+        for bad_svg in [
+            "<script>alert(1)</script>",
+            "<path d=\"M0 0\" onload=\"alert(1)\"/>",
+            "<path d=\"M0 0\" onclick = \"evil()\"/>",
+            "<path d=\"M0 0\" style=\"background:url(javascript:alert(1))\"/>",
+            "<a href=\"javascript:alert(1)\"><path d=\"M0 0\"/></a>",
+            "<foreignObject><body/></foreignObject>",
+            "<iframe src=\"https://evil.example\"/>",
+            "<use xlink:href=\"#x\"/>",
+            "plain text without tags",
+        ] {
+            let r = disp.rpc_customiconset(&json!({
+                "key": "safe_key",
+                "body": bad_svg
+            }));
+            assert_eq!(r["success"], false, "must reject XSS SVG '{bad_svg}'");
+        }
+
+        // Valid save
+        let saved = disp.rpc_customiconset(&json!({
+            "key": "ext-router_01",
+            "label": "Main Router",
+            "bg": "#1F2937",
+            "stroke": true,
+            "vb": "0 0 24 24",
+            "body": "<rect x=\"2\" y=\"6\" width=\"20\" height=\"12\" rx=\"2\"/><circle cx=\"7\" cy=\"12\" r=\"1\"/>"
+        }));
+        assert_eq!(saved["success"], true);
+        assert_eq!(saved["icon"]["bg"], "#1F2937");
+
+        let got = disp.rpc_customiconsget();
+        assert!(got["icons"].get("ext-router_01").is_some());
+
+        // Delete with empty body
+        let del = disp.rpc_customiconset(&json!({"key": "ext-router_01", "body": ""}));
+        assert_eq!(del["success"], true);
+        assert_eq!(del["deleted"], true);
+        let got2 = disp.rpc_customiconsget();
+        assert!(got2["icons"].get("ext-router_01").is_none());
+    }
+
+    #[tokio::test]
+    async fn test_deviceiconset_rename_and_knownadd() {
+        let td = TestDir::new("devops");
+        let disp = build_dispatcher(&td, false).await;
+
+        let mac = "AA-BB-CC-DD-EE-FF";
+        let norm = "aa:bb:cc:dd:ee:ff";
+
+        // Seed blocked, pending, presence
+        write_json_atomic(
+            &disp.state_path("blocked.json"),
+            &json!({ norm: {"ip": "192.168.1.50", "source": "manual"} }),
+            0o644,
+        )
+        .unwrap();
+        write_json_atomic(
+            &disp.state_path("pending.json"),
+            &json!({ norm: {"ip": "192.168.1.50", "first": 1700000123} }),
+            0o644,
+        )
+        .unwrap();
+        write_json_atomic(
+            &disp.tmp_path("zora-presence.json"),
+            &json!({"devs": { norm: {"name": "Old"} }}),
+            0o644,
+        )
+        .unwrap();
+
+        // deviceiconset
+        assert_eq!(
+            disp.rpc_deviceiconset(&json!({"mac": mac, "icon": "../bad"}))["success"],
+            false
+        );
+        let di = disp.rpc_deviceiconset(&json!({"mac": mac, "icon": "ext-laptop"}));
+        assert_eq!(di["success"], true);
+        assert_eq!(di["mac"], norm);
+        let icons = read_json_object_fresh(&disp.state_path("device_icons.json"));
+        assert_eq!(icons.get(norm), Some(&json!("ext-laptop")));
+
+        // rename updates names.json, blocked.json, and presence
+        let rn = disp.rpc_rename(&json!({"mac": mac, "name": "Studio Mac"}));
+        assert_eq!(rn["success"], true);
+        assert_eq!(
+            read_json_object_fresh(&disp.state_path("names.json")).get(norm),
+            Some(&json!("Studio Mac"))
+        );
+        assert_eq!(
+            read_json_object_fresh(&disp.state_path("blocked.json"))
+                .get(norm)
+                .and_then(|v| v.get("host")),
+            Some(&json!("Studio Mac"))
+        );
+        assert_eq!(
+            read_json_object_fresh(&disp.tmp_path("zora-presence.json"))
+                .get("devs")
+                .and_then(|d| d.get(norm))
+                .and_then(|v| v.get("name")),
+            Some(&json!("Studio Mac"))
+        );
+
+        // knownadd promotes pending -> known and clears device block
+        let ka = disp.rpc_knownadd(&json!({"mac": mac}));
+        assert_eq!(ka["success"], true);
+        let known = read_json_object_fresh(&disp.state_path("known_devices.json"));
+        assert_eq!(known[norm]["first"], 1700000123);
+        assert!(read_json_object_fresh(&disp.state_path("pending.json"))
+            .get(norm)
+            .is_none());
+        assert!(read_json_object_fresh(&disp.state_path("blocked.json"))
+            .get(norm)
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn test_evlogclear_and_evlogdebug() {
+        let td = TestDir::new("evlog");
+        let disp = build_dispatcher(&td, false).await;
+
+        append_evlog(&disp.cfg.tmp_dir, "warn", "system", "old entry one");
+        append_evlog(&disp.cfg.tmp_dir, "error", "system", "old entry two");
+
+        let dbg_on = disp.rpc_evlogdebug(&json!({"enabled": "1"}));
+        assert_eq!(dbg_on["success"], true);
+        assert_eq!(dbg_on["debug"], true);
+        assert!(disp.tmp_path("zora-debug.flag").exists());
+
+        let cleared = disp.rpc_evlogclear();
+        assert_eq!(cleared["success"], true);
+        let raw = fs::read_to_string(disp.tmp_path("zora-events.log")).unwrap();
+        assert!(!raw.contains("old entry one"));
+        assert!(raw.contains("event log cleared"));
+
+        let dbg_off = disp.rpc_evlogdebug(&json!({"enabled": false}));
+        assert_eq!(dbg_off["debug"], false);
+        assert!(!disp.tmp_path("zora-debug.flag").exists());
+    }
+
+    #[tokio::test]
+    async fn test_storageclean_and_storagepolicyset() {
+        let td = TestDir::new("storage");
+        let disp = build_dispatcher(&td, false).await;
+
+        // Require confirm
+        let no_confirm = disp.rpc_storageclean(&json!({"target": "all"}));
+        assert_eq!(no_confirm["success"], false);
+        let false_confirm =
+            disp.rpc_storageclean(&json!({"target": "all", "confirm": "no"}));
+        assert_eq!(false_confirm["success"], false);
+
+        // Seed files across state_dir, tmp_dir, and wal_dir
+        write_json_atomic(
+            &disp.state_path("appstats.json"),
+            &json!({
+                "apps": {"YouTube": 500},
+                "proxy": {"Proxy": 900},
+                "pdays": {"2026-01-01": {}, "2026-01-02": {}, "2026-01-03": {}, "2026-01-04": {}, "2026-01-05": {}, "2026-01-06": {}, "2026-01-07": {}, "2026-01-08": {}},
+                "hist": {"2026-01-01": {}, "2026-01-02": {}, "2026-01-03": {}, "2026-01-04": {}}
+            }),
+            0o644,
+        )
+        .unwrap();
+        write_json_atomic(&disp.state_path("presence.json"), &json!({"devs": {}}), 0o644)
+            .unwrap();
+        write_json_atomic(&disp.state_path("dnshits.json"), &json!({"hours": {}}), 0o644)
+            .unwrap();
+        write_json_atomic(&disp.state_path("wan_pulse.json"), &json!({"ts": 1}), 0o644)
+            .unwrap();
+        write_text_atomic(&disp.state_path("login.log"), "line1\nline2\n", 0o600).unwrap();
+        write_bytes_atomic(&disp.cfg.wal_dir.join("delta.wal"), b"wal-bytes", 0o600).unwrap();
+
+        // storagepolicyset rejects unknown field and clamps valid fields
+        assert_eq!(
+            disp.rpc_storagepolicyset(&json!({"payload": {"bogus_field": 5}}))["success"],
+            false
+        );
+        let pol_res = disp.rpc_storagepolicyset(&json!({
+            "payload": {"app_days": 1, "ledger_days": 7, "log_max_kb": 999999}
+        }));
+        assert_eq!(pol_res["success"], true);
+        assert_eq!(pol_res["policy"]["app_days"], 3); // clamped to min 3
+        assert_eq!(pol_res["policy"]["log_max_kb"], 16384); // clamped to max 16384
+        // Verify appstats.json pdays pruned to 7 and hist pruned to 3
+        let st_after_pol = read_json_object_fresh(&disp.state_path("appstats.json"));
+        assert_eq!(st_after_pol["pdays"].as_object().unwrap().len(), 7);
+        assert_eq!(st_after_pol["hist"].as_object().unwrap().len(), 3);
+
+        // Clean appstats preserves proxyledger
+        let cl_app =
+            disp.rpc_storageclean(&json!({"target": "appstats", "confirm": "yes"}));
+        assert_eq!(cl_app["success"], true);
+        let st_after_app = read_json_object_fresh(&disp.state_path("appstats.json"));
+        assert!(st_after_app["apps"].as_object().unwrap().is_empty());
+        assert_eq!(st_after_app["proxy"]["Proxy"], 900);
+
+        // Clean wal specifically
+        let cl_wal = disp.rpc_storageclean(&json!({"target": "wal", "confirm": true}));
+        assert_eq!(cl_wal["success"], true);
+        assert!(!disp.cfg.wal_dir.join("delta.wal").exists());
+
+        // Clean all
+        let cl_all = disp.rpc_storageclean(&json!({"target": "all", "confirm": "yes"}));
+        assert_eq!(cl_all["success"], true);
+        assert!(!disp.state_path("presence.json").exists());
+        assert!(!disp.state_path("dnshits.json").exists());
+        assert!(!disp.state_path("wan_pulse.json").exists());
+        assert_eq!(
+            fs::read_to_string(disp.state_path("login.log")).unwrap(),
+            ""
+        );
+    }
+
+    #[tokio::test]
+    async fn test_ringlog_storage_policy_resize_and_clean() {
+        let td = TestDir::new("ringlog_storage");
+        let disp = build_dispatcher(&td, false).await;
+
+        let make_dns = |i: u64| crate::ringlog::DnsLogEntry {
+            ts: 1_700_000_000 + i,
+            client_ip: "192.168.1.10".to_string(),
+            client_name: "laptop".to_string(),
+            domain: format!("host{i}.example.com"),
+            qtype: "A".to_string(),
+            status: "allowed".to_string(),
+            rcode: 0,
+            answers: vec!["1.1.1.1".to_string()],
+            source: "ebpf".to_string(),
+        };
+        let make_flow = |i: u64| crate::ringlog::FlowLogEntry {
+            ts: 1_700_000_000 + i,
+            start_ts: 1_700_000_000 + i,
+            client_ip: "192.168.1.10".to_string(),
+            client_name: "laptop".to_string(),
+            domain: format!("flow{i}.example.com"),
+            dst_ip: "1.1.1.1".to_string(),
+            dst_port: 443,
+            proto: "tcp".to_string(),
+            app: "Web".to_string(),
+            outbound: "DIRECT".to_string(),
+            node: String::new(),
+            mode: "direct".to_string(),
+            up: 100,
+            dn: 200,
+            bytes: 300,
+        };
+
+        // Seed 520 entries into both ring logs and persist tmpfs + flash files
+        {
+            let mut g = disp.dns_log.lock().unwrap();
+            for i in 0..520 {
+                g.push(make_dns(i));
+            }
+            assert!(g.flush_tmp_if_due(1_700_000_600, 0, true, false));
+            assert!(g.checkpoint_flash_if_due(1_700_000_600, 0, true, false));
+        }
+        {
+            let mut g = disp.flow_log.lock().unwrap();
+            for i in 0..520 {
+                g.push(make_flow(i));
+            }
+            assert!(g.flush_tmp_if_due(1_700_000_600, 0, true, false));
+            assert!(g.checkpoint_flash_if_due(1_700_000_600, 0, true, false));
+        }
+
+        // storagepolicyset clamps dns_log_max_rows / flow_log_max_rows to 500..=20000 and resizes live rings
+        let pol_res = disp.rpc_storagepolicyset(&json!({
+            "payload": {"dns_log_max_rows": 100, "flow_log_max_rows": 999999}
+        }));
+        assert_eq!(pol_res["success"], true);
+        assert_eq!(pol_res["policy"]["dns_log_max_rows"], 500);
+        assert_eq!(pol_res["policy"]["flow_log_max_rows"], 20000);
+        let persisted = read_storage_policy(&disp.cfg.state_dir);
+        assert_eq!(persisted.dns_log_max_rows, 500);
+        assert_eq!(persisted.flow_log_max_rows, 20000);
+        assert_eq!(disp.dns_log.lock().unwrap().max_rows(), 500);
+        assert_eq!(disp.dns_log.lock().unwrap().len(), 500);
+        assert_eq!(disp.flow_log.lock().unwrap().max_rows(), 20000);
+        assert_eq!(disp.flow_log.lock().unwrap().len(), 520);
+
+        // Shrink flow_log_max_rows to 500 -> trims live flow_log immediately
+        let pol_res2 = disp.rpc_storagepolicyset(&json!({
+            "payload": {"flow_log_max_rows": 500}
+        }));
+        assert_eq!(pol_res2["success"], true);
+        assert_eq!(pol_res2["policy"]["flow_log_max_rows"], 500);
+        assert_eq!(disp.flow_log.lock().unwrap().len(), 500);
+
+        // storageclean target=dns_log frees both tmpfs and flash files and clears memory
+        let dns_expected_bytes = stat_file_bytes(&disp.tmp_path("zora-dns-log.jsonl"))
+            + stat_file_bytes(&disp.state_path("dns-log.jsonl"));
+        assert!(dns_expected_bytes > 0);
+        let cl_dns = disp.rpc_storageclean(&json!({"target": "dns_log", "confirm": "yes"}));
+        assert_eq!(cl_dns["success"], true);
+        assert_eq!(cl_dns["freed_bytes"].as_u64().unwrap(), dns_expected_bytes);
+        assert!(disp.dns_log.lock().unwrap().is_empty());
+        assert!(!disp.tmp_path("zora-dns-log.jsonl").exists());
+        assert!(!disp.state_path("dns-log.jsonl").exists());
+
+        // storageclean target=flowlog (alias) frees both tmpfs and flash files and clears memory
+        let flow_expected_bytes = stat_file_bytes(&disp.tmp_path("zora-flow-log.jsonl"))
+            + stat_file_bytes(&disp.state_path("flow-log.jsonl"));
+        assert!(flow_expected_bytes > 0);
+        let cl_flow = disp.rpc_storageclean(&json!({"target": "flowlog", "confirm": true}));
+        assert_eq!(cl_flow["success"], true);
+        assert_eq!(
+            cl_flow["freed_bytes"].as_u64().unwrap(),
+            flow_expected_bytes
+        );
+        assert!(disp.flow_log.lock().unwrap().is_empty());
+        assert!(!disp.tmp_path("zora-flow-log.jsonl").exists());
+        assert!(!disp.state_path("flow-log.jsonl").exists());
+
+        // Verify hyphenated aliases and "all" clean both ring logs
+        {
+            let mut g = disp.dns_log.lock().unwrap();
+            g.push(make_dns(999));
+            g.flush_tmp_if_due(1_700_000_700, 0, true, false);
+        }
+        assert_eq!(
+            disp.rpc_storageclean(&json!({"target": "dns-log", "confirm": true}))["success"],
+            true
+        );
+        assert!(disp.dns_log.lock().unwrap().is_empty());
+
+        {
+            let mut g = disp.flow_log.lock().unwrap();
+            g.push(make_flow(999));
+            g.flush_tmp_if_due(1_700_000_700, 0, true, false);
+        }
+        assert_eq!(
+            disp.rpc_storageclean(&json!({"target": "flow-log", "confirm": true}))["success"],
+            true
+        );
+        assert!(disp.flow_log.lock().unwrap().is_empty());
+
+        {
+            let mut g = disp.dns_log.lock().unwrap();
+            g.push(make_dns(1000));
+            g.flush_tmp_if_due(1_700_000_800, 0, true, false);
+        }
+        {
+            let mut g = disp.flow_log.lock().unwrap();
+            g.push(make_flow(1000));
+            g.flush_tmp_if_due(1_700_000_800, 0, true, false);
+        }
+        let cl_all = disp.rpc_storageclean(&json!({"target": "all", "confirm": "yes"}));
+        assert_eq!(cl_all["success"], true);
+        assert!(disp.dns_log.lock().unwrap().is_empty());
+        assert!(disp.flow_log.lock().unwrap().is_empty());
+        assert!(!disp.tmp_path("zora-dns-log.jsonl").exists());
+        assert!(!disp.tmp_path("zora-flow-log.jsonl").exists());
+    }
+
+    #[tokio::test]
+    async fn test_importconfig_and_importfile_traversal_guards() {
+        let td = TestDir::new("import");
+        let disp = build_dispatcher(&td, false).await;
+
+        // Seed existing secret notify token to verify "***" preservation
+        write_json_atomic(
+            &disp.state_path("notify.json"),
+            &json!({"channels": [{"id": "c1", "type": "bark", "token": "super-secret", "url": "https://api.day.app/REALKEY"}]}),
+            0o600,
+        )
+        .unwrap();
+
+        // importconfig restores safe keys, preserves masked notify secret, ignores unsafe keys
+        let imp = disp.rpc_importconfig(&json!({
+            "payload": {
+                "version": 1,
+                "data": {
+                    "aliases": {"aa:bb:cc:dd:ee:ff": "TV"},
+                    "ui_prefs": {"lang": "zh"},
+                    "notify": {"channels": [{"id": "c1", "type": "bark", "token": "***", "url": "https://api.day.app/***"}]},
+                    "evil_path": {"pwn": true}
+                }
+            }
+        }));
+        assert_eq!(imp["success"], true);
+        assert_eq!(imp["imported"], 3);
+        assert!(!disp.state_path("evil_path.json").exists());
+        let restored_notify = read_json_object_fresh(&disp.state_path("notify.json"));
+        assert_eq!(restored_notify["channels"][0]["token"], "super-secret");
+        assert_eq!(
+            restored_notify["channels"][0]["url"],
+            "https://api.day.app/REALKEY"
+        );
+
+        // importconfig rejects SVG XSS inside custom_icons
+        let bad_imp = disp.rpc_importconfig(&json!({
+            "payload": {
+                "data": {
+                    "custom_icons": {
+                        "evil": {"body": "<script>alert(1)</script>"}
+                    }
+                }
+            }
+        }));
+        assert_eq!(bad_imp["success"], false);
+
+        // importfile strictly blocks traversal and non-json names
+        for bad_name in [
+            "../blocked.json",
+            "../../etc/passwd.json",
+            "sub/backup.json",
+            "a\\b.json",
+            "backup.txt",
+            "..json",
+        ] {
+            let r = disp.rpc_importfile(&json!({"name": bad_name}));
+            assert_eq!(r["success"], false, "must reject importfile '{bad_name}'");
+        }
+
+        // Valid upload inside state_dir/uploads gets imported and deleted
+        let up = disp.state_path("uploads").join("backup-1.json");
+        write_json_atomic(
+            &up,
+            &json!({"version": 1, "data": {"trusted_proxies": {"10.0.0.2": true}}}),
+            0o644,
+        )
+        .unwrap();
+        let ok_file = disp.rpc_importfile(&json!({"name": "backup-1.json"}));
+        assert_eq!(ok_file["success"], true);
+        assert_eq!(ok_file["imported"], 1);
+        assert!(!up.exists(), "uploaded file must be unlinked after import");
+        assert_eq!(
+            read_json_object_fresh(&disp.state_path("trusted_proxies.json")).get("10.0.0.2"),
+            Some(&Value::Bool(true))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_wallpaperupload_and_wallpaperrefresh_cache() {
+        let td = TestDir::new("wp");
+        let disp = build_dispatcher(&td, false).await;
+
+        // Build valid minimal JPEG (>100 bytes)
+        let mut jpeg = vec![0xFFu8, 0xD8, 0xFF, 0xE0];
+        jpeg.extend_from_slice(&[0x42u8; 256]);
+        let b64 = b64_encode(&jpeg);
+        let mid = b64.len() / 2;
+
+        // Chunk without start fails
+        assert_eq!(
+            disp.rpc_wallpaperupload(&json!({"action": "chunk", "data": &b64[..mid]}))["success"],
+            false
+        );
+
+        // Invalid base64 fails
+        assert_eq!(
+            disp.rpc_wallpaperupload(&json!({"action": "start", "data": "!!!not-base64!!!"}))
+                ["success"],
+            false
+        );
+
+        // Start -> Chunk -> Commit succeeds
+        let s = disp.rpc_wallpaperupload(&json!({"action": "start", "data": &b64[..mid]}));
+        assert_eq!(s["success"], true);
+        let c = disp.rpc_wallpaperupload(&json!({"action": "chunk", "data": &b64[mid..]}));
+        assert_eq!(c["success"], true);
+        let done = disp.rpc_wallpaperupload(&json!({"action": "commit"}));
+        assert_eq!(done["success"], true);
+        assert_eq!(done["custom_ready"], true);
+        assert_eq!(done["custom_size"], jpeg.len());
+        assert_eq!(fs::read(disp.state_path("wallpaper.jpg")).unwrap(), jpeg);
+
+        // Unsupported image format rejected
+        let not_img = b64_encode(&[b'A'; 200]);
+        assert_eq!(
+            disp.rpc_wallpaperupload(&json!({"action": "start", "data": not_img}))["success"],
+            true
+        );
+        assert_eq!(
+            disp.rpc_wallpaperupload(&json!({"action": "commit"}))["success"],
+            false
+        );
+
+        // Clear removes wallpaper
+        let clr = disp.rpc_wallpaperupload(&json!({"action": "clear"}));
+        assert_eq!(clr["success"], true);
+        assert_eq!(clr["custom_ready"], false);
+        assert!(!disp.state_path("wallpaper.jpg").exists());
+
+        // wallpaperrefresh returns cached response when today's bing image + meta exist
+        let now = now_unix_secs();
+        let (y, m, d, _, _) = local_tm(now as i64);
+        let today = format!("{y:04}{m:02}{d:02}");
+        let bing_img = disp.state_path("bing-daily.jpg");
+        write_bytes_atomic(&bing_img, &jpeg, 0o644).unwrap();
+        write_json_atomic(
+            &disp.state_path("bing.json"),
+            &json!({
+                "startdate": today,
+                "title": "Mountain",
+                "copyright": "Bing",
+                "ts": now
+            }),
+            0o644,
+        )
+        .unwrap();
+        let cached = disp.rpc_wallpaperrefresh(&json!({"force": false})).await;
+        assert_eq!(cached["success"], true);
+        assert_eq!(cached["cached"], true);
+        assert_eq!(cached["title"], "Mountain");
+    }
+
+    #[tokio::test]
+    async fn test_updateapply_and_trafficreset() {
+        let td = TestDir::new("upd_tr");
+        let disp = build_dispatcher(&td, false).await;
+
+        // Invalid version rejected
+        assert_eq!(
+            disp.updateapply_with_bin(
+                &json!({"version": "3.10.1; rm -rf /"}),
+                &td.root.join("missing-updater"),
+            )
+            .await["success"],
+            false
+        );
+
+        // Missing updater binary returns clean structured error
+        let missing = disp
+            .updateapply_with_bin(
+                &json!({"version": "v3.11.0"}),
+                &td.root.join("no-such-updater"),
+            )
+            .await;
+        assert_eq!(missing["success"], false);
+        assert_eq!(missing["target"], "3.11.0");
+        assert!(missing["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("not found"));
+
+        // Mock updater script verifies exact argv: single arg "<version>" (no "apply" prefix, matching v3 system.lua)
+        let mock_bin = td.root.join("mock-zora-update");
+        let marker = td.root.join("update-args.txt");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$#\" \"$1\" > '{}'\nexit 0\n",
+            marker.display()
+        );
+        write_text_atomic(&mock_bin, &script, 0o755).unwrap();
+        let ok_upd = disp
+            .updateapply_with_bin(&json!({"version": "v3.11.2"}), &mock_bin)
+            .await;
+        assert_eq!(ok_upd["success"], true);
+        assert_eq!(ok_upd["started"], true);
+        assert_eq!(ok_upd["target"], "3.11.2");
+        assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "1|3.11.2");
+
+        // trafficreset clears flash + tmpfs traffic files and resets history
+        write_json_atomic(
+            &disp.state_path("traffic_history.json"),
+            &json!({"hours": {"2026-01-01 00": {"du": 100}}, "days": {}}),
+            0o644,
+        )
+        .unwrap();
+        write_json_atomic(&disp.tmp_path("zora-traffic-live.json"), &json!({"pts": [1]}), 0o644)
+            .unwrap();
+        let tr = disp.rpc_trafficreset();
+        assert_eq!(tr["success"], true);
+        assert_eq!(tr["reset"], true);
+        assert!(!disp.tmp_path("zora-traffic-live.json").exists());
+        let hist = read_json_object_fresh(&disp.state_path("traffic_history.json"));
+        assert!(hist["hours"].as_object().unwrap().is_empty());
+        assert!(hist["days"].as_object().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_importfile_rejects_symlink_in_uploads() {
+        let td = TestDir::new("imp_symlink");
+        let disp = build_dispatcher(&td, false).await;
+
+        let outside = td.root.join("outside-backup.json");
+        write_json_atomic(
+            &outside,
+            &json!({"version": 1, "data": {"trusted_proxies": {"10.9.9.9": true}}}),
+            0o644,
+        )
+        .unwrap();
+
+        let uploads = disp.state_path("uploads");
+        fs::create_dir_all(&uploads).unwrap();
+        let link = uploads.join("evil-link.json");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+        let res = disp.rpc_importfile(&json!({"name": "evil-link.json"}));
+        assert_eq!(res["success"], false, "importfile must reject symlink in uploads/");
+        assert!(outside.exists(), "outside symlink target must never be deleted");
+        assert!(
+            fs::symlink_metadata(&link).is_ok(),
+            "symlink itself must not be unlinked"
+        );
+        assert!(
+            !disp.state_path("trusted_proxies.json").exists(),
+            "symlink payload must not be imported"
+        );
+    }
+}

@@ -4,8 +4,8 @@
 LOCK_FILE="/tmp/zora-update.lock"; STATUS_FILE="/tmp/zora-update-status.json"; CHECK_CACHE="/tmp/zora-update-check.json"
 
 VER="${1#v}"
-case "$VER" in ""|*[!0-9.]*) echo "invalid version: $1" >&2; exit 1 ;; esac
-printf '%s' "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "invalid version format: $1" >&2; exit 1; }
+case "$VER" in ""|*[!0-9A-Za-z.-]*) echo "invalid version: $1" >&2; exit 1 ;; esac
+printf '%s' "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || { echo "invalid version format: $1" >&2; exit 1; }
 
 CUR_VER=""
 [ -f /etc/zora/version ] && CUR_VER=$(tr -d ' \t\r\n' < /etc/zora/version 2>/dev/null)
@@ -24,10 +24,66 @@ set_status() {
 fail() { ERR_SET=1; set_status "error" "$CUR_PCT" "$1" "$1"; echo "zora-update error: $1" >&2; exit 1; }
 cleanup() {
 	[ -n "$WORK" ] && [ -d "$WORK" ] && rm -rf "$WORK" 2>/dev/null || true
+	rm -f /usr/sbin/zorad.new 2>/dev/null || true
 	[ "$LOCK_HELD" = "1" ] && rm -f "$LOCK_FILE" 2>/dev/null || true
 	[ "$DONE" != "1" ] && [ "$ERR_SET" != "1" ] && set_status "error" "$CUR_PCT" "Update aborted" "Update aborted"
 }
 trap cleanup EXIT INT TERM
+
+detect_arch() {
+	case "$(uname -m 2>/dev/null)" in
+		x86_64|amd64) echo "x86_64" ;;
+		aarch64|arm64) echo "aarch64" ;;
+		*) uname -m 2>/dev/null || echo "unknown" ;;
+	esac
+}
+
+tmp_free_kb() {
+	local _kb=""
+	_kb=$(df -Pk /tmp 2>/dev/null | awk 'NR==2 {print $4}')
+	case "$_kb" in
+		''|*[!0-9]*)
+			_kb=$(df -k /tmp 2>/dev/null | awk 'NR>1 && NF>=4 {a=$(NF-2)} END {print a}')
+			;;
+	esac
+	printf '%s' "${_kb:-0}"
+}
+
+backup_pre_update() {
+	local _free _p _items=""
+	_free=$(tmp_free_kb)
+	case "$_free" in ''|*[!0-9]*) _free=0 ;; esac
+	[ "$_free" -ge 20480 ] || return 0
+	for _p in /etc/zora/version /usr/sbin/zorad /etc/init.d/zorad /usr/lib/lua/zora; do
+		[ -e "$_p" ] && _items="${_items:+$_items }${_p#/}"
+	done
+	[ -n "$_items" ] || return 0
+	# shellcheck disable=SC2086
+	if tar -czf /tmp/zora-pre-update.tar.gz.tmp -C / $_items 2>/dev/null; then
+		mv -f /tmp/zora-pre-update.tar.gz.tmp /tmp/zora-pre-update.tar.gz 2>/dev/null || true
+	else
+		rm -f /tmp/zora-pre-update.tar.gz.tmp 2>/dev/null || true
+	fi
+}
+
+zorad_mode_is_primary() {
+	local _m="primary"
+	if [ -r /etc/zora/zorad.conf ]; then
+		_m=$(sed -n "s/^[[:space:]]*ZORAD_MODE=[\"' ]*\([^\"' #]*\).*/\1/p" /etc/zora/zorad.conf | tail -n 1)
+		[ -n "$_m" ] || _m="primary"
+	fi
+	[ "$_m" = "primary" ]
+}
+
+zorad_running() {
+	local _dp _arg0
+	for _dp in /proc/[0-9]*/cmdline; do
+		[ -r "$_dp" ] || continue
+		_arg0=$(tr '\0' '\n' < "$_dp" 2>/dev/null | head -n 1)
+		case "$_arg0" in /usr/sbin/zorad|*/zorad|zorad) return 0 ;; esac
+	done
+	return 1
+}
 
 try_lock() { (set -C; printf '%s\n' "$$" > "$LOCK_FILE") 2>/dev/null && LOCK_HELD=1; }
 acquire_lock() {
@@ -83,33 +139,69 @@ EXTRACT="$WORK/extract"; mkdir -p "$EXTRACT"
 # BusyBox tar -o skips restoring archive uid/gid (avoids non-root ownership from build hosts)
 tar -xzof "$TAR_FILE" -C "$EXTRACT" || fail "Failed to extract archive"
 
+ARCH=$(detect_arch)
 STAGE_DIR=""
-if [ -d "$EXTRACT/zora-${VER}/root" ]; then STAGE_DIR="$EXTRACT/zora-${VER}"
-elif [ -d "$EXTRACT/root" ]; then STAGE_DIR="$EXTRACT"
-else for d in "$EXTRACT"/*; do [ -d "$d/root" ] && [ -d "$d/luci-theme-zora" ] && { STAGE_DIR="$d"; break; }; done; fi
-[ -n "$STAGE_DIR" ] && [ -f "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" ] || fail "Invalid release archive layout"
+if [ -d "$EXTRACT/zora-${VER}/root" ] || [ -d "$EXTRACT/zora-${VER}/bin" ]; then STAGE_DIR="$EXTRACT/zora-${VER}"
+elif [ -d "$EXTRACT/root" ] || [ -d "$EXTRACT/bin" ]; then STAGE_DIR="$EXTRACT"
+else
+	for d in "$EXTRACT"/*; do
+		[ -d "$d" ] || continue
+		if [ -d "$d/root" ] || [ -d "$d/bin" ]; then STAGE_DIR="$d"; break; fi
+	done
+fi
+[ -n "$STAGE_DIR" ] || fail "Invalid release archive layout"
 
-check_crlf "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" "zora.core"
-check_crlf "$STAGE_DIR/root/usr/sbin/zora-daemon" "zora-daemon"
-if command -v lua >/dev/null 2>&1; then
-	check_lua "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" "zora.core"
-	for lf in "$STAGE_DIR/root/usr/lib/lua/zora/"*.lua; do [ -f "$lf" ] && check_lua "$lf" "$(basename "$lf")"; done
+HAS_LUA=0
+[ -f "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" ] && HAS_LUA=1
+
+ZORAD_STAGE=""
+if [ -f "$STAGE_DIR/bin/zorad-${ARCH}-musl" ]; then
+	ZORAD_STAGE="$STAGE_DIR/bin/zorad-${ARCH}-musl"
+elif [ -f "$STAGE_DIR/root/usr/sbin/zorad" ]; then
+	ZORAD_STAGE="$STAGE_DIR/root/usr/sbin/zorad"
+fi
+[ "$HAS_LUA" = "1" ] || [ -n "$ZORAD_STAGE" ] || fail "Invalid release archive layout (no zora.core or zorad for ${ARCH})"
+
+check_crlf "$STAGE_DIR/root/etc/init.d/zorad" "init.d/zorad"
+if [ "$HAS_LUA" = "1" ]; then
+	check_crlf "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" "zora.core"
+	check_crlf "$STAGE_DIR/root/usr/sbin/zora-daemon" "zora-daemon"
+	if command -v lua >/dev/null 2>&1; then
+		check_lua "$STAGE_DIR/root/usr/libexec/rpcd/zora.core" "zora.core"
+		for lf in "$STAGE_DIR/root/usr/lib/lua/zora/"*.lua; do [ -f "$lf" ] && check_lua "$lf" "$(basename "$lf")"; done
+	fi
 fi
 
-# 4. Installing (preserve all existing /etc/zora/*.json; never restart fw4 or dnsmasq)
-set_status "installing" 80 "Installing files"
-STAGE_ROOT="$WORK/stage_root"; mkdir -p "$STAGE_ROOT"
-cp -a "$STAGE_DIR/root/." "$STAGE_ROOT/" || fail "Failed to stage root files"
-for jf in "$STAGE_ROOT/etc/zora/"*.json; do [ -e "$jf" ] && [ -e "/etc/zora/$(basename "$jf")" ] && rm -f "$jf"; done
+# Pre-flight verify zorad binary before overwriting any system files
+if [ -n "$ZORAD_STAGE" ]; then
+	mkdir -p /usr/sbin
+	cp -f "$ZORAD_STAGE" /usr/sbin/zorad.new || fail "Failed to stage zorad binary"
+	chmod 755 /usr/sbin/zorad.new || fail "Failed to chmod zorad.new"
+	/usr/sbin/zorad.new --version >/dev/null 2>&1 || { rm -f /usr/sbin/zorad.new 2>/dev/null || true; fail "zorad binary failed --version pre-flight check on ${ARCH}"; }
+fi
 
-tar_install "$STAGE_ROOT" / "Failed to install zora-core files"
+# 4. Installing (backup first; preserve all existing /etc/zora/*.json; never restart fw4 or dnsmasq)
+set_status "installing" 80 "Installing files"
+backup_pre_update
+if [ -d "$STAGE_DIR/root" ]; then
+	STAGE_ROOT="$WORK/stage_root"; mkdir -p "$STAGE_ROOT"
+	cp -a "$STAGE_DIR/root/." "$STAGE_ROOT/" || fail "Failed to stage root files"
+	for jf in "$STAGE_ROOT/etc/zora/"*.json; do [ -e "$jf" ] && [ -e "/etc/zora/$(basename "$jf")" ] && rm -f "$jf"; done
+	# Avoid ETXTBSY on running zorad binary; replaced atomically via mv below.
+	[ -n "$ZORAD_STAGE" ] && rm -f "$STAGE_ROOT/usr/sbin/zorad"
+	tar_install "$STAGE_ROOT" / "Failed to install zora-core files"
+fi
+if [ -n "$ZORAD_STAGE" ]; then
+	mv -f /usr/sbin/zorad.new /usr/sbin/zorad || fail "Failed to install zorad binary"
+fi
 if [ -d "$STAGE_DIR/luci-theme-zora" ]; then
 	tar_install "$STAGE_DIR/luci-theme-zora/root" / "Failed to install theme root files"
 	tar_install "$STAGE_DIR/luci-theme-zora/htdocs" /www "Failed to install theme web assets"
 	tar_install "$STAGE_DIR/luci-theme-zora/ucode" /usr/share/ucode/luci "Failed to install theme ucode templates"
 fi
 
-chmod 755 /usr/libexec/rpcd/zora.core /usr/libexec/zora-realip /www/cgi-bin/zora-upload \
+chmod 755 /usr/sbin/zorad /etc/init.d/zorad \
+	/usr/libexec/rpcd/zora.core /usr/libexec/zora-realip /www/cgi-bin/zora-upload \
 	/usr/sbin/zora-watch /usr/sbin/zora-daemon /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect /usr/sbin/zora-update \
 	/etc/init.d/zora-watch /etc/init.d/zora-daemon /usr/lib/lua/zora /etc/uci-defaults/30_luci-theme-zora 2>/dev/null || true
 chmod 644 /usr/lib/lua/zora/*.lua /usr/share/rpcd/acl.d/zora-core.json /etc/zora/autodirect-priority.txt \
@@ -125,7 +217,7 @@ for d in /www/luci-static/zora /www/luci-static/resources/zora /www/luci-static/
 done
 chown -R root:root /www/luci-static/zora /www/luci-static/resources/menu-zora.js /www/luci-static/resources/view/zora \
 	/www/luci-static/resources/zora /usr/share/ucode/luci/template/themes/zora /usr/lib/lua/zora \
-	/usr/sbin/zora-daemon /etc/init.d/zora-daemon /usr/libexec/rpcd/zora.core 2>/dev/null || true
+	/usr/sbin/zorad /etc/init.d/zorad /usr/sbin/zora-daemon /etc/init.d/zora-daemon /usr/libexec/rpcd/zora.core 2>/dev/null || true
 
 if [ -d "$STAGE_DIR/luci-theme-zora" ] && command -v uci >/dev/null 2>&1; then
 	uci -q get luci.themes >/dev/null 2>&1 || uci -q set luci.themes=internal
@@ -135,31 +227,47 @@ mkdir -p /etc/zora; printf '%s\n' "$VER" > /etc/zora/version; chmod 644 /etc/zor
 
 # 5. Restarting services (never fw4 or dnsmasq)
 set_status "restarting" 92 "Restarting services"
-[ -x /usr/libexec/zora-realip ] && command -v lua >/dev/null 2>&1 && lua /usr/libexec/zora-realip >/dev/null 2>&1 && { /etc/init.d/uhttpd restart >/dev/null 2>&1 || true; }
+[ -x /usr/libexec/zora-realip ] && command -v lua >/dev/null 2>&1 && lua /usr/libexec/zora-realip < /dev/null >/dev/null 2>&1 && { /etc/init.d/uhttpd restart >/dev/null 2>&1 || true; }
 
 DONE=1; set_status "done" 100 "Updated to v${VER}"
-if [ -x /usr/bin/ucode ] && [ -f /usr/lib/ucode/lua.so ] && [ -f /usr/lib/ucode/ubus.so ] && [ -f /usr/lib/ucode/uloop.so ] && [ -f /usr/lib/ucode/fs.so ] && [ -x /etc/init.d/zora-daemon ] && /usr/bin/ucode -c /usr/sbin/zora-daemon >/dev/null 2>&1; then
-	chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
-	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
-	/etc/init.d/zora-daemon enable >/dev/null 2>&1 || true; /etc/init.d/zora-daemon restart >/dev/null 2>&1 || true
+if [ -x /etc/init.d/zorad ] && [ -x /usr/sbin/zorad ] && zorad_mode_is_primary \
+	&& { /etc/init.d/zorad enabled >/dev/null 2>&1 || zorad_running || [ ! -f /usr/libexec/rpcd/zora.core ]; }; then
+	/etc/init.d/zorad enable >/dev/null 2>&1 || true
+	/etc/init.d/zorad restart >/dev/null 2>&1 || true
+	_i=0
+	while [ "$_i" -lt 5 ]; do
+		ubus list zora.core >/dev/null 2>&1 && break
+		sleep 1
+		_i=$((_i + 1))
+	done
+	ubus list zora.core >/dev/null 2>&1 || echo "zora-update: warning: zora.core not yet listed after zorad restart" >&2
 else
-	_miss="missing ucode-mod-uloop"
-	if [ ! -x /usr/bin/ucode ]; then _miss="missing ucode"
-	elif [ ! -f /usr/lib/ucode/lua.so ]; then _miss="missing ucode-mod-lua"
-	elif [ ! -f /usr/lib/ucode/uloop.so ]; then _miss="missing ucode-mod-uloop"
-	elif [ ! -f /usr/lib/ucode/ubus.so ]; then _miss="missing ucode-mod-ubus"
-	elif [ ! -f /usr/lib/ucode/fs.so ]; then _miss="missing ucode-mod-fs"
-	else _miss="ucode syntax check failed"
+	if [ -x /etc/init.d/zorad ] && [ -x /usr/sbin/zorad ] && zorad_running && ! zorad_mode_is_primary; then
+		/etc/init.d/zorad restart >/dev/null 2>&1 || true
 	fi
-	echo "zora-update: rpcd exec fallback (${_miss})"
-	if [ -x /etc/init.d/zora-daemon ]; then
-		/etc/init.d/zora-daemon stop >/dev/null 2>&1 || true
-		/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true
+	if [ -x /usr/bin/ucode ] && [ -f /usr/lib/ucode/lua.so ] && [ -f /usr/lib/ucode/ubus.so ] && [ -f /usr/lib/ucode/uloop.so ] && [ -f /usr/lib/ucode/fs.so ] && [ -x /etc/init.d/zora-daemon ] && /usr/bin/ucode -c /usr/sbin/zora-daemon >/dev/null 2>&1; then
+		chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+		/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+		/etc/init.d/zora-daemon enable >/dev/null 2>&1 || true; /etc/init.d/zora-daemon restart >/dev/null 2>&1 || true
+	else
+		_miss="missing ucode-mod-uloop"
+		if [ ! -x /usr/bin/ucode ]; then _miss="missing ucode"
+		elif [ ! -f /usr/lib/ucode/lua.so ]; then _miss="missing ucode-mod-lua"
+		elif [ ! -f /usr/lib/ucode/uloop.so ]; then _miss="missing ucode-mod-uloop"
+		elif [ ! -f /usr/lib/ucode/ubus.so ]; then _miss="missing ucode-mod-ubus"
+		elif [ ! -f /usr/lib/ucode/fs.so ]; then _miss="missing ucode-mod-fs"
+		else _miss="ucode syntax check failed"
+		fi
+		echo "zora-update: rpcd exec fallback (${_miss})"
+		if [ -x /etc/init.d/zora-daemon ]; then
+			/etc/init.d/zora-daemon stop >/dev/null 2>&1 || true
+			/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true
+		fi
+		chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+		/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+		ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
 	fi
-	chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
-	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
-	ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	/etc/init.d/zora-watch restart >/dev/null 2>&1 || true
 fi
-/etc/init.d/zora-watch restart >/dev/null 2>&1 || true
 set_status "done" 100 "Updated to v${VER}"
 exit 0

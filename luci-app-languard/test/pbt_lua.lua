@@ -1754,8 +1754,9 @@ end)()
 	for _, m in ipairs((zacl.write and zacl.write.ubus and zacl.write.ubus["zora.core"]) or {}) do acl_set[m] = true end
 
 	local DAEMON_ONLY = {
-		ensure_dnsmasq = true, exportfile = true, geoinfo = true, honkpoll = true,
-		logevent = true, probe = true, qosrefresh = true, tick = true, wanpulsesample = true,
+		ensure_dnsmasq = true, exportfile = true, feedrefreshdue = true, geoinfo = true,
+		honkpoll = true, logevent = true, ouienrich = true, probe = true, qosrefresh = true,
+		tick = true, wanpulsesample = true,
 	}
 	local list_only, h_only, acl_missing_from_core, unacl_ui = {}, {}, {}, {}
 	for m in pairs(list_set) do

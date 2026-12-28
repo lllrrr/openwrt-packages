@@ -45,8 +45,8 @@ function noAnswer() {
 function answersFor(over) {
 	return Object.assign({
 		'hysteria.status': { interfaces: [] },
-		'connectivity.status': { schema: 1, global: 'unknown', global_reason: 'no_uplink', uplinks: {} },
-		'connectivity.recheck': { schema: 1, results: [] },
+		'connectivity.status': { schema: 2, global: 'unknown', global_reason: 'no_uplink', uplinks: {} },
+		'connectivity.recheck': { schema: 2, results: [] },
 		'session.access': { access: true }
 	}, over);
 }
@@ -159,7 +159,7 @@ function single(over) {
  */
 function twoUplinks() {
 	return {
-		schema: 1, global: 'full', global_reason: 'ok',
+		schema: 2, global: 'full', global_reason: 'ok',
 		uplinks: {
 			wwan: { name: 'wwan', device: 'wlan0', state: 'portal', reason: 'portal_redirect', portal_host: 'portal.example.net', age: 12, probing: false, families: { '4': 'portal' } },
 			wan: { name: 'wan', device: 'eth0', state: 'full', reason: 'ok', age: 0, probing: true, families: { '4': 'full', '6': 'none' } }
@@ -520,7 +520,7 @@ test('the re-check control is disabled at once, shows progress, shows the result
 	assert.equal(b[1].click(), false);
 	assert.equal(p.s.calls.filter(function(c) { return c.method == 'recheck'; }).length, 1);
 
-	releases[0]({ schema: 1, results: [ { uplink: 'wan', ok: true, reason: 'started' } ] });
+	releases[0]({ schema: 2, results: [ { uplink: 'wan', ok: true, reason: 'started' } ] });
 	await settle();
 
 	buttons(p).forEach(function(n) { assert.equal(n.disabled, false); });
@@ -536,7 +536,7 @@ test('the re-check control is disabled at once, shows progress, shows the result
 	assert.match(text(p.connResult), /Asking connectivityd to check every uplink again/);
 	assert.deepEqual(p.s.calls.filter(function(c) { return c.method == 'recheck'; })[1].params, {});
 
-	releases[1]({ schema: 1, results: [] });
+	releases[1]({ schema: 2, results: [] });
 	await settle();
 
 	buttons(p).forEach(function(n) { assert.equal(n.disabled, false); });
@@ -546,12 +546,12 @@ test('the re-check control is disabled at once, shows progress, shows the result
 test('each answer to a re-check request has its own result text, and the control is enabled again after each', async function() {
 	const offline = new Error('XHR request aborted by browser');
 	const cases = [
-		{ answer: { schema: 1, results: [ { uplink: 'wan', ok: false, reason: 'running' } ] }, says: [ /wan: a check is running now/, /No new check started/ ] },
-		{ answer: { schema: 1, results: [ { uplink: 'wan', ok: false, reason: 'rate_limited', retry_after: 6 } ] }, says: [ /try again in 6 seconds/, /No new check started/ ] },
-		{ answer: { schema: 1, results: [ { uplink: 'wan', ok: false, reason: 'rate_limited' } ] }, says: [ /the time to wait is not known/ ] },
-		{ answer: { schema: 1, results: [ { uplink: 'wan', ok: false, reason: 'no_route' } ] }, says: [ /the uplink is down or has no default route/ ] },
-		{ answer: { schema: 1, results: [ { uplink: 'wan', ok: false, reason: 'not_started' } ] }, says: [ /no usable probe is configured/ ] },
-		{ answer: { schema: 1, results: [] }, says: [ /connectivityd does not measure an uplink with the name wan now/ ], not: /has no uplink to check/ },
+		{ answer: { schema: 2, results: [ { uplink: 'wan', ok: false, reason: 'running' } ] }, says: [ /wan: a check is running now/, /No new check started/ ] },
+		{ answer: { schema: 2, results: [ { uplink: 'wan', ok: false, reason: 'rate_limited', retry_after: 6 } ] }, says: [ /try again in 6 seconds/, /No new check started/ ] },
+		{ answer: { schema: 2, results: [ { uplink: 'wan', ok: false, reason: 'rate_limited' } ] }, says: [ /the time to wait is not known/ ] },
+		{ answer: { schema: 2, results: [ { uplink: 'wan', ok: false, reason: 'no_route' } ] }, says: [ /the uplink is down or has no default route/ ] },
+		{ answer: { schema: 2, results: [ { uplink: 'wan', ok: false, reason: 'not_started' } ] }, says: [ /no usable probe is configured/ ] },
+		{ answer: { schema: 2, results: [] }, says: [ /connectivityd does not measure an uplink with the name wan now/ ], not: /has no uplink to check/ },
 		{ answer: 4, says: [ /The re-check did not start/, /connectivityd\) does not answer on this router/ ], not: /It is not known if a check started/ },
 		{ answer: 6, says: [ /The re-check did not start/, /no permission to call the "connectivity" service/ ], not: /It is not known if a check started/ },
 		{ answer: 7, says: [ /No usable answer to the re-check request/, /did not answer the router in time/, /It is not known if a check started/ ], not: /did not start/ },
@@ -608,7 +608,7 @@ test('an exception in the re-check code shows the failure and enables the contro
 
 	Object.defineProperty(poisoned, 'ok', { enumerable: true, get: function() { throw new Error('boom in the result'); } });
 
-	p = open(answersFor({ 'connectivity.status': twoUplinks(), 'connectivity.recheck': { schema: 1, results: [ poisoned ] } }));
+	p = open(answersFor({ 'connectivity.status': twoUplinks(), 'connectivity.recheck': { schema: 2, results: [ poisoned ] } }));
 	await settle();
 
 	assert.equal(buttons(p)[1].click(), true);
@@ -683,4 +683,51 @@ test('DNS-discovered links display their origin domain and LINK_DEGRADED quarant
 	assert.equal(rows[0][1], '198.51.100.10:20000-50000 (pool.example.net)');
 	assert.equal(rows[1][1], '198.51.100.11:20000-50000 (pool.example.net)');
 	assert.match(rows[1][8], /temporarily quarantined/);
+});
+
+test('connectivity panel renders chinamainland state and schema-2 reachability matrix', async function() {
+	const conn = {
+		schema: 2,
+		global: 'chinamainland',
+		global_reason: 'timeout',
+		uplinks: {
+			wwan: {
+				name: 'wwan',
+				device: 'phy0-sta0',
+				state: 'chinamainland',
+				reason: 'timeout',
+				age: 42,
+				probing: false,
+				families: { '4': 'chinamainland', '6': 'none' },
+				matrix: {
+					global: {
+						group: 'builtin', label: 'Global', builtin: true, state: 'limited',
+						methods: {
+							http: { state: 'limited' },
+							https: { state: 'limited' },
+							dns: { state: 'poisoned' },
+							ping: { state: 'limited' }
+						}
+					},
+					chinamainland: {
+						group: 'builtin', label: 'China Mainland', builtin: true, state: 'full',
+						methods: {
+							http: { state: 'full' },
+							https: { state: 'full' },
+							ping: { state: 'full' }
+						}
+					}
+				}
+			}
+		}
+	};
+	const p = open(answersFor({ 'connectivity.status': conn }));
+
+	await settle();
+
+	const connText = text(p.conn);
+	assert.match(connText, /China mainland only/);
+	assert.match(connText, /Domestic sites in mainland China are reachable/);
+	assert.match(connText, /Global:.*HTTP.*HTTPS.*DNS DNS poisoned.*Ping/);
+	assert.match(connText, /China mainland:.*HTTP.*HTTPS.*Ping/);
 });

@@ -1,0 +1,20 @@
+[package]
+name = "zora-core"
+version = "4.0.0"
+edition = "2021"
+description = "Read-only M1 RPC dispatcher, state cache, and Honk HTTP client for zorad"
+
+[dependencies]
+zora-ubus = { path = "../zora-ubus" }
+zora-geoip = { path = "../zora-geoip" }
+zora-ebpf = { path = "../zora-ebpf" }
+zora-api = { path = "../zora-api" }
+
+arc-swap = "1"
+async-trait = "0.1"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"

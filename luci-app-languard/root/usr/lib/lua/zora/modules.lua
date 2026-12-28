@@ -2308,7 +2308,8 @@ function M.wanpulse() return build_wanpulse(M.capabilities(false)) end
 
 function M.ingressradar()
 	if H.snap and H.snap.ingress_radar then return H.snap.ingress_radar end
-	local cutoff, sd = os.time() - 86400, sdir()
+	local now_ts, sd = os.time(), sdir()
+	local cutoff = now_ts - 86400
 	local dev_by_mac = H.index_devices("mac", true)
 	local known = H.cached_json(sd .. "/known_devices.json", empty_tbl)
 	local oui_cache = H.cached_json(sd .. "/oui_cache.json", empty_tbl)
@@ -2344,13 +2345,19 @@ function M.ingressradar()
 	for cc, cnt in pairs(cc_counts) do cc_arr[#cc_arr + 1] = { cc = cc, count = cnt } end
 	table.sort(cc_arr, function(a, b) if a.count ~= b.count then return a.count > b.count end; return a.cc < b.cc end)
 
-	local auto_24h, block_arr = 0, {}
+	local auto_24h, active_blocks, feed_rules, block_arr = 0, 0, 0, {}
 	for ip, meta in pairs(H.cached_json(sd .. "/blocked_ips.json", empty_tbl)) do
 		if type(meta) == "table" then
-			local ts = tonumber(meta.since) or 0
-			if meta.source == "auto" and ts >= cutoff then auto_24h = auto_24h + 1 end
-			if meta.source ~= "feed" then
-				block_arr[#block_arr + 1] = { ip = ip, note = meta.note or "", source = meta.source or "manual", ts = ts, expires = meta.expires }
+			local exp = tonumber(meta.expires)
+			if not (exp and exp > 0 and exp <= now_ts) then
+				local ts = tonumber(meta.since) or 0
+				if meta.source == "auto" and ts >= cutoff then auto_24h = auto_24h + 1 end
+				if meta.source == "feed" then
+					feed_rules = feed_rules + 1
+				else
+					active_blocks = active_blocks + 1
+					block_arr[#block_arr + 1] = { ip = ip, note = meta.note or "", source = meta.source or "manual", ts = ts, expires = meta.expires }
+				end
 			end
 		end
 	end
@@ -2362,6 +2369,7 @@ function M.ingressradar()
 	local has_proxy = next(H.cached_json(sd .. "/trusted_proxies.json", empty_tbl)) ~= nil
 	local res = ok({
 		countries = H.take_n(cc_arr, 8), recent_blocks = recent_blocks, pending = pending,
+		active_blocks = active_blocks, feed_rules = feed_rules,
 		fail_24h = fail_24h, auto_24h = auto_24h, realip_ok = patched or (not has_proxy),
 	})
 	if H.snap then H.snap.ingress_radar = res end

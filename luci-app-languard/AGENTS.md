@@ -10,7 +10,8 @@ Working notes for anyone changing this repository. Read this before editing code
 
 | Branch | Meaning |
 |---|---|
-| `main` | Active branch for `v3.1.0` with a 14-card dashboard, 17 Lua modules, and capability-adaptive `zora-core` and `luci-theme-zora` |
+| `main` | Stable `v3.10.x` production branch with a 14-card dashboard, 19 Lua 5.1 modules, and capability-adaptive `zora-core` + `luci-theme-zora` |
+| `v4/rust-ebpf-core` | Next-generation `v4.0` pure-Rust + CO-RE eBPF (`zorad`) development branch — **M3 code-complete (`162/162` RPCs + Tokio background schedulers + `--read-only` shadow mode)**: single static musl binary, dual transport (`zora-ubus` + `axum 0.8` `:9530` External Panel API), passive TCX L2/L3 eBPF (`aya`) coexisting with `honk`. See `docs/v4-architecture.md` |
 
 ## The router this runs on
 

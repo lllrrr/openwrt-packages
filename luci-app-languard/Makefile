@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zora-core
-PKG_VERSION:=3.10.1
+PKG_VERSION:=4.0.0
 PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0
@@ -34,6 +34,7 @@ define Package/zora-core/install
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/www/cgi-bin/zora-upload $(1)/www/cgi-bin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/etc/init.d/zora-watch $(1)/etc/init.d/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/etc/init.d/zora-daemon $(1)/etc/init.d/
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/root/etc/init.d/zorad $(1)/etc/init.d/
 	$(INSTALL_DIR) $(1)/usr/lib/lua/zora $(1)/usr/share/rpcd/acl.d $(1)/etc/zora
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/root/usr/lib/lua/zora/*.lua $(1)/usr/lib/lua/zora/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/root/usr/share/rpcd/acl.d/zora-core.json $(1)/usr/share/rpcd/acl.d/
@@ -67,31 +68,54 @@ define Package/zora-core/postinst
 	fi
 
 	# Never touch fw4 or dnsmasq here (zero LAN interruption).
-	if [ -x /usr/bin/ucode ] && [ -f /usr/lib/ucode/lua.so ] && [ -f /usr/lib/ucode/ubus.so ] && [ -f /usr/lib/ucode/uloop.so ] && [ -f /usr/lib/ucode/fs.so ] && [ -x /etc/init.d/zora-daemon ] && /usr/bin/ucode -c /usr/sbin/zora-daemon >/dev/null 2>&1; then
-		chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
-		/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
-		/etc/init.d/zora-daemon enable >/dev/null 2>&1 || true
-		/etc/init.d/zora-daemon restart >/dev/null 2>&1 || true
-	else
-		_miss="missing ucode-mod-uloop"
-		if [ ! -x /usr/bin/ucode ]; then _miss="missing ucode"
-		elif [ ! -f /usr/lib/ucode/lua.so ]; then _miss="missing ucode-mod-lua"
-		elif [ ! -f /usr/lib/ucode/uloop.so ]; then _miss="missing ucode-mod-uloop"
-		elif [ ! -f /usr/lib/ucode/ubus.so ]; then _miss="missing ucode-mod-ubus"
-		elif [ ! -f /usr/lib/ucode/fs.so ]; then _miss="missing ucode-mod-fs"
-		else _miss="ucode syntax check failed"
-		fi
-		echo "zora-core: rpcd exec fallback ($${_miss})"
+	_zorad_mode="primary"
+	if [ -r /etc/zora/zorad.conf ]; then
+		_zorad_mode=$$(sed -n "s/^[[:space:]]*ZORAD_MODE=[\"' ]*\([^\"' #]*\).*/\1/p" /etc/zora/zorad.conf | tail -n 1)
+		[ -n "$${_zorad_mode}" ] || _zorad_mode="primary"
+	fi
+	if [ -x /usr/sbin/zorad ] && [ -x /etc/init.d/zorad ] && [ "$${_zorad_mode}" = "primary" ] && /usr/sbin/zorad --version >/dev/null 2>&1; then
 		if [ -x /etc/init.d/zora-daemon ]; then
 			/etc/init.d/zora-daemon stop >/dev/null 2>&1 || true
 			/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true
 		fi
-		chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+		if [ -x /etc/init.d/zora-watch ]; then
+			/etc/init.d/zora-watch stop >/dev/null 2>&1 || true
+			/etc/init.d/zora-watch disable >/dev/null 2>&1 || true
+		fi
+		chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
 		/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
-		ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+		/etc/init.d/zorad enable >/dev/null 2>&1 || true
+		/etc/init.d/zorad restart >/dev/null 2>&1 || true
+	else
+		if [ -x /usr/sbin/zorad ] && [ -x /etc/init.d/zorad ] && [ "$${_zorad_mode}" = "shadow" ] && /etc/init.d/zorad enabled >/dev/null 2>&1; then
+			/etc/init.d/zorad restart >/dev/null 2>&1 || true
+		fi
+		if [ -x /usr/bin/ucode ] && [ -f /usr/lib/ucode/lua.so ] && [ -f /usr/lib/ucode/ubus.so ] && [ -f /usr/lib/ucode/uloop.so ] && [ -f /usr/lib/ucode/fs.so ] && [ -x /etc/init.d/zora-daemon ] && /usr/bin/ucode -c /usr/sbin/zora-daemon >/dev/null 2>&1; then
+			chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+			/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+			/etc/init.d/zora-daemon enable >/dev/null 2>&1 || true
+			/etc/init.d/zora-daemon restart >/dev/null 2>&1 || true
+		else
+			_miss="missing ucode-mod-uloop"
+			if [ ! -x /usr/bin/ucode ]; then _miss="missing ucode"
+			elif [ ! -f /usr/lib/ucode/lua.so ]; then _miss="missing ucode-mod-lua"
+			elif [ ! -f /usr/lib/ucode/uloop.so ]; then _miss="missing ucode-mod-uloop"
+			elif [ ! -f /usr/lib/ucode/ubus.so ]; then _miss="missing ucode-mod-ubus"
+			elif [ ! -f /usr/lib/ucode/fs.so ]; then _miss="missing ucode-mod-fs"
+			else _miss="ucode syntax check failed"
+			fi
+			echo "zora-core: rpcd exec fallback ($${_miss})"
+			if [ -x /etc/init.d/zora-daemon ]; then
+				/etc/init.d/zora-daemon stop >/dev/null 2>&1 || true
+				/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true
+			fi
+			chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+			/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+			ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+		fi
+		/etc/init.d/zora-watch enable >/dev/null 2>&1
+		/etc/init.d/zora-watch restart >/dev/null 2>&1
 	fi
-	/etc/init.d/zora-watch enable >/dev/null 2>&1
-	/etc/init.d/zora-watch restart >/dev/null 2>&1
 
 	echo "zora-core: installed"
 }
@@ -101,6 +125,10 @@ endef
 define Package/zora-core/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
+	if [ -x /etc/init.d/zorad ]; then
+		/etc/init.d/zorad stop      >/dev/null 2>&1 || true
+		/etc/init.d/zorad disable   >/dev/null 2>&1 || true
+	fi
 	/etc/init.d/zora-watch stop     >/dev/null 2>&1
 	/etc/init.d/zora-watch disable  >/dev/null 2>&1
 	/etc/init.d/zora-daemon stop    >/dev/null 2>&1 || true

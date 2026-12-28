@@ -1,28 +1,33 @@
 #!/bin/sh
-# Zora (zora-core + luci-theme-zora) installer for OpenWrt
-# Usage: sh install.sh [--theme-only] [--no-start]
+# Zora (zora-core + luci-theme-zora + zorad v4) installer for OpenWrt
+# Usage: sh install.sh [--theme-only] [--no-start] [--v4|--v3]
 set -e
 
 THEME_ONLY=0
 NO_START=0
+RUNTIME_MODE="auto"
 for arg in "$@"; do
 	case "$arg" in
 		--theme-only) THEME_ONLY=1 ;;
 		--no-start)   NO_START=1 ;;
+		--v4)         RUNTIME_MODE="v4" ;;
+		--v3)         RUNTIME_MODE="v3" ;;
 		-h|--help)
 			cat <<'EOF'
-Usage: sh install.sh [--theme-only] [--no-start]
+Usage: sh install.sh [--theme-only] [--no-start] [--v4|--v3]
 
 Options:
   --theme-only  Install only luci-theme-zora (no lua, nftables, curl, or zora-core required)
   --no-start    Install files without enabling or restarting services
+  --v4          Force v4 Rust daemon (zorad) mode
+  --v3          Force v3 Lua (zora-daemon / rpcd) mode
   -h, --help    Show this help message
 EOF
 			exit 0
 			;;
 		*)
 			echo "error: unknown option: $arg" >&2
-			echo "Usage: sh install.sh [--theme-only] [--no-start]" >&2
+			echo "Usage: sh install.sh [--theme-only] [--no-start] [--v4|--v3]" >&2
 			exit 1
 			;;
 	esac
@@ -34,7 +39,30 @@ THEME="$HERE/luci-theme-zora"
 
 [ "$(id -u)" = "0" ] || { echo "error: must run as root" >&2; exit 1; }
 
-copy_tree() { [ -d "$1" ] || return 0; mkdir -p "$2"; (cd "$1" && tar -cf - .) | (cd "$2" && tar -xf -); }
+copy_tree() { [ -d "$1" ] || return 0; mkdir -p "$2"; (cd "$1" && tar -cf - .) | (cd "$2" && tar -xof -); }
+
+detect_arch() {
+	case "$(uname -m 2>/dev/null)" in
+		x86_64|amd64) echo "x86_64" ;;
+		aarch64|arm64) echo "aarch64" ;;
+		*) uname -m 2>/dev/null || echo "unknown" ;;
+	esac
+}
+
+test_zorad_bin() {
+	_bin="$1"
+	_ok=1
+	[ -f "$_bin" ] || return 1
+	if [ -x "$_bin" ] && "$_bin" --version >/dev/null 2>&1; then
+		return 0
+	fi
+	_tmp="/tmp/zorad-preflight.$$"
+	if cp "$_bin" "$_tmp" 2>/dev/null && chmod 755 "$_tmp" 2>/dev/null && "$_tmp" --version >/dev/null 2>&1; then
+		_ok=0
+	fi
+	rm -f "$_tmp" 2>/dev/null || true
+	return "$_ok"
+}
 
 add_pkg() {
 	case " $MISSING_PKGS " in
@@ -91,6 +119,42 @@ fi
 
 [ -d "$SRC" ] || { echo "error: root/ directory missing next to this script" >&2; exit 1; }
 
+# Detect host architecture and optional bundled v4 zorad binary
+ARCH=$(detect_arch)
+BUNDLED_ZORAD=""
+if [ -f "$HERE/bin/zorad-${ARCH}-musl" ]; then
+	BUNDLED_ZORAD="$HERE/bin/zorad-${ARCH}-musl"
+elif [ -f "$SRC/usr/sbin/zorad" ]; then
+	BUNDLED_ZORAD="$SRC/usr/sbin/zorad"
+fi
+
+USE_V4=0
+ZORAD_SRC=""
+case "$RUNTIME_MODE" in
+	v4)
+		if [ -n "$BUNDLED_ZORAD" ] && test_zorad_bin "$BUNDLED_ZORAD"; then
+			USE_V4=1
+			ZORAD_SRC="$BUNDLED_ZORAD"
+		elif [ -x /usr/sbin/zorad ] && /usr/sbin/zorad --version >/dev/null 2>&1; then
+			USE_V4=1
+			ZORAD_SRC="/usr/sbin/zorad"
+		else
+			echo "error: --v4 requested, but no runnable zorad binary found for arch '${ARCH}'" >&2
+			echo "       expected: $HERE/bin/zorad-${ARCH}-musl or $SRC/usr/sbin/zorad" >&2
+			exit 1
+		fi
+		;;
+	v3)
+		USE_V4=0
+		;;
+	auto)
+		if [ -n "$BUNDLED_ZORAD" ] && test_zorad_bin "$BUNDLED_ZORAD"; then
+			USE_V4=1
+			ZORAD_SRC="$BUNDLED_ZORAD"
+		fi
+		;;
+esac
+
 # Detect package manager for actionable install hints
 PKG_MGR="unknown"
 if command -v apk >/dev/null 2>&1; then
@@ -99,17 +163,26 @@ elif command -v opkg >/dev/null 2>&1; then
 	PKG_MGR="opkg"
 fi
 
-echo "==> preflight check (package manager: $PKG_MGR)"
+if [ "$USE_V4" = "1" ]; then
+	echo "==> preflight check (mode: v4 zorad, arch: $ARCH, package manager: $PKG_MGR)"
+else
+	echo "==> preflight check (mode: v3 lua, arch: $ARCH, package manager: $PKG_MGR)"
+fi
 NL='
 '
 MISSING_ITEMS=""
 MISSING_PKGS=""
 
-if ! command -v lua >/dev/null 2>&1; then
-	MISSING_ITEMS="${MISSING_ITEMS}  - lua (Lua 5.1 interpreter + luci.jsonc, nixio.fs, luci.sys)${NL}"
-	add_pkg "luci-lua-runtime"
-else
-	if ! lua -e 'require "luci.jsonc"; require "nixio.fs"; require "luci.sys"' < /dev/null >/dev/null 2>&1; then
+LUA_READY=0
+if command -v lua >/dev/null 2>&1 && lua -e 'require "luci.jsonc"; require "nixio.fs"; require "luci.sys"' < /dev/null >/dev/null 2>&1; then
+	LUA_READY=1
+fi
+
+if [ "$USE_V4" = "0" ]; then
+	if ! command -v lua >/dev/null 2>&1; then
+		MISSING_ITEMS="${MISSING_ITEMS}  - lua (Lua 5.1 interpreter + luci.jsonc, nixio.fs, luci.sys)${NL}"
+		add_pkg "luci-lua-runtime"
+	elif [ "$LUA_READY" != "1" ]; then
 		_mods=""
 		for _m in luci.jsonc nixio.fs luci.sys; do
 			lua -e "require '$_m'" < /dev/null >/dev/null 2>&1 || _mods="${_mods:+$_mods, }$_m"
@@ -182,7 +255,14 @@ zora_daemon_missing_reason() {
 }
 
 USE_DAEMON=0
-if zora_daemon_ready "$SRC/usr/sbin/zora-daemon"; then
+if [ "$USE_V4" = "1" ]; then
+	note_opt 1 "zorad (${ARCH} pure-Rust + CO-RE eBPF)"
+	if [ "$LUA_READY" = "1" ]; then
+		note_opt 1 "v3 Lua rollback fallback"
+	else
+		note_opt 0 "lua (optional v3 rollback fallback)"
+	fi
+elif zora_daemon_ready "$SRC/usr/sbin/zora-daemon"; then
 	USE_DAEMON=1
 	note_opt 1 "ucode-mod-lua+uloop (fast zora-daemon)"
 else
@@ -211,16 +291,34 @@ echo "    optional detected: ${OPT_DETECTED:-none}"
 echo "    optional missing:  ${OPT_MISSING:-none}"
 
 echo "==> installing zora-core files"
-copy_tree "$SRC" /
+if [ -f "$SRC/usr/sbin/zorad" ] && [ -e /usr/sbin/zorad ]; then
+	# Avoid ETXTBSY if zorad is currently running; binary is replaced atomically below.
+	(cd "$SRC" && tar --exclude='./usr/sbin/zorad' -cf - .) | (cd / && tar -xof -)
+else
+	copy_tree "$SRC" /
+fi
+if [ "$USE_V4" = "1" ] && [ -n "$ZORAD_SRC" ] && [ "$ZORAD_SRC" != "/usr/sbin/zorad" ]; then
+	echo "==> installing zorad binary ($ARCH)"
+	mkdir -p /usr/sbin
+	cp -f "$ZORAD_SRC" /usr/sbin/zorad.new
+	chmod 755 /usr/sbin/zorad.new
+	if ! /usr/sbin/zorad.new --version >/dev/null 2>&1; then
+		rm -f /usr/sbin/zorad.new 2>/dev/null || true
+		echo "error: staged /usr/sbin/zorad.new failed --version verification" >&2
+		exit 1
+	fi
+	mv -f /usr/sbin/zorad.new /usr/sbin/zorad
+fi
 if [ -d "$THEME" ]; then
 	install_theme
 fi
 
 echo "==> fixing permissions"
+chmod 755 /usr/sbin/zorad /etc/init.d/zorad 2>/dev/null || true
 chmod 755 /usr/libexec/rpcd/zora.core /usr/libexec/zora-realip /www/cgi-bin/zora-upload \
 	/usr/sbin/zora-watch /usr/sbin/zora-daemon /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect /usr/sbin/zora-update \
-	/etc/init.d/zora-watch /etc/init.d/zora-daemon /usr/lib/lua/zora
-chmod 644 /usr/lib/lua/zora/*.lua /usr/share/rpcd/acl.d/zora-core.json
+	/etc/init.d/zora-watch /etc/init.d/zora-daemon /usr/lib/lua/zora 2>/dev/null || true
+chmod 644 /usr/lib/lua/zora/*.lua /usr/share/rpcd/acl.d/zora-core.json 2>/dev/null || true
 chmod 644 /etc/zora/autodirect-priority.txt 2>/dev/null || true
 
 echo "==> preparing state directory"
@@ -234,15 +332,66 @@ if [ ! -s /etc/zora/features.json ]; then
 	fi
 fi
 chmod 600 /etc/zora/*.json 2>/dev/null || true
-ZORA_VER=$(sed -n 's/^return[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/usr/lib/lua/zora/version.lua" 2>/dev/null | head -n 1)
+ZORA_VER=""
+if [ "$USE_V4" = "1" ] && [ -x /usr/sbin/zorad ]; then
+	ZORA_VER=$(/usr/sbin/zorad --version 2>/dev/null | awk '{print $2}' | head -n 1)
+fi
+if [ -z "$ZORA_VER" ] && [ -f "$SRC/usr/lib/lua/zora/version.lua" ]; then
+	ZORA_VER=$(sed -n 's/^return[[:space:]]*"\([^"]*\)".*/\1/p' "$SRC/usr/lib/lua/zora/version.lua" 2>/dev/null | head -n 1)
+fi
 if [ -n "$ZORA_VER" ]; then
 	printf '%s\n' "$ZORA_VER" > /etc/zora/version
 	chmod 644 /etc/zora/version
 fi
 
-echo "==> patching LuCI real-IP logger"
-if lua /usr/libexec/zora-realip < /dev/null >/dev/null 2>&1; then
-	/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+if command -v lua >/dev/null 2>&1 && [ -f /usr/libexec/zora-realip ]; then
+	echo "==> patching LuCI real-IP logger"
+	if lua /usr/libexec/zora-realip < /dev/null >/dev/null 2>&1; then
+		/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+	fi
+fi
+
+if [ "$USE_V4" = "1" ]; then
+	if [ "$NO_START" = "1" ]; then
+		echo "==> skipping service start (--no-start)"
+		exit 0
+	fi
+	echo "==> enabling zorad service (v4 mode)"
+	if [ -x /etc/init.d/zora-daemon ]; then
+		/etc/init.d/zora-daemon stop >/dev/null 2>&1 || true
+		/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true
+	fi
+	if [ -x /etc/init.d/zora-watch ]; then
+		/etc/init.d/zora-watch stop >/dev/null 2>&1 || true
+		/etc/init.d/zora-watch disable >/dev/null 2>&1 || true
+	fi
+	[ -f /usr/libexec/rpcd/zora.core ] && chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	/etc/init.d/zorad enable >/dev/null 2>&1 || true
+	/etc/init.d/zorad restart >/dev/null 2>&1 || true
+
+	_i=0
+	_ok=0
+	while [ "$_i" -lt 5 ]; do
+		if ubus -S call zora.core status >/dev/null 2>&1; then
+			_ok=1
+			break
+		fi
+		sleep 1
+		_i=$((_i + 1))
+	done
+	if [ "$_ok" = "1" ]; then
+		echo "==> OK: zora.core is answering on ubus (zorad v4)"
+	else
+		echo "==> WARN: ubus did not answer yet, check /etc/init.d/zorad status_detail"
+	fi
+	printf '\nInstalled Zora (v4 zorad; instant rollback: /etc/init.d/zorad rollback).\n'
+	exit 0
+fi
+
+if [ -x /etc/init.d/zorad ]; then
+	/etc/init.d/zorad stop >/dev/null 2>&1 || true
+	/etc/init.d/zorad disable >/dev/null 2>&1 || true
 fi
 
 if zora_daemon_ready /usr/sbin/zora-daemon && [ -x /etc/init.d/zora-daemon ]; then

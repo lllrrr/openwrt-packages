@@ -67,7 +67,7 @@ function instance(up, upstream) {
  * @returns {function(Object): Object} An answer with the uplinks wwan, wan and hy, and one name that no uplink can have.
  */
 function uplinkList() {
-	return function() { return { schema: 1, uplinks: [ 'wwan', 'wan', 'bad name', 'hy' ] }; };
+	return function() { return { schema: 2, uplinks: [ 'wwan', 'wan', 'bad name', 'hy' ] }; };
 }
 
 test('the protocol registers the sentence of each reason code', function() {
@@ -142,7 +142,7 @@ test('the dial gate selector says why the uplinks are not known and still lists 
 		{ answer: function() { return 6; }, says: /This login may not read the uplinks of connectivityd/ },
 		{ answer: function() { return 7; }, says: /connectivityd did not answer in time/ },
 		{ answer: function() { return 9; }, says: /The uplinks of connectivityd could not be read/ },
-		{ answer: function() { return { schema: 1 }; }, says: /The uplinks of connectivityd could not be read/ },
+		{ answer: function() { return { schema: 2 }; }, says: /The uplinks of connectivityd could not be read/ },
 		{ answer: function() { throw new Error('XHR request aborted by browser'); }, says: /The uplinks of connectivityd could not be read/ }
 	];
 	let i, f, o;
@@ -382,5 +382,21 @@ test('per-link download and upload bandwidth fields validate Brutal rates and BB
 	[ '10', '0 mbps', '-5 mbps', 'fast', '10.5 mbps' ].forEach(function(bad) {
 		assert.equal(down.validate.call(down, 'hy', bad), f.hy.REASONS.BANDWIDTH_INVALID, 'expected invalid: ' + bad);
 		assert.equal(up.validate.call(up, 'hy', bad), f.hy.REASONS.BANDWIDTH_INVALID, 'expected invalid: ' + bad);
+	});
+});
+
+test('max_links validates auto, 0, and 1..16 with multilink dependencies', function() {
+	const f = openForm(network(), uplinkList());
+	const ml = f.options.max_links;
+
+	assert.equal(ml.placeholder, 'auto');
+	assert.deepEqual(ml.dependencies, [ [ 'multilink', 'auto' ], [ 'multilink', '1' ] ]);
+
+	[ '', '0', 'auto', 'AUTO', '1', '8', '12', '16' ].forEach(function(valid) {
+		assert.equal(ml.validate.call(ml, 'hy', valid), true, 'expected valid: ' + valid);
+	});
+
+	[ '-1', '17', '100', '01', '1.5', 'many' ].forEach(function(bad) {
+		assert.equal(ml.validate.call(ml, 'hy', bad), f.hy.REASONS.MAX_LINKS_INVALID, 'expected invalid: ' + bad);
 	});
 });
