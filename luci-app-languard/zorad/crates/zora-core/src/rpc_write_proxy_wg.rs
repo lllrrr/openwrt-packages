@@ -737,6 +737,98 @@ impl ZoraDispatcher {
                 })
             }
 
+            "probe_one" | "add_member" => {
+                let target = param_str(params, "target", "").trim().to_ascii_lowercase();
+                if !valid_domain_token(&target) || target.parse::<IpAddr>().is_ok() {
+                    return err_running("invalid domain target");
+                }
+                if !Path::new(AUTODIRECT_BIN).exists() {
+                    return err_running("未安装 /usr/sbin/zora-autodirect");
+                }
+                if is_autodirect_running() {
+                    return err_running("AutoDirect 正在运行中，请稍候");
+                }
+                let (subcmd, timeout_secs) = if action == "probe_one" {
+                    ("probe", 30)
+                } else {
+                    ("add", 20)
+                };
+                let (code, stdout, stderr) =
+                    match run_cmd_bounded(AUTODIRECT_BIN, &[subcmd, &target], timeout_secs).await {
+                        Ok(res) => res,
+                        Err(e) => return err_running(e),
+                    };
+                let line = stdout
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("")
+                    .trim();
+                let parsed: Value = match serde_json::from_str::<Value>(line) {
+                    Ok(v) if v.is_object() => v,
+                    _ => {
+                        let detail = stderr.trim();
+                        let msg = if !detail.is_empty() {
+                            format!(
+                                "zora-autodirect {subcmd} failed (rc={code}): {}",
+                                detail.chars().take(200).collect::<String>()
+                            )
+                        } else {
+                            format!("zora-autodirect {subcmd} returned invalid json (rc={code})")
+                        };
+                        return err_running(msg);
+                    }
+                };
+                if parsed.get("success").and_then(Value::as_bool) != Some(true) {
+                    let msg = parsed
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("zora-autodirect {subcmd} failed (rc={code})"));
+                    return err_running(msg);
+                }
+                if action == "probe_one" {
+                    let ok = parsed.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                    let grade = parsed.get("grade").and_then(Value::as_str).unwrap_or("");
+                    append_evlog(
+                        &self.cfg.tmp_dir,
+                        "info",
+                        "autodirectact",
+                        &format!("probe_one target={target} ok={ok} grade={grade}"),
+                    );
+                    json!({
+                        "success": true,
+                        "running": true,
+                        "probe": parsed,
+                    })
+                } else {
+                    let rule = parsed
+                        .get("rule")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let already = parsed
+                        .get("already_member")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    self.invalidate_path(&self.state_path("autodirect_state.json"));
+                    append_evlog(
+                        &self.cfg.tmp_dir,
+                        "info",
+                        "autodirectact",
+                        &format!("add_member target={target} rule={rule} already_member={already}"),
+                    );
+                    json!({
+                        "success": true,
+                        "running": true,
+                        "target": parsed.get("target").cloned().unwrap_or_else(|| json!(target)),
+                        "rule": rule,
+                        "already_member": already,
+                    })
+                }
+            }
+
             "run" | "dry_run" => {
                 if !Path::new(AUTODIRECT_BIN).exists() {
                     return err_running("未安装 /usr/sbin/zora-autodirect");
@@ -3321,6 +3413,8 @@ mod tests {
             ("proxybudgetset", disp.rpc_proxybudgetset(&json!({"kind": "node", "name": "HK", "mult": 1.5}))),
             ("proxyledgerprune", disp.rpc_proxyledgerprune(&json!({"mode": "stale"}))),
             ("autodirectact", disp.rpc_autodirectact(&json!({"action": "toggle"})).await),
+            ("autodirectact:probe_one", disp.rpc_autodirectact(&json!({"action": "probe_one", "target": "cdn.example.com"})).await),
+            ("autodirectact:add_member", disp.rpc_autodirectact(&json!({"action": "add_member", "target": "cdn.example.com"})).await),
             ("wgadd", disp.rpc_wgadd(&json!({"name": "phone"})).await),
             ("wgdel", disp.rpc_wgdel(&json!({"pubkey": TEST_PUBKEY_2})).await),
             ("wgpeerips", disp.rpc_wgpeerips(&json!({"pubkey": TEST_PUBKEY_2, "allowed_ips": "10.66.0.2/32"})).await),
@@ -3612,6 +3706,27 @@ mod tests {
             .await;
         assert_eq!(hr["success"], true);
         assert_eq!(hr["run_hour"], 5);
+    }
+
+    #[tokio::test]
+    async fn test_autodirectact_probe_one_and_add_member_validation() {
+        let sd = TestDir::new("ad-probe-state");
+        let td = TestDir::new("ad-probe-tmp");
+        let disp = make_dispatcher(sd.path(), td.path(), false).await;
+
+        for action in ["probe_one", "add_member"] {
+            for bad in ["", "localhost", "foo..bar.com", "a.com;id", "1.2.3.4", "https://a.com", "-a.com"] {
+                let res = disp
+                    .rpc_autodirectact(&json!({"action": action, "target": bad}))
+                    .await;
+                assert_eq!(res["success"], false, "action={action} bad={bad:?} should fail");
+                assert_eq!(res["running"], true, "action={action} bad={bad:?} should set running");
+                assert_eq!(
+                    res["error"], "invalid domain target",
+                    "action={action} bad={bad:?} unexpected error"
+                );
+            }
+        }
     }
 
     #[tokio::test]

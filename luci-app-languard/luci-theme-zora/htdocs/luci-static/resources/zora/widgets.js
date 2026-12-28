@@ -2415,7 +2415,7 @@ return baseclass.extend({
 			failDot.hidden = !showDot;
 			if (showDot) {
 				var dotTip = (en ? 'Check failed' : '检测失败') +
-					(consec > 1 ? (en ? (' (' + consec + ' nights)') : ('（连续 ' + consec + ' 晚）')) : '') +
+					(consec > 1 ? (en ? (' (' + consec + ' runs in a row)') : ('（连续 ' + consec + ' 次）')) : '') +
 					(errMsg ? (': ' + errMsg) : '');
 				if (failDot.getAttribute('data-tip') !== dotTip) failDot.setAttribute('data-tip', dotTip);
 				if (failDot.getAttribute('aria-label') !== dotTip) failDot.setAttribute('aria-label', dotTip);
@@ -2468,6 +2468,10 @@ return baseclass.extend({
 			dryRun.running ? 1 : 0, dryTs, dryLog.length, dryLog.length ? dryLog[dryLog.length - 1] : '',
 			this._adDryOpen ? 1 : 0, this._adDryPending ? 1 : 0, this._adDryDismissed ? 1 : 0,
 			candidates.length + ':' + candidates.slice(0, 30).map(function(c) { return (c.domain || '') + '~' + (c.bytes || 0) + '~' + (c.hits || 1) + '~' + (c.in_priority ? 1 : 0); }).join(','),
+			candidates.slice(0, 30).map(function(c) {
+				var p = (self._adProbeState && self._adProbeState[c.domain || '']) || null;
+				return p ? [p.state || '', p.tls_s != null ? p.tls_s : '', p.code != null ? p.code : '', p.grade || '', p.rule || '', p.host || '', p.error || ''].join('~') : '';
+			}).join(','),
 			priorities.length + ':' + priorities.slice(0, 70).join(',')
 		].join('|');
 
@@ -2493,30 +2497,59 @@ return baseclass.extend({
 
 			var candHtml = candidates.length
 				? '<div class="zora-ad-list">' + candidates.slice(0, 30).map(function(c) {
+					var domName = c.domain || '';
 					var pri = !!c.in_priority;
-					var priLabel = pri ? (en ? 'Unqueue' : '移出测速') : (en ? 'Queue Test' : '加入测速');
-					var priTip = pri ? (en ? 'Remove from the test queue' : '移出待测速名单') : (en ? 'Does not switch direct immediately; probed first on the next run and routed direct when reachable' : '不会立刻切直连；下次巡检优先检测，通过后自动切直连');
+					var probe = (self._adProbeState && self._adProbeState[domName]) || null;
+					var probeState = probe && probe.state ? probe.state : '';
 					var keepTip = en ? 'Confirm this domain should stay proxied and stop suggesting it' : '确认该域名应走代理，不再提示';
-					return '<div class="zora-ad-row"><div class="zora-ad-main"><span class="mono zora-ad-dom" title="' + esc(c.domain) + '">' + esc(c.domain) + '</span>' +
-						'<span class="zora-muted-note tabular">' + fmtBytes(c.bytes || 0) + ' · ' + Number(c.hits || 1) + (en ? ' hits' : ' 次') + (pri ? (en ? ' · Queued' : ' · 待测速') : '') + '</span></div>' +
-						'<div class="zora-ad-actions"><button type="button" class="micro-pill is-xs' + (pri ? ' is-active' : '') + '" data-ad-act="' + (pri ? 'unprioritize' : 'prioritize') + '" data-ad-target="' + esc(c.domain) + '" title="' + esc(writable ? priTip : roTitle) + '"' + (!writable ? ' disabled' : '') + '>' + esc(priLabel) + '</button>' +
-						'<button type="button" class="btn-ghost is-xs" data-ad-act="ignore" data-ad-target="' + esc(c.domain) + '" title="' + esc(keepTip) + '">' + (en ? 'Keep Proxy' : '保持代理') + '</button></div></div>';
+					var probeTip = en ? 'Test direct reachability now without changing active rules' : '立即临时直连测试该域名，不修改当前规则';
+					var retestTip = en ? 'Retest direct reachability' : '重新直连测试';
+					var metaBits = fmtBytes(c.bytes || 0) + ' · ' + Number(c.hits || 1) + (en ? ' hits' : ' 次') + (pri ? (en ? ' · Queued' : ' · 待测速') : '');
+					var probeHtml = '', actsHtml = '';
+					if (probeState === 'probing') {
+						actsHtml = '<button type="button" class="micro-pill is-xs" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" disabled>' + esc(en ? 'Testing…' : '测试中…') + '</button>';
+					} else if (probeState === 'ok') {
+						var okBits = [en ? 'Direct OK' : '可直连'];
+						if (probe.tls_s != null && probe.tls_s !== '' && isFinite(Number(probe.tls_s))) okBits.push((Math.round(Number(probe.tls_s) * 100) / 100) + 's');
+						if (probe.code != null && probe.code !== '') okBits.push(String(probe.code));
+						var okTitle = okBits.join(' · ') + (probe.host ? (' · ' + probe.host) : '') + (probe.grade ? (' · ' + probe.grade) : '') + (probe.rule ? (' · ' + probe.rule) : '');
+						probeHtml = '<span class="zora-ad-probe-res is-ok" title="' + esc(okTitle) + '">' + esc(okBits.join(' · ')) + '</span>';
+						actsHtml = '<button type="button" class="micro-pill is-xs is-active" data-ad-act="add_member" data-ad-target="' + esc(domName) + '" title="' + esc(en ? 'Add this domain to the direct group' : '将该域名加入直连分组') + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Add Direct' : '加入直连') + '</button>' +
+							'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(retestTip) + '" aria-label="' + esc(retestTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_REFRESH + '</button>';
+					} else if (probeState === 'fail' || probeState === 'error') {
+						var failReason = '';
+						if (probeState === 'error') failReason = probe.error || (en ? 'Probe failed' : '测试失败');
+						else if (probe.error) failReason = String(probe.error);
+						else if (probe.code != null && probe.code !== '') failReason = 'code=' + String(probe.code);
+						else if (probe.grade) failReason = String(probe.grade);
+						else failReason = en ? 'Timeout' : '超时';
+						var failText = (en ? 'Not direct' : '不可直连') + ' · ' + failReason;
+						probeHtml = '<span class="zora-ad-probe-res is-fail" title="' + esc(failText) + '">' + esc(failText) + '</span>';
+						actsHtml = '<button type="button" class="btn-ghost is-xs" data-ad-act="ignore" data-ad-target="' + esc(domName) + '" title="' + esc(keepTip) + '">' + esc(en ? 'Keep Proxy' : '保持代理') + '</button>' +
+							'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(retestTip) + '" aria-label="' + esc(retestTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_REFRESH + '</button>';
+					} else {
+						actsHtml = '<button type="button" class="micro-pill is-xs' + (pri ? ' is-active' : '') + '" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(writable ? probeTip : roTitle) + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Direct Test' : '直连测试') + '</button>' +
+							'<button type="button" class="btn-ghost is-xs" data-ad-act="ignore" data-ad-target="' + esc(domName) + '" title="' + esc(keepTip) + '">' + esc(en ? 'Keep Proxy' : '保持代理') + '</button>';
+					}
+					return '<div class="zora-ad-row"><div class="zora-ad-main"><span class="mono zora-ad-dom" title="' + esc(domName) + '">' + esc(domName) + '</span>' +
+						'<span class="zora-muted-note tabular">' + metaBits + '</span>' + probeHtml + '</div>' +
+						'<div class="zora-ad-actions">' + actsHtml + '</div></div>';
 				}).join('') + '</div>'
 				: emptyBox(en ? 'No fallback domains waiting for a direct test' : '暂无待检测的兜底域名');
 
 			var priHtml = priorities.length
-				? '<div class="zora-ad-pri-box zora-ad-pri-wrap"><div class="zora-field-label" style="margin-bottom:4px;">' + (en ? ('Test Queue (' + priorities.length + ')') : ('待测速名单 (' + priorities.length + ')')) + '</div><div class="zora-chip-list">' +
+				? '<details class="zora-ad-pri-box zora-ad-pri-wrap"><summary class="zora-ad-pri-sum">' + esc(en ? ('Test Queue (' + priorities.length + ')') : ('待测速名单 (' + priorities.length + ')')) + '</summary><div class="zora-chip-list">' +
 					priorities.slice(0, 70).map(function(p) {
-						var rmLbl = en ? 'Remove from the test queue' : '移出待测速名单';
+						var rmLbl = (en ? 'Unqueue' : '移出测速');
 						return '<span class="zora-chip zora-ad-chip mono">' + esc(p) + (writable ? '<button type="button" class="zora-chip-x" data-ad-act="unprioritize" data-ad-target="' + esc(p) + '" title="' + rmLbl + '" aria-label="' + rmLbl + '">' + SVG_CLEAR + '</button>' : '') + '</span>';
-					}).join('') + '</div></div>' : '';
+					}).join('') + '</div></details>' : '';
 
 			var statusBanner = '';
 			if (failing) {
-				var failHead = (en ? 'Check failed' : '检测失败') + (consec > 1 ? (en ? (' (' + consec + ' nights in a row)') : ('（连续 ' + consec + ' 晚）')) : '');
+				var failHead = (en ? 'Check failed' : '检测失败') + (consec > 1 ? (en ? (' (' + consec + ' runs in a row)') : ('（连续 ' + consec + ' 次）')) : '');
 				statusBanner = '<div class="zora-ad-fail-banner" role="alert"><strong>' + esc(failHead) + '</strong>' + (errMsg ? (' <span class="mono">' + esc(errMsg) + '</span>') : '') + '</div>';
 			} else if (lastRun.status === 'no_candidates') {
-				statusBanner = '<div class="zora-ad-ok-note">' + esc(en ? 'No new domains found last run; rules unchanged' : '昨晚无新发现域名，规则未变动') + '</div>';
+				statusBanner = '<div class="zora-ad-ok-note">' + esc(en ? 'No new domains found in last run; rules unchanged' : '上次无新发现域名，规则未变动') + '</div>';
 			}
 			var roBanner = !writable ? '<div class="zora-ad-readonly-note">' + esc(roTitle) + '</div>' : '';
 			return statusBanner + roBanner + summaryHtml + dryHtml + candHtml + priHtml;
@@ -2536,13 +2569,49 @@ return baseclass.extend({
 			btn.addEventListener('click', function() {
 				var act = btn.getAttribute('data-ad-act'), tgt = btn.getAttribute('data-ad-target');
 				if (!act || !tgt) return;
+				if (act === 'probe_one') {
+					if (btn.disabled) return;
+					self._adProbeState = self._adProbeState || {};
+					self._adProbeState[tgt] = { state: 'probing' };
+					self.updateAutoDirect();
+					zrpc.callAutoDirectAct('probe_one', tgt).then(function(res) {
+						if (res && res.success === false) throw new Error(res.error || (en ? 'Probe failed' : '测试失败'));
+						var ok = !!(res && res.ok === true);
+						self._adProbeState[tgt] = {
+							state: ok ? 'ok' : 'fail',
+							tls_s: res ? res.tls_s : null,
+							code: res ? res.code : '',
+							host: res ? res.host : '',
+							grade: res ? res.grade : '',
+							rule: res ? res.rule : '',
+							error: res ? (res.error || '') : ''
+						};
+						self.updateAutoDirect();
+					}).catch(function(err) {
+						self._adProbeState[tgt] = { state: 'error', error: (err && err.message) ? err.message : '' };
+						toast((en ? 'Direct test failed: ' : '直连测试失败: ') + ((err && err.message) || ''), 'danger');
+						self.updateAutoDirect();
+					});
+					return;
+				}
 				btn.disabled = true;
-				zrpc.callAutoDirectAct(act, tgt).then(function() {
-					toast(act === 'ignore' ? (en ? ('Kept as proxy: ' + tgt) : ('已设为保持代理: ' + tgt)) : (act === 'prioritize' ? (en ? ('Queued for test: ' + tgt) : ('已加入测速: ' + tgt)) : (en ? ('Removed from test queue: ' + tgt) : ('已移出测速: ' + tgt))), 'ok');
+				var adReq = act === 'add_member' ? zrpc.callAutoDirectAct('add_member', tgt) : zrpc.callAutoDirectAct(act, tgt);
+				adReq.then(function(res) {
+					if (res && res.success === false) throw new Error(res.error || (en ? 'Action failed' : '操作失败'));
+					if (act === 'add_member') {
+						toast(en ? ('Added direct: ' + tgt) : ('已加入直连: ' + tgt), 'ok');
+						if (self._adProbeState) delete self._adProbeState[tgt];
+					} else if (act === 'ignore') {
+						toast(en ? ('Kept as proxy: ' + tgt) : ('已设为保持代理: ' + tgt), 'ok');
+						if (self._adProbeState) delete self._adProbeState[tgt];
+					} else {
+						toast(act === 'unprioritize' ? (en ? ('Removed from test queue: ' + tgt) : ('已移出测速: ' + tgt)) : (en ? ('Updated: ' + tgt) : ('已更新: ' + tgt)), 'ok');
+					}
 					return safeCall(zrpc.callAutoDirectView());
 				}).then(function(res) {
-					if (res && res.success !== false) { self.data.autodirect = res; self.updateAutoDirect(); }
-				}).catch(function(err) { btn.disabled = false; toast((en ? 'Action failed: ' : '操作失败: ') + (err.message || ''), 'danger'); });
+					if (res && res.success !== false) self.data.autodirect = res;
+					self.updateAutoDirect();
+				}).catch(function(err) { btn.disabled = false; toast((en ? 'Action failed: ' : '操作失败: ') + ((err && err.message) || ''), 'danger'); self.updateAutoDirect(); });
 			});
 		});
 	},

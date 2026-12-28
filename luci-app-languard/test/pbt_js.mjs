@@ -1920,27 +1920,39 @@ check('P6.12 AutoDirect UX copy is plain-language and preserves IDs/RPC actions'
 	assert.ok(i18nSrc.includes("'card.autodirect.badge': ['自动直连', 'Auto-Direct']"), 'card badge must be 自动直连 / Auto-Direct');
 	assert.ok(i18nSrc.includes('自动检测掉入兜底代理的域名，可直连的切到直连'), 'card desc explanation missing');
 	assert.ok(widgetsSrc.includes('自动检测掉入兜底代理的域名，可直连的切到直连') && widgetsSrc.includes('Patrols fallback-proxied domains and routes reachable ones direct'), 'card hint/tooltip missing');
-	for (const label of ['新发现', '待测速', '已直连', '上次检查', '加入测速', '移出测速', '保持代理', '模拟检测结果', '待测速名单', '昨晚无新发现域名，规则未变动', '暂无待检测的兜底域名']) {
+	for (const label of ['新发现', '待测速', '已直连', '上次检查', '直连测试', '加入直连', '保持代理', '模拟检测结果', '待测速名单', '上次无新发现域名，规则未变动', '暂无待检测的兜底域名']) {
 		assert.ok(widgetsSrc.includes(label), `AutoDirect copy missing: ${label}`);
 	}
-	for (const tip of ['最近掉入兜底代理、尚未处理的域名', '下次巡检优先检测直连可达性', '已同步到 Honk 直连分组的域名', '不会立刻切直连；下次巡检优先检测，通过后自动切直连', '确认该域名应走代理，不再提示', '仅预览检测结果，不修改规则']) {
+	for (const tip of ['最近掉入兜底代理、尚未处理的域名', '下次巡检优先检测直连可达性', '已同步到 Honk 直连分组的域名', '立即临时直连测试该域名，不修改当前规则', '确认该域名应走代理，不再提示', '仅预览检测结果，不修改规则']) {
 		assert.ok(widgetsSrc.includes(tip), `AutoDirect tooltip missing: ${tip}`);
 	}
-	assert.ok(widgetsSrc.includes('Preview Result') && widgetsSrc.includes('Queue Test') && widgetsSrc.includes('Unqueue') && widgetsSrc.includes('Keep Proxy'), 'AutoDirect English labels missing');
-	for (const oldCopy of ['待审兜底', '优先队列', '已晋升直连', '上次运行', '优先直连', '取消优先', '试运行输出', 'Dry Run Output', '优先探测白名单', '昨晚无新增候选', '当前暂无落入 Final 兜底组', 'Prioritize', 'Unprioritize']) {
+	assert.ok(widgetsSrc.includes('Preview Result') && widgetsSrc.includes('Direct Test') && widgetsSrc.includes('Add Direct') && widgetsSrc.includes('Keep Proxy') && widgetsSrc.includes('Testing…') && widgetsSrc.includes('runs in a row'), 'AutoDirect English labels missing');
+	for (const oldCopy of ['待审兜底', '优先队列', '已晋升直连', '上次运行', '优先直连', '取消优先', '试运行输出', 'Dry Run Output', '优先探测白名单', '昨晚无新增候选', '当前暂无落入 Final 兜底组', 'Prioritize', 'Unprioritize', 'Queue Test', '加入测速']) {
 		assert.ok(!widgetsSrc.includes(oldCopy), `old AutoDirect jargon still present in widgets.js: ${oldCopy}`);
 	}
+	assert.ok(!/昨晚|连续[^'"\n]{0,12}晚|\bnights\b/.test(widgetsSrc), 'AutoDirect 晚/nights copy must be replaced with 次/runs');
+	assert.ok(!settingsSrc.includes('nights') && !/连续[^'"\n]{0,12}晚/.test(settingsSrc), 'Settings AutoDirect 晚/nights copy must be replaced with 次/runs');
+	assert.ok(widgetsSrc.includes("'（连续 ' + consec + ' 次）'") && widgetsSrc.includes('runs in a row'), 'AutoDirect failure streak copy must use 次/runs');
+	assert.ok(settingsSrc.includes("L('（连续 ' + consec + ' 次）', ' (' + consec + ' runs in a row)')"), 'Settings failure streak copy must use 次/runs');
+	// Probe state machine: per-domain state, explicit Direct Test -> Add Direct / Keep Proxy.
+	assert.ok(widgetsSrc.includes('self._adProbeState') && widgetsSrc.includes("state: 'probing'") && widgetsSrc.includes("var ok = !!(res && res.ok === true);"), 'AutoDirect probe state machine missing');
+	for (const field of ['tls_s:', 'code:', 'host:', 'grade:', 'rule:', 'error:']) {
+		assert.ok(widgetsSrc.includes(field), `AutoDirect probe state field missing: ${field}`);
+	}
+	assert.ok(widgetsSrc.includes("callAutoDirectAct('probe_one'") && widgetsSrc.includes("callAutoDirectAct('add_member'"), 'AutoDirect probe/add RPC actions missing');
+	assert.ok(widgetsSrc.includes('zora-ad-probe-res') && widgetsSrc.includes('data-ad-act="probe_one"') && widgetsSrc.includes('data-ad-act="add_member"') && widgetsSrc.includes('data-ad-act="ignore"'), 'AutoDirect probe/add/ignore row actions missing');
+	assert.ok(widgetsSrc.includes('delete self._adProbeState[tgt]') && widgetsSrc.includes('zora-ad-pri-wrap'), 'AutoDirect probe cleanup or collapsible priority box missing');
 	assert.ok(settingsSrc.includes("L('自动直连', 'Auto-Direct')") && settingsSrc.includes('自动检测掉入兜底代理的域名，可直连的切到直连'), 'Settings AutoDirect title/desc must match plain wording');
 	assert.ok(settingsSrc.includes("L('模拟检测', 'Preview')") && settingsSrc.includes('仅预览检测结果，不修改规则'), 'Settings preview button/tooltip missing');
 	assert.ok(settingsSrc.includes("L('上次检查', 'Checked')") && settingsSrc.includes('已直连 '), 'Settings checked/direct summary missing');
 	// Preserve IDs, data-ad-act values and RPC action names.
-	for (const id of ["id: 'zora-ad-toggle'", "id: 'zora-ad-dryrun'", "id: 'zora-ad-settings'"]) {
+	for (const id of ["id: 'zora-ad-toggle'", "id: 'zora-ad-dryrun'", "id: 'zora-ad-settings'", "id: 'zora-ad-mode'", "id: 'zora-ad-fail-dot'", "id: 'zora-ad-hint'"]) {
 		assert.ok(widgetsSrc.includes(id), `AutoDirect widget id changed/missing: ${id}`);
 	}
 	for (const id of ['id="zora-ad-set-en"', 'id="zora-ad-set-dry"', 'id="zora-ad-set-run"', 'id="zora-ad-set-save"']) {
 		assert.ok(settingsSrc.includes(id), `AutoDirect settings id changed/missing: ${id}`);
 	}
-	assert.ok(widgetsSrc.includes("data-ad-act=\"' + (pri ? 'unprioritize' : 'prioritize') + '\"") && widgetsSrc.includes('data-ad-act="ignore"'), 'data-ad-act values must stay prioritize/unprioritize/ignore');
+	assert.ok(widgetsSrc.includes('data-ad-act="unprioritize"'), 'legacy priority remove action must stay for backwards compat');
 	for (const act of ["callAutoDirectAct('set_enabled'", "callAutoDirectAct('set_config'", "callAutoDirectAct('dry_run'", "callAutoDirectAct('run'"]) {
 		assert.ok(settingsSrc.includes(act), `AutoDirect RPC action changed/missing: ${act}`);
 	}
@@ -2146,7 +2158,7 @@ check('P6.18 Overview row-level icon buttons: shared .zora-act-ico, flows/domain
 	assert.ok(widgetsSrc.includes("box.querySelector('[data-ad-dry-open]')") && widgetsSrc.includes("box.querySelector('[data-ad-dry-close]')") && widgetsSrc.includes("box.querySelector('[data-ad-dry-refresh]')"), 'AutoDirect dry-run callbacks must remain');
 	// Preserve Curfew text buttons and AutoDirect row text actions (not part of icon conversion).
 	assert.ok(widgetsSrc.includes('zora-gc-perm-btn') && widgetsSrc.includes('zora-gc-rel-btn') && widgetsSrc.includes('zora-gc-sched-btn'), 'Curfew row text buttons must remain');
-	assert.ok(widgetsSrc.includes("(en ? 'Queue Test' : '加入测速')") && widgetsSrc.includes("(en ? 'Unqueue' : '移出测速')") && widgetsSrc.includes("(en ? 'Keep Proxy' : '保持代理')"), 'AutoDirect row text buttons must remain');
+	assert.ok(widgetsSrc.includes("(en ? 'Direct Test' : '直连测试')") && widgetsSrc.includes("(en ? 'Add Direct' : '加入直连')") && widgetsSrc.includes("(en ? 'Unqueue' : '移出测速')") && widgetsSrc.includes("(en ? 'Keep Proxy' : '保持代理')"), 'AutoDirect row text buttons must remain');
 });
 
 check('P6.20 Topology drawer back button: overview parent tracking, fallback inference, highlight clear, light/dark styles', () => {
@@ -2769,6 +2781,42 @@ check('P6.23 Dashboard header-left 3-tier primitives: live status, unified badge
 	assert.ok(/\.card-head-left\s*\{[^}]*display:\s*flex[^}]*align-items:\s*center[^}]*gap:\s*6px[^}]*flex-wrap:\s*nowrap[^}]*min-width:\s*0/.test(css), 'card-head-left alignment must be unified flex/center/gap6/nowrap');
 	assert.ok(/E\('div', \{ 'class': 'card-head-left' \}, \[E\('h2', \{ 'class': 'card-title' \}, meta\.title\)\]\)[\s\S]{0,3000}?appsBody/.test(overviewSrc), 'Apps h2.card-title must be wrapped in .card-head-left');
 	assert.ok(/if \(id === 'qos'\) \{[\s\S]*?E\('div', \{ 'class': 'card-head-left' \}, \[E\('h2', \{ 'class': 'card-title' \}, meta\.title\)\]\)[\s\S]*?zora-qos-widget-body/.test(overviewSrc), 'QoS h2.card-title must be wrapped in .card-head-left');
+});
+
+check('P6.24 AutoDirect excluded domains searchable table: no textarea, search, normalize/dedup, remove, dirty, array payload', () => {
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	// Textarea replaced by structured searchable table/list.
+	assert.ok(!settingsSrc.includes('zora-ad-set-excl') && !/<textarea[^>]*zora-ad-set-excl/.test(settingsSrc), 'Auto-Direct exclude textarea must be removed');
+	for (const id of ['zora-ad-excl-wrap', 'zora-ad-excl-count', 'zora-ad-excl-search', 'zora-ad-excl-input', 'zora-ad-excl-add-btn', 'zora-ad-excl-list']) {
+		assert.ok(settingsSrc.includes(id), `exclude table id missing: ${id}`);
+	}
+	for (const copy of ['已排除 ', 'excluded', '搜索排除域名…', 'Search excluded domains…', '添加', 'Add', '暂无排除域名', 'No excluded domains yet', '没有匹配的域名', 'No matching domains']) {
+		assert.ok(settingsSrc.includes(copy), `exclude table copy missing: ${copy}`);
+	}
+	// Normalization/validation/dedup and state wiring.
+	assert.ok(settingsSrc.includes('normalizeAdExclDomain') && settingsSrc.includes('isValidAdExclDomain'), 'exclude normalize/validate helpers missing');
+	assert.ok(settingsSrc.includes("s.replace(/^[a-z][a-z0-9+.-]*:\\/\\//, '')") && settingsSrc.includes("s = s.replace(/^\\/+/, '');") && settingsSrc.includes("s = s.split(/[\\/?#]/)[0] || '';") && settingsSrc.includes("s = s.replace(/\\s+/g, '');"), 'exclude normalization must strip protocol/path/whitespace');
+	assert.ok(settingsSrc.includes("s.indexOf('.') < 0") && settingsSrc.includes('s.length > 128'), 'exclude validation must reject empty/no-dot/oversized values');
+	assert.ok(settingsSrc.includes('if (adExclState.indexOf(clean) >= 0)') && settingsSrc.includes('Domain already excluded: '), 'exclude dedup must toast');
+	assert.ok(settingsSrc.includes('adExclState.push(clean)') && settingsSrc.includes('adExclState.splice(idx, 1)'), 'exclude add/remove must mutate shared state');
+	assert.ok(settingsSrc.includes("data-ad-excl-remove=") && settingsSrc.includes('is-ico zora-act-ico is-danger-txt') && settingsSrc.includes('AD_TRASH_SVG'), 'exclude row remove must use compact red icon button');
+	assert.ok(settingsSrc.includes('adExclSearch') && settingsSrc.includes("adExclState.filter(function(d) { return !q || d.indexOf(q) >= 0; })"), 'exclude search filter missing');
+	// Dirty tracking: typing add/search must not dirty; add/remove mark save button dirty.
+	assert.ok(settingsSrc.includes("'zora-ad-excl-search': 1, 'zora-ad-excl-input': 1"), 'exclude inputs must be skipped by generic dirty tracker');
+	assert.ok(settingsSrc.includes('var markAdExclDirty = function()') && settingsSrc.includes("sb.classList.add('is-dirty'); self.updateDirtyBar();"), 'exclude mutations must mark dirty');
+	assert.ok(/markAdExclDirty\(\);[\s\S]{0,80}renderAdExclTable\(\)/.test(settingsSrc), 'exclude add/remove must mark dirty and re-render');
+	// Save payload remains string[] with zero backend schema change.
+	assert.ok(settingsSrc.includes('payload.exclude = adExclState.slice();'), 'save payload must send exclude as array');
+	assert.ok(!settingsSrc.includes('exclRaw.split'), 'old textarea parsing must be removed');
+	assert.ok(/var exList = Array\.isArray\(c\.exclude\)[\s\S]{0,400}renderAdExclTable\(\)/.test(settingsSrc), 'syncAutoDirectUi must refresh exclude table state');
+	// Light/Dark token styles + responsive <=560px.
+	for (const sel of ['.zora-ad-probe-res', '.zora-ad-probe-res.is-ok', '.zora-ad-probe-res.is-fail', '.zora-ad-excl', '.zora-ad-excl-head', '.zora-ad-excl-search', '.zora-ad-excl-add', '.zora-ad-excl-list', '.zora-ad-excl-row', '.zora-ad-excl-dom', '.zora-ad-excl-empty']) {
+		assert.ok(css.includes(sel), `AutoDirect CSS missing: ${sel}`);
+	}
+	assert.ok(/\.zora-ad-excl-list\s*\{[^}]*max-height:\s*260px[^}]*overflow-y:\s*auto/.test(css), 'exclude list must scroll within 260px');
+	assert.ok(/\.zora-ad-probe-res\.is-ok\s*\{[^}]*color:\s*var\(--ok\)[^}]*background:\s*var\(--ok-soft\)/.test(css) && /\.zora-ad-probe-res\.is-fail\s*\{[^}]*color:\s*var\(--danger\)[^}]*background:\s*var\(--danger-soft\)/.test(css), 'probe result pills must use semantic tokens');
+	assert.ok(/@media \(max-width:\s*560px\)\s*\{[\s\S]{0,220}\.zora-ad-excl-search\s*\{[^}]*flex-basis:\s*100%/.test(css), 'exclude table needs <=560px responsive rule');
 });
 
 // ============================================================================

@@ -19,6 +19,7 @@ var safeCall = zrpc.safeCall, fmtBytes = zrpc.fmtBytes, fmtTime = zrpc.fmtTime, 
 var ENABLE_IFACE_COLOR_UI = false;
 var TOGGLE_CHECK_SVG = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="2.2 6.3 4.8 8.9 9.8 3.2"/></svg>';
 var CLOSE_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+var AD_TRASH_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
 var UPLOAD_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>';
 var OK_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
 var ERR_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
@@ -811,7 +812,7 @@ return baseclass.extend({
 		this.bodyEl = E('div', { 'class': 'zora-settings-body', id: 'zora-settings-body' });
 		if (!this.bodyEl._zoraDirtyBound) {
 			this.bodyEl._zoraDirtyBound = true;
-			var SKIP_DIRTY = { 'zora-g-ip-filter': 1, 'zora-evlog-q': 1, 'zora-dnslog-q': 1, 'zora-dnslog-qtype': 1, 'zora-flowlog-q': 1, 'zora-sig-search': 1, 'zora-wp-url-inp': 1, 'zora-geoip-custom-url': 1, 'zora-nt-type': 1, 'zora-nt-name': 1, 'zora-nt-url': 1, 'zora-nt-token': 1, 'zora-nt-chat': 1 };
+			var SKIP_DIRTY = { 'zora-g-ip-filter': 1, 'zora-evlog-q': 1, 'zora-dnslog-q': 1, 'zora-dnslog-qtype': 1, 'zora-flowlog-q': 1, 'zora-sig-search': 1, 'zora-wp-url-inp': 1, 'zora-geoip-custom-url': 1, 'zora-nt-type': 1, 'zora-nt-name': 1, 'zora-nt-url': 1, 'zora-nt-token': 1, 'zora-nt-chat': 1, 'zora-ad-excl-search': 1, 'zora-ad-excl-input': 1 };
 			var DIRTY_SAVE_IDS = { 'zora-g-auto-save': 1, 'zora-q-game-save': 1, 'zora-wg-save-cfg': 1, 'zora-nt-events-save': 1, 'zora-ad-set-save': 1, 'zora-dg-save': 1, 'zora-ac-save': 1, 'zora-sp-save': 1, 'zora-geoip-save': 1 };
 			var findCardSaveBtn = function(card) {
 				if (!card || !card.querySelectorAll) return null;
@@ -3622,7 +3623,49 @@ return baseclass.extend({
 		var adTls = (adCfg.tls_max != null && isFinite(Number(adCfg.tls_max))) ? Number(adCfg.tls_max) : 5;
 		var adTimeout = (adCfg.probe_timeout != null && isFinite(Number(adCfg.probe_timeout))) ? Number(adCfg.probe_timeout) : 12;
 		var adExclArr = Array.isArray(adCfg.exclude) ? adCfg.exclude : (Array.isArray(ad.exclude) ? ad.exclude : []);
-		var adExclText = adExclArr.map(function(x) { return String(x || '').trim(); }).filter(Boolean).join(', ');
+		var adExclState = [];
+		var adExclSeen = {};
+		adExclArr.forEach(function(x) {
+			var clean = String(x || '').trim().toLowerCase();
+			if (clean && !adExclSeen[clean]) { adExclSeen[clean] = true; adExclState.push(clean); }
+		});
+		var adExclSearch = '';
+		var normalizeAdExclDomain = function(raw) {
+			var s = String(raw == null ? '' : raw).trim().toLowerCase();
+			if (!s) return '';
+			s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
+			s = s.replace(/^\/+/, '');
+			s = s.split(/[\/?#]/)[0] || '';
+			s = s.replace(/:\d+$/, '');
+			s = s.replace(/\s+/g, '');
+			s = s.replace(/^\*?\.+/, '').replace(/\.+$/, '');
+			return s;
+		};
+		var isValidAdExclDomain = function(s) {
+			if (!s || s.length > 128 || s.indexOf('.') < 0 || s.indexOf('..') >= 0) return false;
+			if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(s)) return false;
+			return s.charAt(s.length - 1) !== '-';
+		};
+		var adExclCountText = function() {
+			return L('已排除 ' + adExclState.length + ' 条', adExclState.length + ' excluded');
+		};
+		var adExclTableHtml = function() {
+			var q = String(adExclSearch || '').trim().toLowerCase();
+			if (!adExclState.length) {
+				return '<div class="zora-ad-excl-empty">' + esc(L('暂无排除域名', 'No excluded domains yet')) + '</div>';
+			}
+			var filtered = adExclState.filter(function(d) { return !q || d.indexOf(q) >= 0; });
+			if (!filtered.length) {
+				return '<div class="zora-ad-excl-empty">' + esc(L('没有匹配的域名', 'No matching domains')) + '</div>';
+			}
+			return filtered.map(function(d) {
+				var rm = L('移除 ', 'Remove ') + d;
+				return '<div class="zora-ad-excl-row" role="listitem">' +
+					'<span class="mono zora-ad-excl-dom" title="' + esc(d) + '">' + esc(d) + '</span>' +
+					'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico is-danger-txt" data-ad-excl-remove="' + esc(d) + '" title="' + esc(rm) + '" aria-label="' + esc(rm) + '">' + AD_TRASH_SVG + '</button>' +
+				'</div>';
+			}).join('');
+		};
 		var adGroups = Array.isArray(ad.groups) ? ad.groups : [];
 		var adSrcGrp = (adCfg.source_group && String(adCfg.source_group).trim()) || 'Final';
 		var adTgtGrp = (adCfg.target_group && String(adCfg.target_group).trim()) || 'AutoDirect';
@@ -3662,7 +3705,7 @@ return baseclass.extend({
 			var consec = Number(lr.consecutive_failures || 0);
 			var errTxt = String(lr.error || '');
 			var head = L('检测失败', 'Check failed') +
-				(consec > 1 ? L('（连续 ' + consec + ' 晚）', ' (' + consec + ' nights in a row)') : '');
+				(consec > 1 ? L('（连续 ' + consec + ' 次）', ' (' + consec + ' runs in a row)') : '');
 			return '<strong>' + esc(head) + '</strong>' +
 				(errTxt ? ' <span class="mono">' + esc(errTxt) + '</span>' : '');
 		};
@@ -3824,11 +3867,21 @@ return baseclass.extend({
 								'<label class="zora-field"><span>' + esc(L('TLS 耗时阈值 (秒, 0.5–30)', 'TLS Threshold (0.5–30s)')) + '</span>' + zui.buildStepperHtml({ id: 'zora-ad-set-tls', min: 0.5, max: 30, step: 0.5, value: adTls }) + '</label>' +
 								'<label class="zora-field"><span>' + esc(L('单次超时 (秒, 3–60)', 'Probe Timeout (3–60s)')) + '</span>' + zui.buildStepperHtml({ id: 'zora-ad-set-timeout', min: 3, max: 60, step: 1, value: adTimeout }) + '</label>' +
 							'</div>' +
-							'<label class="zora-field">' +
-								'<span>' + esc(L('排除域名', 'Excluded Domains')) + '</span>' +
-								'<textarea class="zora-textarea mono zora-ad-set-excl" id="zora-ad-set-excl" rows="2" placeholder="sffyn.com">' + esc(adExclText) + '</textarea>' +
-								'<span class="zora-field-hint">' + esc(L('这些域名及其子域永远跳过自动直连探测（逗号或换行分隔）', 'These domains and subdomains always skip auto-direct probing (comma or newline separated)')) + '</span>' +
-							'</label>' +
+							'<div class="zora-ad-excl" id="zora-ad-excl-wrap">' +
+								'<div class="zora-ad-excl-head">' +
+									'<div class="zora-ad-excl-title">' +
+										'<span class="zora-field-label">' + esc(L('排除域名', 'Excluded Domains')) + '</span>' +
+										'<span class="badge-pill is-xs" id="zora-ad-excl-count">' + esc(adExclCountText()) + '</span>' +
+									'</div>' +
+									'<input type="search" class="zora-input zora-ad-excl-search" id="zora-ad-excl-search" placeholder="' + esc(L('搜索排除域名…', 'Search excluded domains…')) + '" aria-label="' + esc(L('搜索排除域名…', 'Search excluded domains…')) + '">' +
+								'</div>' +
+								'<div class="zora-ad-excl-add">' +
+									'<input type="text" class="zora-input mono" id="zora-ad-excl-input" placeholder="example.com" aria-label="' + esc(L('要排除的域名', 'Domain to exclude')) + '">' +
+									'<button type="button" class="btn-tactile is-primary is-sm" id="zora-ad-excl-add-btn">' + esc(L('添加', 'Add')) + '</button>' +
+								'</div>' +
+								'<div class="zora-ad-excl-list" id="zora-ad-excl-list" role="list">' + adExclTableHtml() + '</div>' +
+								'<span class="zora-field-hint">' + esc(L('这些域名及其子域永远跳过自动直连探测', 'These domains and subdomains always skip auto-direct probing')) + '</span>' +
+							'</div>' +
 							'<div class="zora-btn-row">' +
 								'<button type="button" class="btn-tactile is-primary" id="zora-ad-set-save">' + esc(L('保存配置', 'Save Config')) + '</button>' +
 								'<button type="button" class="btn-ghost" id="zora-ad-set-dry"' + (adWritable ? '' : ' disabled') + ' title="' + esc(L('仅预览检测结果，不修改规则', 'Preview results only; no rule changes')) + '">' + esc(L('模拟检测', 'Preview')) + '</button>' +
@@ -3939,6 +3992,52 @@ return baseclass.extend({
 			'</div>';
 		this.bindNotifyEvents();
 
+		/* Auto-Direct Exclude Domains searchable table */
+		var adExclListEl = document.getElementById('zora-ad-excl-list');
+		var adExclCountEl = document.getElementById('zora-ad-excl-count');
+		var adExclSearchEl = document.getElementById('zora-ad-excl-search');
+		var adExclInputEl = document.getElementById('zora-ad-excl-input');
+		var adExclAddBtn = document.getElementById('zora-ad-excl-add-btn');
+		var renderAdExclTable = function() {
+			if (adExclListEl) adExclListEl.innerHTML = adExclTableHtml();
+			if (adExclCountEl) adExclCountEl.textContent = adExclCountText();
+		};
+		var markAdExclDirty = function() {
+			var sb = document.getElementById('zora-ad-set-save');
+			if (sb) { sb.classList.add('is-dirty'); self.updateDirtyBar(); }
+		};
+		var addAdExclDomain = function(raw) {
+			var clean = normalizeAdExclDomain(raw);
+			if (!clean) { toast(L('请输入要排除的域名', 'Enter a domain to exclude'), 'warn'); return false; }
+			if (!isValidAdExclDomain(clean)) { toast(L('域名格式无效（需包含点号，仅允许字母、数字、连字符）', 'Invalid domain (must contain a dot; letters, digits, hyphens only)'), 'warn'); return false; }
+			if (adExclState.indexOf(clean) >= 0) { toast(L('该域名已在排除列表中: ' + clean, 'Domain already excluded: ' + clean), 'warn'); return false; }
+			adExclState.push(clean);
+			markAdExclDirty();
+			renderAdExclTable();
+			if (adExclInputEl) { adExclInputEl.value = ''; try { adExclInputEl.focus(); } catch (err) {} }
+			toast(L('已添加排除域名: ' + clean, 'Excluded domain added: ' + clean), 'ok');
+			return true;
+		};
+		if (adExclAddBtn) adExclAddBtn.addEventListener('click', function() { addAdExclDomain(adExclInputEl ? adExclInputEl.value : ''); });
+		if (adExclInputEl) adExclInputEl.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Enter') { ev.preventDefault(); addAdExclDomain(adExclInputEl.value); }
+		});
+		if (adExclSearchEl) adExclSearchEl.addEventListener('input', function() {
+			adExclSearch = String(adExclSearchEl.value || '').trim().toLowerCase();
+			renderAdExclTable();
+		});
+		if (adExclListEl) adExclListEl.addEventListener('click', function(ev) {
+			var btn = ev.target && ev.target.closest ? ev.target.closest('[data-ad-excl-remove]') : null;
+			if (!btn) return;
+			var domName = btn.getAttribute('data-ad-excl-remove') || '';
+			var idx = adExclState.indexOf(domName);
+			if (idx < 0) return;
+			adExclState.splice(idx, 1);
+			markAdExclDirty();
+			renderAdExclTable();
+			toast(L('已移除排除域名: ' + domName, 'Excluded domain removed: ' + domName), 'ok');
+		});
+
 		/* Auto-Direct Settings handlers */
 		var adSw = document.getElementById('zora-ad-set-en');
 		var syncAutoDirectUi = function(nextAd) {
@@ -3969,10 +4068,15 @@ return baseclass.extend({
 			if (c.retry_days != null) setVal('zora-ad-set-retry', c.retry_days);
 			if (c.tls_max != null) setVal('zora-ad-set-tls', c.tls_max);
 			if (c.probe_timeout != null) setVal('zora-ad-set-timeout', c.probe_timeout);
-			var exclEl = document.getElementById('zora-ad-set-excl');
 			var exList = Array.isArray(c.exclude) ? c.exclude : (Array.isArray(nextAd.exclude) ? nextAd.exclude : null);
-			if (exclEl && exList) {
-				exclEl.value = exList.map(function(x) { return String(x || '').trim(); }).filter(Boolean).join(', ');
+			if (exList) {
+				adExclState.length = 0;
+				var exSeen = {};
+				exList.forEach(function(x) {
+					var clean = String(x || '').trim().toLowerCase();
+					if (clean && !exSeen[clean]) { exSeen[clean] = true; adExclState.push(clean); }
+				});
+				if (typeof renderAdExclTable === 'function') renderAdExclTable();
 			}
 			var lr = (nextAd.last_run && typeof nextAd.last_run === 'object') ? nextAd.last_run : {};
 			var failEl = document.getElementById('zora-ad-set-fail');
@@ -4062,18 +4166,7 @@ return baseclass.extend({
 					}
 					payload[sp.key] = sp.intOnly ? Math.round(num) : (Math.round(num * 10) / 10);
 				}
-				var exclEl = document.getElementById('zora-ad-set-excl');
-				var exclRaw = exclEl ? String(exclEl.value || '') : '';
-				var exclSeen = {};
-				var exclList = [];
-				exclRaw.split(/[\s,;]+/).forEach(function(tok) {
-					var clean = tok.trim().toLowerCase().replace(/^\*?\./, '');
-					if (clean && !exclSeen[clean]) {
-						exclSeen[clean] = true;
-						exclList.push(clean);
-					}
-				});
-				payload.exclude = exclList;
+				payload.exclude = adExclState.slice();
 
 				adSaveBtn.disabled = true;
 				zrpc.callAutoDirectAct('set_config', JSON.stringify(payload)).then(function() {

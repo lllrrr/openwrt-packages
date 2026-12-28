@@ -1,6 +1,6 @@
 #!/bin/sh
 # zora-autodirect — nightly direct-reachability patrol for honk "Final".
-# Usage: zora-autodirect [run|status|dry|migrate]
+# Usage: zora-autodirect [run|status|dry|migrate|probe <domain>|add <domain>]
 renice -n 19 $$ >/dev/null 2>&1 || true
 echo 800 > /proc/$$/oom_score_adj 2>/dev/null || true
 
@@ -9,11 +9,18 @@ FINAL_SEEN=/etc/zora/final_seen.json; SECRET_FILE=/etc/zora/honk_secret.txt; PRI
 API=http://127.0.0.1:9527; SOURCE_GROUP=Final; TARGET_GROUP=AutoDirect; GROUP=$TARGET_GROUP; LOCK=/var/run/zora-autodirect.lock
 MAX_NEW=40; RETEST_MAX=10; RETRY_DAYS=7; TLS_MAX=5; PROBE_TIMEOUT=12; SRC_ID=""; SECRET=""; SNEW=""; LOCK_HELD=0
 SUM_KEPT=0; SUM_DROPPED=0; SUM_ADDED=0; SUM_NEW_PROBED=0; SUM_SUSPECTS=0; SUM_FAILED=0; SUM_CONVICTED=0; SUM_DEFERRED=0; LAST_ERROR=""
-RESULT_RECORDED=0; LAST_CONSEC=0
+RESULT_RECORDED=0; LAST_CONSEC=0; NEED_RESTORE=0
 
 WORK=$(mktemp -d /tmp/zora-autodirect.XXXXXX) || exit 1
-cleanup() { rm -rf "$WORK"; [ "$LOCK_HELD" = "1" ] && { rm -f "$LOCK/pid" 2>/dev/null; rmdir "$LOCK" 2>/dev/null || true; }; }
-trap cleanup EXIT INT TERM
+cleanup() {
+	if [ "$NEED_RESTORE" = "1" ] && [ -f "$WORK/src-orig.txt" ]; then
+		restore_source
+	fi
+	rm -rf "$WORK"; [ "$LOCK_HELD" = "1" ] && { rm -f "$LOCK/pid" 2>/dev/null; rmdir "$LOCK" 2>/dev/null || true; }
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 try_lock() { mkdir "$LOCK" 2>/dev/null && { echo "$$" > "$LOCK/pid"; LOCK_HELD=1; }; }
 acquire_lock() {
@@ -81,7 +88,7 @@ notify_summary() {
 	local body title="Auto-Direct 巡检变动"
 	body=$(summary_text)
 	if [ -n "${LAST_ERROR:-}" ] && [ "${LAST_CONSEC:-0}" -ge 2 ]; then
-		title="Auto-Direct 巡逻连续失败 ${LAST_CONSEC} 晚"
+		title="Auto-Direct 巡逻连续失败 ${LAST_CONSEC} 次"
 	fi
 	[ "$chg" = "1" ] && notify_dispatch "autodirect_change" "$title" "$body"
 	[ "$patrol" = "1" ] && notify_dispatch "autodirect_patrol" "Auto-Direct 巡检完成" "$body"
@@ -90,7 +97,7 @@ log() {
 	if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 524288 ]; then
 		tail -c 262144 "$LOG" > "$LOG.tmp.$$" 2>/dev/null && mv "$LOG.tmp.$$" "$LOG"
 	fi
-	local m="[$(ts)] $*"; echo "$m" >> "$LOG"; echo "$m"
+	local m="[$(ts)] $*"; echo "$m" >> "$LOG"
 }
 cfg_get() {
 	local v
@@ -165,6 +172,7 @@ put_source() {
 	log "ERROR reload operation timed out"; return 1
 }
 restore_source() {
+	NEED_RESTORE=0
 	log "WARN restoring pre-run honk source"
 	get_source "$WORK/etag-before-restore.txt" >/dev/null 2>&1 || true
 	if put_source "$WORK/src-orig.txt" >/dev/null 2>&1; then
@@ -233,7 +241,7 @@ require_group() {
 }
 state_init() { [ -f "$STATE" ] && jq -e . "$STATE" >/dev/null 2>&1 || echo '{"members":{},"rejected":{}}' > "$STATE"; SNEW=$WORK/state-new.json; cp "$STATE" "$SNEW"; }
 state_set() { jq "$@" "$SNEW" > "$WORK/state.json" 2>/dev/null && mv "$WORK/state.json" "$SNEW"; }
-state_commit() { mv "$SNEW" "$STATE"; }
+state_commit() { chmod 644 "$SNEW" 2>/dev/null || true; mv "$SNEW" "$STATE"; }
 
 prepare_session() {
 	load_secret || { LAST_ERROR="no honk secret at $SECRET_FILE"; log "ERROR $LAST_ERROR"; return 1; }
@@ -304,6 +312,13 @@ is_private_ip() {
 valid_domain() {
 	printf '%s' "$1" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' || return 1
 	case "$1" in *.*) return 0 ;; esac; return 1
+}
+valid_domain_strict() {
+	local d=$1
+	[ -n "$d" ] && [ "${#d}" -le 128 ] || return 1
+	case "$d" in *..*|*[![:alnum:].-]*) return 1 ;; esac
+	case "$d" in *[!0-9.]*) ;; *) return 1 ;; esac
+	valid_domain "$d"
 }
 excluded() {
 	local d=$1 x; for x in $EXCL_SUFFIXES; do [ "$d" = "$x" ] && return 0; case "$d" in *".$x") return 0 ;; esac; done; return 1
@@ -430,7 +445,28 @@ block_minus() {
 	grep -vxF -f "$WORK/drop-lines.txt" "$WORK/block.txt" > "$2"
 }
 rej_info() {
-	jq -rn --arg r "$1" --slurpfile s "$SNEW" '$s[0].rejected[$r] // null | if . == null then "none" elif type == "number" then "3 \(.)" else "\(.n // 3) \(.t // 0)" end' 2>/dev/null || echo none
+	jq -rn --arg r "$1" --slurpfile s "$SNEW" '
+		$s[0].rejected[$r] // null |
+		if . == null then "none"
+		elif type == "number" then "3 \(.) 1"
+		else
+			(.n // 3) as $n |
+			(.t // 0) as $t |
+			(.round // (if $n >= 3 then 1 else 0 end)) as $rd |
+			"\($n) \($t) \($rd)"
+		end' 2>/dev/null || echo none
+}
+cooldown_days() {
+	local rd=${1:-1} base=${RETRY_DAYS:-7} d
+	case "$rd" in ''|*[!0-9]*) rd=1 ;; esac
+	case "$base" in ''|*[!0-9]*) base=7 ;; esac
+	if [ "$rd" -le 1 ]; then
+		echo "$base"
+	elif [ "$rd" -eq 2 ]; then
+		d=$(( base * 4 )); [ "$d" -lt 30 ] && d=30; echo "$d"
+	else
+		d=$(( base * 12 )); [ "$d" -lt 90 ] && d=90; echo "$d"
+	fi
 }
 note_added() {
 	local g; g=$(grade_of)
@@ -487,8 +523,9 @@ run_batch() {
 	fi
 
 	build_exclusions; collect_candidates
-	local tested=0 suspects=0 added=0 deferred=0 rd info n rt cls mrule fkey
-	: > "$WORK/batch.tsv"
+	local tested=0 suspects=0 added=0 deferred=0 rd info n rt rrd cd rest cls mrule fkey now
+	now=$(now_epoch)
+	: > "$WORK/batch.tsv"; : > "$WORK/retest-pool.tsv"
 	while IFS='	' read -r kind val rule origin; do
 		[ -n "$rule" ] || continue
 		covered_by_member "$kind" "$val" && continue
@@ -498,46 +535,80 @@ run_batch() {
 			*)  excluded "$val" && { log "SKIP $rule (excluded domain)"; continue; }
 				rd=$(regdom "$val"); is_ps_domain "$rd" && { log "SKIP $rule (public suffix / multi-tenant platform: $rd)"; continue; } ;;
 		esac
-		info=$(rej_info "$rule"); n=0; rt=0; cls=new
+		info=$(rej_info "$rule"); n=0; rt=0; rrd=0; cls=new
 		if [ "$info" != "none" ]; then
-			n=${info% *}; rt=${info#* }
-			case "$n" in ''|*[!0-9]*) n=0; cls=new ;; esac; case "$rt" in ''|*[!0-9]*) rt=0 ;; esac
-			if [ "$n" -ge 3 ]; then [ $(( $(now_epoch) - rt )) -lt $(( RETRY_DAYS * 86400 )) ] && continue; n=0
-			else cls=suspect; fi
+			n=${info%% *}; rest=${info#* }
+			rt=${rest%% *}; rrd=${rest#* }
+			[ "$rrd" = "$rest" ] && rrd=0
+			case "$n" in ''|*[!0-9]*) n=0; cls=new ;; esac
+			case "$rt" in ''|*[!0-9]*) rt=0 ;; esac
+			case "$rrd" in ''|*[!0-9]*) rrd=0 ;; esac
+			if [ "$n" -ge 3 ]; then
+				[ "$rrd" -le 0 ] && rrd=1
+				cd=$(cooldown_days "$rrd")
+				[ $(( now - rt )) -lt $(( cd * 86400 )) ] && continue
+				cls=retry; n=0
+			elif [ "$n" -gt 0 ]; then
+				cls=suspect
+			else
+				cls=new
+			fi
 		fi
-		if [ "$cls" = "suspect" ]; then [ "$suspects" -ge "$RETEST_MAX" ] && continue
-		else [ "$tested" -ge "$MAX_NEW" ] && break; fi
 		mrule=$(member_rule_for "$kind" "$val")
-		case "$kind" in ip) fkey=$val ;; *) fkey=$(regdom "$val") ;; esac
-		if has_active_flow "$kind" "$fkey"; then
-			log "DEFER $rule ($origin) — live flows right now, retry next night"; deferred=$((deferred + 1)); continue
+		if [ "$cls" = "new" ]; then
+			[ "$tested" -ge "$MAX_NEW" ] && continue
+			case "$kind" in ip) fkey=$val ;; *) fkey=$(regdom "$val") ;; esac
+			if has_active_flow "$kind" "$fkey"; then
+				log "DEFER $rule ($origin) — live flows right now, retry next run"; deferred=$((deferred + 1)); continue
+			fi
+			printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$val" "$rule" "$origin" "$cls" "$n" "$mrule" "$rrd" >> "$WORK/batch.tsv"
+			tested=$((tested + 1))
+		else
+			printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$rt" "$kind" "$val" "$rule" "$origin" "$cls" "$n" "$mrule" "$rrd" >> "$WORK/retest-pool.tsv"
 		fi
-		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$val" "$rule" "$origin" "$cls" "$n" "$mrule" >> "$WORK/batch.tsv"
-		if [ "$cls" = "suspect" ]; then suspects=$((suspects + 1)); else tested=$((tested + 1)); fi
 	done < "$WORK/candidates.tsv"
+	if [ -s "$WORK/retest-pool.tsv" ] && [ "$RETEST_MAX" -gt 0 ]; then
+		sort -k1,1n "$WORK/retest-pool.tsv" > "$WORK/retest-sorted.tsv"
+		while IFS='	' read -r rt kind val rule origin cls n mrule rrd; do
+			[ -n "$rule" ] || continue
+			[ "$suspects" -ge "$RETEST_MAX" ] && break
+			case "$kind" in ip) fkey=$val ;; *) fkey=$(regdom "$val") ;; esac
+			if has_active_flow "$kind" "$fkey"; then
+				log "DEFER $rule ($origin) — live flows right now, retry next run"; deferred=$((deferred + 1)); continue
+			fi
+			printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$val" "$rule" "$origin" "$cls" "$n" "$mrule" "$rrd" >> "$WORK/batch.tsv"
+			suspects=$((suspects + 1))
+		done < "$WORK/retest-sorted.tsv"
+	fi
 	SUM_NEW_PROBED=$tested; SUM_SUSPECTS=$suspects; SUM_DEFERRED=$deferred
 
-	[ "$tested" -ge "$MAX_NEW" ] && log "INFO max_new=$MAX_NEW selected, rest waits for tomorrow"
-	[ "$suspects" -gt 0 ] && log "INFO retesting $suspects suspect(s) from earlier nights"
-	local batchn=$((tested + suspects)) failed=0 convicted=0 nn
+	[ "$tested" -ge "$MAX_NEW" ] && log "INFO max_new=$MAX_NEW selected, rest waits for next run"
+	[ "$suspects" -gt 0 ] && log "INFO retesting $suspects candidate(s) from earlier runs"
+	local batchn=$((tested + suspects)) failed=0 convicted=0 nn nround
 	if [ "$batchn" -gt 0 ]; then
 		log "INFO batch: adding $batchn candidates in one write, then probing"
 		cut -f7 "$WORK/batch.tsv" | sed 's/^/    /; s/$/ -> '"$GROUP"'/' > "$WORK/batch-lines.txt"
 		cat "$WORK/block.txt" "$WORK/batch-lines.txt" > "$WORK/block-new.txt"
 		apply_block "$WORK/block-new.txt" || { fail_run "batch add failed"; return 1; }
 		sleep 1; : > "$WORK/pass2.tsv"; : > "$WORK/batch-fail.txt"; : > "$WORK/pass-mrules.txt"
-		while IFS='	' read -r kind val rule origin cls n mrule; do
+		while IFS='	' read -r kind val rule origin cls n mrule rrd; do
 			if probe_candidate "$kind" "$val" 1; then note_added "$mrule" "$rule" ""; added=$((added + 1))
-			else printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$val" "$rule" "$origin" "$cls" "$n" "$mrule" >> "$WORK/pass2.tsv"; fi
+			else printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$val" "$rule" "$origin" "$cls" "$n" "$mrule" "$rrd" >> "$WORK/pass2.tsv"; fi
 		done < "$WORK/batch.tsv"
-		while IFS='	' read -r kind val rule origin cls n mrule; do
+		while IFS='	' read -r kind val rule origin cls n mrule rrd; do
 			if probe_candidate "$kind" "$val" 1; then note_added "$mrule" "$rule" " (second pass)"; added=$((added + 1))
 			else
 				echo "$mrule" >> "$WORK/batch-fail.txt"; nn=$((n + 1))
-				state_set --arg r "$rule" --argjson t "$(now_epoch)" --argjson n "$nn" '.rejected[$r] = {t: $t, n: $n}'
 				if [ "$nn" -ge 3 ]; then
-					log "REJ  $rule — failed $nn separate nights (last via $P_HOST tls=${P_TLS}s code=$P_CODE), convicted: ${RETRY_DAYS}-day backoff"; convicted=$((convicted + 1))
-				else log "SUSP $rule — failed tonight, night $nn/3 (last via $P_HOST tls=${P_TLS}s code=$P_CODE), retest tomorrow night"; fi
+					nround=$((rrd + 1)); cd=$(cooldown_days "$nround")
+					state_set --arg r "$rule" --argjson t "$(now_epoch)" --argjson n 3 --argjson rd "$nround" \
+						'.rejected[$r] = {t: $t, n: $n, round: $rd}'
+					log "REJ  $rule — failed $nn separate runs (last via $P_HOST tls=${P_TLS}s code=$P_CODE), convicted: ${cd}-day backoff (round $nround)"; convicted=$((convicted + 1))
+				else
+					state_set --arg r "$rule" --argjson t "$(now_epoch)" --argjson n "$nn" --argjson rd "$rrd" \
+						'.rejected[$r] = {t: $t, n: $n, round: $rd}'
+					log "SUSP $rule — failed this run, run $nn/3 (last via $P_HOST tls=${P_TLS}s code=$P_CODE), retest next run"
+				fi
 				failed=$((failed + 1))
 			fi
 		done < "$WORK/pass2.tsv"
@@ -605,14 +676,111 @@ show_status() {
 	echo "--- last log lines ---"; tail -15 "$LOG" 2>/dev/null
 }
 
+do_probe() {
+	local target
+	target=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+	if ! valid_domain_strict "$target"; then
+		jq -nc '{success:false,error:"invalid domain target"}'
+		return 1
+	fi
+	load_cfg ro
+	local rc=0; prepare_session || rc=$?
+	if [ "$rc" -eq 2 ]; then
+		jq -nc '{success:false,error:"another run holds the lock"}'
+		return 1
+	fi
+	if [ "$rc" -ne 0 ]; then
+		jq -nc --arg e "${LAST_ERROR:-prepare failed (rc=$rc)}" '{success:false,error:$e}'
+		return "$rc"
+	fi
+	local mrule already=false ok_bool=false grade=fail tls_num
+	mrule=$(member_rule_for full "$target")
+	if covered_by_member full "$target"; then
+		already=true
+	else
+		cp "$WORK/block.txt" "$WORK/block-probe.txt"
+		printf '    %s -> %s\n' "$mrule" "$GROUP" >> "$WORK/block-probe.txt"
+		NEED_RESTORE=1
+		if ! apply_block "$WORK/block-probe.txt"; then
+			restore_source
+			jq -nc --arg e "${LAST_ERROR:-failed to apply temporary probe rule}" '{success:false,error:$e}'
+			return 1
+		fi
+		sleep 1
+	fi
+	P_HOST=$target; P_TLS=0; P_CODE=000
+	if probe_candidate full "$target" 2; then
+		ok_bool=true
+		grade=$(grade_of)
+	fi
+	if [ "$NEED_RESTORE" = "1" ]; then
+		restore_source
+	fi
+	tls_num=$(awk -v t="${P_TLS:-0}" 'BEGIN{ printf "%.3f", (t + 0) }')
+	log "PROBE $target ($mrule) ok=$ok_bool via=${P_HOST:-$target} tls=${tls_num}s code=${P_CODE:-000} grade=$grade already_member=$already"
+	jq -nc \
+		--argjson ok "$ok_bool" \
+		--arg target "$target" \
+		--arg rule "$mrule" \
+		--arg host "${P_HOST:-$target}" \
+		--argjson tls_s "$tls_num" \
+		--arg code "${P_CODE:-000}" \
+		--arg grade "$grade" \
+		--argjson already "$already" \
+		'{success:true,ok:$ok,target:$target,rule:$rule,host:$host,tls_s:$tls_s,code:$code,grade:$grade,already_member:$already}'
+}
+
+do_add() {
+	local target
+	target=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+	if ! valid_domain_strict "$target"; then
+		jq -nc '{success:false,error:"invalid domain target"}'
+		return 1
+	fi
+	load_cfg ro
+	local rc=0; prepare_session || rc=$?
+	if [ "$rc" -eq 2 ]; then
+		jq -nc '{success:false,error:"another run holds the lock"}'
+		return 1
+	fi
+	if [ "$rc" -ne 0 ]; then
+		jq -nc --arg e "${LAST_ERROR:-prepare failed (rc=$rc)}" '{success:false,error:$e}'
+		return "$rc"
+	fi
+	local mrule full_rule already=false
+	mrule=$(member_rule_for full "$target")
+	full_rule="domain(full: $target)"
+	if covered_by_member full "$target"; then
+		already=true
+		state_set --arg r "$mrule" --arg cr "$full_rule" --argjson t "$(now_epoch)" \
+			'del(.rejected[$cr]) | del(.rejected[$r]) | .updated = $t'
+		state_commit
+	else
+		cp "$WORK/block.txt" "$WORK/block-add.txt"
+		printf '    %s -> %s\n' "$mrule" "$GROUP" >> "$WORK/block-add.txt"
+		if ! apply_block "$WORK/block-add.txt"; then
+			jq -nc --arg e "${LAST_ERROR:-failed to apply member rule}" '{success:false,error:$e}'
+			return 1
+		fi
+		state_set --arg r "$mrule" --arg cr "$full_rule" --argjson t "$(now_epoch)" --arg via "$target" \
+			'.members[$r] = ((.members[$r] // {}) + {since: ((.members[$r].since) // $t), last_ok: $t, streak: 0, via: ((.members[$r].via) // $via)}) | del(.rejected[$cr]) | del(.rejected[$r]) | .updated = $t'
+		state_commit
+		log "ADD  $mrule — manually promoted ($target)"
+	fi
+	jq -nc --arg target "$target" --arg rule "$mrule" --argjson already "$already" \
+		'{success:true,target:$target,rule:$rule,already_member:$already}'
+}
+
 case "$1" in
 	run)     run_batch ;;
 	migrate) do_migrate ;;
+	probe)   do_probe "$2" ;;
+	add)     do_add "$2" ;;
 	dry)     load_cfg ro; load_secret || { echo "no honk secret"; exit 1; }
 		get_source "$WORK/src-cur.txt" || { echo "cannot read source"; exit 1; }
 		build_exclusions; collect_candidates
 		echo "candidates ($(grep -c . "$WORK/candidates.tsv")):"; cat "$WORK/candidates.tsv"
 		echo "--- current members ---"; block_members "$WORK/src-cur.txt" "$WORK/m.txt" && cat "$WORK/m.txt" ;;
 	status)  show_status ;;
-	*) echo "usage: $0 [run|status|dry|migrate]" >&2; exit 2 ;;
+	*) echo "usage: $0 [run|status|dry|migrate|probe <domain>|add <domain>]" >&2; exit 2 ;;
 esac
