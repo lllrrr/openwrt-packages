@@ -431,7 +431,7 @@ return view.extend({
 					self.pingResult = result;
 					self.applyDetectedNetwork(result);
 					if (result && result.error) {
-						pingResultDiv.innerHTML = '<span>&#10008; ' + _('Network check error:') + ' ' + result.error + '</span>';
+						pingResultDiv.innerHTML = '<span>&#10008; ' + _('Network check error:') + ' ' + utils.escapeHtml(result.error) + '</span>';
 						return;
 					}
 				if (result && result.gateway_reachable === 1) {
@@ -450,7 +450,7 @@ return view.extend({
 				}
 			}).catch(function(e) {
 				pingResultDiv.innerHTML = '<span>&#10008; ' + _('Network check failed') + '</span>' +
-				'<p>' + _('Error:') + ' ' + (e.message || e || _('Unknown error')) + '</p>';
+				'<p>' + _('Error:') + ' ' + utils.escapeHtml(e && e.message ? e.message : (e || _('Unknown error'))) + '</p>';
 			});
 
 		} else if (self.step === 5) {
@@ -472,7 +472,7 @@ return view.extend({
 					self.upnpcResult = result;
 					self.applyDetectedNetwork(result);
 					if (result && result.error) {
-						upnpcResultDiv.innerHTML = '<span>&#10008; ' + _('UPnP check error:') + ' ' + result.error + '</span>';
+						upnpcResultDiv.innerHTML = '<span>&#10008; ' + _('UPnP check error:') + ' ' + utils.escapeHtml(result.error) + '</span>';
 						return;
 					}
 				if (result && result.upnpc_readable === 1) {
@@ -490,7 +490,7 @@ return view.extend({
 				}
 			}).catch(function(e) {
 				upnpcResultDiv.innerHTML = '<span>&#10008; ' + _('UPnP check failed') + '</span>' +
-				'<p>' + _('Error:') + ' ' + (e.message || e || _('Unknown error')) + '</p>';
+				'<p>' + _('Error:') + ' ' + utils.escapeHtml(e && e.message ? e.message : (e || _('Unknown error'))) + '</p>';
 			});
 
 		} else if (self.step === 6) {
@@ -580,13 +580,13 @@ return view.extend({
 
 			var summary = E('div', { 'class': 'cbi-section' });
 			summary.innerHTML = '<table class="table">' +
-				'<tr><td><b>' + _('Interface') + '</b></td><td>' + (self.wizardData.bind_ifname || '-') + '</td></tr>' +
-				'<tr><td><b>' + _('Interface IP') + '</b></td><td>' + (self.wizardData.bind_ip || '-') + '</td></tr>' +
-				'<tr><td><b>' + _('Downstream LAN Gateway') + '</b></td><td>' + (self.wizardData.downstream_lan_gateway || '-') + '</td></tr>' +
-				'<tr><td><b>' + _('Downstream LAN Subnet') + '</b></td><td>' + (self.wizardData.downstream_lan_subnet || '-') + '</td></tr>' +
-				'<tr><td><b>' + _('Downstream WAN IP') + '</b></td><td>' + (self.wizardData.downstream_wan_ip || '-') + '</td></tr>' +
-				'<tr><td><b>' + _('Upstream WAN Interface') + '</b></td><td>' + (self.wizardData.upstream_wan_if || '-') + '</td></tr>' +
-				'<tr><td><b>' + _('Allowed Ports') + '</b></td><td>' + (self.wizardData.allowed_external_ports || '-') + '</td></tr>' +
+				'<tr><td><b>' + _('Interface') + '</b></td><td>' + utils.escapeHtml(self.wizardData.bind_ifname || '-') + '</td></tr>' +
+				'<tr><td><b>' + _('Interface IP') + '</b></td><td>' + utils.escapeHtml(self.wizardData.bind_ip || '-') + '</td></tr>' +
+				'<tr><td><b>' + _('Downstream LAN Gateway') + '</b></td><td>' + utils.escapeHtml(self.wizardData.downstream_lan_gateway || '-') + '</td></tr>' +
+				'<tr><td><b>' + _('Downstream LAN Subnet') + '</b></td><td>' + utils.escapeHtml(self.wizardData.downstream_lan_subnet || '-') + '</td></tr>' +
+				'<tr><td><b>' + _('Downstream WAN IP') + '</b></td><td>' + utils.escapeHtml(self.wizardData.downstream_wan_ip || '-') + '</td></tr>' +
+				'<tr><td><b>' + _('Upstream WAN Interface') + '</b></td><td>' + utils.escapeHtml(self.wizardData.upstream_wan_if || '-') + '</td></tr>' +
+				'<tr><td><b>' + _('Allowed Ports') + '</b></td><td>' + utils.escapeHtml(self.wizardData.allowed_external_ports || '-') + '</td></tr>' +
 				'</table>';
 			s.appendChild(summary);
 

@@ -100,8 +100,10 @@ define Package/luci-app-upnp-nat-relay/postinst
 		rm -f /tmp/upnp_nat_relay/network_cache.json 2>/dev/null || true; \
 	fi; \
 	[ -x /etc/init.d/upnp_nat_relay ] && /etc/init.d/upnp_nat_relay enable 2>/dev/null; \
-	uci -q get luci.languages.zh_cn >/dev/null || uci -q set luci.languages.zh_cn='简体中文'; \
-	uci -q commit luci; \
+	if ! uci -q get luci.languages.zh_cn >/dev/null 2>&1; then \
+		uci -q set luci.languages.zh_cn='简体中文'; \
+		uci -q commit luci; \
+	fi; \
 	rm -f /tmp/luci-indexcache.*; \
 	rm -rf /tmp/luci-modulecache/; \
 	/etc/init.d/rpcd reload 2>/dev/null; \

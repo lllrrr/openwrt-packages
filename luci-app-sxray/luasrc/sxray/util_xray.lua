@@ -6,16 +6,23 @@ local jsonc = api.jsonc
 local appname = "sxray"
 local fs = api.fs
 
-local xray_version = api.get_app_version("xray")
+local main_xray_file = uci:get("sxray", "main", "xray_file")
+if not main_xray_file or main_xray_file == "" then
+	main_xray_file = api.get_app_path("xray")
+end
+local xray_version = api.get_app_version("xray", main_xray_file)
 
 -- Xray >= 26.12.22 移除了出站 settings.vnext / settings.servers，改用扁平化 settings
 local function use_flat_outbound_settings()
-	return xray_version and xray_version ~= "" and api.compare_versions(xray_version, ">=", "26.12.22")
+	-- 版本无法识别时按新版 Xray 生成，避免 26.12.22+ 因旧格式启动失败
+	if not xray_version or xray_version == "" then return true end
+	return api.compare_versions(xray_version, ">=", "26.12.22")
 end
 
 -- Xray >= 26.11.9 移除了出站 proxySettings，改用 streamSettings.sockopt.dialerProxy
 local function use_dialer_proxy_settings()
-	return xray_version and xray_version ~= "" and api.compare_versions(xray_version, ">=", "26.11.9")
+	if not xray_version or xray_version == "" then return true end
+	return api.compare_versions(xray_version, ">=", "26.11.9")
 end
 
 local function set_outbound_proxy(outbound, tag, transport_layer)

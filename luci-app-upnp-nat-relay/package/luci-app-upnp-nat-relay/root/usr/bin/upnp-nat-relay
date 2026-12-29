@@ -1967,13 +1967,13 @@ do_sync() {
 
     if ! _sync_require_tools; then
         write_status "$_s_daemon_running" "$_s_timestamp" "failed" "${cfg_backend}" 0 0 0 "$_s_failure_count" "" "" "$_s_last_error"
-        printf '{"success":false,"error":"%s"}\n' "$_s_last_error"
+        printf '{"success":false,"error":"%s"}\n' "$(json_escape "$_s_last_error")"
         _sync_cleanup; trap - EXIT; return 1
     fi
 
     if ! _sync_read_upnpc; then
         write_status "$_s_daemon_running" "$_s_timestamp" "failed" "${cfg_backend}" 0 0 0 "$_s_failure_count" "" "" "$_s_last_error"
-        printf '{"success":false,"error":"%s","failure_count":%d}\n' "$_s_last_error" "$_s_failure_count"
+        printf '{"success":false,"error":"%s","failure_count":%d}\n' "$(json_escape "$_s_last_error")" "$_s_failure_count"
         _sync_cleanup; trap - EXIT; return 1
     fi
 
@@ -1988,7 +1988,7 @@ do_sync() {
 
     if ! _sync_apply_nft; then
         write_status "$_s_daemon_running" "$_s_timestamp" "failed" "${cfg_backend}" "$_s_read_count" "$_s_accepted_count" "$_s_rejected_count" 0 "" "" "$_s_last_error"
-        printf '{"success":false,"error":"%s"}\n' "$_s_last_error"
+        printf '{"success":false,"error":"%s"}\n' "$(json_escape "$_s_last_error")"
         _sync_cleanup; trap - EXIT; return 1
     fi
 

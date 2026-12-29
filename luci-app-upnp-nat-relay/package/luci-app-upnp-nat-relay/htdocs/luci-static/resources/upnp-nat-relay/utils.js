@@ -19,6 +19,15 @@ function pageUrl(page) {
 	return L.url('admin/services/upnp_nat_relay/' + page);
 }
 
+function escapeHtml(value) {
+	return String(value == null ? '' : value)
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#39;');
+}
+
 function safeApply() {
 	/* Confirm right after apply: several views reload shortly after a save,
 	 * which cancels LuCI's delayed confirm timer and lets the change roll
@@ -321,6 +330,7 @@ function renderWithFooter(rendered, options) {
 
 return baseclass.extend({
 	pageUrl: pageUrl,
+	escapeHtml: escapeHtml,
 	safeApply: safeApply,
 	setBusy: setBusy,
 	resetBusy: resetBusy,

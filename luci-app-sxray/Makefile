@@ -34,6 +34,11 @@ if [ -z "$${IPKG_INSTROOT}" ] ; then
 	( . /etc/uci-defaults/40_luci-sxray ) && rm -f /etc/uci-defaults/40_luci-sxray
 fi
 
+# 清理可能由旧版本生成的过期配置（包含 settings.vnext / settings.servers）
+rm -rf "$${IPKG_INSTROOT}/var/etc/sxray" \
+	"$${IPKG_INSTROOT}/var/etc/sxray_xray" \
+	"$${IPKG_INSTROOT}/var/etc/sxray_singbox"
+
 chmod 755 "$${IPKG_INSTROOT}/etc/init.d/sxray" >/dev/null 2>&1
 ln -sf "../init.d/sxray" \
 	"$${IPKG_INSTROOT}/etc/rc.d/S99sxray" >/dev/null 2>&1

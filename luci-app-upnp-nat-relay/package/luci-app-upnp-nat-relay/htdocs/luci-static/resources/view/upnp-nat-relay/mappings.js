@@ -180,7 +180,7 @@ return view.extend({
 			for (var i = 0; i < rejected.length; i++) {
 				var mapping = rejected[i];
 				var reasonTd = E('td', { 'class': 'td' });
-				reasonTd.innerHTML = '<span>' + (mapping.reason || '-') + '</span>';
+				reasonTd.innerHTML = '<span>' + utils.escapeHtml(mapping.reason || '-') + '</span>';
 				var row = E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td', 'data-title': rejectHeaders[0] }, mapping.protocol || '-'),
 					E('td', { 'class': 'td', 'data-title': rejectHeaders[1] }, String(mapping.external_port || '-')),

@@ -312,7 +312,8 @@ get_xray_version() {
 		return
 	fi
 	if [ -x "$xray_bin" ] ; then
-		_XRAY_VERSION_CACHE=$("$xray_bin" version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+		# 不使用 grep -oE，避免部分 BusyBox 精简环境不支持 -o 导致版本检测失败
+		_XRAY_VERSION_CACHE=$("$xray_bin" version 2>/dev/null | head -n 1 | sed -n 's/^[^0-9]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
 		_XRAY_VERSION_CACHE_BIN="$xray_bin"
 		echo "$_XRAY_VERSION_CACHE"
 	fi
@@ -343,12 +344,19 @@ check_xray_version_ge() {
 # Xray >= 26.12.22 移除了出站 settings.vnext / settings.servers，改用扁平化 settings
 use_flat_outbound_settings() {
 	[ "x$core_type" = "xsing-box" ] && return 1
+	local ver
+	ver=$(get_xray_version "${xray_file:-/usr/bin/xray}")
+	# 版本无法识别时按新版 Xray 生成，避免 26.12.22+ 因旧格式启动失败
+	[ -z "$ver" ] && return 0
 	check_xray_version_ge "26.12.22" "${xray_file:-/usr/bin/xray}"
 }
 
 # Xray >= 26.11.9 移除了出站 proxySettings，改用 streamSettings.sockopt.dialerProxy
 use_dialer_proxy() {
 	[ "x$core_type" = "xsing-box" ] && return 1
+	local ver
+	ver=$(get_xray_version "${xray_file:-/usr/bin/xray}")
+	[ -z "$ver" ] && return 0
 	check_xray_version_ge "26.11.9" "${xray_file:-/usr/bin/xray}"
 }
 
@@ -3769,6 +3777,11 @@ start_instance() {
 
 	local temp_config
 
+	# 如果 config_file 被误设为运行时生成路径，则忽略它并按 UCI 重新生成
+	if [ -n "$config_file" ] && [ "$config_file" = "$instance_config_folder/sxray.${section}.json" ] ; then
+		config_file=""
+	fi
+
 	if [ -n "$config_file" ] ; then
 		if [ ! -s "$config_file" ] ; then
 			_err "Config file not found: $config_file"
@@ -3800,6 +3813,8 @@ start_instance() {
 	else
 		test -d "$instance_config_folder" || mkdir -p "$instance_config_folder"
 		temp_config="$instance_config_folder/sxray.${section}.json"
+		# 先删除旧配置，防止生成失败时继续使用包含 vnext/servers 的过期配置
+		rm -f "$temp_config"
 
 		if [ "x$core_type" = "xsing-box" ] ; then
 			generate_singbox_config "$section" "$temp_config"
