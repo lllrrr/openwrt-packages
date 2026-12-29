@@ -220,7 +220,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>实机资源基准（v4.3.0）</strong></summary>
+<summary><strong>实机资源基准（v4.4.0）</strong></summary>
 
 实测环境：`OpenWrt 25.12.7 · Linux 6.12.122 · x86_64 · 2 GB RAM`（满载 `113,086` 拦截域名 / `2,361` 封禁 IP）：
 

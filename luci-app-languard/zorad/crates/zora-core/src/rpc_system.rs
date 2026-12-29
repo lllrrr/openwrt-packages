@@ -2427,8 +2427,6 @@ impl ZoraDispatcher {
         ];
         let presence_flash = vec![sd.join("presence.json")];
         let presence_tmpfs = vec![td.join("zora-presence.json")];
-        let devapps_flash = vec![sd.join("devapps.json")];
-        let devapps_tmpfs = vec![td.join("zora-devapps.json"), td.join("zora-app-dests.json")];
         let loginlog_flash = vec![sd.join("login.log"), sd.join("block-audit.log")];
         let evlog_tmpfs = vec![td.join("zora-events.log")];
         let dnshits_flash = vec![sd.join("dnshits.json")];
@@ -2567,7 +2565,7 @@ impl ZoraDispatcher {
 
         // 3. appstats
         let appstats_files = vec![appstat, appips];
-        let appstats_tmpfs = vec![td.join("zora-appstats.json")];
+        let appstats_tmpfs = vec![td.join("zora-appstats.json"), td.join("zora-app-dests.json")];
         push_item(
             &mut items,
             "appstats",
@@ -2589,20 +2587,6 @@ impl ZoraDispatcher {
             Some(&presence_flash),
             Some(&presence_tmpfs),
             format!("25h slots · 300 events · {}d offline", pol.presence_days),
-            None,
-            false,
-            &mut seen_flash,
-            &mut seen_tmpfs,
-        );
-
-        // 5. devapps
-        push_item(
-            &mut items,
-            "devapps",
-            "flash+tmpfs",
-            Some(&devapps_flash),
-            Some(&devapps_tmpfs),
-            format!("{}d rolling", pol.app_days),
             None,
             false,
             &mut seen_flash,
@@ -2754,6 +2738,11 @@ impl ZoraDispatcher {
             .sum::<u64>()
             .saturating_add(archive_bytes);
         let tmpfs_total: u64 = seen_tmpfs.values().copied().sum();
+        let snapshot_2s_frames = self
+            .snapshot_ring
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
         let timeslice_1m = {
             let mring = self
                 .minute_slice_ring
@@ -2764,6 +2753,9 @@ impl ZoraDispatcher {
                 "oldest_ts": mring.oldest_ts(),
                 "hours": pol.timeslice_1m_hours,
                 "max_flows": pol.timeslice_1m_max_flows,
+                "bucket_sec": mring.bucket_sec(),
+                "snapshot_2s_minutes": pol.timeslice_2s_minutes,
+                "snapshot_2s_frames": snapshot_2s_frames,
                 "est_ram_kb": mring.est_ram_kb(),
                 "archive_days": pol.timeslice_archive_days,
                 "archive_files": archive_files,
@@ -5403,6 +5395,9 @@ mod tests {
         assert!(ts1m["oldest_ts"].is_null());
         assert_eq!(ts1m["hours"], res["policy"]["timeslice_1m_hours"]);
         assert_eq!(ts1m["max_flows"], res["policy"]["timeslice_1m_max_flows"]);
+        assert_eq!(ts1m["bucket_sec"], 60);
+        assert_eq!(ts1m["snapshot_2s_minutes"], 5);
+        assert_eq!(ts1m["snapshot_2s_frames"], 0);
         assert!(ts1m["est_ram_kb"].is_u64());
         assert_eq!(ts1m["archive_days"], 0);
         assert_eq!(ts1m["archive_files"], 0);

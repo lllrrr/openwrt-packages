@@ -220,7 +220,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>Live benchmarks (v4.3.0)</strong></summary>
+<summary><strong>Live benchmarks (v4.4.0)</strong></summary>
 
 Measured on `OpenWrt 25.12.7 · Linux 6.12.122 · x86_64 · 2 GB RAM` with `113,086` blocked domains and `2,361` blocked IPs:
 

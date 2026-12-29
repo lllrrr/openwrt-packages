@@ -2,6 +2,7 @@
 //! parameter compatibility layer, stat-keyed JSON file cache, crash-safe WAL, pure-Rust Netlink,
 //! declarative nftables/dnsmasq reconciliation, and pooled Honk HTTP/1.1 client.
 
+pub mod app_ledger;
 pub mod honk;
 pub mod netlink;
 pub mod params;

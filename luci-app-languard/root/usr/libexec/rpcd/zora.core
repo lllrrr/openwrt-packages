@@ -50,7 +50,7 @@ IDX.RPC_SCHEMA = {
 	qoslist     = {},
 	qosadd      = { ip = "", app = "", dscp = "", schedule = "" },
 	qosdel      = { id = "" },
-	appstats    = { range = "" },
+	appstats    = { range = "", start = "", ["end"] = "" },
 	appdel      = { id = "", confirm = "" },
 	siglist     = { name = "" },
 	sigadd      = { name = "", proto = "", dport = "", host = "", ip = "" },
@@ -1269,47 +1269,6 @@ local function lan_prefix()
 	return p and (p .. ".") or nil
 end
 
-local function record(st, app_name, dev_ip, up_b, dn_b, conf, is_proxy)
-	if conf == nil and type(dn_b) == "string" then conf, dn_b = dn_b, nil end
-	local ub, db = tonumber(up_b) or 0, tonumber(dn_b) or 0
-	if ub < 0 then ub = 0 end; if db < 0 then db = 0 end
-	local bytes = ub + db
-	if bytes <= 0 then return end
-	st.apps[app_name] = (st.apps[app_name] or 0) + bytes
-	st.dev[dev_ip] = st.dev[dev_ip] or {}
-	st.dev[dev_ip][app_name] = (st.dev[dev_ip][app_name] or 0) + bytes
-	if conf == "low" then st.low = st.low or {}; st.low[app_name] = (st.low[app_name] or 0) + bytes end
-	st.apps_up = type(st.apps_up) == "table" and st.apps_up or {}
-	st.apps_dn = type(st.apps_dn) == "table" and st.apps_dn or {}
-	st.dev_up = type(st.dev_up) == "table" and st.dev_up or {}
-	st.dev_dn = type(st.dev_dn) == "table" and st.dev_dn or {}
-	if ub > 0 then
-		st.apps_up[app_name] = (st.apps_up[app_name] or 0) + ub
-		st.dev_up[dev_ip] = type(st.dev_up[dev_ip]) == "table" and st.dev_up[dev_ip] or {}
-		st.dev_up[dev_ip][app_name] = (st.dev_up[dev_ip][app_name] or 0) + ub
-	end
-	if db > 0 then
-		st.apps_dn[app_name] = (st.apps_dn[app_name] or 0) + db
-		st.dev_dn[dev_ip] = type(st.dev_dn[dev_ip]) == "table" and st.dev_dn[dev_ip] or {}
-		st.dev_dn[dev_ip][app_name] = (st.dev_dn[dev_ip][app_name] or 0) + db
-	end
-	if is_proxy ~= nil then
-		st.apps_4w = type(st.apps_4w) == "table" and st.apps_4w or {}
-		st.dev_4w = type(st.dev_4w) == "table" and st.dev_4w or {}
-		local di, ui = is_proxy and 3 or 1, is_proxy and 4 or 2
-		local a4 = st.apps_4w[app_name]
-		if type(a4) ~= "table" then a4 = { 0, 0, 0, 0 }; st.apps_4w[app_name] = a4 end
-		a4[1], a4[2], a4[3], a4[4] = tonumber(a4[1]) or 0, tonumber(a4[2]) or 0, tonumber(a4[3]) or 0, tonumber(a4[4]) or 0
-		a4[di], a4[ui] = a4[di] + db, a4[ui] + ub
-		local dm = st.dev_4w[dev_ip]
-		if type(dm) ~= "table" then dm = {}; st.dev_4w[dev_ip] = dm end
-		local d4 = dm[app_name]
-		if type(d4) ~= "table" then d4 = { 0, 0, 0, 0 }; dm[app_name] = d4 end
-		d4[1], d4[2], d4[3], d4[4] = tonumber(d4[1]) or 0, tonumber(d4[2]) or 0, tonumber(d4[3]) or 0, tonumber(d4[4]) or 0
-		d4[di], d4[ui] = d4[di] + db, d4[ui] + ub
-	end
-end
-
 local HONK_API, HONK_SEEN, HONK_PENDING = "127.0.0.1:9527", "/tmp/zora-honk-seen.json", "/tmp/zora-honk-pending.json"
 
 local clash_base = function()
@@ -1589,40 +1548,8 @@ local function collect_app_stats(now)
 	if not idx or #(IDX._apps_summary and IDX._apps_summary.apps or {}) == 0 then return nil end
 	local apps = IDX.CACHED_APPS
 	local dns_ips = load_json_map("/tmp/zora-dns-ips.json", function() return {} end)
-	local st = load_json_map(APPSTAT_FILE, function() return { day = "", apps = {}, dev = {} } end)
-	st.apps_up = type(st.apps_up) == "table" and st.apps_up or {}
-	st.apps_dn = type(st.apps_dn) == "table" and st.apps_dn or {}
-	st.dev_up = type(st.dev_up) == "table" and st.dev_up or {}
-	st.dev_dn = type(st.dev_dn) == "table" and st.dev_dn or {}
-	st.apps_4w = type(st.apps_4w) == "table" and st.apps_4w or {}
-	st.dev_4w = type(st.dev_4w) == "table" and st.dev_4w or {}
-	local today = os.date("%Y-%m-%d", now); local day_rolled = (st.day ~= today)
-	if day_rolled then
-		st.hist = st.hist or {}
-		if st.day and st.day ~= "" and st.apps then
-			st.hist[st.day] = {
-				apps = st.apps, dev = st.dev, low = st.low,
-				apps_up = st.apps_up, apps_dn = st.apps_dn, dev_up = st.dev_up, dev_dn = st.dev_dn,
-				apps_4w = st.apps_4w, dev_4w = st.dev_4w,
-			}
-		end
-		local app_keep, days = (jsonm and jsonm.load_storage_policy and jsonm.load_storage_policy(STATE_DIR).app_days) or 7, {}
-		for d in pairs(st.hist) do days[#days + 1] = d end; table.sort(days)
-		for i = 1, #days - app_keep do st.hist[days[i]] = nil end
-		st.day, st.apps, st.dev, st.low = today, {}, {}, nil
-		st.apps_up, st.apps_dn, st.dev_up, st.dev_dn = {}, {}, {}, {}
-		st.apps_4w, st.dev_4w = {}, {}
-	end
-
-	local counted, proxy_dirty, devapps_batch, group_now_loaded, group_now_map = 0, false, {}, false, nil
-	local function add_host_ledger(map, host, delta, leaf, ob)
-		local e = map[host]
-		if type(e) ~= "table" or type(e.n) ~= "table" or type(e.g) ~= "table" then e = { b = 0, n = {}, g = {} }; map[host] = e end
-		e.b = (e.b or 0) + delta
-		if leaf then e.n[leaf] = (e.n[leaf] or 0) + delta end
-		e.g[ob] = (e.g[ob] or 0) + delta
-	end
-	local function account_flow(dev_ip, remote_ip, proto, dport, host, up_b, dn_b, mode, ob)
+	local counted, devapps_batch, group_now_loaded, group_now_map = 0, {}, false, nil
+	local function account_flow(dev_ip, remote_ip, proto, dport, host, up_b, dn_b, mode, ob, leaf)
 		local ub, db = tonumber(up_b) or 0, tonumber(dn_b) or 0
 		if ub < 0 then ub = 0 end; if db < 0 then db = 0 end
 		local delta = ub + db
@@ -1630,9 +1557,11 @@ local function collect_app_stats(now)
 		local app, conf = classify_flow(apps, proto, dport, remote_ip, host)
 		local aname = app and app.name or "未识别"
 		if app and conf == "high" then learn_app_ip(aname, remote_ip) end
-		local is_proxy = (mode == "proxy")
-		record(st, aname, dev_ip, ub, db, app and conf or nil, is_proxy)
-		devapps_batch[#devapps_batch + 1] = { ip = dev_ip, app = aname, bytes = delta, up = ub, dn = db, host = host or "", dst_ip = remote_ip or "", mode = mode, outbound = ob or "" }
+		devapps_batch[#devapps_batch + 1] = {
+			ip = dev_ip, app = aname, bytes = delta, up = ub, dn = db,
+			host = host or "", dst_ip = remote_ip or "", mode = mode, outbound = ob or "",
+			node = leaf or "", low = (app and conf == "low") or false,
+		}
 		counted = counted + delta
 	end
 
@@ -1646,10 +1575,10 @@ local function collect_app_stats(now)
 		if (not host or host == "") and remote_ip and type(dns_ips[remote_ip]) == "table" then host = dns_ips[remote_ip].h end
 		if (not host or host == "") and remote_ip then local al = IDX.ip_alias(apps, remote_ip); if al ~= "" then host = al end end
 		if delta > 0 and dev_ip then
-			local ob = f.outbound
-			if ob and not IDX.is_non_proxy_ob(ob) then
-				st.proxy = st.proxy or {}; st.proxy[ob] = (st.proxy[ob] or 0) + delta; proxy_dirty = true
-				local leaf = f.chain and f.chain[#f.chain]
+			local ob, leaf = f.outbound, nil
+			local is_proxy_ob = ob and not IDX.is_non_proxy_ob(ob)
+			if is_proxy_ob then
+				leaf = f.chain and f.chain[#f.chain]
 				if not leaf and IDX.proxy and IDX.proxy.fetch_group_now then
 					if not group_now_loaded then
 						group_now_loaded = true
@@ -1659,39 +1588,9 @@ local function collect_app_stats(now)
 					if group_now_map and group_now_map[ob] and group_now_map[ob] ~= "" then leaf = group_now_map[ob] end
 				end
 				if leaf and IDX.is_non_proxy_ob(leaf) then leaf = nil end
-				if leaf then st.node = st.node or {}; st.node[leaf] = (st.node[leaf] or 0) + delta end
-				if host and host ~= "" then st.ph = st.ph or {}; add_host_ledger(st.ph, host, delta, leaf, ob) end
-				st.pdays = type(st.pdays) == "table" and st.pdays or {}
-				local pd = st.pdays[today]
-				if type(pd) ~= "table" then pd = { g = {}, n = {}, h = {} }; st.pdays[today] = pd end
-				pd.g = type(pd.g) == "table" and pd.g or {}; pd.n = type(pd.n) == "table" and pd.n or {}; pd.h = type(pd.h) == "table" and pd.h or {}
-				pd.g[ob] = (pd.g[ob] or 0) + delta; if leaf then pd.n[leaf] = (pd.n[leaf] or 0) + delta end
-				if host and host ~= "" then add_host_ledger(pd.h, host, delta, leaf, ob) end
 			end
 			local dport = f.dst and tonumber(tostring(f.dst):match(":(%d+)$")) or nil
-			account_flow(dev_ip, remote_ip, f.network or "tcp", dport, host, up_b, dn_b, IDX.is_non_proxy_ob(ob) and "direct" or "proxy", ob)
-		end
-	end
-
-	local function trim_top_b(tbl, cap, keep_n)
-		local n = 0; for _ in pairs(tbl) do n = n + 1 end
-		if n <= cap then return tbl, false end
-		local arr, kept = {}, {}
-		for k, v in pairs(tbl) do arr[#arr + 1] = { k = k, b = (type(v) == "table" and tonumber(v.b)) or 0 } end
-		table.sort(arr, function(a, b) return a.b > b.b end)
-		for i = 1, math.min(keep_n, #arr) do kept[arr[i].k] = tbl[arr[i].k] end
-		return kept, true
-	end
-	if type(st.ph) == "table" then local nt, ch = trim_top_b(st.ph, 2000, 1500); if ch then st.ph = nt; proxy_dirty = true end end
-	if type(st.pdays) == "table" then
-		local cur_pd = st.pdays[today]
-		if type(cur_pd) == "table" and type(cur_pd.h) == "table" then
-			local nt, ch = trim_top_b(cur_pd.h, 400, 300); if ch then cur_pd.h = nt; proxy_dirty = true end
-		end
-		local pd_keys, keep_pd = {}, (jsonm and jsonm.load_storage_policy and jsonm.load_storage_policy(STATE_DIR).ledger_days) or 35
-		for d in pairs(st.pdays) do pd_keys[#pd_keys + 1] = d end
-		if #pd_keys > keep_pd then
-			table.sort(pd_keys); for i = 1, #pd_keys - keep_pd do st.pdays[pd_keys[i]] = nil end; proxy_dirty = true
+			account_flow(dev_ip, remote_ip, f.network or "tcp", dport, host, up_b, dn_b, is_proxy_ob and "proxy" or "direct", ob, leaf)
 		end
 	end
 
@@ -1708,15 +1607,37 @@ local function collect_app_stats(now)
 			if dev_ip and (IDX.is_lan_client_ip(dev_ip, now) or IDX.match_ingress(dev_ip, now)) and remote_ip then
 				local host = (type(dns_ips[remote_ip]) == "table" and dns_ips[remote_ip].h) or ""
 				if host == "" then host = IDX.ip_alias(apps, remote_ip) end
-				account_flow(dev_ip, remote_ip, proto, tonumber(dport), host, ub, db, "direct", "direct")
+				account_flow(dev_ip, remote_ip, proto, tonumber(dport), host, ub, db, "direct", "direct", nil)
 			end
 		end
 	end
 
-	if counted > 0 or day_rolled or proxy_dirty then save_json_map(APPSTAT_FILE, st) end
-	if #devapps_batch > 0 and IDX.devapps and IDX.devapps.record_batch then pcall(IDX.devapps.record_batch, now, devapps_batch) end
+	local ac = 0
+	if #devapps_batch > 0 and IDX.devapps and IDX.devapps.record_batch then
+		local ok_rb, n_rec, today_apps = pcall(IDX.devapps.record_batch, now, devapps_batch)
+		if ok_rb and type(n_rec) == "number" and type(today_apps) == "number" then ac = today_apps end
+	elseif #devapps_batch > 0 then
+		-- Defensive fallback when zora.devapps is unavailable: lock + throttle flash checkpoints.
+		local appledger = require "zora.app_ledger"
+		local ledger_paths = { app = APPSTAT_FILE, app_tmp = "/tmp/zora-appstats.json", dev = STATE_DIR .. "/devapps.json", dev_tmp = "/tmp/zora-devapps.json" }
+		local today = os.date("%Y-%m-%d", now)
+		local lk = lock_acquire(APPSTAT_FILE, 2)
+		pcall(function()
+			local st, migrated = appledger.load(ledger_paths, today)
+			local ip_to_mac = (IDX.presence and IDX.presence.ip_to_mac and IDX.presence.ip_to_mac()) or {}
+			appledger.record_events(st, now, devapps_batch, { ip_to_mac = ip_to_mac, active_min_bytes = 6144 })
+			local pol = (jsonm and jsonm.load_storage_policy and jsonm.load_storage_policy(STATE_DIR)) or {}
+			local app_days = math.max(1, tonumber(pol.app_days) or 7)
+			appledger.apply_retention(st, today, app_days, math.max(1, tonumber(pol.ledger_days) or 35), math.min(7, app_days))
+			local last_ckpt = tonumber(st.last_ckpt) or 0
+			local need_ckpt = migrated or last_ckpt == 0 or (now - last_ckpt) >= 900 or now < last_ckpt
+			if need_ckpt then st.last_ckpt = now; appledger.save(ledger_paths, st) else appledger.save_tmp(ledger_paths, st) end
+			local today_day = st.days and st.days[today]
+			if type(today_day) == "table" then for _ in pairs(appledger.day_app_rows(today_day)) do ac = ac + 1 end end
+		end)
+		if lk then lock_release(lk) end
+	end
 	if IDX.appips_dirty then IDX.save_appips(IDX.appips); IDX.appips = nil end
-	local ac = 0; for _ in pairs(st.apps) do ac = ac + 1 end
 	return { bytes = counted, apps = ac }
 end
 
@@ -2647,8 +2568,10 @@ methods.feedrefresh = function(...) local r = feedm.feedrefresh(...); if IDX and
 
 appm = require "zora.apps"
 appm.setup({
-	APPSTAT_FILE = APPSTAT_FILE, APPIPS_FILE = APPIPS_FILE, PREFS_FILE = STATE_DIR .. "/ui_prefs.json",
+	STATE_DIR = STATE_DIR, APPSTAT_FILE = APPSTAT_FILE, APPIPS_FILE = APPIPS_FILE, PREFS_FILE = STATE_DIR .. "/ui_prefs.json",
 	KNOWN_FILE = KNOWN_FILE, QOS_FILE = QOS_FILE, QOS_LEVELS = QOS_LEVELS, dedup_sigs = IDX.dedup_sigs,
+	collect_devices_lite = function() return IDX.collect_devices_lite() end,
+	load_storage_policy = function() return jsonm.load_storage_policy and jsonm.load_storage_policy(STATE_DIR) or {} end,
 	load_names = function() return load_names() end,
 	ip_to_mac = function() return IDX.presence and IDX.presence.ip_to_mac and IDX.presence.ip_to_mac() or {} end,
 	match_ingress = IDX.match_ingress,
@@ -2656,128 +2579,7 @@ appm.setup({
 	invalidate_appips = function() IDX.invalidate_appips() end, invalidate_idx = function() IDX.invalidate_apps_cache() end,
 	reclassify_dest = function(app_name, host, ip)
 		if not (IDX.devapps and IDX.devapps.reclassify_dest) then return nil end
-		local res = IDX.devapps.reclassify_dest(app_name, host, ip)
-		if type(res) == "table" and (tonumber(res.moved) or 0) > 0 and (tonumber(res.bytes) or 0) > 0 then
-			local ddoc_day = (type(res.day) == "string" and res.day ~= "") and res.day or ""
-			if ddoc_day == "" then
-				local ddoc = load_json_map("/tmp/zora-app-dests.json", function() return nil end)
-				if type(ddoc) == "table" and type(ddoc.day) == "string" then ddoc_day = ddoc.day end
-			end
-			if ddoc_day ~= "" then
-				local lk = lock_acquire(APPSTAT_FILE, 2)
-				if lk then
-					pcall(function()
-						local st = load_json_map(APPSTAT_FILE, function() return nil end)
-						if type(st) ~= "table" or st.day ~= ddoc_day then return end
-						local changed = false
-						local function move_map(dst_tbl, src_map, up_tbl, dn_tbl, src_up_map, src_dn_map, fw_tbl, src_4w_map)
-							if type(dst_tbl) ~= "table" or type(src_map) ~= "table" then return end
-							local added_tot, added_u, added_d, added_4w = 0, 0, 0, { 0, 0, 0, 0 }
-							for src, mb in pairs(src_map) do
-								mb = tonumber(mb) or 0
-								if src ~= app_name and mb > 0 then
-									local cur = tonumber(dst_tbl[src]) or 0; local actual = math.min(cur, mb)
-									if actual > 0 then
-										dst_tbl[src] = (cur - actual > 0) and (cur - actual) or nil; added_tot = added_tot + actual; changed = true
-										if type(up_tbl) == "table" or type(dn_tbl) == "table" then
-											local cur_u = (type(up_tbl) == "table" and tonumber(up_tbl[src]) or 0) or 0
-											local cur_d = (type(dn_tbl) == "table" and tonumber(dn_tbl[src]) or 0) or 0
-											local cur_ud = cur_u + cur_d
-											if cur_ud > 0 then
-												local eu = (type(src_up_map) == "table" and tonumber(src_up_map[src]) or 0) or 0
-												local ed = (type(src_dn_map) == "table" and tonumber(src_dn_map[src]) or 0) or 0
-												local mu, md = 0, 0
-												if eu > 0 or ed > 0 then
-													mu, md = math.min(cur_u, eu), math.min(cur_d, ed)
-												else
-													local dir_move = (actual >= cur) and cur_ud or math.min(cur_ud, math.floor(cur_ud * actual / cur + 0.5))
-													mu = math.min(cur_u, math.floor(dir_move * cur_u / cur_ud + 0.5))
-													md = dir_move - mu
-													if md > cur_d then md = cur_d; mu = math.min(cur_u, dir_move - md) end
-													if md < 0 then md = 0 end
-												end
-												if mu > 0 and type(up_tbl) == "table" then up_tbl[src] = (cur_u - mu > 0) and (cur_u - mu) or nil; added_u = added_u + mu end
-												if md > 0 and type(dn_tbl) == "table" then dn_tbl[src] = (cur_d - md > 0) and (cur_d - md) or nil; added_d = added_d + md end
-											end
-										end
-										if type(fw_tbl) == "table" and type(fw_tbl[src]) == "table" then
-											local c4 = fw_tbl[src]
-											local cv = {
-												math.max(0, tonumber(c4[1]) or 0), math.max(0, tonumber(c4[2]) or 0),
-												math.max(0, tonumber(c4[3]) or 0), math.max(0, tonumber(c4[4]) or 0),
-											}
-											local cur_4w = cv[1] + cv[2] + cv[3] + cv[4]
-											if cur_4w > 0 then
-												local e4 = type(src_4w_map) == "table" and src_4w_map[src] or nil
-												local ev = type(e4) == "table" and {
-													math.max(0, tonumber(e4[1] or e4.dd) or 0), math.max(0, tonumber(e4[2] or e4.du) or 0),
-													math.max(0, tonumber(e4[3] or e4.pd) or 0), math.max(0, tonumber(e4[4] or e4.pu) or 0),
-												} or nil
-												local m4 = { 0, 0, 0, 0 }
-												if ev and (ev[1] + ev[2] + ev[3] + ev[4]) > 0 then
-													for i = 1, 4 do m4[i] = math.min(cv[i], ev[i]) end
-												else
-													local fw_move = (actual >= cur) and cur_4w or math.min(cur_4w, math.floor(cur_4w * actual / cur + 0.5))
-													local rem, sum_m = { 0, 0, 0, 0 }, 0
-													for i = 1, 4 do
-														local exact = fw_move * cv[i] / cur_4w
-														local base = math.min(cv[i], math.floor(exact))
-														m4[i], rem[i], sum_m = base, exact - base, sum_m + base
-													end
-													local left = fw_move - sum_m
-													while left > 0 do
-														local best, best_r = nil, -1
-														for i = 1, 4 do
-															if m4[i] < cv[i] and rem[i] > best_r then best, best_r = i, rem[i] end
-														end
-														if not best then break end
-														m4[best], rem[best], left = m4[best] + 1, -1, left - 1
-													end
-												end
-												if (m4[1] + m4[2] + m4[3] + m4[4]) > 0 then
-													local rem_tot = 0
-													for i = 1, 4 do
-														local rv = cv[i] - m4[i]
-														c4[i], rem_tot = rv, rem_tot + rv
-														added_4w[i] = added_4w[i] + m4[i]
-													end
-													if rem_tot <= 0 then fw_tbl[src] = nil end
-												end
-											end
-										end
-									end
-								end
-							end
-							if added_tot > 0 then dst_tbl[app_name] = (tonumber(dst_tbl[app_name]) or 0) + added_tot end
-							if added_u > 0 and type(up_tbl) == "table" then up_tbl[app_name] = (tonumber(up_tbl[app_name]) or 0) + added_u end
-							if added_d > 0 and type(dn_tbl) == "table" then dn_tbl[app_name] = (tonumber(dn_tbl[app_name]) or 0) + added_d end
-							if type(fw_tbl) == "table" and (added_4w[1] + added_4w[2] + added_4w[3] + added_4w[4]) > 0 then
-								local d4 = fw_tbl[app_name]
-								if type(d4) ~= "table" then d4 = { 0, 0, 0, 0 }; fw_tbl[app_name] = d4 end
-								for i = 1, 4 do d4[i] = (tonumber(d4[i]) or 0) + added_4w[i] end
-							end
-						end
-						move_map(st.apps, res.by_src, st.apps_up, st.apps_dn, res.by_src_up, res.by_src_dn, st.apps_4w, res.by_src_4w)
-						if type(st.dev) == "table" and type(res.by_dev) == "table" then
-							for dip, smap in pairs(res.by_dev) do
-								move_map(
-									st.dev[dip], smap,
-									type(st.dev_up) == "table" and st.dev_up[dip] or nil,
-									type(st.dev_dn) == "table" and st.dev_dn[dip] or nil,
-									type(res.by_dev_up) == "table" and res.by_dev_up[dip] or nil,
-									type(res.by_dev_dn) == "table" and res.by_dev_dn[dip] or nil,
-									type(st.dev_4w) == "table" and st.dev_4w[dip] or nil,
-									type(res.by_dev_4w) == "table" and res.by_dev_4w[dip] or nil
-								)
-							end
-						end
-						if changed then save_json_map(APPSTAT_FILE, st) end
-					end)
-					lock_release(lk)
-				end
-			end
-		end
-		return res
+		return IDX.devapps.reclassify_dest(app_name, host, ip)
 	end,
 	learn_app_ip = function(app, ip) learn_app_ip(app, ip); if IDX.appips_dirty and IDX.appips then IDX.save_appips(IDX.appips) end end,
 	load_apps = function() return IDX._apps_ro_ctx and (IDX.load_apps_ro or load_apps)() or load_apps() end,
@@ -4900,7 +4702,7 @@ local HANDLERS = {
 	feedrefresh        = { f = function() return methods.feedrefresh(req.id) end, audit = "action" },
 	feedset            = { f = function() return methods.feedset(req.id, req.interval) end, audit = "action" },
 	applist            = { f = function() return methods.applist() end, arrays = { "apps" } },
-	appstats           = { f = function() return methods.appstats(req.range) end, arrays = { "apps", "dev", "proxy", "nodes", "hosts" } },
+	appstats           = { f = function() return methods.appstats(req.range, req.start, req["end"]) end, arrays = { "apps", "dev", "proxy", "nodes", "hosts", "avail_days" } },
 	appseed            = { f = function() return methods.appseed() end, arrays = {}, audit = "action" },
 	prefsget           = { f = function() return methods.prefsget() end },
 	prefsset           = { f = function() return methods.prefsset(req.payload) end, audit = "action", redact = { payload = true, token = true, password = true, private_key = true } },

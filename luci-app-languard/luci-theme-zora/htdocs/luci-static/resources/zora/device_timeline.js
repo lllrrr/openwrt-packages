@@ -4,6 +4,7 @@
 'require zora.rpc as zrpc';
 'require zora.i18n as zi18n';
 'require zora.icons as zicons';
+'require zora.ui_controls as zui';
 
 var esc = dom.esc, byId = dom.byId, asArr = dom.asArr, pad2 = dom.pad2;
 var fmtClockHM = dom.fmtClockHM, fmtClockHMS = dom.fmtClockHMS;
@@ -13,6 +14,81 @@ var BUCKET_SECS = { '5m': 300, '1h': 3600 };
 var MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var KIND_CYCLE = ['all', 'online', 'offline'];
 var MODE_LABELS = { exact: ['逐秒', 'Exact'], '5m': ['5分', '5m'], '1h': ['1时', '1h'] };
+var CHEV_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+
+function startOfDayTs(ts) {
+	var d = new Date((Number(ts) || 0) * 1000);
+	d.setHours(0, 0, 0, 0);
+	return Math.floor(d.getTime() / 1000);
+}
+
+function fmtShortMD(dk, en) {
+	var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dk || ''));
+	if (!m) return dk;
+	var mo = Number(m[2]), dy = Number(m[3]);
+	return en ? (MONTH_SHORT[mo - 1] + ' ' + dy) : (mo + '月' + dy + '日');
+}
+
+function formatHourKeyLabel(startKey, endKey, en) {
+	var p = function(k) {
+		var m = /^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}))?/.exec(String(k || ''));
+		return m ? { ymd: m[1] + '-' + m[2] + '-' + m[3], md: en ? (MONTH_SHORT[Number(m[2]) - 1] + ' ' + Number(m[3])) : (Number(m[2]) + '月' + Number(m[3]) + '日'), hr: m[4] != null ? m[4] : null } : null;
+	};
+	var s = p(startKey), e = p(endKey);
+	if (!s) return en ? 'Custom' : '自定义';
+	if (!e || s.ymd === e.ymd) {
+		if (s.hr != null && e && e.hr != null && !(s.hr === '00' && e.hr === '23')) return s.md + ' ' + s.hr + '–' + e.hr;
+		return s.md;
+	}
+	return s.md + '–' + e.md;
+}
+
+function parseRangeHourBounds(startKey, endKey) {
+	var parse = function(k, fallbackHr) {
+		var m = /^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}))?/.exec(String(k || ''));
+		if (!m) return null;
+		var hr = m[4] != null ? Number(m[4]) : fallbackHr;
+		var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hr, fallbackHr === 23 ? 59 : 0, fallbackHr === 23 ? 59 : 0);
+		return Math.floor(d.getTime() / 1000);
+	};
+	var s = parse(startKey, 0), e = parse(endKey, 23);
+	if (s != null && e != null && e < s) { var t = s; s = e; e = t; }
+	// Extend end bound to :59:59 when hour is specified so the full end hour is included.
+	if (e != null) {
+		var em = /^\d{4}-\d{2}-\d{2}\s+(\d{2})$/.exec(String(endKey || ''));
+		if (em) e += 3599;
+	}
+	return { start: s, end: e };
+}
+
+function timeFilterLabel(tf, en, customStartKey, customEndKey) {
+	if (!tf || tf === 'all') return en ? 'All Time' : '全部时间';
+	if (tf === 'today') return en ? 'Today' : '今天';
+	if (tf === 'yesterday') return en ? 'Yesterday' : '昨天';
+	if (tf === '24h') return en ? 'Last 24h' : '近 24 小时';
+	if (tf === '3d') return en ? 'Last 3d' : '近 3 天';
+	if (tf === 'custom') return formatHourKeyLabel(customStartKey, customEndKey, en);
+	if (tf.indexOf('day:') === 0) return fmtShortMD(tf.slice(4), en);
+	return en ? 'All Time' : '全部时间';
+}
+
+function matchTimeFilter(evTs, tf, nowTs, customStartKey, customEndKey) {
+	if (!tf || tf === 'all') return true;
+	var ts = Number(evTs) || 0;
+	if (!ts) return false;
+	if (tf === '24h') return ts >= nowTs - 86400;
+	if (tf === '3d') return ts >= nowTs - 3 * 86400;
+	if (tf === 'today') return dateKey(ts) === dateKey(nowTs);
+	if (tf === 'yesterday') return dateKey(ts) === dateKey(startOfDayTs(nowTs) - 1);
+	if (tf === 'custom') {
+		var b = parseRangeHourBounds(customStartKey, customEndKey);
+		if (b.start != null && ts < b.start) return false;
+		if (b.end != null && ts > b.end) return false;
+		return true;
+	}
+	if (tf.indexOf('day:') === 0) return dateKey(ts) === tf.slice(4);
+	return true;
+}
 
 function kindLabel(k, en) { return k === 'online' ? (en ? 'Joined' : '上线') : (k === 'offline' ? (en ? 'Left' : '离线') : (en ? 'All' : '全部')); }
 function modeLabel(m, en) { return MODE_LABELS[m] ? MODE_LABELS[m][en ? 1 : 0] : m; }
@@ -97,7 +173,7 @@ function spineHtml(dotCls) {
 return baseclass.extend({
 	create: function(ov) {
 		var inst = Object.create(this);
-		inst.ov = ov || null; inst.data = null; inst.mode = 'exact'; inst.kindFilter = 'all'; inst.searchQuery = '';
+		inst.ov = ov || null; inst.data = null; inst.mode = 'exact'; inst.kindFilter = 'all'; inst.timeFilter = 'today'; inst.customStartKey = ''; inst.customEndKey = ''; inst.searchQuery = '';
 		inst._cfg = { w: 6, h: 2 }; inst._renderedKey = ''; inst._renderedLang = null;
 		inst._lastRenderSig = ''; inst._lastBadgeSig = ''; inst._eventRefs = []; inst._shellMounted = false;
 		return inst;
@@ -107,6 +183,20 @@ return baseclass.extend({
 		var self = this, en = zi18n.isEn();
 		if (cfg) this._cfg = cfg;
 		meta = meta || {};
+		var rangeBtn = E('button', {
+			'type': 'button', 'id': 'zora-dt-range-btn', 'class': 'micro-pill zora-range-trigger',
+			'data-range-trigger': '1', 'aria-haspopup': 'dialog',
+			'title': en ? 'Filter by time range' : '按时间范围筛选',
+			'click': function(ev) { self._toggleRangePop(ev.currentTarget); }
+		}, [
+			E('span', { 'class': 'zora-range-trigger-lbl', 'id': 'zora-dt-range-lbl' }, timeFilterLabel(this.timeFilter, en, this.customStartKey, this.customEndKey)),
+			(function() {
+				var sp = E('span', { 'class': 'zora-range-trigger-chev', 'aria-hidden': 'true' });
+				sp.innerHTML = CHEV_SVG;
+				return sp;
+			})()
+		]);
+
 		var kindBtn = E('button', {
 			'type': 'button', 'id': 'zora-dt-kind-btn', 'class': 'micro-pill',
 			'title': en ? 'Filter events: All / Joined / Left' : '筛选事件类型：全部 / 上线 / 离线',
@@ -114,7 +204,7 @@ return baseclass.extend({
 		}, [E('span', { 'class': 'pill-mini-dot', 'aria-hidden': 'true' }), E('span', { 'id': 'zora-dt-kind-lbl' }, kindLabel(this.kindFilter, en))]);
 
 		var modeSeg = E('div', { 'class': 'seg-control zora-mini-seg', 'id': 'zora-dt-modes' },
-			['exact', '5m', '1h'].map(function(k) {
+			['exact', '1h'].map(function(k) {
 				return E('button', {
 					'type': 'button', 'class': 'seg-btn' + (self.mode === k ? ' is-active' : ''), 'data-dt-mode': k,
 					'click': function() { if (self.mode !== k) { self.mode = k; self._syncHeader(); self.render(); } }
@@ -127,7 +217,7 @@ return baseclass.extend({
 					E('h2', { 'class': 'card-title' }, meta.title || zi18n.t('card.device_timeline.title')),
 					E('span', { 'class': 'zora-card-status tabular', 'id': 'zora-dt-online-badge', 'style': 'color:var(--ok);' }, en ? '0 Online' : '0 在线')
 				]),
-				E('div', { 'class': 'card-head-right' }, [kindBtn, modeSeg])
+				E('div', { 'class': 'card-head-right' }, [rangeBtn, kindBtn, modeSeg])
 			]),
 			E('div', { 'class': 'bento-body', 'id': 'zora-device-timeline-body' })
 		]);
@@ -166,16 +256,19 @@ return baseclass.extend({
 			if (iv.mac) invByMac[String(iv.mac).toLowerCase()] = iv;
 			if (iv.ip) invByIp[iv.ip] = iv;
 		}
-		var events = [], joins24 = 0, leaves24 = 0;
+		var events = [], joins24 = 0, leaves24 = 0, cutoff24 = nowTs - 86400;
 		for (var j = 0; j < rawEvents.length; j++) {
 			var ev = rawEvents[j];
 			if (!ev || typeof ev !== 'object') continue;
+			var evTs = Number(ev.ts) || 0;
 			var emac = String(ev.mac || '').toLowerCase(), refDev = emac ? devByMac[emac] : null;
 			var eip = ev.ip || (refDev && refDev.ip) || '', inv = (emac && invByMac[emac]) || (eip && invByIp[eip]) || null;
 			var kind = (ev.kind === 'offline') ? 'offline' : 'online';
-			if (kind === 'online') joins24++; else leaves24++;
+			if (evTs >= cutoff24) {
+				if (kind === 'online') joins24++; else leaves24++;
+			}
 			events.push({
-				ts: Number(ev.ts) || 0, kind: kind, mac: emac, ip: eip || (inv && inv.ip) || '',
+				ts: evTs, kind: kind, mac: emac, ip: eip || (inv && inv.ip) || '',
 				name: ev.name || (refDev && refDev.name) || (inv && inv.host) || '',
 				host: ev.host || (refDev && refDev.host) || (inv && inv.host) || '',
 				vendor: ev.vendor || (refDev && refDev.vendor) || (inv && inv.vendor) || '',
@@ -190,8 +283,9 @@ return baseclass.extend({
 			return a.mac < b.mac ? -1 : (a.mac > b.mac ? 1 : 0);
 		});
 		var sum = (d.summary && typeof d.summary === 'object') ? d.summary : {};
+		var events24 = joins24 + leaves24;
 		return {
-			ts: nowTs, devByMac: devByMac, events: events, joins24: joins24, leaves24: leaves24,
+			ts: nowTs, devByMac: devByMac, events: events, events24: events24, joins24: joins24, leaves24: leaves24,
 			summary: {
 				total: sum.total_devices != null ? Number(sum.total_devices) : rawDevices.length,
 				online: sum.online_now != null ? Number(sum.online_now) : onlineCount,
@@ -242,6 +336,117 @@ return baseclass.extend({
 		});
 	},
 
+	_closeRangePop: function() {
+		var pop = document.getElementById('zora-dt-range-popover');
+		if (!pop) return;
+		if (window.ZoraShell && typeof window.ZoraShell.dismissDynamicOverlay === 'function') window.ZoraShell.dismissDynamicOverlay(pop);
+		else if (pop.parentNode) pop.parentNode.removeChild(pop);
+	},
+
+	_toggleRangePop: function(btn) {
+		var existing = document.getElementById('zora-dt-range-popover'), self = this;
+		if (existing) {
+			if (window.ZoraShell && typeof window.ZoraShell.closeOverlays === 'function') window.ZoraShell.closeOverlays();
+			else this._closeRangePop();
+			return;
+		}
+		if (!btn || !zui || typeof zui.mountRangeCalendar !== 'function') return;
+		if (window.ZoraShell && typeof window.ZoraShell.closeOverlays === 'function') window.ZoraShell.closeOverlays();
+		var en = zi18n.isEn();
+		var overlays = document.getElementById('zora-overlays-root') || document.body;
+		var snap = this._lastSnap || this._computeSnapshot();
+		var activeDays = {};
+		var events = snap.events || [];
+		for (var i = 0; i < events.length; i++) {
+			var dk = dateKey(events[i].ts);
+			if (dk) activeDays[dk] = true;
+		}
+		var pop = E('div', {
+			'id': 'zora-dt-range-popover',
+			'class': 'glass-popover zora-range-popover glass-overlay-panel',
+			'role': 'dialog', 'aria-modal': 'true',
+			'aria-label': en ? 'Activity Time Range' : '动态时间范围'
+		});
+		pop.innerHTML =
+			'<div class="sheet-grabber" aria-hidden="true"></div>' +
+			'<div class="zora-range-pop-head"><div><div class="zora-range-pop-title">' + esc(en ? 'Time Range' : '时间范围选择') +
+			'</div><div class="zora-overlay-sub">' + esc(en ? 'Filter retained client join/leave events' : '按日期或时段筛选留存的上下线记录') +
+			'</div></div><button type="button" class="btn-ghost is-sm" id="zora-dt-range-close">' + esc(zi18n.t('common.close')) + '</button></div>' +
+			'<div id="zora-dt-range-cal-host"></div>';
+		var closePop = function() {
+			if (window.ZoraShell && typeof window.ZoraShell.closeOverlays === 'function') window.ZoraShell.closeOverlays();
+			else {
+				self._closeRangePop();
+				var sEl = document.getElementById('zora-scrim'); if (sEl) sEl.classList.remove('is-open');
+				document.body.classList.remove('zora-overlay-lock');
+			}
+		};
+		var scrim = document.getElementById('zora-scrim');
+		if (scrim) scrim.classList.add('is-open');
+		document.body.classList.add('zora-overlay-lock');
+		overlays.appendChild(pop);
+
+		var nowDt = new Date(), curTf = this.timeFilter || 'all';
+		var initStartYmd = zui.fmtYmd(nowDt), initEndYmd = initStartYmd, initStartHr = 0, initEndHr = nowDt.getHours();
+		if (curTf === 'custom' && this.customStartKey) {
+			var sm = /^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}))?/.exec(this.customStartKey);
+			var em = /^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}))?/.exec(this.customEndKey || this.customStartKey);
+			if (sm) { initStartYmd = sm[1]; initStartHr = sm[2] != null ? Number(sm[2]) : 0; }
+			if (em) { initEndYmd = em[1]; initEndHr = em[2] != null ? Number(em[2]) : 23; }
+		} else if (curTf === 'yesterday') {
+			var yDt = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() - 1);
+			initStartYmd = zui.fmtYmd(yDt); initEndYmd = initStartYmd; initEndHr = 23;
+		} else if (curTf === '3d') {
+			initStartYmd = zui.fmtYmd(new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() - 2));
+		}
+
+		zui.mountRangeCalendar(pop.querySelector('#zora-dt-range-cal-host'), {
+			presets: [
+				{ k: 'all', zh: '全部时间', en: 'All Time' },
+				{ k: 'today', zh: '今天', en: 'Today' },
+				{ k: 'yesterday', zh: '昨天', en: 'Yesterday' },
+				{ k: '24h', zh: '近 24 小时', en: 'Last 24h' },
+				{ k: '3d', zh: '近 3 天', en: 'Last 3d' },
+				{ k: 'custom', zh: '自定义', en: 'Custom' }
+			],
+			activePreset: curTf,
+			startDate: initStartYmd,
+			endDate: initEndYmd,
+			startHour: initStartHr,
+			endHour: initEndHr,
+			activeDays: activeDays,
+			showHours: true,
+			applyLabel: zi18n.t('range.apply'),
+			onPreset: function(k) {
+				closePop();
+				if (self.timeFilter !== k) { self.timeFilter = k; self.render(); }
+			},
+			onApply: function(res) {
+				closePop();
+				self.timeFilter = 'custom';
+				self.customStartKey = res.startKey || res.startDate;
+				self.customEndKey = res.endKey || res.endDate;
+				self.render();
+			}
+		});
+
+		if (window.innerWidth > 760) {
+			var r = btn.getBoundingClientRect(), pw = pop.offsetWidth || 468, ph = pop.offsetHeight || 390, margin = 12;
+			var left = Math.min(Math.max(margin, r.right - pw), Math.max(margin, window.innerWidth - pw - margin));
+			var top = (r.bottom + 8 + ph <= window.innerHeight - margin) ? (r.bottom + 8) : Math.max(margin, Math.min(r.top - 8 - ph, window.innerHeight - ph - margin));
+			pop.style.left = Math.round(left) + 'px';
+			pop.style.top = Math.round(top) + 'px';
+			pop.style.right = 'auto';
+			pop.style.bottom = 'auto';
+		} else {
+			pop.style.left = ''; pop.style.top = ''; pop.style.right = ''; pop.style.bottom = '';
+		}
+		if (window.ZoraShell && typeof window.ZoraShell.bindSheetSwipe === 'function') window.ZoraShell.bindSheetSwipe(pop, closePop);
+		void pop.offsetWidth;
+		pop.classList.add('is-open');
+		pop.querySelector('#zora-dt-range-close').addEventListener('click', closePop);
+	},
+
 	_ensureScaffold: function(box) {
 		var lang = zi18n.getLang(), en = (lang === 'en'), self = this;
 		if (this._shellMounted && this._renderedLang === lang && box.querySelector('#zora-dt-scroll')) return;
@@ -266,10 +471,14 @@ return baseclass.extend({
 			box.addEventListener('click', function(e) {
 				var t = e.target;
 				if (!t || !t.closest) return;
+				if (t.closest('[data-ut-show-all]')) {
+					self.timeFilter = 'all'; self.customStartKey = ''; self.customEndKey = '';
+					self._closeRangePop(); self._syncHeader(); self.render(); return;
+				}
 				if (t.closest('[data-ut-reset]')) {
-					self.kindFilter = 'all'; self.searchQuery = '';
+					self.kindFilter = 'all'; self.timeFilter = 'all'; self.customStartKey = ''; self.customEndKey = ''; self.searchQuery = '';
 					var inp = box.querySelector('#zora-dt-search'); if (inp) inp.value = '';
-					self._syncHeader(); self.render(); return;
+					self._closeRangePop(); self._syncHeader(); self.render(); return;
 				}
 				var row = t.closest('[data-ut-ev-idx]'); if (row) openRow(row);
 			});
@@ -282,10 +491,11 @@ return baseclass.extend({
 		this._shellMounted = true;
 	},
 
-	_filterEvents: function(events) {
-		var kind = this.kindFilter, q = (this.searchQuery || '').toLowerCase();
-		if (kind === 'all' && !q) return events;
+	_filterEvents: function(events, nowTs) {
+		var kind = this.kindFilter, tf = this.timeFilter, csk = this.customStartKey, cek = this.customEndKey, q = (this.searchQuery || '').toLowerCase();
+		if (kind === 'all' && (!tf || tf === 'all') && !q) return events;
 		return events.filter(function(ev) {
+			if (!matchTimeFilter(ev.ts, tf, nowTs, csk, cek)) return false;
 			if (kind !== 'all' && ev.kind !== kind) return false;
 			if (!q) return true;
 			return (devDisplayName(ev) + ' ' + (ev.name || '') + ' ' + (ev.ip || '') + ' ' + (ev.mac || '') + ' ' + (ev.vendor || '')).toLowerCase().indexOf(q) !== -1;
@@ -375,30 +585,47 @@ return baseclass.extend({
 		if (!wrapEl || !statsEl || !scrollEl) return;
 
 		var snap = this._computeSnapshot(), cfg = this._getCfg(), w = Number(cfg && cfg.w) || 6, h = Number(cfg && cfg.h) || 2;
+		this._lastSnap = snap;
 		var ev0 = snap.events[0] || null, iconParts = [];
 		for (var ii = 0, lim = Math.min(snap.events.length, 80); ii < lim; ii++) {
 			var ie = snap.events[ii];
 			iconParts.push(ie.mac + ':' + (ie.name || '') + ':' + (ie.ip || '') + ':' + (ie.icon || '') + ':' + (ie.device_type || ''));
 		}
-		var sig = [this.mode, this.kindFilter, this.searchQuery, lang, w, h, snap.summary.online, snap.summary.steady, snap.joins24, snap.leaves24,
+		var sig = [this.mode, this.kindFilter, this.timeFilter, this.customStartKey, this.customEndKey, this.searchQuery, lang, w, h, snap.summary.online, snap.summary.steady, snap.events24, snap.joins24, snap.leaves24,
 			snap.events.length, ev0 ? ev0.ts : 0, ev0 ? ev0.kind : '', Math.floor((snap.ts || 0) / 60), iconParts.join(',')].join('|');
 		if (sig === this._lastRenderSig && scrollEl.childNodes.length > 0) return;
 
-		var renderKey = this.mode + '|' + this.kindFilter + '|' + this.searchQuery;
+		var renderKey = this.mode + '|' + this.kindFilter + '|' + this.timeFilter + '|' + this.customStartKey + '|' + this.customEndKey + '|' + this.searchQuery;
 		var prevScrollTop = (this._renderedKey === renderKey) ? scrollEl.scrollTop : 0;
 		this._syncHeader(snap);
+		var rangeLbl = byId(this.ov, 'zora-dt-range-lbl'), rangeBtn = byId(this.ov, 'zora-dt-range-btn');
+		if (rangeLbl) rangeLbl.textContent = timeFilterLabel(this.timeFilter, en, this.customStartKey, this.customEndKey);
+		if (rangeBtn) {
+			rangeBtn.classList.toggle('is-active', this.timeFilter === 'custom');
+			rangeBtn.title = en ? 'Filter by time range' : '按时间范围筛选';
+		}
 
 		wrapEl.className = 'zora-ut-wrap is-h' + h + (w <= 4 ? ' is-w4' : (w >= 12 ? ' is-w12' : ''));
 		wrapEl.setAttribute('data-h', String(h)); wrapEl.setAttribute('data-w', String(w));
 
-		var filtered = this._filterEvents(snap.events), isFiltered = (this.kindFilter !== 'all' || !!this.searchQuery);
+		var tfActive = (this.timeFilter && this.timeFilter !== 'all');
+		var timeEvents = tfActive ? snap.events.filter(function(ev) { return matchTimeFilter(ev.ts, this.timeFilter, snap.ts, this.customStartKey, this.customEndKey); }, this) : snap.events;
+		var filtered = this._filterEvents(snap.events, snap.ts), isFiltered = (this.kindFilter !== 'all' || tfActive || !!this.searchQuery);
+		var statTotal = tfActive ? timeEvents.length : snap.events24;
+		var statJoins = snap.joins24, statLeaves = snap.leaves24;
+		if (tfActive) {
+			statJoins = 0; statLeaves = 0;
+			for (var ti = 0; ti < timeEvents.length; ti++) { if (timeEvents[ti].kind === 'offline') statLeaves++; else statJoins++; }
+		}
+		var statPrefix = tfActive ? timeFilterLabel(this.timeFilter, en, this.customStartKey, this.customEndKey) : '24h';
 		statsEl.innerHTML =
-			'<span>' + (en ? ('24h <strong>' + snap.events.length + '</strong> events') : ('24h 变更 <strong>' + snap.events.length + '</strong> 次')) + '</span>' +
-			'<span class="zora-ut-stat-sep">·</span><span class="zora-ut-stat-up">↑ ' + snap.joins24 + (en ? ' Joined' : ' 上线') + '</span>' +
-			'<span class="zora-ut-stat-dn">↓ ' + snap.leaves24 + (en ? ' Left' : ' 离线') + '</span>' +
+			'<span>' + (en ? (esc(statPrefix) + ' <strong>' + statTotal + '</strong> events') : (esc(statPrefix) + ' 变更 <strong>' + statTotal + '</strong> 次')) + '</span>' +
+			(!tfActive && snap.events.length > snap.events24 ? ('<span class="zora-ut-stat-sep">·</span><span>' + (en ? (snap.events.length + ' retained') : ('留存 ' + snap.events.length + ' 条')) + '</span>') : '') +
+			'<span class="zora-ut-stat-sep">·</span><span class="zora-ut-stat-up">↑ ' + statJoins + (en ? ' Joined' : ' 上线') + '</span>' +
+			'<span class="zora-ut-stat-dn">↓ ' + statLeaves + (en ? ' Left' : ' 离线') + '</span>' +
 			(snap.summary.steady > 0 ? ('<span class="zora-ut-stat-sep zora-ut-steady-sep">·</span><span class="zora-ut-steady">' +
 				(en ? ('<strong>' + snap.summary.steady + '</strong> Steady (quiet)') : ('常驻 <strong>' + snap.summary.steady + '</strong> 台（已静默）')) + '</span>') : '') +
-			(isFiltered ? ('<span class="zora-ut-stat-sep">·</span><span class="zora-ut-match">' + (en ? (filtered.length + ' matched') : ('匹配 ' + filtered.length + ' 条')) + '</span>') : '');
+			(isFiltered && (this.kindFilter !== 'all' || !!this.searchQuery) ? ('<span class="zora-ut-stat-sep">·</span><span class="zora-ut-match">' + (en ? (filtered.length + ' matched') : ('匹配 ' + filtered.length + ' 条')) + '</span>') : '');
 
 		this._eventRefs = [];
 		if (snap.events.length === 0) {
@@ -407,9 +634,18 @@ return baseclass.extend({
 				'<div class="zora-ut-empty-title">' + (en ? 'No Transitions in Past 24h' : '过去 24 小时无上下线变更') + '</div>' +
 				'<div class="zora-ut-empty-sub">' + (en ? (snap.summary.online + ' clients currently online with no state changes') : ('当前 ' + snap.summary.online + ' 台设备保持在线')) + '</div></div>';
 		} else if (filtered.length === 0) {
-			scrollEl.innerHTML = dom.emptyState(en ? 'No Matching Events' : '无匹配记录',
-				en ? 'No client state changes match the active filter' : '当前筛选条件下未命中任何记录',
-				'<button type="button" class="micro-pill" data-ut-reset="1">' + (en ? 'Reset Filter' : '重置筛选') + '</button>', 'zora-ut-empty is-filter');
+			if (this.timeFilter === 'today' && this.kindFilter === 'all' && !this.searchQuery && snap.events.length > 0) {
+				scrollEl.innerHTML = dom.emptyState(
+					en ? 'No Transitions Today Yet' : '今天暂无上下线变更',
+					en ? (snap.summary.online + ' clients online · ' + snap.events.length + ' retained earlier events') : ('当前 ' + snap.summary.online + ' 台在线 · 留存 ' + snap.events.length + ' 条历史记录'),
+					'<button type="button" class="micro-pill" data-ut-show-all="1">' + (en ? ('View All (' + snap.events.length + ')') : ('查看全部留存 (' + snap.events.length + ')')) + '</button>',
+					'zora-ut-empty is-filter'
+				);
+			} else {
+				scrollEl.innerHTML = dom.emptyState(en ? 'No Matching Events' : '无匹配记录',
+					en ? 'No client state changes match the active filter' : '当前筛选条件下未命中任何记录',
+					'<button type="button" class="micro-pill" data-ut-reset="1">' + (en ? 'Reset Filter' : '重置筛选') + '</button>', 'zora-ut-empty is-filter');
+			}
 		} else if (this.mode === 'exact') {
 			scrollEl.innerHTML = this._renderExactSections(filtered, snap);
 		} else {

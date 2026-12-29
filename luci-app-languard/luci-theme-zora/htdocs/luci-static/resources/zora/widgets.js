@@ -102,8 +102,12 @@ function getSiteProbeMs() {
 	var sec = (typeof zrpc.getSiteProbeSec === 'function') ? zrpc.getSiteProbeSec() : 30;
 	return sec > 0 ? (sec * 1000) : 0;
 }
+function getDnsPollSecSafe() {
+	var sec = (typeof zrpc.getDnsPollSec === 'function') ? Number(zrpc.getDnsPollSec()) : 3;
+	return (sec === 0 || sec === 1 || sec === 3 || sec === 10) ? sec : 3;
+}
 function getDnsPollMs() {
-	var sec = (typeof zrpc.getDnsPollSec === 'function') ? zrpc.getDnsPollSec() : 3;
+	var sec = getDnsPollSecSafe();
 	return sec > 0 ? (sec * 1000) : 0;
 }
 
@@ -1197,7 +1201,10 @@ return baseclass.extend({
 		});
 		inst._onPollChanged = function(ev) {
 			var k = ev && ev.detail && ev.detail.key;
-			if (!k || k === 'dns_poll_sec') inst.syncDnsLiveTimer();
+			if (!k || k === 'dns_poll_sec') {
+				inst.syncDnsLiveTimer();
+				if (inst.data && inst.data.dns_radar) inst.updateDnsRadar();
+			}
 			if (!k || k === 'site_probe_sec') inst.syncWpSiteTimer();
 		};
 		inst._onSiteProbesChanged = function() {
@@ -3858,8 +3865,9 @@ return baseclass.extend({
 				return Object.keys(dc).map(function(k) { return dc[k]; }).sort(function(a, b) { return b.count - a.count; }).slice(0, 15);
 			})();
 
+			var dnsSec = getDnsPollSecSafe();
 			var panelSig = [
-				lang, curRange, selfHitsView, this.dnsFrozen ? 1 : 0, Number(d.hit_count || hits.length), retDays,
+				lang, curRange, selfHitsView, this.dnsFrozen ? 1 : 0, dnsSec, Number(d.hit_count || hits.length), retDays,
 				series.map(function(b) { return Number(b.count || 0); }).join('.'),
 				domRank.map(function(it) { return it.domain + '~' + it.count + '~' + (it.blocked_by || '') + '~' + (it.rule || ''); }).join(','),
 				hits.slice(0, 25).map(function(h) { return (h.ts || 0) + '~' + (h.domain || '') + '~' + (h.ip || '') + '~' + (h.blocked_by || ''); }).join(','),
@@ -3873,9 +3881,13 @@ return baseclass.extend({
 					var c = Number(b.count || 0);
 					return '<span class="zora-dr-bar' + (c > 0 ? ' is-hit' : '') + '" title="' + esc(fmtBucketTime(b.ts) + ' · ' + c + (en ? ' hits' : ' 次拦截')) + '" style="height:' + (c > 0 ? Math.max(12, Math.round((c / maxBar) * 100)) : 5) + '%;"></span>';
 				}).join('') + '</div>' + axisHtml + '</div>') : '';
+				var cadenceTxt = self2.dnsFrozen
+					? (en ? 'paused' : '已暂停')
+					: (dnsSec > 0 ? (en ? ('live ' + dnsSec + 's') : ('实时 ' + dnsSec + 's')) : (en ? 'manual' : '手动'));
+				var metaDotColor = self2.dnsFrozen ? 'var(--warn)' : (dnsSec > 0 ? 'var(--ok)' : 'var(--ink-muted)');
 				var metaHtml = '<div class="zora-dr-meta tabular"><span class="zora-dr-meta-left">' +
-					(self2.dnsFrozen ? '<span class="zora-status-dot" style="background:var(--warn);"></span>' : '<span class="zora-status-dot" style="background:var(--ok);"></span>') +
-					'<span>' + esc(en ? (Number(d.hit_count || hits.length) + ' hits · ' + (self2.dnsFrozen ? 'paused' : 'live 3s') + ' · saved ' + retDays + 'd') : ('命中 ' + Number(d.hit_count || hits.length) + ' 次 · ' + (self2.dnsFrozen ? '已暂停' : '实时 3s') + ' · 持久化 ' + retDays + ' 天')) + '</span></span>' +
+					'<span class="zora-status-dot" style="background:' + metaDotColor + ';"></span>' +
+					'<span>' + esc(en ? (Number(d.hit_count || hits.length) + ' hits · ' + cadenceTxt + ' · saved ' + retDays + 'd') : ('命中 ' + Number(d.hit_count || hits.length) + ' 次 · ' + cadenceTxt + ' · 持久化 ' + retDays + ' 天')) + '</span></span>' +
 					/* space #5: suffix explanation moved to a compact tooltip icon */
 					'<span class="zora-dr-meta-hint" title="' + esc(en ? '* suffix rule: wildcard match for subdomains' : '* 泛子域规则：匹配该域名的子域名') + '" aria-label="' + esc(en ? 'suffix rule explanation' : '泛子域规则说明') + '">*</span></div>';
 

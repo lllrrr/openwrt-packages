@@ -201,29 +201,43 @@ function M.unlock(lk)
 end
 
 M.STORAGE_POLICY_DEFAULTS = {
-	traffic_1m_days = 7,
-	traffic_1h_days = 30,
-	traffic_1d_days = 90,
-	ledger_days     = 35,
-	app_days        = 7,
-	presence_days   = 7,
-	dnshits_days    = 30,
-	wan_pulse_days  = 7,
-	log_max_kb      = 256,
-	evlog_max_lines = 800,
+	traffic_1m_days        = 7,
+	traffic_1h_days        = 30,
+	traffic_1d_days        = 90,
+	ledger_days            = 35,
+	app_days               = 7,
+	presence_days          = 7,
+	dnshits_days           = 30,
+	wan_pulse_days         = 7,
+	log_max_kb             = 256,
+	evlog_max_lines        = 800,
+	dns_log_max_rows       = 2000,
+	flow_log_max_rows      = 2000,
+	timeslice_2s_minutes   = 5,
+	timeslice_bucket_sec   = 60,
+	timeslice_1m_hours     = 24,
+	timeslice_1m_max_flows = 50,
+	timeslice_archive_days = 0,
 }
 
 local POLICY_BOUNDS = {
-	traffic_1m_days = { 1, 90 },
-	traffic_1h_days = { 7, 365 },
-	traffic_1d_days = { 30, 730 },
-	ledger_days     = { 7, 365 },
-	app_days        = { 3, 365 },
-	presence_days   = { 1, 365 },
-	dnshits_days    = { 1, 365 },
-	wan_pulse_days  = { 1, 90 },
-	log_max_kb      = { 64, 16384 },
-	evlog_max_lines = { 200, 20000 },
+	traffic_1m_days        = { 1, 90 },
+	traffic_1h_days        = { 7, 365 },
+	traffic_1d_days        = { 30, 730 },
+	ledger_days            = { 7, 365 },
+	app_days               = { 3, 365 },
+	presence_days          = { 1, 365 },
+	dnshits_days           = { 1, 365 },
+	wan_pulse_days         = { 1, 90 },
+	log_max_kb             = { 64, 16384 },
+	evlog_max_lines        = { 200, 20000 },
+	dns_log_max_rows       = { 500, 20000 },
+	flow_log_max_rows      = { 500, 20000 },
+	timeslice_2s_minutes   = { 5, 60 },
+	timeslice_bucket_sec   = { 10, 60 },
+	timeslice_1m_hours     = { 0, 48 },
+	timeslice_1m_max_flows = { 10, 500 },
+	timeslice_archive_days = { 0, 365 },
 }
 
 M.STORAGE_POLICY_BOUNDS = POLICY_BOUNDS
@@ -262,6 +276,14 @@ function M.clamp_storage_policy(raw)
 		if v < b[1] then v = b[1] end
 		if v > b[2] then v = b[2] end
 		out[k] = v
+	end
+	local bs = out.timeslice_bucket_sec
+	if bs <= 20 then
+		out.timeslice_bucket_sec = 10
+	elseif bs <= 45 then
+		out.timeslice_bucket_sec = 30
+	else
+		out.timeslice_bucket_sec = 60
 	end
 	return out
 end

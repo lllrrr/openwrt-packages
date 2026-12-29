@@ -22,7 +22,7 @@ use serde_json::{json, Map, Value};
 
 use crate::params::{param_bool, param_i64, param_str, param_usize};
 use crate::rpc::{json_id_opt, val_u64, ZoraDispatcher};
-use crate::state::{now_unix_secs, read_string_bounded, read_uci_option};
+use crate::state::{format_local_day, now_unix_secs, read_string_bounded, read_uci_option};
 use crate::write_util::{
     append_evlog, coalesce_v4_ranges, coalesce_v6_ranges, http_download_to_file,
     is_trusted_proxy_target, load_trusted_proxy_cidrs, parse_v4_cidr_range, parse_v6_cidr_range,
@@ -1499,107 +1499,6 @@ fn find_app_idx_ci(apps: &[Value], cname: &str) -> Option<usize> {
         }
     }
     ci_idx
-}
-
-fn migrate_count_map_val(val: Option<&mut Value>, rename_map: &HashMap<String, String>) -> bool {
-    let Some(map) = val.and_then(|v| v.as_object_mut()) else {
-        return false;
-    };
-    let moves: Vec<(String, String, u64)> = map
-        .iter()
-        .filter_map(|(old, v)| {
-            let new = rename_map.get(old)?;
-            if new != old {
-                Some((old.clone(), new.clone(), val_u64(Some(v))))
-            } else {
-                None
-            }
-        })
-        .collect();
-    if moves.is_empty() {
-        return false;
-    }
-    for (old, new, delta) in moves {
-        map.remove(&old);
-        let cur = val_u64(map.get(&new));
-        map.insert(new, Value::from(cur.saturating_add(delta)));
-    }
-    true
-}
-
-fn migrate_4w_map_val(val: Option<&mut Value>, rename_map: &HashMap<String, String>) -> bool {
-    let Some(map) = val.and_then(|v| v.as_object_mut()) else {
-        return false;
-    };
-    let moves: Vec<(String, String, [u64; 4])> = map
-        .iter()
-        .filter_map(|(old, v)| {
-            let new = rename_map.get(old)?;
-            let arr = v.as_array()?;
-            if new != old {
-                let t = [
-                    val_u64(arr.first()),
-                    val_u64(arr.get(1)),
-                    val_u64(arr.get(2)),
-                    val_u64(arr.get(3)),
-                ];
-                Some((old.clone(), new.clone(), t))
-            } else {
-                None
-            }
-        })
-        .collect();
-    if moves.is_empty() {
-        return false;
-    }
-    for (old, new, t) in moves {
-        map.remove(&old);
-        let mut cur = [0u64; 4];
-        if let Some(arr) = map.get(&new).and_then(|v| v.as_array()) {
-            for (i, slot) in cur.iter_mut().enumerate() {
-                *slot = val_u64(arr.get(i));
-            }
-        }
-        map.insert(
-            new,
-            json!([
-                cur[0].saturating_add(t[0]),
-                cur[1].saturating_add(t[1]),
-                cur[2].saturating_add(t[2]),
-                cur[3].saturating_add(t[3]),
-            ]),
-        );
-    }
-    true
-}
-
-fn migrate_appstats_bucket(bucket: &mut Map<String, Value>, rename_map: &HashMap<String, String>) -> bool {
-    let mut changed = false;
-    for k in ["apps", "apps_up", "apps_dn", "low"] {
-        if migrate_count_map_val(bucket.get_mut(k), rename_map) {
-            changed = true;
-        }
-    }
-    if migrate_4w_map_val(bucket.get_mut("apps_4w"), rename_map) {
-        changed = true;
-    }
-    for dk in ["dev", "dev_up", "dev_dn"] {
-        if let Some(dmap) = bucket.get_mut(dk).and_then(|v| v.as_object_mut()) {
-            for m in dmap.values_mut() {
-                if migrate_count_map_val(Some(m), rename_map) {
-                    changed = true;
-                }
-            }
-        }
-    }
-    if let Some(dmap) = bucket.get_mut("dev_4w").and_then(|v| v.as_object_mut()) {
-        for m in dmap.values_mut() {
-            if migrate_4w_map_val(Some(m), rename_map) {
-                changed = true;
-            }
-        }
-    }
-    changed
 }
 
 fn seed_presets_in_doc(doc: &mut Map<String, Value>) -> HashMap<String, String> {
@@ -3106,27 +3005,17 @@ impl ZoraDispatcher {
         if rename_map.is_empty() {
             return;
         }
-        // 1. appstats.json
-        let stat_path = self.state_path("appstats.json");
-        let stat_tmp = self.tmp_path("zora-appstats.json");
-        if stat_path.exists() || stat_tmp.exists() {
-            let mut st = read_json_object_fresh(&self.appstats_read_path());
-            let mut ch = migrate_appstats_bucket(&mut st, rename_map);
-            if let Some(hist) = st.get_mut("hist").and_then(|v| v.as_object_mut()) {
-                for hb in hist.values_mut() {
-                    if let Some(hobj) = hb.as_object_mut() {
-                        if migrate_appstats_bucket(hobj, rename_map) {
-                            ch = true;
-                        }
-                    }
+        // 1. unified appstats.json ledger (via shared RAM-cache-aware mutation helper)
+        let today = format_local_day(now_unix_secs() as i64);
+        let _ = self.mutate_app_ledger(&today, |ledger| {
+            let mut ch = false;
+            for (old, new) in rename_map {
+                if old != new && ledger.rename_app(old, new) {
+                    ch = true;
                 }
             }
-            if ch && write_json_atomic(&stat_path, &Value::Object(st), 0o644).is_ok() {
-                let _ = fs::remove_file(&stat_tmp);
-                self.invalidate_path(&stat_path);
-                self.invalidate_path(&stat_tmp);
-            }
-        }
+            Ok(((), ch))
+        });
         // 2. app_ips.json
         let ips_path = self.state_path("app_ips.json");
         if ips_path.exists() {
@@ -3301,48 +3190,11 @@ impl ZoraDispatcher {
                 }
             }
 
-            let stat_path = self.state_path("appstats.json");
-            let stat_tmp = self.tmp_path("zora-appstats.json");
-            if stat_path.exists() || stat_tmp.exists() {
-                let mut st = read_json_object_fresh(&self.appstats_read_path());
-                let clear_bucket = |b: &mut Map<String, Value>| -> bool {
-                    let mut sch = false;
-                    for k in ["apps", "apps_up", "apps_dn", "apps_4w", "low"] {
-                        if let Some(tbl) = b.get_mut(k).and_then(|v| v.as_object_mut()) {
-                            if tbl.remove(&del_name).is_some() {
-                                sch = true;
-                            }
-                        }
-                    }
-                    for dk in ["dev", "dev_up", "dev_dn", "dev_4w"] {
-                        if let Some(dmap) = b.get_mut(dk).and_then(|v| v.as_object_mut()) {
-                            for dm in dmap.values_mut() {
-                                if let Some(m) = dm.as_object_mut() {
-                                    if m.remove(&del_name).is_some() {
-                                        sch = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    sch
-                };
-                let mut sch = clear_bucket(&mut st);
-                if let Some(hist) = st.get_mut("hist").and_then(|v| v.as_object_mut()) {
-                    for hb in hist.values_mut() {
-                        if let Some(hobj) = hb.as_object_mut() {
-                            if clear_bucket(hobj) {
-                                sch = true;
-                            }
-                        }
-                    }
-                }
-                if sch && write_json_atomic(&stat_path, &Value::Object(st), 0o644).is_ok() {
-                    let _ = fs::remove_file(&stat_tmp);
-                    self.invalidate_path(&stat_path);
-                    self.invalidate_path(&stat_tmp);
-                }
-            }
+            let today = format_local_day(now_unix_secs() as i64);
+            let _ = self.mutate_app_ledger(&today, |ledger| {
+                let ch = ledger.delete_app(&del_name);
+                Ok(((), ch))
+            });
         }
 
         append_evlog(
@@ -5359,9 +5211,16 @@ game.example.gg\tBetaGame\t2
 
         let q = read_json_object_fresh(&env.state.join("app_qos.json"));
         assert_eq!(q["rules"].as_array().unwrap().len(), 0);
-        let st = read_json_object_fresh(&env.state.join("appstats.json"));
-        assert!(st["apps"].get("UserCustomApp").is_none());
-        assert_eq!(st["apps"]["GitHub"], 999);
+        let st_val: Value = serde_json::from_value(Value::Object(
+            read_json_object_fresh(&env.state.join("appstats.json")),
+        ))
+        .unwrap();
+        let ledger: crate::app_ledger::AppLedgerDoc =
+            serde_json::from_value(st_val).unwrap();
+        let day = &ledger.days["2026-12-28"];
+        let apps = day.app_rows();
+        assert!(!apps.contains_key("UserCustomApp"));
+        assert_eq!(apps["GitHub"].b, 999);
     }
 
     #[tokio::test]

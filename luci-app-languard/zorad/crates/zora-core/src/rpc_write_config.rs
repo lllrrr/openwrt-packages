@@ -13,14 +13,16 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
 
 use serde_json::{json, Map, Value};
 
 use crate::params::{param_bool, param_str};
 use crate::rpc::ZoraDispatcher;
 use crate::state::{
-    is_private_or_special_ipv4, local_tm, normalize_mac, now_unix_secs, pid_alive, read_meminfo,
-    read_storage_policy_for_mem, read_string_bounded, read_trimmed, StoragePolicy,
+    is_private_or_special_ipv4, local_tm, normalize_mac, normalize_timeslice_bucket_sec,
+    now_unix_secs, pid_alive, read_meminfo, read_storage_policy_for_mem, read_string_bounded,
+    read_trimmed, snapshot_2s_cap, StoragePolicy,
 };
 use crate::write_util::{
     append_evlog, http_download_to_file, read_json_object_fresh, read_json_value_fresh,
@@ -748,19 +750,6 @@ fn trim_text_log_cap(path: &Path, max_lines: usize, max_bytes: usize) -> bool {
         content.push('\n');
     }
     write_text_atomic(path, &content, 0o600).is_ok()
-}
-
-fn prune_oldest_object_keys(obj: &mut Map<String, Value>, max_keep: usize) -> bool {
-    if obj.len() <= max_keep {
-        return false;
-    }
-    let mut keys: Vec<String> = obj.keys().cloned().collect();
-    keys.sort();
-    let remove_n = keys.len().saturating_sub(max_keep);
-    for k in keys.into_iter().take(remove_n) {
-        obj.remove(&k);
-    }
-    true
 }
 
 fn validate_import_data(data: &mut Map<String, Value>) -> Result<(), String> {
@@ -1699,11 +1688,31 @@ impl ZoraDispatcher {
                 td.join("zora-presence.json"),
                 sd.join("presence.json"),
             ])),
-            "devapps" => Ok(self.remove_paths_counting(&[
-                td.join("zora-devapps.json"),
-                td.join("zora-app-dests.json"),
-                sd.join("devapps.json"),
-            ])),
+            "devapps" => {
+                let appstat = sd.join("appstats.json");
+                let appstat_tmp = td.join("zora-appstats.json");
+                let dev_tmp = td.join("zora-devapps.json");
+                let dev_ckpt = sd.join("devapps.json");
+                let dest_tmp = td.join("zora-app-dests.json");
+                let before = stat_file_bytes(&appstat)
+                    .saturating_add(stat_file_bytes(&appstat_tmp))
+                    .saturating_add(stat_file_bytes(&dev_tmp))
+                    .saturating_add(stat_file_bytes(&dev_ckpt))
+                    .saturating_add(stat_file_bytes(&dest_tmp));
+                let had_ledger = appstat.exists()
+                    || appstat_tmp.exists()
+                    || dev_tmp.exists()
+                    || dev_ckpt.exists();
+                let today = crate::state::format_local_day(now_unix_secs() as i64);
+                let _ = self.mutate_app_ledger(&today, |ledger| {
+                    let ch = ledger.clear_app_data();
+                    Ok((ch, ch || had_ledger))
+                });
+                let _ = fs::remove_file(&dest_tmp);
+                self.invalidate_path(&dest_tmp);
+                let after = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appstat_tmp));
+                Ok(before.saturating_sub(after))
+            }
             "loginlog" => Ok(self.truncate_paths_counting(&[
                 sd.join("login.log"),
                 sd.join("block-audit.log"),
@@ -1783,18 +1792,18 @@ impl ZoraDispatcher {
                 let appstat = sd.join("appstats.json");
                 let appstat_tmp = td.join("zora-appstats.json");
                 let before = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appstat_tmp));
-                if appstat.exists() || appstat_tmp.exists() {
-                    let mut st = read_json_object_fresh(&self.appstats_read_path());
-                    st.remove("proxy");
-                    st.remove("node");
-                    st.remove("ph");
-                    st.remove("pdays");
-                    write_json_atomic(&appstat, &Value::Object(st), 0o644)
-                        .map_err(|e| format!("cannot save appstats: {e}"))?;
-                    let _ = fs::remove_file(&appstat_tmp);
-                    self.invalidate_path(&appstat);
-                    self.invalidate_path(&appstat_tmp);
-                }
+                let today = crate::state::format_local_day(now_unix_secs() as i64);
+                self.mutate_app_ledger(&today, |ledger| {
+                    let ch = !ledger.proxy.is_empty()
+                        || !ledger.node.is_empty()
+                        || !ledger.ph.is_empty()
+                        || !ledger.pdays.is_empty();
+                    ledger.proxy.clear();
+                    ledger.node.clear();
+                    ledger.ph.clear();
+                    ledger.pdays.clear();
+                    Ok((ch, ch))
+                })?;
                 let after = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appstat_tmp));
                 Ok(before.saturating_sub(after))
             }
@@ -1802,29 +1811,36 @@ impl ZoraDispatcher {
                 let appstat = sd.join("appstats.json");
                 let appstat_tmp = td.join("zora-appstats.json");
                 let appips = sd.join("app_ips.json");
+                let dev_tmp = td.join("zora-devapps.json");
+                let dev_ckpt = sd.join("devapps.json");
+                let dest_tmp = td.join("zora-app-dests.json");
                 let before = stat_file_bytes(&appstat)
                     .saturating_add(stat_file_bytes(&appstat_tmp))
-                    .saturating_add(stat_file_bytes(&appips));
-                let mut st = read_json_object_fresh(&self.appstats_read_path());
-                // Preserve proxy ledger fields (proxy, node, ph, pdays)
-                for k in [
-                    "apps", "dev", "hist", "apps_up", "apps_dn", "dev_up", "dev_dn", "apps_4w",
-                    "dev_4w",
-                ] {
-                    st.insert(k.to_string(), json!({}));
-                }
-                st.remove("low");
-                write_json_atomic(&appstat, &Value::Object(st), 0o644)
-                    .map_err(|e| format!("cannot save appstats: {e}"))?;
-                let _ = fs::remove_file(&appstat_tmp);
+                    .saturating_add(stat_file_bytes(&appips))
+                    .saturating_add(stat_file_bytes(&dev_tmp))
+                    .saturating_add(stat_file_bytes(&dev_ckpt))
+                    .saturating_add(stat_file_bytes(&dest_tmp));
+                let had_ledger = appstat.exists()
+                    || appstat_tmp.exists()
+                    || dev_tmp.exists()
+                    || dev_ckpt.exists();
+                let today = crate::state::format_local_day(now_unix_secs() as i64);
+                self.mutate_app_ledger(&today, |ledger| {
+                    // Preserve proxy ledger fields (proxy, node, ph, pdays) only.
+                    let ch = ledger.clear_app_data();
+                    Ok((ch, ch || had_ledger))
+                })?;
+                let _ = fs::remove_file(&dest_tmp);
+                self.invalidate_path(&dest_tmp);
                 write_json_atomic(&appips, &json!({}), 0o644)
                     .map_err(|e| format!("cannot save app_ips: {e}"))?;
-                self.invalidate_path(&appstat);
-                self.invalidate_path(&appstat_tmp);
                 self.invalidate_path(&appips);
                 let after = stat_file_bytes(&appstat)
                     .saturating_add(stat_file_bytes(&appstat_tmp))
-                    .saturating_add(stat_file_bytes(&appips));
+                    .saturating_add(stat_file_bytes(&appips))
+                    .saturating_add(stat_file_bytes(&dev_tmp))
+                    .saturating_add(stat_file_bytes(&dev_ckpt))
+                    .saturating_add(stat_file_bytes(&dest_tmp));
                 Ok(before.saturating_sub(after))
             }
             "timeslice_archive" | "timeslice-archive" => {
@@ -1901,6 +1917,11 @@ impl ZoraDispatcher {
                 "timeslice_1m_hours" => pol.timeslice_1m_hours = n.clamp(0, 48),
                 "timeslice_1m_max_flows" => pol.timeslice_1m_max_flows = n.clamp(10, 500),
                 "timeslice_archive_days" => pol.timeslice_archive_days = n.clamp(0, 365),
+                "timeslice_2s_minutes" => pol.timeslice_2s_minutes = n.clamp(5, 60) as u32,
+                "timeslice_bucket_sec" => {
+                    pol.timeslice_bucket_sec =
+                        normalize_timeslice_bucket_sec(n.min(u32::MAX as u64) as u32)
+                }
                 _ => return err_resp(format!("unknown policy field: {k}")),
             }
         }
@@ -1917,26 +1938,24 @@ impl ZoraDispatcher {
 
         // Apply immediate retention pruning where applicable
         let mut warnings: Vec<&'static str> = Vec::new();
-        let appstat_path = self.state_path("appstats.json");
-        let appstat_tmp = self.tmp_path("zora-appstats.json");
-        if appstat_path.exists() || appstat_tmp.exists() {
-            let mut st = read_json_object_fresh(&self.appstats_read_path());
-            let mut changed = false;
-            if let Some(Value::Object(pdays)) = st.get_mut("pdays") {
-                changed |= prune_oldest_object_keys(pdays, pol.ledger_days as usize);
-            }
-            if let Some(Value::Object(hist)) = st.get_mut("hist") {
-                changed |= prune_oldest_object_keys(hist, pol.app_days as usize);
-            }
-            if changed {
-                if write_json_atomic(&appstat_path, &Value::Object(st), 0o644).is_err() {
-                    warnings.push("appstat");
-                } else {
-                    let _ = fs::remove_file(&appstat_tmp);
-                    self.invalidate_path(&appstat_path);
-                    self.invalidate_path(&appstat_tmp);
-                }
-            }
+        let today = crate::state::format_local_day(now_unix_secs() as i64);
+        if self
+            .mutate_app_ledger(&today, |ledger| {
+                let retention = ledger.apply_retention(
+                    &today,
+                    pol.app_days as usize,
+                    pol.ledger_days as usize,
+                    crate::state::app_hourly_keep_days(pol.app_days),
+                    2000,
+                    1500,
+                    400,
+                    300,
+                );
+                Ok((retention, retention))
+            })
+            .is_err()
+        {
+            warnings.push("appstat");
         }
 
         let cap_bytes = (pol.log_max_kb as usize).saturating_mul(1024);
@@ -1971,12 +1990,23 @@ impl ZoraDispatcher {
         }
         self.invalidate_path(&self.tmp_path("zora-flow-log.jsonl"));
 
-        let eff_frames = crate::timeslice::effective_minute_ring_cap(
-            pol.timeslice_1m_hours,
-            pol.timeslice_archive_days,
+        let new_2s_cap = snapshot_2s_cap(pol.timeslice_2s_minutes);
+        self.snapshot_2s_cap.store(new_2s_cap, Ordering::Relaxed);
+        if let Ok(mut g) = self.snapshot_ring.lock() {
+            crate::timeslice::resize_snapshot_ring(&mut g, new_2s_cap);
+        }
+
+        let eff_frames = crate::timeslice::effective_minute_ring_cap_for_bucket(
+            pol.timeslice_1m_hours as u32,
+            pol.timeslice_archive_days as u32,
+            pol.timeslice_bucket_sec,
         );
         if let Ok(mut g) = self.minute_slice_ring.lock() {
-            g.set_limits(eff_frames, pol.timeslice_1m_max_flows as usize);
+            g.set_config(
+                eff_frames,
+                pol.timeslice_1m_max_flows as usize,
+                pol.timeslice_bucket_sec,
+            );
             g.save_tmpfs(&self.tmp_path("zora-timeslice-1m.json"));
         }
         self.invalidate_path(&self.tmp_path("zora-timeslice-1m.json"));
@@ -3640,7 +3670,12 @@ mod tests {
                 "apps": {"YouTube": 500},
                 "proxy": {"Proxy": 900},
                 "pdays": {"2026-01-01": {}, "2026-01-02": {}, "2026-01-03": {}, "2026-01-04": {}, "2026-01-05": {}, "2026-01-06": {}, "2026-01-07": {}, "2026-01-08": {}},
-                "hist": {"2026-01-01": {}, "2026-01-02": {}, "2026-01-03": {}, "2026-01-04": {}}
+                "hist": {
+                    "2026-01-01": {"apps": {"A": 1}, "dev": {"192.168.1.2": {"A": 1}}},
+                    "2026-01-02": {"apps": {"A": 1}, "dev": {"192.168.1.2": {"A": 1}}},
+                    "2026-01-03": {"apps": {"A": 1}, "dev": {"192.168.1.2": {"A": 1}}},
+                    "2026-01-04": {"apps": {"A": 1}, "dev": {"192.168.1.2": {"A": 1}}}
+                }
             }),
             0o644,
         )
@@ -3665,17 +3700,18 @@ mod tests {
         assert_eq!(pol_res["success"], true);
         assert_eq!(pol_res["policy"]["app_days"], 3); // clamped to min 3
         assert_eq!(pol_res["policy"]["log_max_kb"], 16384); // clamped to max 16384
-        // Verify appstats.json pdays pruned to 7 and hist pruned to 3
+        // Verify unified ledger migrated, pdays pruned to 7, days pruned to 3
         let st_after_pol = read_json_object_fresh(&disp.state_path("appstats.json"));
+        assert_eq!(st_after_pol["v"], json!(2));
         assert_eq!(st_after_pol["pdays"].as_object().unwrap().len(), 7);
-        assert_eq!(st_after_pol["hist"].as_object().unwrap().len(), 3);
+        assert_eq!(st_after_pol["days"].as_object().unwrap().len(), 3);
 
         // Clean appstats preserves proxyledger
         let cl_app =
             disp.rpc_storageclean(&json!({"target": "appstats", "confirm": "yes"}));
         assert_eq!(cl_app["success"], true);
         let st_after_app = read_json_object_fresh(&disp.state_path("appstats.json"));
-        assert!(st_after_app["apps"].as_object().unwrap().is_empty());
+        assert!(st_after_app["days"].as_object().unwrap().is_empty());
         assert_eq!(st_after_app["proxy"]["Proxy"], 900);
 
         // Clean wal specifically
@@ -4186,5 +4222,122 @@ mod tests {
             !disp.state_path("trusted_proxies.json").exists(),
             "symlink payload must not be imported"
         );
+    }
+
+    #[tokio::test]
+    async fn test_storagepolicyset_live_applies_timeslice_2s_and_bucket_sec() {
+        let td = TestDir::new("timeslice_scheme_c");
+        let disp = build_dispatcher(&td, false).await;
+
+        // Default startup state: 5m 2s ring (150 frames), 60s rollup bucket
+        assert_eq!(disp.snapshot_2s_cap.load(Ordering::Relaxed), 150);
+        assert_eq!(disp.minute_slice_ring.lock().unwrap().bucket_sec(), 60);
+
+        // Expand 2s ring to 15m (450 frames) and switch rollup bucket to 10s (input 12 snaps to 10)
+        let res1 = disp.rpc_storagepolicyset(&json!({
+            "payload": {
+                "timeslice_2s_minutes": 15,
+                "timeslice_bucket_sec": 12,
+                "timeslice_1m_hours": 6
+            }
+        }));
+        assert_eq!(res1["success"], true);
+        assert_eq!(res1["policy"]["timeslice_2s_minutes"], 15);
+        assert_eq!(res1["policy"]["timeslice_bucket_sec"], 10);
+        assert_eq!(disp.snapshot_2s_cap.load(Ordering::Relaxed), 450);
+        {
+            let mring = disp.minute_slice_ring.lock().unwrap();
+            assert_eq!(mring.bucket_sec(), 10);
+            assert_eq!(mring.max_frames(), 6 * 360);
+        }
+        assert_eq!(res1["storage"]["timeslice_1m"]["bucket_sec"], 10);
+        assert_eq!(res1["storage"]["timeslice_1m"]["snapshot_2s_minutes"], 15);
+        assert_eq!(res1["storage"]["timeslice_1m"]["snapshot_2s_frames"], 0);
+
+        // Seed 300 frames into 2s ring and 1 in-progress 10s tick into rollup ring
+        {
+            let mut sring = disp.snapshot_ring.lock().unwrap();
+            let cap = disp.snapshot_2s_cap.load(Ordering::Relaxed);
+            for i in 0..300u64 {
+                crate::timeslice::record_tick_snapshot_with_limits(
+                    &mut sring,
+                    crate::timeslice::TickSnapshot {
+                        ts: 10_000 + i * 2,
+                        dn_bps: 100,
+                        up_bps: 20,
+                        ..crate::timeslice::TickSnapshot::default()
+                    },
+                    cap,
+                    50,
+                );
+            }
+            assert_eq!(sring.len(), 300);
+        }
+        {
+            let mut mring = disp.minute_slice_ring.lock().unwrap();
+            assert!(!mring.record_tick(
+                &crate::timeslice::TickSnapshot {
+                    ts: 12_002,
+                    dn_bps: 500,
+                    up_bps: 100,
+                    ..crate::timeslice::TickSnapshot::default()
+                },
+                None,
+            ));
+            assert_eq!(mring.len(), 0);
+        }
+
+        // Shrink 2s ring back to 5m (clamped from 1 -> 5 => 150 frames) and switch bucket 10s -> 30s (input 25 snaps to 30):
+        // must immediately trim snapshot_ring to 150 and seal the in-progress 10s frame without restart!
+        let res2 = disp.rpc_storagepolicyset(&json!({
+            "payload": {
+                "timeslice_2s_minutes": 1,
+                "timeslice_bucket_sec": 25
+            }
+        }));
+        assert_eq!(res2["success"], true);
+        assert_eq!(res2["policy"]["timeslice_2s_minutes"], 5);
+        assert_eq!(res2["policy"]["timeslice_bucket_sec"], 30);
+        assert_eq!(disp.snapshot_2s_cap.load(Ordering::Relaxed), 150);
+        {
+            let sring = disp.snapshot_ring.lock().unwrap();
+            assert_eq!(sring.len(), 150);
+            assert_eq!(sring.front().map(|f| f.ts), Some(10_000 + 150 * 2));
+        }
+        {
+            let mring = disp.minute_slice_ring.lock().unwrap();
+            assert_eq!(mring.bucket_sec(), 30);
+            assert_eq!(mring.max_frames(), 6 * 120);
+            assert_eq!(mring.len(), 1);
+            let sealed = mring.query_window(12_005, 4).unwrap();
+            assert_eq!(sealed.ts, 12_000);
+            assert_eq!(sealed.bucket_sec, 10);
+        }
+        assert_eq!(res2["storage"]["timeslice_1m"]["bucket_sec"], 30);
+        assert_eq!(res2["storage"]["timeslice_1m"]["snapshot_2s_minutes"], 5);
+        assert_eq!(res2["storage"]["timeslice_1m"]["snapshot_2s_frames"], 150);
+
+        // Verify rpc_snapshotslice reflects live bucket_sec and snapshot_2s_minutes
+        let slice = disp
+            .rpc_snapshotslice(&json!({ "ts": 12_005, "window_sec": 5 }))
+            .await;
+        assert_eq!(slice["success"], true);
+        assert_eq!(slice["source"], "minute_ring_1m");
+        assert_eq!(slice["bucket_sec"], 10);
+        assert_eq!(slice["retention"]["bucket_sec"], 30);
+        assert_eq!(slice["retention"]["snapshot_2s_minutes"], 5);
+
+        // Upper clamps: 2s minutes > 60 clamps to 60, bucket_sec > 45 snaps to 60
+        let res3 = disp.rpc_storagepolicyset(&json!({
+            "payload": {
+                "timeslice_2s_minutes": 999,
+                "timeslice_bucket_sec": 999
+            }
+        }));
+        assert_eq!(res3["success"], true);
+        assert_eq!(res3["policy"]["timeslice_2s_minutes"], 60);
+        assert_eq!(res3["policy"]["timeslice_bucket_sec"], 60);
+        assert_eq!(disp.snapshot_2s_cap.load(Ordering::Relaxed), 1800);
+        assert_eq!(disp.minute_slice_ring.lock().unwrap().bucket_sec(), 60);
     }
 }

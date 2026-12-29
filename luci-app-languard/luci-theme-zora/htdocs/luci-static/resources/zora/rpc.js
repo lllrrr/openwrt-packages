@@ -384,7 +384,7 @@ function hydrateRemotePrefs() {
 		if (newer) {
 			if (p.poll_sec !== undefined && p.poll_sec !== null && p.poll_sec !== '') {
 				var pp = Number(p.poll_sec);
-				var ppNorm = (pp === 1 || pp === 2 || pp === 5) ? pp : 2;
+				var ppNorm = (pp === 2 || pp === 5 || pp === 10) ? pp : 2;
 				_remotePrefsCache.poll_sec = ppNorm; p.poll_sec = ppNorm;
 				if (ppNorm !== getPollIntervalSec()) setPollIntervalSec(ppNorm, true);
 			}
@@ -506,8 +506,8 @@ function writeCadenceSec(storageKey, prefKey, allowed, fallback, sec, skipRemote
 	}
 	return v;
 }
-function getPollIntervalSec() { return readCadenceSec(POLL_STORAGE_KEY, [1, 2, 5], 2); }
-function setPollIntervalSec(sec, skipRemote) { return writeCadenceSec(POLL_STORAGE_KEY, 'poll_sec', [1, 2, 5], 2, sec, skipRemote); }
+function getPollIntervalSec() { return readCadenceSec(POLL_STORAGE_KEY, [2, 5, 10], 2); }
+function setPollIntervalSec(sec, skipRemote) { return writeCadenceSec(POLL_STORAGE_KEY, 'poll_sec', [2, 5, 10], 2, sec, skipRemote); }
 function getSlowPollIntervalSec() { return readCadenceSec(SLOW_POLL_STORAGE_KEY, [5, 15, 30], 15); }
 function setSlowPollIntervalSec(sec, skipRemote) { return writeCadenceSec(SLOW_POLL_STORAGE_KEY, 'slow_poll_sec', [5, 15, 30], 15, sec, skipRemote); }
 function getDnsPollSec() { return readCadenceSec(DNS_POLL_STORAGE_KEY, [0, 1, 3, 10], 3); }

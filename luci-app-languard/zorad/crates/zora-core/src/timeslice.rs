@@ -21,7 +21,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ringlog::{DnsLogEntry, FlowLogEntry, PersistentRingLog};
-use crate::state::{format_local_day, local_day_start_ts, parse_day_ts, statvfs_storage};
+use crate::state::{
+    format_local_day, local_day_start_ts, normalize_timeslice_bucket_sec, parse_day_ts,
+    statvfs_storage,
+};
 use crate::write_util::write_stream_atomic;
 
 /// 5 minutes at the 2s `honkpoll` cadence.
@@ -34,28 +37,47 @@ pub const TOP_FLOWS: usize = 50;
 pub const MINUTE_TOP_CLIENTS: usize = 64;
 pub const MINUTE_TOP_APPS: usize = 64;
 pub const MINUTE_TOP_CLIENT_APPS: usize = 8;
-pub const MINUTE_MAX_FRAMES_CAP: usize = 48 * 60;
+pub const MINUTE_MAX_FRAMES_CAP: usize = 48 * 360;
 pub const MINUTE_MIN_FLOWS: usize = 10;
 pub const MINUTE_MAX_FLOWS: usize = 500;
 pub const MINUTE_DEFAULT_MAX_FLOWS: usize = 50;
 
-/// Hot RAM frames retained when cold gzip disk archiving is enabled (1 hour).
+/// Hot RAM frames retained when cold gzip disk archiving is enabled (1 hour at 60s granularity).
 pub const ARCHIVE_HOT_RAM_FRAMES: usize = 60;
 /// Minimum available bytes required on the archive filesystem before appending (32 MiB).
 pub const ARCHIVE_MIN_FREE_BYTES: u64 = 32 * 1024 * 1024;
-/// Upper bound on decompressed bytes read from a single daily archive file (64 MiB).
-pub const MAX_ARCHIVE_DECOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
+/// Upper bound on decompressed bytes read from a single daily archive file (128 MiB).
+pub const MAX_ARCHIVE_DECOMPRESSED_BYTES: u64 = 128 * 1024 * 1024;
 
-/// Effective 1-minute ring capacity given RAM hours and disk archive days.
+/// Effective rollup ring capacity given RAM hours, disk archive days, and bucket granularity.
+/// When archiving is enabled, keeps at least 1 hour of hot RAM frames plus 30 buffer frames
+/// so sealed frames buffer safely between archive flushes.
+pub fn effective_minute_ring_cap_for_bucket(
+    hours: u32,
+    archive_days: u32,
+    bucket_sec: u32,
+) -> usize {
+    let bsec = normalize_timeslice_bucket_sec(bucket_sec);
+    let fph = (3600 / bsec as usize).max(1);
+    let hot_archive = fph;
+    let base = (hours as usize).saturating_mul(fph);
+    if archive_days > 0 {
+        base.max(hot_archive.saturating_add(30))
+            .min(MINUTE_MAX_FRAMES_CAP)
+    } else {
+        base.min(MINUTE_MAX_FRAMES_CAP)
+    }
+}
+
+/// Effective 1-minute ring capacity given RAM hours and disk archive days (60s bucket).
 /// When archiving is enabled, keeps at least `ARCHIVE_HOT_RAM_FRAMES + 30` frames
 /// so sealed frames buffer safely between 15-minute archive flushes.
 pub fn effective_minute_ring_cap(hours: u64, archive_days: u64) -> usize {
-    let base = (hours as usize).saturating_mul(60);
-    if archive_days > 0 {
-        base.max(ARCHIVE_HOT_RAM_FRAMES + 30)
-    } else {
-        base
-    }
+    effective_minute_ring_cap_for_bucket(
+        hours.min(u32::MAX as u64) as u32,
+        archive_days.min(u32::MAX as u64) as u32,
+        MINUTE_SEC as u32,
+    )
 }
 
 /// Directory storing daily cold gzip time-slice archives (`<state_dir>/timeslice`).
@@ -76,15 +98,30 @@ const ACC_MAX_UNIQUE_CLIENTS: usize = 512;
 const ACC_MAX_UNIQUE_APPS: usize = 512;
 const ACC_MAX_DROPPED_KEYS: usize = 4096;
 
+fn default_bucket_sec() -> u32 {
+    MINUTE_SEC as u32
+}
+
+#[inline]
+fn frame_bucket_sec(bsec: u32) -> u32 {
+    if bsec == 0 {
+        MINUTE_SEC as u32
+    } else {
+        bsec
+    }
+}
+
 #[derive(Deserialize)]
 struct TsProbe {
     #[serde(default)]
     ts: u64,
+    #[serde(default = "default_bucket_sec")]
+    bucket_sec: u32,
 }
 
 #[inline]
-fn minute_overlaps_window(frame_ts: u64, start: u64, end: u64) -> bool {
-    frame_ts < end && frame_ts.saturating_add(MINUTE_SEC) > start
+fn frame_overlaps_window(frame_ts: u64, bucket_sec: u32, start: u64, end: u64) -> bool {
+    frame_ts < end && frame_ts.saturating_add(bucket_sec.max(1) as u64) > start
 }
 
 #[inline]
@@ -196,9 +233,11 @@ impl TickSnapshot {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MinuteSnapshot {
     pub ts: u64,
+    #[serde(default = "default_bucket_sec")]
+    pub bucket_sec: u32,
     pub samples: u32,
     pub dn_bps: u64,
     pub up_bps: u64,
@@ -213,6 +252,25 @@ pub struct MinuteSnapshot {
     pub total_flows: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency: Option<SliceLatency>,
+}
+
+impl Default for MinuteSnapshot {
+    fn default() -> Self {
+        Self {
+            ts: 0,
+            bucket_sec: default_bucket_sec(),
+            samples: 0,
+            dn_bps: 0,
+            up_bps: 0,
+            clients: Vec::new(),
+            apps: Vec::new(),
+            flows: Vec::new(),
+            total_clients: 0,
+            total_apps: 0,
+            total_flows: 0,
+            latency: None,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -308,6 +366,7 @@ type FlowKey = (String, String, String, String);
 #[derive(Debug)]
 struct MinuteAccumulator {
     ts: u64,
+    bucket_sec: u32,
     last_ts: u64,
     samples: u32,
     dn_bytes: u64,
@@ -325,10 +384,11 @@ struct MinuteAccumulator {
 }
 
 impl MinuteAccumulator {
-    fn new(min_ts: u64) -> Self {
+    fn new(bucket_ts: u64, bucket_sec: u32) -> Self {
         Self {
-            ts: min_ts,
-            last_ts: min_ts,
+            ts: bucket_ts,
+            bucket_sec: bucket_sec.max(1),
+            last_ts: bucket_ts,
             samples: 0,
             dn_bytes: 0,
             up_bytes: 0,
@@ -461,14 +521,15 @@ impl MinuteAccumulator {
     }
 
     fn finalize(&self, max_flows: usize, sealed: bool) -> MinuteSnapshot {
+        let bsec = self.bucket_sec.max(1) as u64;
         let elapsed_sec: u64 = if sealed {
-            MINUTE_SEC
+            bsec
         } else {
             self.last_ts
                 .saturating_sub(self.ts)
                 .saturating_add(TICK_INTERVAL_SEC)
                 .max((self.samples as u64).saturating_mul(TICK_INTERVAL_SEC))
-                .clamp(TICK_INTERVAL_SEC, MINUTE_SEC)
+                .clamp(TICK_INTERVAL_SEC, bsec)
         };
         let div = elapsed_sec as u128;
         let total_clients = self
@@ -598,6 +659,7 @@ impl MinuteAccumulator {
         let total_flows = total_flows.max(flows.len());
         MinuteSnapshot {
             ts: self.ts,
+            bucket_sec: self.bucket_sec.max(1),
             samples: self.samples,
             dn_bps: self.dn_bytes / elapsed_sec,
             up_bps: self.up_bytes / elapsed_sec,
@@ -620,12 +682,13 @@ struct MinuteRingDisk {
     frames: Vec<MinuteSnapshot>,
 }
 
-/// Bounded 1-minute time-slice ring stored in RAM with tmpfs-only atomic backup.
+/// Bounded rollup time-slice ring stored in RAM with tmpfs-only atomic backup.
 #[derive(Debug)]
 pub struct MinuteSliceRing {
     frames: VecDeque<MinuteSnapshot>,
     max_frames: usize,
     max_flows: usize,
+    bucket_sec: u32,
     current: Option<MinuteAccumulator>,
 }
 
@@ -637,23 +700,43 @@ impl Default for MinuteSliceRing {
 
 impl MinuteSliceRing {
     pub fn new(max_frames: usize, max_flows: usize) -> Self {
+        Self::with_bucket(max_frames, max_flows, MINUTE_SEC as u32)
+    }
+
+    pub fn with_bucket(max_frames: usize, max_flows: usize, bucket_sec: u32) -> Self {
         let clamped_frames = max_frames.min(MINUTE_MAX_FRAMES_CAP);
         let clamped_flows = max_flows.clamp(MINUTE_MIN_FLOWS, MINUTE_MAX_FLOWS);
+        let bsec = normalize_timeslice_bucket_sec(bucket_sec);
         Self {
             frames: VecDeque::with_capacity(clamped_frames.min(256)),
             max_frames: clamped_frames,
             max_flows: clamped_flows,
+            bucket_sec: bsec,
             current: None,
         }
     }
 
-    pub fn set_limits(&mut self, max_frames: usize, max_flows: usize) {
+    pub fn set_config(&mut self, max_frames: usize, max_flows: usize, bucket_sec: u32) {
+        let bsec = normalize_timeslice_bucket_sec(bucket_sec);
         self.max_frames = max_frames.min(MINUTE_MAX_FRAMES_CAP);
         self.max_flows = max_flows.clamp(MINUTE_MIN_FLOWS, MINUTE_MAX_FLOWS);
         if self.max_frames == 0 {
+            self.bucket_sec = bsec;
             self.frames.clear();
             self.current = None;
             return;
+        }
+        if self.bucket_sec != bsec {
+            if let Some(cur) = self.current.take() {
+                if cur.samples > 0 {
+                    let finished = cur.finalize(self.max_flows, true);
+                    if self.frames.back().is_some_and(|last| last.ts == finished.ts) {
+                        self.frames.pop_back();
+                    }
+                    self.frames.push_back(finished);
+                }
+            }
+            self.bucket_sec = bsec;
         }
         while self.frames.len() > self.max_frames {
             self.frames.pop_front();
@@ -668,6 +751,11 @@ impl MinuteSliceRing {
         }
     }
 
+    pub fn set_limits(&mut self, max_frames: usize, max_flows: usize) {
+        let bsec = self.bucket_sec;
+        self.set_config(max_frames, max_flows, bsec);
+    }
+
     pub fn max_frames(&self) -> usize {
         self.max_frames
     }
@@ -676,20 +764,25 @@ impl MinuteSliceRing {
         self.max_flows
     }
 
-    /// Accumulate a 2s `TickSnapshot` into the current 1-minute bucket.
-    /// Returns `true` when the minute rolled over and finalized a frame into `self.frames`.
+    pub fn bucket_sec(&self) -> u32 {
+        self.bucket_sec
+    }
+
+    /// Accumulate a 2s `TickSnapshot` into the current rollup bucket (`10s` / `30s` / `60s`).
+    /// Returns `true` when the bucket rolled over and finalized a frame into `self.frames`.
     pub fn record_tick(&mut self, snap: &TickSnapshot, latency: Option<SliceLatency>) -> bool {
         if self.max_frames == 0 || snap.is_empty() || snap.ts == 0 {
             return false;
         }
-        let min_ts = snap.ts - (snap.ts % 60);
+        let bsec = self.bucket_sec.max(1) as u64;
+        let bucket_ts = snap.ts - (snap.ts % bsec);
         let mut rolled = false;
 
         if let Some(cur) = self.current.as_mut() {
-            if min_ts < cur.ts {
+            if bucket_ts < cur.ts {
                 return false;
             }
-            if min_ts > cur.ts {
+            if bucket_ts > cur.ts {
                 let finished = cur.finalize(self.max_flows, true);
                 if self.frames.back().is_some_and(|last| last.ts == finished.ts) {
                     self.frames.pop_back();
@@ -698,7 +791,7 @@ impl MinuteSliceRing {
                 while self.frames.len() > self.max_frames {
                     self.frames.pop_front();
                 }
-                let mut next = MinuteAccumulator::new(min_ts);
+                let mut next = MinuteAccumulator::new(bucket_ts, self.bucket_sec);
                 next.feed(snap, latency, self.max_flows);
                 self.current = Some(next);
                 rolled = true;
@@ -706,10 +799,10 @@ impl MinuteSliceRing {
                 cur.feed(snap, latency, self.max_flows);
             }
         } else {
-            if self.frames.back().is_some_and(|last| min_ts < last.ts) {
+            if self.frames.back().is_some_and(|last| bucket_ts < last.ts) {
                 return false;
             }
-            let mut next = MinuteAccumulator::new(min_ts);
+            let mut next = MinuteAccumulator::new(bucket_ts, self.bucket_sec);
             next.feed(snap, latency, self.max_flows);
             self.current = Some(next);
         }
@@ -828,9 +921,19 @@ impl MinuteSliceRing {
         }
     }
 
-    /// Hydrate the 1-minute ring from a tmpfs JSON file, enforcing bounds safely.
+    /// Hydrate the rollup ring from a tmpfs JSON file (60s default bucket), enforcing bounds safely.
     pub fn load_tmpfs(path: &Path, max_frames: usize, max_flows: usize) -> Self {
-        let mut ring = Self::new(max_frames, max_flows);
+        Self::load_tmpfs_with_bucket(path, max_frames, max_flows, MINUTE_SEC as u32)
+    }
+
+    /// Hydrate the rollup ring from a tmpfs JSON file with an explicit active bucket granularity.
+    pub fn load_tmpfs_with_bucket(
+        path: &Path,
+        max_frames: usize,
+        max_flows: usize,
+        bucket_sec: u32,
+    ) -> Self {
+        let mut ring = Self::with_bucket(max_frames, max_flows, bucket_sec);
         if ring.max_frames == 0 {
             return ring;
         }
@@ -846,7 +949,9 @@ impl MinuteSliceRing {
             if f.ts == 0 {
                 continue;
             }
-            f.ts -= f.ts % 60;
+            let fbsec = normalize_timeslice_bucket_sec(frame_bucket_sec(f.bucket_sec));
+            f.bucket_sec = fbsec;
+            f.ts -= f.ts % (fbsec as u64);
             f.total_clients = f.total_clients.max(f.clients.len());
             f.total_apps = f.total_apps.max(f.apps.len());
             f.total_flows = f.total_flows.max(f.flows.len());
@@ -867,9 +972,9 @@ impl MinuteSliceRing {
         ring
     }
 
-    /// Return all 1-minute frames overlapping the half-open window
+    /// Return all rollup frames overlapping the half-open window
     /// `[requested_ts - w, requested_ts + w)` (where `w = window_sec.max(1)`),
-    /// including the live in-progress minute.
+    /// including the live in-progress bucket.
     pub fn query_window_frames(&self, requested_ts: u64, window_sec: u64) -> Vec<MinuteSnapshot> {
         if self.max_frames == 0 {
             return Vec::new();
@@ -881,12 +986,14 @@ impl MinuteSliceRing {
 
         let mut matched: Vec<MinuteSnapshot> = Vec::new();
         for f in &self.frames {
-            if minute_overlaps_window(f.ts, start, end) {
+            let bsec = frame_bucket_sec(f.bucket_sec);
+            if frame_overlaps_window(f.ts, bsec, start, end) {
                 matched.push(f.clone());
             }
         }
         if let Some(cur) = cur_snap.as_ref() {
-            if minute_overlaps_window(cur.ts, start, end) {
+            let bsec = frame_bucket_sec(cur.bucket_sec);
+            if frame_overlaps_window(cur.ts, bsec, start, end) {
                 if matched.last().is_some_and(|f| f.ts == cur.ts) {
                     matched.pop();
                 }
@@ -894,12 +1001,17 @@ impl MinuteSliceRing {
             }
         }
 
-        // If window_sec < 60 and nothing matched due to boundary math, check containing minute.
-        if matched.is_empty() && window_sec < MINUTE_SEC {
-            let target_min = requested_ts - (requested_ts % MINUTE_SEC);
-            if let Some(cur) = cur_snap.filter(|c| c.ts == target_min) {
+        // If window_sec < frame bucket and nothing matched due to boundary math, check containing bucket.
+        if matched.is_empty() {
+            if let Some(cur) = cur_snap.filter(|c| {
+                let bsec = frame_bucket_sec(c.bucket_sec) as u64;
+                window_sec < bsec && requested_ts >= c.ts && requested_ts < c.ts.saturating_add(bsec)
+            }) {
                 matched.push(cur);
-            } else if let Some(f) = self.frames.iter().rev().find(|f| f.ts == target_min) {
+            } else if let Some(f) = self.frames.iter().rev().find(|f| {
+                let bsec = frame_bucket_sec(f.bucket_sec) as u64;
+                window_sec < bsec && requested_ts >= f.ts && requested_ts < f.ts.saturating_add(bsec)
+            }) {
                 matched.push(f.clone());
             }
         }
@@ -1082,7 +1194,6 @@ pub fn query_archive_frames(
     let w = window_sec.max(1);
     let start = requested_ts.saturating_sub(w);
     let end = requested_ts.saturating_add(w);
-    let target_min = requested_ts - (requested_ts % MINUTE_SEC);
 
     // Candidate local dates covering [start - 60, end] (normally 1 file, 2 across midnight).
     let scan_start = start.saturating_sub(MINUTE_SEC);
@@ -1132,9 +1243,12 @@ pub fn query_archive_frames(
             if probe.ts == 0 {
                 continue;
             }
-            let ts_min = probe.ts - (probe.ts % MINUTE_SEC);
-            let overlaps = minute_overlaps_window(ts_min, start, end);
-            let is_fallback = window_sec < MINUTE_SEC && ts_min == target_min;
+            let bsec = normalize_timeslice_bucket_sec(frame_bucket_sec(probe.bucket_sec));
+            let bsec_u64 = bsec as u64;
+            let ts_aligned = probe.ts - (probe.ts % bsec_u64);
+            let overlaps = frame_overlaps_window(ts_aligned, bsec, start, end);
+            let target_bucket = requested_ts - (requested_ts % bsec_u64);
+            let is_fallback = window_sec < bsec_u64 && ts_aligned == target_bucket;
             if !overlaps && !is_fallback {
                 continue;
             }
@@ -1144,7 +1258,8 @@ pub fn query_archive_frames(
             if f.ts == 0 {
                 continue;
             }
-            f.ts = ts_min;
+            f.bucket_sec = bsec;
+            f.ts = ts_aligned;
             if overlaps {
                 matched_map.insert(f.ts, f);
             } else if is_fallback {
@@ -1173,14 +1288,18 @@ pub fn merge_hot_and_cold_frames(
         if f.ts == 0 {
             continue;
         }
-        f.ts -= f.ts % MINUTE_SEC;
+        let fbsec = normalize_timeslice_bucket_sec(frame_bucket_sec(f.bucket_sec));
+        f.bucket_sec = fbsec;
+        f.ts -= f.ts % (fbsec as u64);
         merged.insert(f.ts, f);
     }
     for mut f in hot {
         if f.ts == 0 {
             continue;
         }
-        f.ts -= f.ts % MINUTE_SEC;
+        let fbsec = normalize_timeslice_bucket_sec(frame_bucket_sec(f.bucket_sec));
+        f.bucket_sec = fbsec;
+        f.ts -= f.ts % (fbsec as u64);
         merged.insert(f.ts, f);
     }
     let frames: Vec<MinuteSnapshot> = merged.into_values().collect();
@@ -1235,9 +1354,14 @@ fn merge_minute_snapshots(
     requested_ts: u64,
     max_flows: usize,
 ) -> MinuteSnapshot {
+    let first_bsec = frame_bucket_sec(frames[0].bucket_sec);
     let mut best_ts = frames[0].ts;
-    let mut best_dist = best_ts.saturating_add(30).abs_diff(requested_ts);
+    let mut best_bucket_sec = first_bsec;
+    let mut best_dist = best_ts
+        .saturating_add((first_bsec as u64) / 2)
+        .abs_diff(requested_ts);
     let mut total_samples = 0u32;
+    let mut total_bsec = 0u128;
     let mut dn_wsum = 0u128;
     let mut up_wsum = 0u128;
     let mut max_total_clients = 0usize;
@@ -1250,14 +1374,21 @@ fn merge_minute_snapshots(
     let mut flow_map: HashMap<FlowKey, MinFlowAcc> = HashMap::new();
 
     for f in frames {
-        let dist = f.ts.saturating_add(30).abs_diff(requested_ts);
+        let bsec = frame_bucket_sec(f.bucket_sec);
+        let w = bsec as u128;
+        let dist = f
+            .ts
+            .saturating_add((bsec as u64) / 2)
+            .abs_diff(requested_ts);
         if dist < best_dist {
             best_dist = dist;
             best_ts = f.ts;
+            best_bucket_sec = bsec;
         }
         total_samples = total_samples.saturating_add(f.samples);
-        dn_wsum = dn_wsum.saturating_add(f.dn_bps as u128);
-        up_wsum = up_wsum.saturating_add(f.up_bps as u128);
+        total_bsec = total_bsec.saturating_add(w);
+        dn_wsum = dn_wsum.saturating_add((f.dn_bps as u128).saturating_mul(w));
+        up_wsum = up_wsum.saturating_add((f.up_bps as u128).saturating_mul(w));
         max_total_clients = max_total_clients.max(f.total_clients.max(f.clients.len()));
         max_total_apps = max_total_apps.max(f.total_apps.max(f.apps.len()));
         max_total_flows = max_total_flows.max(f.total_flows.max(f.flows.len()));
@@ -1271,22 +1402,42 @@ fn merge_minute_snapshots(
             if acc.name.trim().is_empty() && !c.name.trim().is_empty() {
                 acc.name = c.name.clone();
             }
-            acc.total_bytes = acc.total_bytes.saturating_add(c.total_bps as u128);
-            acc.direct_bytes = acc.direct_bytes.saturating_add(c.direct_bps as u128);
-            acc.proxy_bytes = acc.proxy_bytes.saturating_add(c.proxy_bps as u128);
-            acc.dn_bytes = acc.dn_bytes.saturating_add(c.dn_bps as u128);
-            acc.up_bytes = acc.up_bytes.saturating_add(c.up_bps as u128);
+            acc.total_bytes = acc
+                .total_bytes
+                .saturating_add((c.total_bps as u128).saturating_mul(w));
+            acc.direct_bytes = acc
+                .direct_bytes
+                .saturating_add((c.direct_bps as u128).saturating_mul(w));
+            acc.proxy_bytes = acc
+                .proxy_bytes
+                .saturating_add((c.proxy_bps as u128).saturating_mul(w));
+            acc.dn_bytes = acc
+                .dn_bytes
+                .saturating_add((c.dn_bps as u128).saturating_mul(w));
+            acc.up_bytes = acc
+                .up_bytes
+                .saturating_add((c.up_bps as u128).saturating_mul(w));
             acc.bytes = acc.bytes.saturating_add(c.bytes);
             for a in &c.apps {
                 let aacc = acc.apps.entry(a.app.clone()).or_default();
                 if aacc.class.is_empty() || (aacc.class == "other" && !a.class.is_empty()) {
                     aacc.class = a.class.clone();
                 }
-                aacc.dn_bytes = aacc.dn_bytes.saturating_add(a.dn_bps as u128);
-                aacc.up_bytes = aacc.up_bytes.saturating_add(a.up_bps as u128);
-                aacc.total_bytes = aacc.total_bytes.saturating_add(a.total_bps as u128);
-                aacc.direct_bytes = aacc.direct_bytes.saturating_add(a.direct_bps as u128);
-                aacc.proxy_bytes = aacc.proxy_bytes.saturating_add(a.proxy_bps as u128);
+                aacc.dn_bytes = aacc
+                    .dn_bytes
+                    .saturating_add((a.dn_bps as u128).saturating_mul(w));
+                aacc.up_bytes = aacc
+                    .up_bytes
+                    .saturating_add((a.up_bps as u128).saturating_mul(w));
+                aacc.total_bytes = aacc
+                    .total_bytes
+                    .saturating_add((a.total_bps as u128).saturating_mul(w));
+                aacc.direct_bytes = aacc
+                    .direct_bytes
+                    .saturating_add((a.direct_bps as u128).saturating_mul(w));
+                aacc.proxy_bytes = aacc
+                    .proxy_bytes
+                    .saturating_add((a.proxy_bps as u128).saturating_mul(w));
                 aacc.bytes = aacc.bytes.saturating_add(a.bytes);
                 aacc.is_direct |= a.is_direct;
                 aacc.is_proxy |= a.is_proxy;
@@ -1299,7 +1450,9 @@ fn merge_minute_snapshots(
             if acc.class.is_empty() || (acc.class == "other" && !a.class.is_empty()) {
                 acc.class = a.class.clone();
             }
-            acc.total_bytes = acc.total_bytes.saturating_add(a.total_bps as u128);
+            acc.total_bytes = acc
+                .total_bytes
+                .saturating_add((a.total_bps as u128).saturating_mul(w));
         }
 
         for fl in &f.flows {
@@ -1312,13 +1465,17 @@ fn merge_minute_snapshots(
             let acc = flow_map.entry(key).or_default();
             acc.is_direct |= fl.is_direct;
             acc.is_final |= fl.is_final;
-            acc.dn_bytes = acc.dn_bytes.saturating_add(fl.dn_bps as u128);
-            acc.up_bytes = acc.up_bytes.saturating_add(fl.up_bps as u128);
+            acc.dn_bytes = acc
+                .dn_bytes
+                .saturating_add((fl.dn_bps as u128).saturating_mul(w));
+            acc.up_bytes = acc
+                .up_bytes
+                .saturating_add((fl.up_bps as u128).saturating_mul(w));
             acc.bytes = acc.bytes.saturating_add(fl.bytes);
         }
     }
 
-    let div = frames.len().max(1) as u128;
+    let div = total_bsec.max(1);
     let total_clients = client_map.len().max(max_total_clients);
     let total_apps = app_map.len().max(max_total_apps);
     let total_flows = flow_map.len().max(max_total_flows);
@@ -1428,6 +1585,7 @@ fn merge_minute_snapshots(
 
     MinuteSnapshot {
         ts: best_ts,
+        bucket_sec: best_bucket_sec,
         samples: total_samples,
         dn_bps: (dn_wsum / div) as u64,
         up_bps: (up_wsum / div) as u64,
@@ -1524,15 +1682,20 @@ fn stratified_truncate_flows(
         .collect()
 }
 
-/// Sort/truncate Top-N lists and record one contiguous tick into the bounded ring
-/// using an explicit per-frame flow cap (clamped to `10..=500`).
+/// Sort/truncate Top-N lists and record one contiguous tick into the bounded 2s ring
+/// using explicit per-ring frame cap (`max_frames`) and per-frame flow cap (clamped `10..=500`).
 /// Preserves exact pre-truncation `total_*` counts before truncating.
 /// Empty frames are skipped; duplicate / <2s ticks coalesce by replacing the last frame.
-pub fn record_tick_snapshot_with_cap(
+pub fn record_tick_snapshot_with_limits(
     ring: &mut VecDeque<TickSnapshot>,
     mut snap: TickSnapshot,
+    max_frames: usize,
     max_flows: usize,
 ) {
+    if max_frames == 0 {
+        ring.clear();
+        return;
+    }
     if snap.is_empty() {
         return;
     }
@@ -1573,9 +1736,26 @@ pub fn record_tick_snapshot_with_cap(
         }
     }
     ring.push_back(snap);
-    while ring.len() > SNAPSHOT_RING_CAP {
+    while ring.len() > max_frames {
         ring.pop_front();
     }
+}
+
+/// Trim oldest frames from the front of the 2s snapshot ring until `ring.len() <= max_frames`.
+pub fn resize_snapshot_ring(ring: &mut VecDeque<TickSnapshot>, max_frames: usize) {
+    while ring.len() > max_frames {
+        ring.pop_front();
+    }
+}
+
+/// Sort/truncate Top-N lists and record one contiguous tick into the bounded ring
+/// using the default [`SNAPSHOT_RING_CAP`] frame cap and an explicit per-frame flow cap.
+pub fn record_tick_snapshot_with_cap(
+    ring: &mut VecDeque<TickSnapshot>,
+    snap: TickSnapshot,
+    max_flows: usize,
+) {
+    record_tick_snapshot_with_limits(ring, snap, SNAPSHOT_RING_CAP, max_flows);
 }
 
 /// Sort/truncate Top-N lists with the default [`TOP_FLOWS`] cap and record one contiguous tick.
@@ -1796,9 +1976,11 @@ fn aggregate_history_slice(entries: &[&FlowLogEntry], window_sec: u64) -> Histor
 #[derive(Debug, Clone, Copy, Default)]
 struct RetentionMeta {
     snapshot_oldest_ts: Option<u64>,
+    snapshot_2s_minutes: u32,
     minute_oldest_ts: Option<u64>,
     minute_hours: u64,
     minute_max_flows: u64,
+    bucket_sec: u32,
     archive_days: u64,
     archive_oldest_ts: Option<u64>,
     flow_log_oldest_ts: Option<u64>,
@@ -1809,9 +1991,11 @@ impl RetentionMeta {
     fn to_json(self) -> Value {
         json!({
             "snapshot_oldest_ts": self.snapshot_oldest_ts,
+            "snapshot_2s_minutes": self.snapshot_2s_minutes,
             "minute_oldest_ts": self.minute_oldest_ts,
             "minute_hours": self.minute_hours,
             "minute_max_flows": self.minute_max_flows,
+            "bucket_sec": self.bucket_sec,
             "archive_days": self.archive_days,
             "archive_oldest_ts": self.archive_oldest_ts,
             "flow_log_oldest_ts": self.flow_log_oldest_ts,
@@ -1835,6 +2019,7 @@ fn build_snapshot_2s_response(
         "success": true,
         "running": true,
         "source": "snapshot_2s",
+        "bucket_sec": TICK_INTERVAL_SEC,
         "approximate": false,
         "requested_ts": ts,
         "frame_ts": frame.ts,
@@ -1871,6 +2056,7 @@ fn build_minute_slice_response_with_dns(
 ) -> Value {
     let start = ts.saturating_sub(window_sec);
     let end = ts.saturating_add(window_sec);
+    let bucket_sec = frame_bucket_sec(mframe.bucket_sec);
     let latency = mframe
         .latency
         .filter(|l| !l.is_empty())
@@ -1882,6 +2068,7 @@ fn build_minute_slice_response_with_dns(
         "success": true,
         "running": true,
         "source": source,
+        "bucket_sec": bucket_sec,
         "approximate": false,
         "requested_ts": ts,
         "frame_ts": mframe.ts,
@@ -1923,6 +2110,7 @@ fn build_history_window_response(
         "success": true,
         "running": true,
         "source": "history_window",
+        "bucket_sec": 0,
         "approximate": true,
         "requested_ts": ts,
         "frame_ts": Value::Null,
@@ -1949,7 +2137,7 @@ fn build_history_window_response(
 
 /// Query in priority order:
 /// 1. Exact 2s RAM frame within ±4s (`snapshot_2s`),
-/// 2. 1-minute hot RAM/tmpfs rollup ring (`minute_ring_1m`),
+/// 2. Rollup hot RAM/tmpfs ring (`minute_ring_1m`),
 /// 3. Cold daily gzip disk archive when `archive_days > 0` (`archive_1m`),
 /// 4. Historical flow/DNS ring log fallback (`history_window`).
 #[allow(clippy::too_many_arguments)]
@@ -1969,11 +2157,22 @@ pub fn query_snapshot_slice_with_minute(
     let archive_oldest_ts = archive_dir
         .filter(|_| archive_days > 0)
         .and_then(|d| archive_stats(d).2);
+    let bucket_sec = minute_ring
+        .map(MinuteSliceRing::bucket_sec)
+        .unwrap_or(MINUTE_SEC as u32);
+    let minute_hours = minute_ring
+        .map(|m| {
+            let fph = (3600 / m.bucket_sec().max(1) as usize).max(1);
+            (m.max_frames() / fph) as u64
+        })
+        .unwrap_or(0);
     let retention = RetentionMeta {
         snapshot_oldest_ts: ring.front().map(|f| f.ts),
+        snapshot_2s_minutes: (SNAPSHOT_RING_CAP / 30) as u32,
         minute_oldest_ts: minute_ring.and_then(|m| m.oldest_ts()),
-        minute_hours: minute_ring.map(|m| (m.max_frames() / 60) as u64).unwrap_or(0),
+        minute_hours,
         minute_max_flows: minute_ring.map(|m| m.max_flows() as u64).unwrap_or(0),
+        bucket_sec,
         archive_days,
         archive_oldest_ts,
         flow_log_oldest_ts: flow_log.front().map(|e| e.ts),
@@ -2089,6 +2288,7 @@ pub fn query_snapshot_slice_phased(
     minute_ring: &Mutex<MinuteSliceRing>,
     archive_dir: Option<&Path>,
     archive_days: u64,
+    snapshot_2s_minutes: u32,
     flow_log: &Mutex<PersistentRingLog<FlowLogEntry>>,
     dns_log: &Mutex<PersistentRingLog<DnsLogEntry>>,
     ts: u64,
@@ -2100,6 +2300,7 @@ pub fn query_snapshot_slice_phased(
         minute_ring,
         archive_dir,
         archive_days,
+        snapshot_2s_minutes,
         flow_log,
         dns_log,
         ts,
@@ -2116,6 +2317,7 @@ fn query_snapshot_slice_phased_with_io<FStat, FRead>(
     minute_ring: &Mutex<MinuteSliceRing>,
     archive_dir: Option<&Path>,
     archive_days: u64,
+    snapshot_2s_minutes: u32,
     flow_log: &Mutex<PersistentRingLog<FlowLogEntry>>,
     dns_log: &Mutex<PersistentRingLog<DnsLogEntry>>,
     ts: u64,
@@ -2148,20 +2350,22 @@ where
     };
 
     // Phase 1b: brief lock on minute_slice_ring only, then drop immediately.
-    let (minute_oldest_ts, minute_hours, minute_max_flows_raw, lat_2s, hot_frames) = {
+    let (minute_oldest_ts, minute_hours, minute_max_flows_raw, bucket_sec, lat_2s, hot_frames) = {
         let mring = minute_ring.lock().unwrap_or_else(|e| e.into_inner());
         let oldest = mring.oldest_ts();
-        let hours = (mring.max_frames() / 60) as u64;
+        let bsec = mring.bucket_sec();
+        let fph = (3600 / bsec.max(1) as usize).max(1);
+        let hours = (mring.max_frames() / fph) as u64;
         let max_flows = mring.max_flows();
         if let Some(ref frame) = best_2s {
             let lat = mring
                 .query_window(frame.ts, 30)
                 .and_then(|mf| mf.latency)
                 .filter(|l| !l.is_empty());
-            (oldest, hours, max_flows, lat, Vec::new())
+            (oldest, hours, max_flows, bsec, lat, Vec::new())
         } else {
             let hot = mring.query_window_frames(ts, window_sec);
-            (oldest, hours, max_flows, None, hot)
+            (oldest, hours, max_flows, bsec, None, hot)
         }
     };
 
@@ -2183,9 +2387,11 @@ where
         };
         let retention = RetentionMeta {
             snapshot_oldest_ts,
+            snapshot_2s_minutes,
             minute_oldest_ts,
             minute_hours,
             minute_max_flows: minute_max_flows_raw as u64,
+            bucket_sec,
             archive_days,
             archive_oldest_ts,
             flow_log_oldest_ts,
@@ -2253,9 +2459,11 @@ where
         };
         let retention = RetentionMeta {
             snapshot_oldest_ts,
+            snapshot_2s_minutes,
             minute_oldest_ts,
             minute_hours,
             minute_max_flows: minute_max_flows_raw as u64,
+            bucket_sec,
             archive_days,
             archive_oldest_ts,
             flow_log_oldest_ts,
@@ -2297,9 +2505,11 @@ where
     };
     let retention = RetentionMeta {
         snapshot_oldest_ts,
+        snapshot_2s_minutes,
         minute_oldest_ts,
         minute_hours,
         minute_max_flows: minute_max_flows_raw as u64,
+        bucket_sec,
         archive_days,
         archive_oldest_ts,
         flow_log_oldest_ts,
@@ -3292,6 +3502,7 @@ mod tests {
 
         let f1 = MinuteSnapshot {
             ts: base_ts,
+            bucket_sec: 60,
             samples: 30,
             dn_bps: 1000,
             up_bps: 200,
@@ -3312,6 +3523,7 @@ mod tests {
         };
         let f2 = MinuteSnapshot {
             ts: base_ts + 60,
+            bucket_sec: 60,
             samples: 30,
             dn_bps: 3000,
             up_bps: 600,
@@ -3784,7 +3996,7 @@ mod tests {
         );
 
         // Overflow dedup: 30 ticks repeating the exact same overflow client key must count as 1, not 30.
-        let mut acc = MinuteAccumulator::new(2400);
+        let mut acc = MinuteAccumulator::new(2400, 60);
         let base_clients: Vec<SliceClient> = (0..ACC_MAX_UNIQUE_CLIENTS)
             .map(|i| client(&format!("10.0.{}.{}", i / 256, i % 256), 10))
             .collect();
@@ -3885,6 +4097,7 @@ mod tests {
             c.apps = vec![a];
             MinuteSnapshot {
                 ts,
+                bucket_sec: 60,
                 samples: 30,
                 dn_bps,
                 up_bps: 0,
@@ -4041,6 +4254,7 @@ mod tests {
         c_cold.bytes = 6000;
         let cold_frame = MinuteSnapshot {
             ts: base_ts,
+            bucket_sec: 60,
             samples: 30,
             dn_bps: 100,
             up_bps: 0,
@@ -4160,6 +4374,7 @@ mod tests {
                 &minute_ring,
                 Some(arch_dir.as_path()),
                 30,
+                5,
                 &flow_log,
                 &dns_log,
                 query_ts,
@@ -4266,6 +4481,7 @@ mod tests {
         c_cold.bytes = 6000;
         let cold_frame = MinuteSnapshot {
             ts: base_ts,
+            bucket_sec: 60,
             samples: 30,
             dn_bps: 100,
             up_bps: 0,
@@ -4350,6 +4566,319 @@ mod tests {
         assert!(ips.contains(&"192.168.1.10"), "cold archive client missing");
         assert!(ips.contains(&"192.168.1.20"), "hot ring client missing");
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_record_tick_snapshot_with_limits_and_resize() {
+        let mut ring: VecDeque<TickSnapshot> = VecDeque::new();
+        // Expand beyond legacy 150 cap up to 300 frames (10 minutes at 2s cadence)
+        for i in 0..320u64 {
+            let ts = 1000 + i * 2;
+            record_tick_snapshot_with_limits(
+                &mut ring,
+                TickSnapshot {
+                    ts,
+                    dn_bps: 100 + i,
+                    up_bps: 10,
+                    clients: vec![client("192.168.1.10", 110 + i)],
+                    ..TickSnapshot::default()
+                },
+                300,
+                50,
+            );
+        }
+        assert_eq!(ring.len(), 300);
+        assert_eq!(ring.front().map(|f| f.ts), Some(1000 + 20 * 2));
+        assert_eq!(ring.back().map(|f| f.ts), Some(1000 + 319 * 2));
+
+        // Shrinking drops oldest frames from the front and preserves newest frames
+        resize_snapshot_ring(&mut ring, 150);
+        assert_eq!(ring.len(), 150);
+        assert_eq!(ring.front().map(|f| f.ts), Some(1000 + 170 * 2));
+        assert_eq!(ring.back().map(|f| f.ts), Some(1000 + 319 * 2));
+
+        // Growing cap does not drop existing frames
+        resize_snapshot_ring(&mut ring, 600);
+        assert_eq!(ring.len(), 150);
+
+        // Zero cap clears ring
+        record_tick_snapshot_with_limits(
+            &mut ring,
+            TickSnapshot {
+                ts: 9999,
+                dn_bps: 50,
+                clients: vec![client("192.168.1.10", 50)],
+                ..TickSnapshot::default()
+            },
+            0,
+            50,
+        );
+        assert!(ring.is_empty());
+    }
+
+    #[test]
+    fn test_effective_minute_ring_cap_for_bucket_and_rollup_granularities() {
+        assert_eq!(effective_minute_ring_cap_for_bucket(6, 0, 60), 6 * 60);
+        assert_eq!(effective_minute_ring_cap_for_bucket(6, 0, 30), 6 * 120);
+        assert_eq!(effective_minute_ring_cap_for_bucket(6, 0, 10), 6 * 360);
+        assert_eq!(effective_minute_ring_cap_for_bucket(0, 7, 60), 60 + 30);
+        assert_eq!(effective_minute_ring_cap_for_bucket(0, 7, 30), 120 + 30);
+        assert_eq!(effective_minute_ring_cap_for_bucket(0, 7, 10), 360 + 30);
+        assert_eq!(effective_minute_ring_cap_for_bucket(99, 0, 10), 48 * 360);
+        assert_eq!(effective_minute_ring_cap(0, 7), 60 + 30);
+
+        // Verify 10s, 30s, and 60s alignment, rollover, and sealed bps division
+        for bsec in [10u32, 30, 60] {
+            let b = bsec as u64;
+            let mut mring = MinuteSliceRing::with_bucket(100, 20, bsec);
+            assert_eq!(mring.bucket_sec(), bsec);
+            let base = 1200u64; // divisible by 10, 30, 60
+            assert!(!mring.record_tick(
+                &TickSnapshot {
+                    ts: base + 2,
+                    dn_bps: 600,
+                    up_bps: 120,
+                    clients: vec![client("192.168.1.10", 720)],
+                    ..TickSnapshot::default()
+                },
+                None,
+            ));
+            // Live current snapshot clamps elapsed to 2..=bsec: (base+2 - base) + 2 = 4s
+            let live = mring.snapshot_current().unwrap();
+            assert_eq!(live.ts, base);
+            assert_eq!(live.bucket_sec, bsec);
+            assert_eq!(live.dn_bps, (600 * 2) / 4);
+
+            // Rollover at base + b + 2 seals first bucket over bsec
+            assert!(mring.record_tick(
+                &TickSnapshot {
+                    ts: base + b + 2,
+                    dn_bps: 300,
+                    up_bps: 60,
+                    clients: vec![client("192.168.1.10", 360)],
+                    ..TickSnapshot::default()
+                },
+                None,
+            ));
+            assert_eq!(mring.len(), 1);
+            let sealed = mring.query_window(base + b / 2, b / 2).unwrap();
+            assert_eq!(sealed.ts, base);
+            assert_eq!(sealed.bucket_sec, bsec);
+            assert_eq!(sealed.dn_bps, (600 * 2) / b);
+            assert_eq!(sealed.up_bps, (120 * 2) / b);
+        }
+
+        // Tmpfs and archive roundtrip preserve distinct 10s frames within the same minute
+        let dir = test_dir("bucket-10s-roundtrip");
+        let tmp_path = dir.join("zora-timeslice-1m.json");
+        let arch_dir = archive_dir_for(&dir);
+        let mut r10 = MinuteSliceRing::with_bucket(100, 20, 10);
+        let t0: u64 = 1_767_000_000;
+        for step in 0..4u64 {
+            r10.record_tick(
+                &TickSnapshot {
+                    ts: t0 + step * 10 + 2,
+                    dn_bps: 500 * (step + 1),
+                    up_bps: 100,
+                    clients: vec![client("192.168.1.10", 500 * (step + 1) + 100)],
+                    ..TickSnapshot::default()
+                },
+                None,
+            );
+        }
+        assert_eq!(r10.len(), 3); // t0, t0+10, t0+20 sealed; t0+30 in progress
+        r10.save_tmpfs(&tmp_path);
+        let loaded = MinuteSliceRing::load_tmpfs_with_bucket(&tmp_path, 100, 20, 10);
+        assert_eq!(loaded.len(), 4);
+        assert_eq!(loaded.bucket_sec(), 10);
+        let f_mid = loaded.query_window(t0 + 15, 4).unwrap();
+        assert_eq!(f_mid.ts, t0 + 10);
+        assert_eq!(f_mid.bucket_sec, 10);
+        assert_eq!(f_mid.dn_bps, (1000 * 2) / 10);
+
+        // Cold gzip archive flush + query_archive_frames preserves 10s frames without 60s collision
+        let arch = r10.peek_archivable(0);
+        assert_eq!(flush_archive_frames(&arch_dir, &arch, 0).unwrap(), 3);
+        let cold_10 = query_archive_frames(&arch_dir, t0 + 15, 4);
+        assert_eq!(cold_10.len(), 1);
+        assert_eq!(cold_10[0].ts, t0 + 10);
+        assert_eq!(cold_10[0].bucket_sec, 10);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_set_config_bucket_switch_seals_legacy_default_and_weighted_merge() {
+        // 1. Legacy JSON lacking bucket_sec defaults to 60
+        let legacy_json = r#"{"ts":1200,"samples":30,"dn_bps":500,"up_bps":100,"clients":[],"apps":[],"flows":[]}"#;
+        let legacy: MinuteSnapshot = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.bucket_sec, 60);
+
+        // 2. Live set_config bucket switch (60s -> 10s) seals in-progress 60s frame without dropping traffic
+        let mut mring = MinuteSliceRing::with_bucket(120, 20, 60);
+        assert!(!mring.record_tick(
+            &TickSnapshot {
+                ts: 1204,
+                dn_bps: 3000,
+                up_bps: 600,
+                clients: vec![client("192.168.1.10", 3600)],
+                ..TickSnapshot::default()
+            },
+            None,
+        ));
+        assert_eq!(mring.len(), 0);
+        mring.set_config(360, 20, 10);
+        assert_eq!(mring.bucket_sec(), 10);
+        assert_eq!(mring.len(), 1);
+        let sealed_old = mring.query_window(1205, 5).unwrap();
+        assert_eq!(sealed_old.ts, 1200);
+        assert_eq!(sealed_old.bucket_sec, 60);
+        assert_eq!(sealed_old.dn_bps, (3000 * 2) / 60);
+
+        // Next tick at ts=1212 creates a 10s bucket at ts=1210 alongside the sealed 60s frame
+        assert!(!mring.record_tick(
+            &TickSnapshot {
+                ts: 1212,
+                dn_bps: 1000,
+                up_bps: 200,
+                clients: vec![client("192.168.1.20", 1200)],
+                ..TickSnapshot::default()
+            },
+            None,
+        ));
+        let cur_10 = mring.snapshot_current().unwrap();
+        assert_eq!(cur_10.ts, 1210);
+        assert_eq!(cur_10.bucket_sec, 10);
+
+        // 3. Mixed-bucket weighted merge (60s @ 100 B/s + 10s @ 800 B/s) -> (60*100 + 10*800)/70 = 200 B/s
+        let f60 = MinuteSnapshot {
+            ts: 1200,
+            bucket_sec: 60,
+            samples: 30,
+            dn_bps: 100,
+            up_bps: 20,
+            clients: vec![client("192.168.1.10", 100)],
+            apps: vec![SliceApp {
+                app: "Web".to_string(),
+                class: "web".to_string(),
+                total_bps: 100,
+            }],
+            flows: vec![flow("192.168.1.10", "a.example", 100, 6000)],
+            total_clients: 1,
+            total_apps: 1,
+            total_flows: 1,
+            latency: None,
+        };
+        let f10 = MinuteSnapshot {
+            ts: 1260,
+            bucket_sec: 10,
+            samples: 5,
+            dn_bps: 800,
+            up_bps: 160,
+            clients: vec![client("192.168.1.10", 800)],
+            apps: vec![SliceApp {
+                app: "Web".to_string(),
+                class: "web".to_string(),
+                total_bps: 800,
+            }],
+            flows: vec![flow("192.168.1.10", "a.example", 800, 8000)],
+            total_clients: 1,
+            total_apps: 1,
+            total_flows: 1,
+            latency: None,
+        };
+        let merged_near_10 = merge_minute_snapshots(&[f60.clone(), f10.clone()], 1264, 20);
+        assert_eq!(merged_near_10.dn_bps, 200);
+        assert_eq!(merged_near_10.up_bps, 40);
+        assert_eq!(merged_near_10.clients[0].dn_bps, 200);
+        assert_eq!(merged_near_10.apps[0].total_bps, 200);
+        assert_eq!(merged_near_10.ts, 1260);
+        assert_eq!(merged_near_10.bucket_sec, 10);
+
+        let merged_near_60 = merge_minute_snapshots(&[f60, f10], 1220, 20);
+        assert_eq!(merged_near_60.dn_bps, 200);
+        assert_eq!(merged_near_60.ts, 1200);
+        assert_eq!(merged_near_60.bucket_sec, 60);
+
+        // 4. Verify top-level bucket_sec and RetentionMeta fields across all response paths
+        let dir = test_dir("response-bucket-sec");
+        let dns_log = PersistentRingLog::open(
+            dir.join("dns-tmp.jsonl"),
+            dir.join("dns-flash.jsonl"),
+            100,
+        );
+        let flow_log = PersistentRingLog::open(
+            dir.join("flow-tmp.jsonl"),
+            dir.join("flow-flash.jsonl"),
+            100,
+        );
+        let mut sring = VecDeque::new();
+        record_tick_snapshot(
+            &mut sring,
+            TickSnapshot {
+                ts: 5000,
+                dn_bps: 100,
+                clients: vec![client("192.168.1.10", 100)],
+                ..TickSnapshot::default()
+            },
+        );
+        let mut ring10 = MinuteSliceRing::with_bucket(2 * 360, 20, 10);
+        ring10.record_tick(
+            &TickSnapshot {
+                ts: 4002,
+                dn_bps: 200,
+                clients: vec![client("192.168.1.10", 200)],
+                ..TickSnapshot::default()
+            },
+            None,
+        );
+        let r2s = query_snapshot_slice_with_minute(
+            &sring,
+            Some(&ring10),
+            None,
+            0,
+            &flow_log,
+            &dns_log,
+            5000,
+            10,
+            None,
+        );
+        assert_eq!(r2s["source"], "snapshot_2s");
+        assert_eq!(r2s["bucket_sec"], 2);
+        assert_eq!(r2s["retention"]["snapshot_2s_minutes"], 5);
+        assert_eq!(r2s["retention"]["bucket_sec"], 10);
+        assert_eq!(r2s["retention"]["minute_hours"], 2);
+
+        let r10 = query_snapshot_slice_with_minute(
+            &sring,
+            Some(&ring10),
+            None,
+            0,
+            &flow_log,
+            &dns_log,
+            4005,
+            5,
+            None,
+        );
+        assert_eq!(r10["source"], "minute_ring_1m");
+        assert_eq!(r10["bucket_sec"], 10);
+        assert_eq!(r10["retention"]["bucket_sec"], 10);
+
+        let rhist = query_snapshot_slice_with_minute(
+            &sring,
+            Some(&ring10),
+            None,
+            0,
+            &flow_log,
+            &dns_log,
+            2000,
+            10,
+            None,
+        );
+        assert_eq!(rhist["source"], "history_window");
+        assert_eq!(rhist["bucket_sec"], 0);
+        assert_eq!(rhist["retention"]["snapshot_2s_minutes"], 5);
+        assert_eq!(rhist["retention"]["bucket_sec"], 10);
         let _ = fs::remove_dir_all(dir);
     }
 }

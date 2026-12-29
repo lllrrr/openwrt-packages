@@ -722,21 +722,25 @@ function M.view(now_override)
 		end
 	end
 
-	local ev_cutoff, events_out, ev_count_by_mac, flapped_devices = now - 86400, {}, {}, 0
+	local ev_cutoff, events_out, ev_count_by_mac, flapped_devices, events_24h = now - 86400, {}, {}, 0, 0
 	for _, ev in ipairs(doc.events or {}) do
-		if type(ev) == "table" and (tonumber(ev.ts) or 0) >= ev_cutoff then
+		if type(ev) == "table" then
+			local ev_ts = tonumber(ev.ts) or 0
 			local emac = norm_mac(ev.mac) or tostring(ev.mac or "")
 			local dev_d, dv = doc.devs and doc.devs[emac], dev_by_mac[emac]
 			events_out[#events_out + 1] = {
-				ts = tonumber(ev.ts) or 0, kind = ev.kind or "online", mac = emac,
+				ts = ev_ts, kind = ev.kind or "online", mac = emac,
 				ip = first_ne(ev.ip, dv and dv.ip, dev_d and dev_d.ip),
 				name = first_ne(emac ~= "" and names[emac] or nil, dv and dv.host, dev_d and dev_d.name, ev.name),
 				vendor = first_ne(dv and dv.vendor, dev_d and dev_d.vendor, ev.vendor),
 				duration_s = tonumber(ev.duration_s) or 0, inferred = (ev.inferred == true),
 			}
-			if emac ~= "" then
-				if not ev_count_by_mac[emac] then ev_count_by_mac[emac] = 1; flapped_devices = flapped_devices + 1
-				else ev_count_by_mac[emac] = ev_count_by_mac[emac] + 1 end
+			if ev_ts >= ev_cutoff then
+				events_24h = events_24h + 1
+				if emac ~= "" then
+					if not ev_count_by_mac[emac] then ev_count_by_mac[emac] = 1; flapped_devices = flapped_devices + 1
+					else ev_count_by_mac[emac] = ev_count_by_mac[emac] + 1 end
+				end
 			end
 		end
 	end
@@ -812,7 +816,7 @@ function M.view(now_override)
 		summary = {
 			total_devices = #devices, online_now = online_now, active_now = active_now,
 			offline_now = math.max(0, #devices - online_now), steady_online = steady_online,
-			flapped_devices = flapped_devices, events_24h = #events_out,
+			flapped_devices = flapped_devices, events_24h = events_24h, events_total = #events_out,
 		},
 		devices = devices, events = events_out,
 	})

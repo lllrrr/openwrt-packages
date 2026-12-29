@@ -2104,12 +2104,15 @@ end)()
 		}),
 		function(c)
 			local ddir = mksub("s4_da_thr")
+			os.remove(ddir .. "/zora-appstats.json")
+			os.remove(ddir .. "/appstats.json")
 			os.remove(ddir .. "/devapps.json")
 			os.remove(ddir .. "/devapps_tmp.json")
 			os.remove(ddir .. "/dests.json")
 			local now = 1767225600 + 3600 * 10
 			devappsm.setup({
 				STATE_DIR = ddir,
+				APPSTAT_FILE = ddir .. "/appstats.json",
 				DEVAPPS_TMP = ddir .. "/devapps_tmp.json",
 				DEVAPPS_FILE = ddir .. "/devapps.json",
 				DESTS_TMP = ddir .. "/dests.json",
@@ -2120,16 +2123,22 @@ end)()
 				load_names = function() return {} end,
 			})
 			devappsm.record_batch(now, { { ip = "192.168.1.30", app = "YouTube", bytes = c.below } })
-			local doc1 = jsonm.load(ddir .. "/devapps_tmp.json", function() return {} end)
-			local day = os.date("%Y-%m-%d", now)
-			local m1 = doc1.days[day]["aa:bb:cc:dd:ee:30"].apps["YouTube"].m
-			if m1 ~= 0 then return false, "counted minute below 6144B threshold" end
+			local doc1 = jsonm.load(ddir .. "/zora-appstats.json", function() return {} end)
+			local day, hh = os.date("%Y-%m-%d", now), os.date("%H", now)
+			local function hour_m(doc)
+				local d = doc and doc.days and doc.days[day]
+				local h = d and d.hours and d.hours[hh]
+				local dev = h and h["aa:bb:cc:dd:ee:30"]
+				local row = dev and dev["YouTube"]
+				return row and (tonumber(row.m) or 0) or 0
+			end
+			if hour_m(doc1) ~= 0 then return false, "counted minute below 6144B threshold" end
 
 			local need = 6144 - c.below
 			devappsm.record_batch(now + 10, { { ip = "192.168.1.30", app = "YouTube", bytes = need } })
 			devappsm.record_batch(now + 20, { { ip = "192.168.1.30", app = "YouTube", bytes = c.extra } })
-			local doc2 = jsonm.load(ddir .. "/devapps_tmp.json", function() return {} end)
-			local m2 = doc2.days[day]["aa:bb:cc:dd:ee:30"].apps["YouTube"].m
+			local doc2 = jsonm.load(ddir .. "/zora-appstats.json", function() return {} end)
+			local m2 = hour_m(doc2)
 			if m2 ~= 1 then return false, "expected m==1 in same minute, got " .. tostring(m2) end
 			return true
 		end,
@@ -2148,31 +2157,35 @@ end)()
 			local now = 1767225600 + 3600 * 14 -- 14:00:00
 			local day = os.date("%Y-%m-%d", now)
 			local hh = os.date("%H", now)
-			local mac = "aa:bb:cc:dd:ee:40"
-			local ip = "192.168.1.40"
+			local mac, ip = "aa:bb:cc:dd:ee:40", "192.168.1.40"
 
-			-- 1) Merge IP-keyed + MAC-keyed buckets whose sum exceeds 60 min/hr and 1440 min/day
-			jsonm.save(ddir .. "/devapps_tmp.json", {
-				last_ckpt = now,
-				_min = { key = "", devs = {} },
+			-- 1) Merge IP-keyed + MAC-keyed hourly buckets whose per-hour minutes exceed 60.
+			local hours_fix = {}
+			for hi = 0, 23 do
+				local hk = string.format("%02d", hi)
+				hours_fix[hk] = {
+					[ip] = { AppX = { b = 50000, m = c.m_ip } },
+					[mac] = { AppX = { b = 50000, m = c.m_mac } },
+				}
+			end
+			local tdir = ddir .. "/zora-appstats.json"
+			os.remove(ddir .. "/appstats.json")
+			os.remove(ddir .. "/dests.json")
+			jsonm.save(tdir, {
+				v = 2, day = day, updated = now,
 				days = {
 					[day] = {
-						[ip] = {
-							ip = ip, mac = "",
-							apps = { AppX = { b = 50000, m = c.day_ip, last = now } },
-							hours = { [hh] = { AppX = { b = 50000, m = c.m_ip } } },
-						},
-						[mac] = {
-							ip = ip, mac = mac,
-							apps = { AppX = { b = 50000, m = c.day_mac, last = now } },
-							hours = { [hh] = { AppX = { b = 50000, m = c.m_mac } } },
-						},
+						devs = { [ip] = { ip = ip }, [mac] = { ip = ip, mac = mac } },
+						hours = hours_fix,
+						daily = {}, lasts = {}, low = {},
 					},
 				},
+				proxy = {}, node = {}, ph = {}, pdays = {},
+				_min = { key = "", k = 0, devs = {} },
 			})
-			os.remove(ddir .. "/dests.json")
 			devappsm.setup({
 				STATE_DIR = ddir,
+				APPSTAT_FILE = ddir .. "/appstats.json",
 				DEVAPPS_TMP = ddir .. "/devapps_tmp.json",
 				DEVAPPS_FILE = ddir .. "/devapps.json",
 				DESTS_TMP = ddir .. "/dests.json",
@@ -2183,25 +2196,35 @@ end)()
 				load_names = function() return {} end,
 			})
 			devappsm.record_batch(now, { { ip = ip, mac = mac, app = "AppX", bytes = 8000 } })
-			local doc = jsonm.load(ddir .. "/devapps_tmp.json", function() return {} end)
-			local rec = doc.days[day][mac]
-			if rec.apps.AppX.m > 1440 then
-				return false, "day m exceeded 1440 after merge: " .. tostring(rec.apps.AppX.m)
+			local doc = jsonm.load(tdir, function() return {} end)
+			local drec = doc.days[day]
+			local rec_hours = drec.hours or {}
+			local day_m = 0
+			for hi = 0, 23 do
+				local hk = string.format("%02d", hi)
+				local row = rec_hours[hk] and rec_hours[hk][mac] and rec_hours[hk][mac].AppX
+				local hm = row and (tonumber(row.m) or 0) or 0
+				if hm > 60 then return false, "hour h.m exceeded 60 after merge: " .. tostring(hm) end
+				day_m = day_m + hm
 			end
-			if rec.hours[hh].AppX.m > 60 then
-				return false, "hour h.m exceeded 60 after merge: " .. tostring(rec.hours[hh].AppX.m)
-			end
+			if day_m > 1440 then return false, "day m exceeded 1440 after merge: " .. tostring(day_m) end
+			if drec.hours[hh][ip] ~= nil then return false, "IP bucket was not merged into canonical MAC" end
+			local _ = c.day_ip + c.day_mac
 
 			-- 2) Clock step-back must not double-count the same minute
-			os.remove(ddir .. "/devapps_tmp.json")
-			os.remove(ddir .. "/devapps.json")
+			os.remove(tdir)
+			os.remove(ddir .. "/appstats.json")
 			devappsm.record_batch(now + 60, { { ip = ip, mac = mac, app = "AppY", bytes = 8000 } })
-			devappsm.record_batch(now, { { ip = ip, mac = mac, app = "AppY", bytes = 8000 } }) -- step back 1 min
-			devappsm.record_batch(now + 60, { { ip = ip, mac = mac, app = "AppY", bytes = 8000 } }) -- return to already-counted minute
-			local doc2 = jsonm.load(ddir .. "/devapps_tmp.json", function() return {} end)
-			local m_after = doc2.days[day][mac].apps.AppY.m
+			devappsm.record_batch(now, { { ip = ip, mac = mac, app = "AppY", bytes = 8000 } })
+			devappsm.record_batch(now + 60, { { ip = ip, mac = mac, app = "AppY", bytes = 8000 } })
+			local doc2 = jsonm.load(tdir, function() return {} end)
+			local m_after = 0
+			for hk, hmap in pairs((doc2.days[day] or {}).hours or {}) do
+				local row = hmap[mac] and hmap[mac].AppY
+				if row then m_after = m_after + (tonumber(row.m) or 0) end
+			end
 			if m_after > 2 then
-				return false, "clock step-back double-counted minute: got m=" .. tostring(m_after) .. " for 2 distinct minutes"
+				return false, "clock step-back double-counted minute: got m=" .. tostring(m_after)
 			end
 			return true
 		end,
@@ -2222,8 +2245,10 @@ end)()
 			local mac1 = "aa:bb:cc:dd:ee:61"
 			local mac2 = "aa:bb:cc:dd:ee:62"
 			local full_host = "sns-cdn." .. c.brand .. ".com"
+			os.remove(ddir .. "/zora-appstats.json")
+			os.remove(ddir .. "/appstats.json")
 
-			-- Two MACs with same drec.ip (e.g. DHCP lease churn), mac1 is the current active owner
+			-- Legacy devapps fixture (two MACs with same drec.ip, mac1 active) exercises migration too.
 			jsonm.save(ddir .. "/devapps_tmp.json", {
 				last_ckpt = now,
 				_min = { key = "", devs = {} },
@@ -2256,6 +2281,7 @@ end)()
 
 			devappsm.setup({
 				STATE_DIR = ddir,
+				APPSTAT_FILE = ddir .. "/appstats.json",
 				DEVAPPS_TMP = ddir .. "/devapps_tmp.json",
 				DEVAPPS_FILE = ddir .. "/devapps.json",
 				DESTS_TMP = ddir .. "/dests.json",
@@ -2266,34 +2292,27 @@ end)()
 				load_names = function() return {} end,
 			})
 
-			local function sum_day_bytes(doc)
-				local tot = 0
-				for _, drec in pairs((doc.days and doc.days[day]) or {}) do
-					for _, arow in pairs(drec.apps or {}) do
-						tot = tot + (tonumber(arow.b) or 0)
-					end
-				end
-				return tot
-			end
-			local before_tot = sum_day_bytes(jsonm.load(ddir .. "/devapps_tmp.json", function() return {} end))
-
-			-- Bare-label match!
+			local before_tot = 2 * (c.bytes_move + c.bytes_keep)
 			local res = devappsm.reclassify_dest("BrandApp", c.brand, "")
 			if not res or res.moved < 1 then
 				return false, "bare-label '" .. c.brand .. "' failed to match '" .. full_host .. "'"
 			end
 
-			local doc_after = jsonm.load(ddir .. "/devapps_tmp.json", function() return {} end)
-			local after_tot = sum_day_bytes(doc_after)
+			local doc_after = jsonm.load(ddir .. "/zora-appstats.json", function() return {} end)
+			local day_after = doc_after.days and doc_after.days[day]
+			if not day_after then return false, "v2 ledger missing day after reclassify" end
+			local after_tot = 0
+			for _, apps in pairs(day_after.daily or {}) do
+				for _, arow in pairs(apps) do after_tot = after_tot + (tonumber(arow.b) or 0) end
+			end
 			if before_tot ~= after_tot then
 				return false, string.format("byte conservation broken: before=%d after=%d", before_tot, after_tot)
 			end
-			-- Single-MAC attribution: mac2 must NOT have been credited with BrandApp!
-			local mac2_moved = doc_after.days[day][mac2].apps.BrandApp
+			local mac2_moved = day_after.daily[mac2] and day_after.daily[mac2].BrandApp
 			if mac2_moved ~= nil then
 				return false, "double-attributed reclassified bytes to stale MAC sharing same IP"
 			end
-			local mac1_moved = doc_after.days[day][mac1].apps.BrandApp
+			local mac1_moved = day_after.daily[mac1] and day_after.daily[mac1].BrandApp
 			if not mac1_moved or mac1_moved.b ~= c.bytes_move then
 				return false, "active MAC did not receive exact moved bytes"
 			end

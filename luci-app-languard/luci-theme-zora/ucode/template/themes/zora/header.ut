@@ -44,10 +44,10 @@
 				srv_wp_url = `/luci-static/zora/custom-wallpaper.jpg?t=${cst.mtime ?? 1}`;
 		} catch (e) {}
 	}
-	let css_v = '4.3.0';
+	let css_v = '4.4.0';
 	try {
 		const cst_css = fs.stat('/www/luci-static/zora/cascade.css');
-		if (cst_css && cst_css.mtime) css_v = '4.3.0-' + cst_css.mtime;
+		if (cst_css && cst_css.mtime) css_v = '4.4.0-' + cst_css.mtime;
 	} catch (e) {}
 	try {
 		const br = fs.readfile('/etc/zora/bing.json');
@@ -171,7 +171,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=4.3.0"></script>
+		<script src="{{ resource }}/cbi.js?v=4.4.0"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">

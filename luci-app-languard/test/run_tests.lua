@@ -384,7 +384,7 @@ with_tmpdir(function(dir)
 	check("seed_presets sets preset_ver", apps_db.preset_ver == presetsm.version)
 	check("seed_presets folds DOUYIN alias", tgt ~= nil)
 	local fst, fip, fqs = load_j(as_f), load_j(ai_f), load_j(q_f)
-	check("seed_presets migrates appstats", fst.apps and fst.apps["DOUYIN"] == nil and fst.apps[tgt] == 1234)
+	check("seed_presets migrates unified appstats ledger", fst and tonumber(fst.v) == 2 and fst.days and fst.days[os.date("%Y-%m-%d")] and fst.days[os.date("%Y-%m-%d")].daily["_unassigned"][tgt].b == 1234)
 	check("seed_presets migrates app_ips", fip["DOUYIN"] == nil and type(fip[tgt]) == "table" and fip[tgt][1] == "1.1.1.1")
 	check("seed_presets migrates app_qos", fqs.rules and fqs.rules[1] and fqs.rules[1].app == tgt)
 
@@ -817,7 +817,7 @@ end)
 
 -- ---------- 8. zora.version & zora.system (semver + current_version + hot update guards) ----------
 with_tmpdir(function(dir)
-	check("zora.version returns 4.3.0", verm == "4.3.0")
+	check("zora.version returns 4.4.0", verm == "4.4.0")
 	check("compare_semver equal without/with v",
 		sysm.compare_semver("3.1.0", "3.1.0") == 0 and sysm.compare_semver("v3.1.0", "3.1.0") == 0 and sysm.compare_semver("3.1.0", "v3.1.0") == 0)
 	check("compare_semver less/greater across minor/patch/multi-digit",
@@ -827,14 +827,14 @@ with_tmpdir(function(dir)
 	local ver_f, st_f, chk_f = dir .. "/version", dir .. "/update-status.json", dir .. "/update-check.json"
 	local base_sdeps = { read_all = read_all, load_json_map = jsonm.load, save_json_map = jsonm.save }
 	sysm.setup({ version_file = ver_f, update_status_file = st_f, update_check_cache = chk_f, deps = base_sdeps })
-	check("current_version falls back to zora.version when version file missing", sysm.current_version() == "4.3.0")
+	check("current_version falls back to zora.version when version file missing", sysm.current_version() == "4.4.0")
 	write_all(ver_f, "  3.2.1 \n")
 	check("current_version reads and trims version file", sysm.current_version() == "3.2.1")
 	write_all(ver_f, "   \n")
-	check("current_version falls back to 4.3.0 when version file is blank", sysm.current_version() == "4.3.0")
+	check("current_version falls back to 4.4.0 when version file is blank", sysm.current_version() == "4.4.0")
 	local ust = sysm.updatestatus()
 	check("updatestatus returns idle + current when status file absent",
-		ust and ust.success == true and ust.state == "idle" and ust.current == "4.3.0")
+		ust and ust.success == true and ust.state == "idle" and ust.current == "4.4.0")
 	check("updateapply rejects shell injection version tags",
 		sysm.updateapply("3.2.0; rm -rf /").success == false and sysm.updateapply("$(id)").success == false)
 
@@ -855,7 +855,7 @@ with_tmpdir(function(dir)
 	local u1, u2, u3, u4
 	with_exec(function() return 0 end, function()
 		m_red = "302 https://github.com/rheatin/zora/releases/tag/v9.9.9\n"; u1 = sysm.updatecheck(true)
-		m_red = "302 https://github.com/rheatin/zora/releases/tag/v4.3.0\n"; u2 = sysm.updatecheck(true)
+		m_red = "302 https://github.com/rheatin/zora/releases/tag/v4.4.0\n"; u2 = sysm.updatecheck(true)
 		m_red = "302 https://github.com/rheatin/zora/releases\n"; u3 = sysm.updatecheck(true)
 		m_red = "000 \n"; u4 = sysm.updatecheck(true)
 	end)
@@ -864,7 +864,7 @@ with_tmpdir(function(dir)
 		and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v9.9.9"
 		and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v9.9.9/zora-9.9.9.tar.gz"
 		and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v9.9.9/zora-9.9.9.tar.gz.sha256")
-	check("updatecheck 403 redirect same version reports up_to_date", u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "4.3.0")
+	check("updatecheck 403 redirect same version reports up_to_date", u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "4.4.0")
 	check("updatecheck 403 redirect to /releases reports no_release", u3 and u3.status == "no_release" and u3.has_update == false)
 	check("updatecheck 403 with unreachable redirect reports offline HTTP 403", u4 and u4.status == "offline" and u4.error == "HTTP 403")
 
@@ -1582,45 +1582,41 @@ with_tmpdir(function(dir)
 	devapps.record_batch(t0 + 60, { { ip = "192.168.1.100", app = "YouTube", bytes = 7000 }, { ip = "192.168.1.100", app = "Bilibili", bytes = 12000 } })
 	local t_hr15 = t0 + 3300
 	devapps.record_batch(t_hr15, { { ip = "192.168.1.100", app = "Bilibili", bytes = 25000 } })
-	local ckpt = load_j(dir .. "/devapps.json", function() return nil end)
-	check("devapps checkpoints atomically to persistent file after 900s", type(ckpt) == "table" and tonumber(ckpt.last_ckpt) == t_hr15)
+	local ckpt = load_j(dir .. "/appstats.json", function() return nil end)
+	check("devapps persists to unified v2 appstats ledger", type(ckpt) == "table" and tonumber(ckpt.v) == 2 and ckpt.days and ckpt.days["2026-06-15"] and ckpt.days["2026-06-15"].hours)
 
-	jsonm.save(dir .. "/appstats.json", {
-		day = "2026-06-15", apps = { YouTube = 200000, TikTok = 90000 },
-		dev = { ["192.168.1.100"] = { YouTube = 200000, TikTok = 90000 } },
-		hist = { ["2026-06-14"] = { apps = { YouTube = 40000 }, dev = { ["192.168.1.100"] = { YouTube = 40000 } } } },
-	})
 	local v3 = devapps.view("192.168.1.100", "", "today", t_hr15 + 30)
 	local ba3 = by_key(v3.apps, "name")
 	check("devapps.view resolves offline custom name ENICS via ip_to_mac + names.json",
 		v3.ip == "192.168.1.100" and v3.mac == "aa:bb:cc:dd:ee:10" and v3.name == "ENICS")
-	check("devapps.view merges appstats byte floor and preserves active minutes",
-		ba3.YouTube.bytes == 200000 and ba3.YouTube.mins == 2 and ba3.TikTok.bytes == 90000 and ba3.TikTok.mins == 0 and ba3.Bilibili.bytes == 37000 and ba3.Bilibili.mins == 2)
+	check("devapps.view reads unified ledger without appstats double-count/floor drift",
+		ba3.YouTube and ba3.YouTube.bytes == 63144 and ba3.YouTube.mins == 2 and ba3.Bilibili and ba3.Bilibili.bytes == 37000 and ba3.Bilibili.mins == 2)
 	check("devapps.view marks active_now within 90s and excludes older apps",
 		ba3.Bilibili.active == true and ba3.YouTube.active == false and #v3.active_now == 1 and v3.active_now[1] == "Bilibili")
 	check("devapps.view joins qos.json blocked, dscp, rule_id, and global_blocked",
 		ba3.YouTube.blocked == true and ba3.YouTube.rule_id == 11 and ba3.Bilibili.blocked == false and ba3.Bilibili.dscp == "af41"
-		and ba3.Bilibili.rule_id == 12 and ba3.TikTok.blocked == false and ba3.TikTok.global_blocked == true)
+		and ba3.Bilibili.rule_id == 12 and ba3.TikTok == nil and v3.hourly_available == true)
 	check("devapps.view returns 24 hourly buckets with accurate 14h and 15h totals",
 		#v3.hours == 24 and v3.hours[1].hour == "00" and v3.hours[24].hour == "23"
 		and v3.hours[15].hour == "14" and v3.hours[15].total_bytes == 77192 and v3.hours[15].total_mins == 3
 		and v3.hours[16].hour == "15" and v3.hours[16].total_bytes == 25000 and v3.hours[16].total_mins == 1)
 	local vy = devapps.view("", "AA:BB:CC:DD:EE:10", "yesterday", t_hr15 + 30)
-	check("devapps.view supports MAC-only lookup and yesterday appstats floor", vy.ip == "192.168.1.100" and vy.name == "ENICS" and vy.total_bytes == 40000)
+	check("devapps.view MAC-only lookup resolves device; empty yesterday is zero", vy.ip == "192.168.1.100" and vy.name == "ENICS" and vy.total_bytes == 0 and vy.hourly_available == true)
 
 	for d_off = 1, 9 do devapps.record_batch(t0 + d_off * 86400, { { ip = "192.168.1.100", app = "YouTube", bytes = 8000 } }) end
-	local pdoc, dcnt = load_j(dir .. "/zora-devapps.json"), 0
+	local pdoc, dcnt = load_j(dir .. "/appstats.json"), 0
 	for _ in pairs(pdoc.days or {}) do dcnt = dcnt + 1 end
-	check("devapps prunes rolling history to at most 7 days", dcnt == 7 and pdoc.days["2026-06-15"] == nil and pdoc.days["2026-06-24"] ~= nil)
+	check("devapps prunes unified rolling history to at most 7 days", dcnt == 7 and pdoc.days["2026-06-15"] == nil and pdoc.days["2026-06-24"] ~= nil)
 
 	appsm.setup(make_mock_deps(dir, {
 		load_names = function() return { ["AA:BB:CC:DD:EE:10"] = "ENICS" } end,
 		ip_to_mac = function() return { ["192.168.1.100"] = "aa:bb:cc:dd:ee:10" } end,
 		is_trusted_proxy = function(ip) return ip == "192.168.1.5" end,
 	}))
-	local asr = appsm.appstats("week")
-	check("apps.appstats resolves offline custom name ENICS in dev[] and per_app[]",
-		asr and #asr.dev == 1 and asr.dev[1].name == "ENICS" and asr.dev[1].mac == "aa:bb:cc:dd:ee:10" and asr.per_app.YouTube[1].name == "ENICS")
+	local asr = appsm.appstats("custom", "2026-06-20", "2026-06-24")
+	check("apps.appstats resolves offline custom name ENICS in dev[] and per_app[] from unified ledger",
+		asr and #asr.dev == 1 and asr.dev[1].name == "ENICS" and asr.dev[1].mac == "aa:bb:cc:dd:ee:10" and asr.per_app.YouTube[1].name == "ENICS"
+		and asr.hourly_available == true and asr.apps[1].bytes == asr.dev[1].bytes)
 	check("apps.qosadd refuses to block a trusted proxy IP", appsm.qosadd("192.168.1.5", "YouTube", "block").success == false)
 
 	local s_apps = { apps = {
@@ -1649,6 +1645,72 @@ with_tmpdir(function(dir)
 	local edae, edip, eblk = devapps.render_honk_routing({ rules = {} }, s_ips, s_apps, nil, {})
 	check("devapps.render_honk_routing reconciles cleanly to empty template when all rules removed",
 		edip == 0 and eblk == 0 and edae:find("no per-app QoS addresses learned yet", 1, true) ~= nil)
+end)
+
+-- ---------- 15b. devapps unified ledger DHCP reuse guard + daemon checkpoint/dirty ----------
+with_tmpdir(function(dir)
+	local appledger = require "zora.app_ledger"
+	local now = os.time()
+	local today = os.date("%Y-%m-%d", now)
+	local yday = appledger.shift_day(today, 1)
+	local mac_a, mac_b = "aa:aa:aa:aa:aa:01", "bb:bb:bb:bb:bb:02"
+	jsonm.save(dir .. "/zora-appstats.json", {
+		v = 2, day = today, updated = now,
+		days = {
+			[yday] = {
+				devs = { [mac_a] = { ip = "192.168.1.50", mac = mac_a } },
+				hours = { ["10"] = { [mac_a] = { AppA = { b = 1000, u = 100, d = 900 } } } },
+				daily = {}, lasts = {}, low = {},
+			},
+			[today] = {
+				devs = { [mac_b] = { ip = "192.168.1.50", mac = mac_b } },
+				hours = { ["11"] = { [mac_b] = { AppB = { b = 2000, u = 200, d = 1800 } } } },
+				daily = {}, lasts = {}, low = {},
+			},
+		},
+		proxy = {}, node = {}, ph = {}, pdays = {},
+		_min = { key = "", k = 0, devs = {} },
+	})
+	devapps.setup(make_mock_deps(dir, {
+		ip_to_mac = function() return { ["192.168.1.50"] = mac_b } end,
+		collect_devices_lite = function() return {} end,
+		load_names = function() return {} end,
+		now_fn = function() return now end,
+	}))
+	local vb = devapps.view("192.168.1.50", mac_b, "week", now)
+	local va = devapps.view("192.168.1.50", mac_a, "week", now)
+	local vbh, vah = by_key(vb.hours, "hour"), by_key(va.hours, "hour")
+	check("devapps.view DHCP IP reuse stays scoped to resolved MAC across week",
+		vb.total_bytes == 2000 and va.total_bytes == 1000
+		and vbh["10"].total_bytes == 0 and vbh["11"].total_bytes == 2000
+		and vah["10"].total_bytes == 1000 and vah["11"].total_bytes == 0)
+
+	local dir2 = dir .. "/daemon_ckpt"
+	nfs.mkdirr(dir2)
+	local t0 = mk_ts(2026, 6, 15, 11, 0, 0)
+	local prev_daemon = rawget(_G, "ZORA_DAEMON")
+	local ok_d, err_d = pcall(function()
+		rawset(_G, "ZORA_DAEMON", true)
+		devapps.setup(make_mock_deps(dir2, {
+			ip_to_mac = function() return { ["192.168.1.50"] = mac_b } end,
+			collect_devices_lite = function() return {} end,
+			load_names = function() return {} end,
+			now_fn = function() return t0 end,
+		}))
+		devapps.record_batch(t0, { { ip = "192.168.1.50", app = "YouTube", bytes = 1000 } })
+		local state_throttled = jsonm.load(dir2 .. "/appstats.json", function() return nil end)
+		devapps.record_batch(t0 + 900, { { ip = "192.168.1.50", app = "YouTube", bytes = 2000 } })
+		local state_ckpt = jsonm.load(dir2 .. "/appstats.json", function() return nil end)
+		local day = os.date("%Y-%m-%d", t0)
+		local hh = os.date("%H", t0 + 900)
+		local row = state_ckpt and state_ckpt.days and state_ckpt.days[day] and state_ckpt.days[day].hours
+			and state_ckpt.days[day].hours[hh] and state_ckpt.days[day].hours[hh][mac_b]
+			and state_ckpt.days[day].hours[hh][mac_b].YouTube
+		check("devapps daemon periodic 900s checkpoint persists buffered tmpfs totals",
+			state_throttled == nil and row and row.b == 3000)
+	end)
+	rawset(_G, "ZORA_DAEMON", prev_daemon)
+	if not ok_d then error(err_d, 0) end
 end)
 
 -- ---------- 16. Scheduled per-device per-app blocking (Phase 2) ----------
@@ -2071,11 +2133,12 @@ with_tmpdir(function(dir)
 	check("proxyledgerprune stale removes non-proxy & stale policies from appstats + budgets while keeping active",
 		pr_b.success == false and pr_s.ok and st_s.proxy.Proxy == 10000 and not st_s.proxy.OldGroup and not st_s.proxy.AutoDirect and not st_s.proxy.D1rect
 		and st_s.node["HK-01"] == 10000 and not st_s.node.DeadNode and not st_s.pdays[d0].g.OldGroup and not st_s.pdays[d0].g.AutoDirect
-		and not b_s.groups.OldGroup and b_s.groups.Proxy ~= nil and not b_s.nodes.DeadNode and b_s.nodes["HK-01"] ~= nil and st_s.apps.YouTube == 9999)
+		and not b_s.groups.OldGroup and b_s.groups.Proxy ~= nil and not b_s.nodes.DeadNode and b_s.nodes["HK-01"] ~= nil
+		and tonumber(st_s.v) == 2 and st_s.days[d0].daily["192.168.1.10"].YouTube.b == 9999 and st_s.days[d1] ~= nil)
 	local pr_a, st_a = modm.proxyledgerprune("all"), load_j(pl_as)
-	check("proxyledgerprune all clears proxy/node/ph/pdays while preserving apps/dev/hist",
+	check("proxyledgerprune all clears proxy/node/ph/pdays while preserving unified days",
 		pr_a.ok and next(st_a.proxy) == nil and next(st_a.node) == nil and next(st_a.ph) == nil and next(st_a.pdays) == nil
-		and st_a.apps.YouTube == 9999 and st_a.hist[d1] ~= nil)
+		and tonumber(st_a.v) == 2 and st_a.days[d0].daily["192.168.1.10"].YouTube.b == 9999 and st_a.days[d1] ~= nil)
 
 	-- 19c. storagestatus & storageclean
 	local sd, st = dir .. "/st", dir .. "/st/tmp"
@@ -2099,9 +2162,9 @@ with_tmpdir(function(dir)
 
 	local ss1 = modm.storagestatus()
 	local ssi = by_key(ss1.items, "id")
-	check("storagestatus returns all 8 datasets including legacy when obsolete remnants exist",
+	check("storagestatus returns unified datasets including legacy when obsolete remnants exist",
 		ss1.ok and ss1.flash_total_bytes > 0 and ss1.tmpfs_total_bytes > 0 and ssi.traffic and ssi.proxyledger and ssi.appstats
-		and ssi.presence and ssi.devapps and ssi.loginlog and ssi.evlog and ssi.evlog.location == "tmpfs" and ssi.legacy and ssi.legacy.bytes > 0 and #ssi.legacy.files == 2)
+		and ssi.presence and not ssi.devapps and ssi.loginlog and ssi.evlog and ssi.evlog.location == "tmpfs" and ssi.legacy and ssi.legacy.bytes > 0 and #ssi.legacy.files == 2)
 	check("storageclean rejects calls when confirm ~= 'yes' without deleting files",
 		modm.storageclean("legacy", "").success == false and modm.storageclean("legacy", "true").success == false and nfs.stat(sd .. "/fakeip.json") ~= nil)
 	local sc_leg = modm.storageclean("legacy", "yes")
@@ -2109,8 +2172,8 @@ with_tmpdir(function(dir)
 		sc_leg.ok and sc_leg.cleaned and sc_leg.freed_bytes > 0 and not nfs.stat(sd .. "/fakeip.json")
 		and not nfs.stat(sd .. "/honk_seen.json") and by_key(modm.storagestatus().items, "id").legacy == nil)
 	local sc_as, st_as = modm.storageclean("appstats", "yes"), load_j(sd .. "/appstats.json")
-	check("storageclean appstats clears apps/dev/hist while preserving proxy/node/ph/pdays",
-		sc_as.ok and next(st_as.apps) == nil and next(st_as.dev) == nil and next(st_as.hist) == nil and st_as.proxy.Proxy == 12345 and st_as.node["HK-01"] == 12345)
+	check("storageclean appstats clears unified day ledger while preserving proxy/node/ph/pdays",
+		sc_as.ok and tonumber(st_as.v) == 2 and next(st_as.days) == nil and st_as.proxy.Proxy == 12345 and st_as.node["HK-01"] == 12345)
 	check("storageclean handles presence, devapps, loginlog, evlog, traffic & rejects unknown target",
 		modm.storageclean("presence", "yes").ok and not nfs.stat(sd .. "/presence.json") and not nfs.stat(st .. "/zora-presence.json")
 		and modm.storageclean("devapps", "yes").ok and not nfs.stat(sd .. "/devapps.json") and not nfs.stat(st .. "/zora-app-dests.json")
@@ -2165,11 +2228,11 @@ with_tmpdir(function(dir)
 		modm.storagepolicyset("[1,2,3]").success == false and modm.storagepolicyset('{"unknown_key":5}').success == false
 		and modm.storagepolicyset('{"traffic_1d_days":"abc"}').success == false)
 	local gsp = modm.storagepolicyset('{"ledger_days":7,"app_days":3,"log_max_kb":64}')
-	local sta, pcnt, hcnt = load_j(sdir .. "/appstats.json"), 0, 0
+	local sta, pcnt, dcnt = load_j(sdir .. "/appstats.json"), 0, 0
 	for _ in pairs(sta.pdays or {}) do pcnt = pcnt + 1 end
-	for _ in pairs(sta.hist or {}) do hcnt = hcnt + 1 end
-	check("storagepolicyset immediately trims appstats pdays, hist, and oversized login.log",
-		gsp.ok and pcnt == 7 and hcnt == 3 and (nfs.stat(sdir .. "/login.log", "size") or 999999) <= 64 * 1024)
+	for _ in pairs(sta.days or {}) do dcnt = dcnt + 1 end
+	check("storagepolicyset immediately trims unified appstats pdays/days and oversized login.log",
+		gsp.ok and pcnt == 7 and dcnt == 3 and tonumber(sta.v) == 2 and (nfs.stat(sdir .. "/login.log", "size") or 999999) <= 64 * 1024)
 
 	local apdb = { apps = {
 		{ id = 1, name = "BuiltInApp", class = "web", curated = true, sigs = { { host = "a.com" } } },
@@ -2181,9 +2244,16 @@ with_tmpdir(function(dir)
 	local crow = by_key(appsm.applist().apps, "name").CustomApp
 	local d_nc, d_bi, d_ok = appsm.appdel("2", ""), appsm.appdel("1", "yes"), appsm.appdel("2", "yes")
 	local stc = load_j(ap_f)
+	local del_custom_gone = stc and tonumber(stc.v) == 2
+	if del_custom_gone then
+		for _, day in pairs(stc.days or {}) do
+			for _, apps in pairs(day.daily or {}) do if apps.CustomApp then del_custom_gone = false end end
+			for _, hmap in pairs(day.hours or {}) do for _, apps in pairs(hmap) do if apps.CustomApp then del_custom_gone = false end end end
+		end
+	end
 	check("appdel enforces confirm=yes, blocks built-in app, deletes custom app & scrubs stats, applist counts manual",
 		crow and crow.custom and crow.manual == 1 and d_nc.success == false and d_bi.success == false and d_ok.success
-		and #apdb.apps == 1 and stc.apps.CustomApp == nil and stc.dev["192.168.1.9"].CustomApp == nil and stc.hist["2025-12-31"].apps.CustomApp == nil)
+		and #apdb.apps == 1 and del_custom_gone)
 
 	local pw = appsm.prefsset('{"wallpaper":"custom","wallpaper_url":"https://example.com/bg.jpg"}')
 	check("prefsset validates wallpaper=custom and safe wallpaper_url",
@@ -4552,21 +4622,20 @@ with_tmpdir(function(dir)
 			and d_w["192.168.1.10"].bytes == 23000 and d_w["192.168.1.10"].up_bytes == 8500 and d_w["192.168.1.10"].dn_bytes == 14500
 			and pa_w_yt["192.168.1.10"].bytes == 16000 and pa_w_yt["192.168.1.10"].up_bytes == 3000 and pa_w_yt["192.168.1.10"].dn_bytes == 13000)
 
-		-- appdel clears CustomUp from apps_up/apps_dn/dev_up/dev_dn and hist buckets
+		-- appdel clears CustomUp from the unified ledger across today and historical days
 		local del_r = appsm.appdel(2, "yes")
-		local st_after_del = load_j(as_f)
-		check("apps.appdel clears directional maps in current and historical appstats buckets",
+		local st_after_del = appsm.appstats("week")
+		local ad_w = by_key(st_after_del.apps, "name")
+		local ad_t = by_key(appsm.appstats("today").apps, "name")
+		local ad_d = by_key(st_after_del.dev, "ip")
+		local ad_pa = by_key(st_after_del.per_app.YouTube or {}, "ip")
+		check("apps.appdel clears app rows from unified ledger across today and historical buckets",
 			del_r.success == true
-			and st_after_del.apps.CustomUp == nil and st_after_del.apps_up.CustomUp == nil and st_after_del.apps_dn.CustomUp == nil
-			and st_after_del.dev["192.168.1.10"].CustomUp == nil
-			and st_after_del.dev_up["192.168.1.10"].CustomUp == nil
-			and st_after_del.dev_dn["192.168.1.10"].CustomUp == nil
-			and st_after_del.hist[yday].apps.CustomUp == nil
-			and st_after_del.hist[yday].apps_up.CustomUp == nil
-			and st_after_del.hist[yday].apps_dn.CustomUp == nil
-			and st_after_del.hist[yday].dev["192.168.1.10"].CustomUp == nil
-			and st_after_del.hist[yday].dev_up["192.168.1.10"].CustomUp == nil
-			and st_after_del.hist[yday].dev_dn["192.168.1.10"].CustomUp == nil)
+			and ad_w.CustomUp == nil and ad_t.CustomUp == nil
+			and ad_w.YouTube and ad_w.YouTube.bytes == 21000 and ad_w.YouTube.up_bytes == 4000 and ad_w.YouTube.dn_bytes == 17000
+			and ad_d["192.168.1.10"].bytes == 16000 and ad_d["192.168.1.10"].up_bytes == 3000 and ad_d["192.168.1.10"].dn_bytes == 13000
+			and load_j(as_f).v == 2
+			and load_j(as_f).days[yday].daily["192.168.1.10"].CustomUp == nil)
 
 		-- seed_presets migrates apps_up/apps_dn/dev_up/dev_dn on alias fold
 		local mig_f = dir .. "/appstats_mig.json"
@@ -4578,14 +4647,17 @@ with_tmpdir(function(dir)
 			dev_up = { ["192.168.1.10"] = { DOUYIN = 120 } },
 			dev_dn = { ["192.168.1.10"] = { DOUYIN = 380 } },
 		})
+		os.remove(dir .. "/zora-appstats.json")
 		appsm.setup(make_mock_deps(dir, { APPSTAT_FILE = mig_f, load_apps = function() return mig_db end, save_apps = function(d) mig_db = d; return true end }))
 		local rn = appsm.seed_presets(mig_db, true)
 		local tgt = rn["DOUYIN"]
 		local mig_st = load_j(mig_f)
-		check("apps.seed_presets migrates apps_up/apps_dn and dev_up/dev_dn alongside apps/dev",
-			tgt ~= nil and mig_st.apps_up[tgt] == 120 and mig_st.apps_dn[tgt] == 380
-			and mig_st.dev_up["192.168.1.10"][tgt] == 120 and mig_st.dev_dn["192.168.1.10"][tgt] == 380
-			and mig_st.apps_up.DOUYIN == nil and mig_st.apps_dn.DOUYIN == nil)
+		local mig_row = mig_st and mig_st.days and mig_st.days[today] and mig_st.days[today].daily
+			and mig_st.days[today].daily["192.168.1.10"] and mig_st.days[today].daily["192.168.1.10"][tgt]
+		check("apps.seed_presets migrates up/dn rows on alias fold in unified ledger",
+			tgt ~= nil and mig_st.v == 2 and mig_row
+			and mig_row.b == 500 and mig_row.u == 120 and mig_row.d == 380
+			and mig_st.days[today].daily["192.168.1.10"].DOUYIN == nil)
 
 		-- Legacy scalar-only appstats.json yields up_bytes==0, dn_bytes==0 with exact bytes
 		local leg_f = dir .. "/appstats_legacy.json"
@@ -4595,6 +4667,7 @@ with_tmpdir(function(dir)
 			dev = { ["192.168.1.50"] = { YouTube = 9999 } },
 		})
 		if jsonm.invalidate_cache then jsonm.invalidate_cache() end
+		os.remove(dir .. "/zora-appstats.json")
 		appsm.setup(make_mock_deps(dir, {
 			APPSTAT_FILE = leg_f,
 			load_apps = function() return { seq = 1, apps = { { id = 1, name = "YouTube", class = "video", sigs = {} } } } end,
@@ -4700,10 +4773,10 @@ with_tmpdir(function(dir)
 		devapps.record_batch(t1, {
 			{ ip = "192.168.1.40", app = "LegacyApp", bytes = 7000, host = "old.example.com", dst_ip = "203.0.113.40", mode = "direct", outbound = "direct" },
 		})
-		local raw_doc = load_j(dd_leg .. "/zora-devapps.json")
+		local raw_doc = load_j(dd_leg .. "/appstats.json")
 		local raw_dest = load_j(dd_leg .. "/zora-app-dests.json")
 		local leg_day = os.date("%Y-%m-%d", t1)
-		local leg_arow = raw_doc.days[leg_day]["aa:bb:cc:dd:ee:40"].apps.LegacyApp
+		local leg_arow = raw_doc.days[leg_day].hours[os.date("%H", t1)]["aa:bb:cc:dd:ee:40"].LegacyApp
 		local leg_eprec = raw_dest.devs["192.168.1.40"].LegacyApp["old.example.com"]
 		local vw_leg = devapps.view("192.168.1.40", "", "today", t1 + 5)
 		local ep_leg = devapps.endpoints("LegacyApp", "192.168.1.40", "", t1 + 5, {})
@@ -5097,15 +5170,21 @@ with_tmpdir(function(dir)
 			and pa_w_yt["192.168.1.10"].dd_bytes == 2500 and pa_w_yt["192.168.1.10"].du_bytes == 600
 			and pa_w_yt["192.168.1.10"].pd_bytes == 10500 and pa_w_yt["192.168.1.10"].pu_bytes == 2400)
 
-		-- appdel clears Custom4W from apps_4w and dev_4w in current + hist
+		-- appdel clears Custom4W 4-way rows from the unified ledger across today + history
 		local del_r = appsm.appdel(2, "yes")
-		local st_del = load_j(as_f)
-		check("apps.appdel clears apps_4w and dev_4w in current and historical buckets",
-			del_r.success == true
-			and st_del.apps_4w.Custom4W == nil and st_del.apps_4w.YouTube ~= nil
-			and st_del.dev_4w["192.168.1.10"].Custom4W == nil and st_del.dev_4w["192.168.1.10"].YouTube ~= nil
-			and st_del.hist[yday].apps_4w.Custom4W == nil
-			and st_del.hist[yday].dev_4w["192.168.1.10"].Custom4W == nil)
+		local st_del = appsm.appstats("week")
+		local a_del, d_del = by_key(st_del.apps, "name"), by_key(st_del.dev, "ip")
+		local d10_del = by_key(d_del["192.168.1.10"] and d_del["192.168.1.10"].apps, "name")
+		local raw_del = load_j(as_f)
+		local raw_today = raw_del.days[today].daily
+		check("apps.appdel clears 4-way app rows in current and historical unified ledger days",
+			del_r.success == true and raw_del.v == 2
+			and a_del.Custom4W == nil and a_del.YouTube ~= nil
+			and a_del.YouTube.dd_bytes == 3000 and a_del.YouTube.du_bytes == 700 and a_del.YouTube.pd_bytes == 14000 and a_del.YouTube.pu_bytes == 3300
+			and d_del["192.168.1.10"].Custom4W == nil and d10_del.Custom4W == nil and d10_del.YouTube ~= nil
+			and raw_today._unassigned == nil
+			and raw_today["192.168.1.10"] and raw_today["192.168.1.10"].Custom4W == nil
+			and raw_del.days[yday].daily["192.168.1.10"].Custom4W == nil)
 
 		-- seed_presets merges & migrates apps_4w and dev_4w across current and hist on alias fold
 		local mig_f = dir .. "/appstats_4w_mig.json"
@@ -5125,19 +5204,20 @@ with_tmpdir(function(dir)
 				},
 			},
 		})
+		os.remove(dir .. "/zora-appstats.json")
 		appsm.setup(make_mock_deps(dir, { APPSTAT_FILE = mig_f, load_apps = function() return mig_db end, save_apps = function(d) mig_db = d; return true end }))
 		local rn = appsm.seed_presets(mig_db, true)
 		local tgt = rn["DOUYIN"]
 		local mig_st = load_j(mig_f)
-		local cur_a4, cur_d4 = mig_st.apps_4w[tgt], mig_st.dev_4w["192.168.1.10"][tgt]
-		local h_a4, h_d4 = mig_st.hist[yday].apps_4w[tgt], mig_st.hist[yday].dev_4w["192.168.1.10"][tgt]
-		check("apps.seed_presets migrates and merges apps_4w and dev_4w in current and hist buckets",
-			tgt ~= nil and mig_st.apps_4w.DOUYIN == nil and mig_st.dev_4w["192.168.1.10"].DOUYIN == nil
-			and cur_a4[1] == 500 and cur_a4[2] == 150 and cur_a4[3] == 550 and cur_a4[4] == 300
-			and cur_d4[1] == 500 and cur_d4[2] == 150 and cur_d4[3] == 550 and cur_d4[4] == 300
-			and mig_st.hist[yday].apps_4w.DOUYIN == nil
-			and h_a4[1] == 60 and h_a4[2] == 40 and h_a4[3] == 150 and h_a4[4] == 50
-			and h_d4[1] == 60 and h_d4[2] == 40 and h_d4[3] == 150 and h_d4[4] == 50)
+		local cur_row = mig_st and mig_st.days and mig_st.days[today] and mig_st.days[today].daily
+			and mig_st.days[today].daily["192.168.1.10"] and mig_st.days[today].daily["192.168.1.10"][tgt]
+		local hist_row = mig_st and mig_st.days and mig_st.days[yday] and mig_st.days[yday].daily
+			and mig_st.days[yday].daily["192.168.1.10"] and mig_st.days[yday].daily["192.168.1.10"][tgt]
+		check("apps.seed_presets migrates and merges 4-way rows in current and historical ledger days",
+			tgt ~= nil and mig_st.v == 2
+			and mig_st.days[today].daily["192.168.1.10"].DOUYIN == nil
+			and cur_row and cur_row.dd == 500 and cur_row.du == 150 and cur_row.pd == 550 and cur_row.pu == 300
+			and hist_row and hist_row.dd == 60 and hist_row.du == 40 and hist_row.pd == 150 and hist_row.pu == 50)
 
 		-- Legacy fallback without apps_4w/dev_4w defaults 4-way fields to 0 while keeping legacy fields intact
 		local leg_f = dir .. "/appstats_4w_legacy.json"
@@ -5149,6 +5229,7 @@ with_tmpdir(function(dir)
 			dev_dn = { ["192.168.1.50"] = { YouTube = 6666 } },
 		})
 		if jsonm.invalidate_cache then jsonm.invalidate_cache() end
+		os.remove(dir .. "/zora-appstats.json")
 		appsm.setup(make_mock_deps(dir, {
 			APPSTAT_FILE = leg_f,
 			load_apps = function() return { seq = 1, apps = { { id = 1, name = "YouTube", class = "video", sigs = {} } } } end,
@@ -5271,7 +5352,7 @@ with_tmpdir(function(dir)
 			and vwh["10"].total_pd_bytes == 11000 and vwh["10"].total_pu_bytes == 8000
 			and vwh["11"].total_dd_bytes == 2500 and vwh["11"].total_du_bytes == 2500)
 
-		-- Verify devapps.view st.dev_4w fallback floor from appstats.json
+		-- A stale legacy-scale appstats write cannot override or double-count the v2 ledger
 		jsonm.save(dd .. "/appstats.json", {
 			day = os.date("%Y-%m-%d", t2),
 			apps = { FloorApp = 12000 },
@@ -5282,12 +5363,16 @@ with_tmpdir(function(dir)
 		})
 		local vw_fl = devapps.view("192.168.1.81", "", "today", t2 + 25)
 		local vwf_a = by_key(vw_fl.apps, "name")
-		check("devapps.view merges appstats.json st.dev_4w fallback floor accurately",
-			vwf_a.FloorApp ~= nil and vwf_a.FloorApp.bytes == 12000
-			and vwf_a.FloorApp.dd_bytes == 3000 and vwf_a.FloorApp.du_bytes == 1000
-			and vwf_a.FloorApp.pd_bytes == 5000 and vwf_a.FloorApp.pu_bytes == 3000
-			and vw_fl.total_dd_bytes == 12700 and vw_fl.total_du_bytes == 5300
-			and vw_fl.total_pd_bytes == 16000 and vw_fl.total_pu_bytes == 11000)
+		appsm.setup(make_mock_deps(dd, { APPSTAT_FILE = dd .. "/appstats.json" }))
+		local as_fl = appsm.appstats("custom", os.date("%Y-%m-%d", t2), os.date("%Y-%m-%d", t2))
+		local as_fl_dev = by_key(as_fl.dev, "ip")["192.168.1.81"]
+		check("unified ledger ignores stale legacy appstats floor with zero double-count drift",
+			vwf_a.FloorApp == nil and vw_fl.total_bytes == vw_after.total_bytes
+			and vw_fl.total_dd_bytes == 9700 and vw_fl.total_du_bytes == 4300
+			and vw_fl.total_pd_bytes == 11000 and vw_fl.total_pu_bytes == 8000
+			and as_fl_dev and as_fl_dev.bytes == vw_fl.total_bytes
+			and as_fl_dev.dd_bytes == 9700 and as_fl_dev.du_bytes == 4300
+			and as_fl_dev.pd_bytes == 11000 and as_fl_dev.pu_bytes == 8000)
 
 		-- Legacy record_batch without up/dn omits 4-way fields on disk and defaults to 0
 		local dd_l = dir .. "/devapps_4w_leg"
@@ -5299,9 +5384,9 @@ with_tmpdir(function(dir)
 		devapps.record_batch(t1, {
 			{ ip = "192.168.1.89", app = "Legacy4W", bytes = 7000, host = "leg.example", dst_ip = "203.0.113.89", mode = "proxy", outbound = "Proxy" },
 		})
-		local raw_l_doc = load_j(dd_l .. "/zora-devapps.json")
+		local raw_l_doc = load_j(dd_l .. "/appstats.json")
 		local raw_l_dst = load_j(dd_l .. "/zora-app-dests.json")
-		local l_arow = raw_l_doc.days[os.date("%Y-%m-%d", t1)]["aa:bb:cc:dd:ee:89"].apps.Legacy4W
+		local l_arow = raw_l_doc.days[os.date("%Y-%m-%d", t1)].hours[os.date("%H", t1)]["aa:bb:cc:dd:ee:89"].Legacy4W
 		local l_ep = raw_l_dst.devs["192.168.1.89"].Legacy4W["leg.example"]
 		local vw_l = devapps.view("192.168.1.89", "", "today", t1 + 5)
 		local ep_l = devapps.endpoints("Legacy4W", "192.168.1.89", "", t1 + 5, {})
@@ -6328,18 +6413,23 @@ do
 				{ ip = "192.168.1.50", app = "YouTube", bytes = 2500, up = 500, dn = 2000, host = "googlevideo.com", dst_ip = "142.250.1.1", mode = "proxy", outbound = "Proxy" },
 			})
 			local view_ram = devapps.view("192.168.1.50", nil, "today", t0 + 10)
-			local disk_throttled = jsonm.load(ddir .. "/zora-devapps.json", function() return {} end)
+			local disk_throttled = jsonm.load(ddir .. "/zora-appstats.json", function() return {} end)
+			local state_throttled = jsonm.load(ddir .. "/appstats.json", function() return {} end)
 			local sf_ok = devapps.shutdown_flush(t0 + 10)
-			local disk_flushed = jsonm.load(ddir .. "/zora-devapps.json", function() return {} end)
-			local day_k = os.date("%Y-%m-%d", t0)
-			local d_th = disk_throttled.days and disk_throttled.days[day_k] and disk_throttled.days[day_k]["aa:bb:cc:dd:ee:01"]
-			local d_fl = disk_flushed.days and disk_flushed.days[day_k] and disk_flushed.days[day_k]["aa:bb:cc:dd:ee:01"]
+			local disk_flushed = jsonm.load(ddir .. "/zora-appstats.json", function() return {} end)
+			local state_flushed = jsonm.load(ddir .. "/appstats.json", function() return {} end)
+			local day_k, hh_k = os.date("%Y-%m-%d", t0), os.date("%H", t0)
+			local function row_b(doc)
+				local day = doc and doc.days and doc.days[day_k]
+				return day and day.hours and day.hours[hh_k] and day.hours[hh_k]["aa:bb:cc:dd:ee:01"]
+					and day.hours[hh_k]["aa:bb:cc:dd:ee:01"].YouTube and day.hours[hh_k]["aa:bb:cc:dd:ee:01"].YouTube.b
+			end
 			local v_yt = view_ram and view_ram.apps and view_ram.apps[1] or nil
 			check("devapps serves fresh RAM totals during 30s tmpfs throttle and persists on shutdown_flush",
 				v_yt ~= nil and v_yt.name == "YouTube" and v_yt.bytes == 3500
-				and d_th and d_th.apps and d_th.apps["YouTube"] and d_th.apps["YouTube"].b == 1000
+				and row_b(disk_throttled) == 1000 and row_b(state_throttled) == nil
 				and sf_ok == true
-				and d_fl and d_fl.apps and d_fl.apps["YouTube"] and d_fl.apps["YouTube"].b == 3500)
+				and row_b(disk_flushed) == 3500 and row_b(state_flushed) == 3500)
 		end)
 		rawset(_G, "ZORA_DAEMON", prev_daemon)
 		if not ok_36e then error(err_36e, 0) end

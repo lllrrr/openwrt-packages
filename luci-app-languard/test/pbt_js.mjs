@@ -1868,7 +1868,7 @@ check('P6.10c DNS/Flows log links sit at end of single .bento-body scroller (no 
 
 check('P6.11a Polling cadence tiers/defaults and legacy coercion are in lockstep', () => {
 	const cases = [
-		{ key: 'zora_poll_sec', get: zrpc.getPollIntervalSec, set: zrpc.setPollIntervalSec, tiers: [1, 2, 5], def: 2, legacy: 10 },
+		{ key: 'zora_poll_sec', get: zrpc.getPollIntervalSec, set: zrpc.setPollIntervalSec, tiers: [2, 5, 10], def: 2, legacy: 1 },
 		{ key: 'zora_slow_poll_sec', get: zrpc.getSlowPollIntervalSec, set: zrpc.setSlowPollIntervalSec, tiers: [5, 15, 30], def: 15, legacy: 10 },
 		{ key: 'zora_dns_poll_sec', get: zrpc.getDnsPollSec, set: zrpc.setDnsPollSec, tiers: [0, 1, 3, 10], def: 3, legacy: 5 },
 		{ key: 'zora_history_poll_sec', get: zrpc.getHistoryPollSec, set: zrpc.setHistoryPollSec, tiers: [5, 15, 30], def: 15, legacy: 60 },
@@ -2789,7 +2789,7 @@ check('P6.23 Dashboard header-left 3-tier primitives: live status, unified badge
 	assert.ok(/\.zora-ad-hint\s*\{[^}]*width:\s*15px[^}]*height:\s*15px[^}]*border-radius:\s*50%[^}]*color:\s*var\(--ink-muted\)/.test(css), 'AutoDirect help icon CSS missing');
 	// Header-left structural parity + Apps/QoS wrappers.
 	assert.ok(/\.card-head-left\s*\{[^}]*display:\s*flex[^}]*align-items:\s*center[^}]*gap:\s*6px[^}]*flex-wrap:\s*nowrap[^}]*min-width:\s*0/.test(css), 'card-head-left alignment must be unified flex/center/gap6/nowrap');
-	assert.ok(/E\('div', \{ 'class': 'card-head-left' \}, \[E\('h2', \{ 'class': 'card-title' \}, meta\.title\)\]\)[\s\S]{0,3000}?appsBody/.test(overviewSrc), 'Apps h2.card-title must be wrapped in .card-head-left');
+	assert.ok(/E\('div', \{ 'class': 'card-head-left' \}, \[E\('h2', \{ 'class': 'card-title' \}, meta\.title\)[\s\S]{0,3000}?appsBody/.test(overviewSrc), 'Apps h2.card-title must be wrapped in .card-head-left');
 	assert.ok(/if \(id === 'qos'\) \{[\s\S]*?E\('div', \{ 'class': 'card-head-left' \}, \[E\('h2', \{ 'class': 'card-title' \}, meta\.title\)\]\)[\s\S]*?zora-qos-widget-body/.test(overviewSrc), 'QoS h2.card-title must be wrapped in .card-head-left');
 });
 
@@ -2839,8 +2839,8 @@ check('P6.25 Apps custom date calendar + AutoDirect manual policy group route_to
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	assert.ok(rpcSrc.includes("callAppStats: ['appstats', 'range,start,end']"), 'callAppStats must accept start/end');
 	assert.ok(rpcSrc.includes("callAutoDirectAct: ['autodirectact', 'action,target,group', 1]"), 'callAutoDirectAct must accept group');
-	assert.ok(overviewSrc.includes('id\': \'zora-apps-cal-btn') && overviewSrc.includes('_openAppsCalPopover') && overviewSrc.includes('zui.mountRangeCalendar') && overviewSrc.includes('avail_days'), 'Apps card must mount custom date calendar with avail_days');
-	assert.ok(overviewSrc.includes("zrpc.callAppStats('custom', res.startDate, res.endDate)"), 'Apps calendar Apply must query custom start/end');
+	assert.ok(overviewSrc.includes("id': 'zora-apps-range-btn") && overviewSrc.includes('_openAppsCalPopover') && overviewSrc.includes('zui.mountRangeCalendar') && overviewSrc.includes('avail_days'), 'Apps card must mount shared range calendar popover with avail_days');
+	assert.ok(overviewSrc.includes("this._fetchAppsForRange") || overviewSrc.includes("zrpc.callAppStats('custom', startDate, endDate)"), 'Apps calendar Apply must query custom start/end');
 	assert.ok(widgetsSrc.includes("callAutoDirectAct('route_to', domName, grp)") && widgetsSrc.includes('zora-ad-route-pop') && widgetsSrc.includes("Array.isArray(d.groups)"), 'AutoDirect row must open dynamic policy group routing menu');
 	assert.ok(css.includes('.zora-ad-route-pop') && /zora-ad-route-item\s*\{[^}]*flex-shrink:\s*0[^}]*min-height:\s*32px/.test(css) && css.includes('.zora-apps-cal-btn'), 'CSS styles for route menu (non-shrinking 32px items) and apps calendar missing');
 });
@@ -3171,6 +3171,306 @@ check('P6.28 Multi-core Auto-Direct P2 hardening: numeric sing-box version check
 	// 7) callAutoDirectStatus is actively wired in settings.js (no dead export)
 	assert.ok(settingsSrc.includes('zrpc.callAutoDirectStatus()'), 'settings.js must actively call zrpc.callAutoDirectStatus()');
 	assert.ok(settingsSrc.includes('id="zora-ad-set-status"') && settingsSrc.includes('applyAutoDirectStatusUi'), 'settings.js must wire status refresh button and UI updater for callAutoDirectStatus');
+});
+
+check('P6.29 Desktop wide-screen Settings layouts (feeds, qos master-detail, system balanced stacks, wg auto-fit)', () => {
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+
+	// 1) Feeds tab: 2-col zora-settings-grid, orphan single-preset full-width guard, 2-row feed form, full-width feed list
+	const feedsStart = settingsSrc.indexOf('paintFeeds: function()');
+	const feedsEnd = settingsSrc.indexOf('paintQos: function()');
+	assert.ok(feedsStart > 0 && feedsEnd > feedsStart, 'paintFeeds block found');
+	const feedsSrc = settingsSrc.slice(feedsStart, feedsEnd);
+	assert.ok(feedsSrc.includes("this.bodyEl.innerHTML = '<div class=\"zora-settings-grid\">'"), 'paintFeeds root must use zora-settings-grid');
+	assert.ok(feedsSrc.includes("if (!appidPresets.length) adPresetsOpts.style = 'grid-column:1 / -1;'") && feedsSrc.includes("if (!adPresets.length) appidPresetsOpts.style = 'grid-column:1 / -1;'"), 'paintFeeds must span full width when only one preset group exists');
+	assert.ok(feedsSrc.includes('zora-feed-url-row') && feedsSrc.includes("style: 'grid-column:1 / -1;'"), 'paintFeeds must wrap URL+Add row and span Feeds list full width');
+	assert.ok(/\.zora-feed-form-grid\s*\{[^}]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/.test(css) && /\.zora-feed-url-row\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/.test(css), 'cascade.css must define 2-col zora-feed-form-grid and full-width zora-feed-url-row');
+
+	// 2) QoS App Signatures master-detail split & preserved DOM IDs / actions
+	const qosStart = settingsSrc.indexOf('paintQos: function()');
+	const qosEnd = settingsSrc.indexOf('paintWg: function()');
+	assert.ok(qosStart > 0 && qosEnd > qosStart, 'paintQos block found');
+	const qosSrc = settingsSrc.slice(qosStart, qosEnd);
+	assert.ok(qosSrc.includes('class="zora-sig-split"') && qosSrc.includes('class="zora-sig-master"') && qosSrc.includes('id="zora-sig-detail-pane"') && qosSrc.includes('zora-sig-inline-collapse') && qosSrc.includes('zora-sig-chevron'), 'paintQos must render desktop master-detail split + mobile inline collapse');
+	assert.ok(/if\s*\(isExp\s*&&\s*!isDesktop\)/.test(qosSrc), 'paintQos renderSigList must guard inline accordion rendering with !isDesktop so desktop never duplicates rules in the left pane');
+	for (const id of [
+		'zora-sig-mgr-card', 'zora-sig-add-panel', 'zora-sig-add-toggle', 'zora-sig-name',
+		'zora-sig-host', 'zora-sig-ip', 'zora-sig-proto', 'zora-sig-dport',
+		'zora-sig-save-btn', 'zora-sig-cancel-btn', 'zora-sig-filter-seg', 'zora-sig-search',
+		'zora-sig-list', 'zora-app-seed-count', 'zora-app-custom-count', 'zora-app-seed-btn'
+	]) {
+		assert.ok(qosSrc.includes(id), `paintQos must preserve DOM id "${id}"`);
+	}
+	for (const attr of ['data-sig-del-idx', 'data-sig-restore', 'data-sig-quick-add', 'data-sig-del-whole', 'zora-sig-more-btn', 'data-sig-rule-search', 'data-sig-rule-rows', 'data-sig-rule-more']) {
+		assert.ok(qosSrc.includes(attr), `paintQos must preserve signature action "${attr}"`);
+	}
+	assert.ok(/\.zora-sig-rule-toolbar\s*\{/.test(css) && /\.zora-sig-rule-search\s*\{/.test(css) && /\.zora-sig-rule-count\s*\{/.test(css) && /\.zora-sig-rule-more\s*\{/.test(css), 'cascade.css must define in-app signature rule toolbar, search, count, and show-more styles');
+	assert.ok(/\.zora-sig-split\s*\{[^}]*minmax\(300px,\s*42%\)\s+minmax\(0,\s*1fr\)/.test(css), 'cascade.css must define 42%/1fr zora-sig-split');
+	assert.ok(css.includes('@media (min-width: 1024px)') && css.includes('@media (max-width: 1023px)') && /\.zora-sig-detail-pane\s*\{[^}]*max-height:\s*492px/.test(css), 'cascade.css must define desktop detail pane and mobile fallback');
+	assert.ok(/\.zora-sig-inline-collapse,\s*\.zora-sig-inline-collapse\.is-open\s*\{\s*display:\s*none\s*!important;\s*\}/.test(css), 'cascade.css must force-hide .zora-sig-inline-collapse on desktop >= 1024px');
+
+	// 3) System tab: Self-Check Row 1 (3-col >= 1100px), balanced Left (Features + Probes) and Right (Updates + Storage + Backup) stacks
+	const sysStart = settingsSrc.indexOf('paintSystem: function()');
+	const sysEnd = settingsSrc.indexOf('/* Update Check & Apply handlers */', sysStart);
+	assert.ok(sysStart > 0 && sysEnd > sysStart, 'paintSystem block found');
+	const sysSrc = settingsSrc.slice(sysStart, sysEnd);
+	const bodyIdx = sysSrc.indexOf('this.bodyEl.innerHTML =');
+	assert.ok(bodyIdx > 0, 'paintSystem bodyEl assignment found');
+	const sysHtmlSrc = sysSrc.slice(bodyIdx);
+	const scIdx = sysHtmlSrc.indexOf('zora-check-grid');
+	const featIdx = sysHtmlSrc.indexOf('id="zora-sys-features-card"');
+	const diagIdx = sysHtmlSrc.indexOf('id="zora-sys-diag-card"');
+	const updIdx = sysHtmlSrc.indexOf('updateCardHtml');
+	const storIdx = sysHtmlSrc.indexOf('id="zora-sys-storage-card"');
+	const bkIdx = sysHtmlSrc.indexOf('backupCardHtml');
+	assert.ok(scIdx > 0 && featIdx > scIdx && diagIdx > featIdx && updIdx > diagIdx && storIdx > updIdx && bkIdx > storIdx, 'paintSystem must order Self-Check -> Left(Features, Probes) -> Right(Updates, Storage, Backup)');
+	assert.ok(!sysSrc.slice(0, bodyIdx).includes('grid-column:1 / -1'), 'Updates card inside right stack must not span grid-column:1 / -1');
+	assert.ok(/\.zora-check-grid\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/.test(css) && css.includes('@media (max-width: 1099px)') && css.includes('@media (max-width: 759px)'), 'cascade.css must define 3/2/1-col responsive zora-check-grid');
+
+	// 4) Tunnel grid: auto-fit minmax(250px, 1fr) so 3 providers fill the full row cleanly
+	assert.ok(/\.zora-tunnel-grid\s*\{[^}]*repeat\(auto-fit,\s*minmax\(250px,\s*1fr\)\)/.test(css), 'cascade.css .zora-tunnel-grid must use auto-fit minmax(250px, 1fr)');
+});
+
+check('P6.30 Scheme C Time-Slice 3-tier slider UI, archive-lock hot hours, unified borderless budget & Lua parity', () => {
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	const jsonLua = fs.readFileSync(path.join(REPO_ROOT, 'root/usr/lib/lua/zora/json.lua'), 'utf8');
+
+	// 1) settings.js: all 12 general + 4 Time-Slice sliders, 3-option bsec segmented pill, archive-disables-hot-hours, unified borderless .zora-sp-budget
+	assert.ok(settingsSrc.includes('class="zora-ts-cfg-box"') && settingsSrc.includes('id="zora-ts-cfg-box"'), 'settings.js must render .zora-ts-cfg-box sub-panel');
+	for (const tier of ['low_ram', 'balanced', 'aggressive']) {
+		assert.ok(settingsSrc.includes(`data-ts-tier="${tier}"`), `settings.js missing tier button data-ts-tier="${tier}"`);
+	}
+	assert.ok(
+		/low_ram:\s*\{[^}]*ts2s:\s*5,\s*bsec:\s*60,\s*tsH:\s*6,\s*tsF:\s*20,\s*tsA:\s*0/.test(settingsSrc) &&
+		/balanced:\s*\{[^}]*ts2s:\s*15,\s*bsec:\s*30,\s*tsH:\s*24,\s*tsF:\s*50,\s*tsA:\s*7/.test(settingsSrc) &&
+		/aggressive:\s*\{[^}]*ts2s:\s*60,\s*bsec:\s*10,\s*tsH:\s*24,\s*tsF:\s*250,\s*tsA:\s*14/.test(settingsSrc),
+		'settings.js TS_TIERS must define exact low_ram/balanced/aggressive parameters'
+	);
+	for (const id of [
+		'zora-sp-1m', 'zora-sp-1h', 'zora-sp-1d', 'zora-sp-ld', 'zora-sp-app', 'zora-sp-pr',
+		'zora-sp-dh', 'zora-sp-wp', 'zora-sp-kb', 'zora-sp-ev', 'zora-sp-dl', 'zora-sp-fl',
+		'zora-sp-ts2s-m', 'zora-sp-ts-bsec', 'zora-sp-ts1m-h', 'zora-sp-ts1m-f', 'zora-sp-ts-archive'
+	]) {
+		assert.ok(settingsSrc.includes(`'${id}'`) || settingsSrc.includes(`id="${id}"`), `settings.js missing retention control ${id}`);
+	}
+	assert.ok(
+		settingsSrc.includes('<input type="range" class="zora-sp-range"') &&
+		settingsSrc.includes('class="zora-sp-slider-field') &&
+		settingsSrc.includes('data-sp-val="') &&
+		settingsSrc.includes('data-sp-stops="') &&
+		settingsSrc.includes("r.style.setProperty('--pct'"),
+		'settings.js must render .zora-sp-slider-field + .zora-sp-range sliders with data-sp-val, data-sp-stops & live --pct'
+	);
+	assert.ok(
+		settingsSrc.includes('class="seg-control zora-mini-seg zora-ts-bsec-seg" id="zora-sp-ts-bsec" data-ts-bsec="') &&
+		settingsSrc.includes('data-ts-bsec-opt="'),
+		'settings.js must render 3-option segmented pill #zora-sp-ts-bsec with data-ts-bsec & data-ts-bsec-opt'
+	);
+	assert.ok(
+		settingsSrc.includes('var tsHDisabled = (cur.tsA > 0);') &&
+		settingsSrc.includes("setFieldDisabled('zora-sp-ts1m-h', tsHDisabled)") &&
+		settingsSrc.includes("zi18n.t('st.ts_1m_archived')") &&
+		settingsSrc.includes("setFieldDisabled('zora-sp-ts1m-f', tsOff)"),
+		'settings.js must disable #zora-sp-ts1m-h with st.ts_1m_archived when timeslice_archive_days > 0 and disable #zora-sp-ts1m-f when both hours and archive are 0'
+	);
+	assert.ok(settingsSrc.includes("key: 'timeslice_2s_minutes'") && settingsSrc.includes("key: 'timeslice_bucket_sec'"), 'settings.js save specs must include timeslice_2s_minutes and timeslice_bucket_sec');
+	assert.ok(
+		settingsSrc.includes('class="zora-sp-budget" id="zora-ts-calc"') &&
+		!settingsSrc.includes('zora-ts-calc-grid') &&
+		!settingsSrc.includes('zora-ts-calc-card') &&
+		settingsSrc.includes('id="zora-ts-calc-ram-val"') &&
+		settingsSrc.includes('id="zora-ts-calc-ram-delta"') &&
+		settingsSrc.includes('id="zora-ts-calc-ram-bar"') &&
+		settingsSrc.includes('id="zora-ts-calc-disk-val"') &&
+		settingsSrc.includes('id="zora-ts-calc-disk-delta"') &&
+		settingsSrc.includes('id="zora-ts-calc-disk-bar"'),
+		'settings.js must render unified borderless #zora-ts-calc (.zora-sp-budget) with RAM & Flash value, meter & delta badges and zero nested calc cards'
+	);
+	assert.ok(
+		settingsSrc.includes("'zora-ts-calc-delta mono tabular ' + (isUp ? 'is-up' : 'is-down')") &&
+		settingsSrc.includes('var savedPolicy = extractPolicy(') &&
+		settingsSrc.includes('savedPolicy = extractPolicy(pol, payload)') &&
+		settingsSrc.includes('var calcPolicyBudget = function(p)') &&
+		settingsSrc.includes('ramPeakPct > 25') &&
+		settingsSrc.includes('diskPeakPct > 90') &&
+		settingsSrc.includes('peak: fmtEstMb(est.ramPeak)') &&
+		settingsSrc.includes('peak: fmtEstMb(est.diskPeak)'),
+		'settings.js must compute calibrated 17-field RAM/Flash typical+peak budget, early peak meter warnings & delta badges vs savedPolicy'
+	);
+	assert.ok(
+		settingsSrc.includes('条/切片') && settingsSrc.includes('/ slice') && !settingsSrc.includes('条/分'),
+		'settings.js flow slider must use per-slice labels'
+	);
+	assert.ok(/lite:\s*\{[^}]*ts2s:[^}]*bsec:/.test(settingsSrc) && /year:\s*\{[^}]*ts2s:[^}]*bsec:/.test(settingsSrc), 'settings.js ST_PRESETS must include ts2s and bsec');
+
+	// 2) overview.js: dynamic bucket_sec badges, delta labels, and prev/next stepping controls
+	const tsStart = overviewSrc.indexOf('renderTimeSliceDrawer: function()');
+	const tsEnd = overviewSrc.indexOf('var lat = (res.latency', tsStart);
+	assert.ok(tsStart > 0 && tsEnd > tsStart, 'renderTimeSliceDrawer/Body slice found');
+	const tsSrc = overviewSrc.slice(tsStart, tsEnd);
+	assert.ok(tsSrc.includes('Number(res && res.bucket_sec) || 60'), 'overview.js must read res.bucket_sec with 60s default');
+	assert.ok(tsSrc.includes("Tf('ts.src_agg_sec'") && tsSrc.includes("Tf('ts.src_archive_sec'") && tsSrc.includes("Tf('ts.src_minute_1m'") && tsSrc.includes("Tf('ts.src_archive_1m'"), 'overview.js must format dynamic bucket_sec and 1m drawer badges');
+	assert.ok(tsSrc.includes('id="zora-ts-prev"') && tsSrc.includes('id="zora-ts-next"') && tsSrc.includes('class="zora-ts-step-grp"'), 'overview.js must render #zora-ts-prev/#zora-ts-next inside .zora-ts-step-grp');
+	assert.ok(tsSrc.includes('self.openTimeSliceDrawer(baseTs - stepSec') && tsSrc.includes('self.openTimeSliceDrawer(baseTs + stepSec'), 'overview.js prev/next buttons must step openTimeSliceDrawer by stepSec');
+	assert.ok(tsSrc.includes("bsec + 's delta'") && tsSrc.includes("'2s delta'") && tsSrc.includes("'1m delta'"), 'overview.js must format dynamic 2s/bsec/1m delta labels');
+
+	// 3) cascade.css: sleek sliders, segmented bsec pill, borderless .zora-sp-budget & drawer stepping styles
+	assert.ok(
+		/\.zora-ts-cfg-box\s*\{/.test(css) &&
+		/\.zora-ts-step-grp\s*\{/.test(css) &&
+		/\.zora-sp-slider-field\s*\{/.test(css) &&
+		/\.zora-sp-slider-field\.is-disabled\s*\{/.test(css) &&
+		/\.zora-sp-range\s*\{/.test(css) &&
+		/\.zora-ts-bsec-seg\s*\{/.test(css) &&
+		/\.zora-sp-budget\s*\{[^}]*background:\s*transparent[^}]*border-top:\s*1px solid var\(--hairline\)/.test(css) &&
+		!/\.zora-ts-calc-card\s*\{/.test(css) &&
+		/\.zora-ts-calc-delta\.is-up\s*\{/.test(css) &&
+		/\.zora-ts-calc-delta\.is-down\s*\{/.test(css) &&
+		/\.zora-ts-meter\s*\{[^}]*height:\s*3px/.test(css),
+		'cascade.css must define .zora-sp-slider-field, .zora-sp-range, .zora-ts-bsec-seg, borderless .zora-sp-budget, 3px .zora-ts-meter, and remove nested .zora-ts-calc-card'
+	);
+
+	// 4) json.lua: policy defaults, bounds & 10|30|60 snap parity
+	for (const k of ['timeslice_2s_minutes', 'timeslice_bucket_sec', 'timeslice_1m_hours', 'timeslice_1m_max_flows', 'timeslice_archive_days', 'dns_log_max_rows', 'flow_log_max_rows']) {
+		assert.ok(jsonLua.includes(k), `json.lua missing policy field "${k}"`);
+	}
+	assert.ok(/timeslice_2s_minutes\s*=\s*5/.test(jsonLua) && /timeslice_2s_minutes\s*=\s*\{\s*5,\s*60\s*\}/.test(jsonLua), 'json.lua timeslice_2s_minutes default=5 bounds=5..60');
+	assert.ok(/timeslice_bucket_sec\s*=\s*60/.test(jsonLua) && /timeslice_bucket_sec\s*=\s*\{\s*10,\s*60\s*\}/.test(jsonLua) && jsonLua.includes('out.timeslice_bucket_sec = 30'), 'json.lua timeslice_bucket_sec default=60 bounds=10..60 with 10|30|60 snap');
+
+	// 5) i18n.js: Scheme C, slider readouts & unified budget symmetric zh/en keys present
+	for (const key of [
+		'st.ts_tier_label', 'st.ts_tier_low', 'st.ts_tier_bal', 'st.ts_tier_agg', 'st.ts_tier_custom',
+		'st.ts_2s_min', 'st.ts_2s_min_desc', 'st.ts_bucket_sec', 'st.ts_bucket_sec_desc',
+		'st.ts_bsec_10', 'st.ts_bsec_30', 'st.ts_bsec_60', 'st.ts_1m_archived', 'st.ts_off', 'st.ts_archive_off_short',
+		'st.ts_calc_ram', 'st.ts_calc_disk', 'st.ts_calc_ram_split', 'st.ts_calc_disk_split',
+		'st.ts_calc_disk_off', 'st.ts_calc_of', 'st.ts_calc_of_avail',
+		'ts.src_agg_sec', 'ts.src_archive_sec', 'ts.step_prev', 'ts.step_next'
+	]) {
+		const re = new RegExp(`'${key.replace(/\./g, '\\.')}':\\s*\\['[^']+','[^']+'\\]`.replace("','", "',\\s*'"));
+		assert.ok(re.test(i18nSrc), `i18n.js missing symmetric zh/en key "${key}"`);
+	}
+	assert.ok(i18nSrc.includes("'st.ts_1m_flows': ['单切片最大流采样', 'Max Flows / Slice']"), 'i18n.js st.ts_1m_flows must use per-slice copy');
+	assert.ok(
+		/'st\.ts_calc_ram_split':\s*\['[^']*\{peak\}[^']*',\s*'[^']*\{peak\}[^']*'\]/.test(i18nSrc) &&
+		/'st\.ts_calc_disk_split':\s*\['[^']*\{peak\}[^']*',\s*'[^']*\{peak\}[^']*'\]/.test(i18nSrc),
+		'i18n.js st.ts_calc_ram_split & st.ts_calc_disk_split must include symmetric {peak} placeholders'
+	);
+});
+
+check('P6.31 Polling-interval label honesty for Gateway slowPollSec & Domains dns_poll_sec', () => {
+	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
+
+	// 1) Gateway (#zora-orb-live-tag) must use slowPollSec, never pollSec
+	assert.ok(
+		!/zora-orb-live-tag[^\n]*pollSec/.test(overviewSrc),
+		'overview.js #zora-orb-live-tag must not bind fast pollSec'
+	);
+	assert.ok(
+		overviewSrc.includes("getSlowPollSecSafe: function()") &&
+		overviewSrc.includes("formatOrbLiveTag: function()") &&
+		overviewSrc.includes("this.getSlowPollSecSafe() + 's ' + T('common.sync')") &&
+		overviewSrc.includes("'id': 'zora-orb-live-tag', 'title': T('orb.live_tag_title') }, self.formatOrbLiveTag()") &&
+		overviewSrc.includes("setTextIf(liveTagEl, this.formatOrbLiveTag());"),
+		'overview.js #zora-orb-live-tag must format from slowPollSec with orb.live_tag_title tooltip'
+	);
+	assert.ok(
+		overviewSrc.includes("applySlowPollSec: function(sec)") &&
+		overviewSrc.includes("onSlowPollChange: function(sec) { self.applySlowPollSec(sec); }") &&
+		/key === 'slow_poll_sec'[\s\S]{0,160}self\.applySlowPollSec\(/.test(overviewSrc) &&
+		/_onSlowPollChanged = function\(ev\)[\s\S]{0,180}self\.applySlowPollSec\(/.test(overviewSrc) &&
+		/applySlowPollSec: function\(sec\)[\s\S]{0,480}this\.updateOrbCard\(\)[\s\S]{0,260}this\.fetchSlowDashboard\(false\)/.test(overviewSrc),
+		'overview.js slow_poll_sec handlers must immediately updateOrbCard and trigger fetchSlowDashboard when due'
+	);
+	for (const key of ['common.sync', 'orb.live_tag_title']) {
+		const re = new RegExp(`'${key.replace(/\./g, '\\.')}':\\s*\\['[^']+',\\s*'[^']+'\\]`);
+		assert.ok(re.test(i18nSrc), `i18n.js missing symmetric zh/en key "${key}"`);
+	}
+
+	// 2) Domains (dns_radar) Blocked Hits tab must derive cadence dynamically from zrpc.getDnsPollSec()
+	assert.ok(
+		!widgetsSrc.includes("'实时 3s'") && !widgetsSrc.includes("'live 3s'"),
+		'widgets.js DNS Radar Hits tab must not hardcode "实时 3s" or "live 3s"'
+	);
+	assert.ok(
+		widgetsSrc.includes('function getDnsPollSecSafe()') &&
+		widgetsSrc.includes('zrpc.getDnsPollSec') &&
+		widgetsSrc.includes("var dnsSec = getDnsPollSecSafe();") &&
+		/var panelSig = \[\s*lang,\s*curRange,\s*selfHitsView,\s*this\.dnsFrozen \? 1 : 0,\s*dnsSec,/.test(widgetsSrc) &&
+		widgetsSrc.includes("('live ' + dnsSec + 's')") &&
+		widgetsSrc.includes("('实时 ' + dnsSec + 's')") &&
+		widgetsSrc.includes("(en ? 'manual' : '手动')"),
+		'widgets.js DNS Radar Hits tab must read getDnsPollSec(), include dnsSec in panelSig, and handle manual (0s) mode'
+	);
+	assert.ok(
+		/k === 'dns_poll_sec'[\s\S]{0,120}inst\.syncDnsLiveTimer\(\);[\s\S]{0,80}if \(inst\.data && inst\.data\.dns_radar\) inst\.updateDnsRadar\(\);/.test(widgetsSrc),
+		'widgets.js _onPollChanged must re-render DNS Radar immediately on dns_poll_sec change when data is loaded'
+	);
+});
+
+check('P6.32 Unified App Hourly Ledger UI contract: hours picker, exact key pass-through, honest daily-only fallback + i18n', () => {
+	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	assert.ok(overviewSrc.includes('showHours: true'), 'Apps calendar must enable showHours');
+	assert.ok(overviewSrc.includes('res.startKey') && overviewSrc.includes('res.endKey'), 'Apps calendar Apply must use startKey/endKey');
+	assert.ok(overviewSrc.includes("zrpc.callAppStats('custom', startDate, endDate)") || overviewSrc.includes("callAppStats('custom',"), 'custom hour range must pass key bounds to callAppStats');
+	assert.ok(overviewSrc.includes('hourly_available') && overviewSrc.includes('fallback_daily_only') && overviewSrc.includes('apps.hour_fallback_note') && overviewSrc.includes('apps.daily_only_note'), 'Apps UI must surface daily-only/hour fallback honesty');
+	assert.ok(overviewSrc.includes('sK.hr') && overviewSrc.includes('eK.hr') && overviewSrc.includes('–'), 'getAppsRangeLabel must format compact hour ranges');
+	assert.ok(i18nSrc.includes("'apps.daily_only_note'") && i18nSrc.includes("'apps.hour_fallback_note'") && i18nSrc.includes("'apps.daily_only_tip'"), 'i18n must define daily-only fallback labels');
+	assert.ok(rpcSrc.includes("callAppStats: ['appstats', 'range,start,end']"), 'appstats RPC must accept start/end bounds');
+	// Rust/Lua unified ledger invariants and hour-range contract.
+	const rustSrc = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/app_ledger.rs'), 'utf8');
+	const rpcAppSrc = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/rpc_appid.rs'), 'utf8');
+	const luaLedger = fs.readFileSync(path.join(REPO_ROOT, 'root/usr/lib/lua/zora/app_ledger.lua'), 'utf8');
+	assert.ok(rustSrc.includes('pub struct AppLedgerDoc') && rustSrc.includes('pub hours: BTreeMap') && rustSrc.includes('fn fold_hours'), 'Rust unified ledger model missing');
+	assert.ok(rpcAppSrc.includes('hourly_available') && rpcAppSrc.includes('fallback_daily_only') && rpcAppSrc.includes('parse_ledger_bound'), 'Rust appstats hour-range/fallback contract missing');
+	assert.ok(luaLedger.includes('hourly_available') && luaLedger.includes('fallback_daily_only') && luaLedger.includes('record_events'), 'Lua unified ledger parity missing');
+});
+
+check('P6.33 Apps header custom-hour guard: preset week with folded history never shows hour-filter-ignored warning', () => {
+	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const sig = '\tupdateAppsHeader: function() {';
+	const start = overviewSrc.indexOf(sig);
+	const end = overviewSrc.indexOf('\n\tupdateAppsCard: function()', start);
+	assert.ok(start > 0 && end > start, 'updateAppsHeader method must be extractable');
+	const body = overviewSrc.slice(start + sig.length, end).replace(/\n\t\},\s*$/, '');
+	const fn = new Function('zi18n', 'Ltxt', 'return function() {' + body + '\n};')(
+		{ t: (k) => k, isEn: () => false },
+		(zh, en) => zh
+	);
+	const note = { textContent: '', hidden: true, title: '' };
+	const lbl = { textContent: '' };
+	const rangeBtn = {
+		querySelector: () => lbl,
+		classList: { toggle() {} },
+		title: '',
+		setAttribute() {}
+	};
+	const appsBox = {
+		querySelectorAll: () => [],
+		querySelector: (sel) => sel === '#zora-apps-hour-note' ? note : (sel === '#zora-apps-range-btn' ? rangeBtn : null)
+	};
+	const self = {
+		cardEls: { apps: appsBox },
+		appsViewMode: 'device',
+		appStats: { hourly_available: false },
+		appsRange: 'week',
+		appsCustomStart: '2026-12-28 10',
+		appsCustomEnd: '2026-12-28 18',
+		getAppsRangeLabel: () => '7d'
+	};
+	fn.call(self);
+	assert.equal(note.hidden, false, 'folded week must still show daily-only note');
+	assert.equal(note.textContent, 'apps.daily_only_note', 'preset week must not inherit stale custom-hour fallback warning');
+	self.appsRange = 'custom';
+	fn.call(self);
+	assert.equal(note.textContent, 'apps.hour_fallback_note', 'custom hourly range with daily-only data must show hour-filter-ignored note');
 });
 
 // ============================================================================

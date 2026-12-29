@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader};
 use std::net::Ipv6Addr;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -45,7 +45,8 @@ use crate::state::{
     read_proc_self_memory_kb, read_storage_policy_for_mem, read_string_bounded, read_sys_br_ports,
     read_sys_net_attr, read_temp_c, read_trimmed, read_u64_file, read_uci_option,
     read_uci_section_exists, read_uci_static_hosts, read_uptime_secs, read_wg_uapi_socket,
-    scan_procs, statvfs_storage, udp_port_listening, JsonFileCache, MaybeObj, MemoryCredibility,
+    scan_procs, snapshot_2s_cap, statvfs_storage, udp_port_listening, JsonFileCache, MaybeObj,
+    MemoryCredibility,
     ProcEntry, SummaryCache, TelemetryTruncation,
 };
 use crate::write_util::{append_evlog, read_json_object_fresh};
@@ -127,6 +128,7 @@ pub struct ZoraDispatcher {
     pub(crate) flow_log: Arc<Mutex<PersistentRingLog<FlowLogEntry>>>,
     pub(crate) active_flows_meta: Mutex<HashMap<String, ActiveFlowMeta>>,
     pub snapshot_ring: Arc<Mutex<VecDeque<crate::timeslice::TickSnapshot>>>,
+    pub(crate) snapshot_2s_cap: AtomicUsize,
     pub(crate) minute_slice_ring: Arc<Mutex<crate::timeslice::MinuteSliceRing>>,
     pub(crate) blocked_domains_cache: Mutex<BlockedDomainsCache>,
     pub(crate) dnshits_mem: Mutex<DnsHitsMem>,
@@ -177,14 +179,17 @@ impl ZoraDispatcher {
             cfg.state_dir.join("flow-log.jsonl"),
             sp.flow_log_max_rows as usize,
         )));
+        let snap_2s_cap = snapshot_2s_cap(sp.timeslice_2s_minutes);
         let minute_slice_ring = Arc::new(Mutex::new(
-            crate::timeslice::MinuteSliceRing::load_tmpfs(
+            crate::timeslice::MinuteSliceRing::load_tmpfs_with_bucket(
                 &cfg.tmp_dir.join("zora-timeslice-1m.json"),
-                crate::timeslice::effective_minute_ring_cap(
-                    sp.timeslice_1m_hours,
-                    sp.timeslice_archive_days,
+                crate::timeslice::effective_minute_ring_cap_for_bucket(
+                    sp.timeslice_1m_hours as u32,
+                    sp.timeslice_archive_days as u32,
+                    sp.timeslice_bucket_sec,
                 ),
                 sp.timeslice_1m_max_flows as usize,
+                sp.timeslice_bucket_sec,
             ),
         ));
         Self {
@@ -208,9 +213,8 @@ impl ZoraDispatcher {
             dns_log,
             flow_log,
             active_flows_meta: Mutex::new(HashMap::new()),
-            snapshot_ring: Arc::new(Mutex::new(VecDeque::with_capacity(
-                crate::timeslice::SNAPSHOT_RING_CAP,
-            ))),
+            snapshot_ring: Arc::new(Mutex::new(VecDeque::with_capacity(snap_2s_cap.min(256)))),
+            snapshot_2s_cap: AtomicUsize::new(snap_2s_cap),
             minute_slice_ring,
             blocked_domains_cache: Mutex::new(BlockedDomainsCache::default()),
             dnshits_mem: Mutex::new(DnsHitsMem::default()),
@@ -853,9 +857,9 @@ impl ZoraDispatcher {
             .unwrap_or(now);
         let window_sec = (param_usize(params, "window_sec", 30).clamp(5, 3600)) as u64;
         let fallback_latency = self.lookup_wan_pulse_latency_near(ts, window_sec);
-        let archive_days =
-            read_storage_policy_for_mem(&self.cfg.state_dir, read_meminfo().total_mb)
-                .timeslice_archive_days;
+        let pol = read_storage_policy_for_mem(&self.cfg.state_dir, read_meminfo().total_mb);
+        let archive_days = pol.timeslice_archive_days;
+        let snapshot_2s_minutes = pol.timeslice_2s_minutes;
         let archive_dir = crate::timeslice::archive_dir_for(&self.cfg.state_dir);
         let snapshot_ring = Arc::clone(&self.snapshot_ring);
         let minute_slice_ring = Arc::clone(&self.minute_slice_ring);
@@ -868,6 +872,7 @@ impl ZoraDispatcher {
                 &minute_slice_ring,
                 Some(archive_dir.as_path()),
                 archive_days,
+                snapshot_2s_minutes,
                 &flow_log,
                 &dns_log,
                 ts,
@@ -3172,10 +3177,8 @@ impl ZoraDispatcher {
 
         let mut events_out: Vec<Value> = Vec::new();
         let mut ev_count_by_mac: HashMap<String, usize> = HashMap::new();
+        let mut events_24h: usize = 0;
         for ev in &doc.events {
-            if ev.ts < ev_cutoff {
-                continue;
-            }
             let emac = normalize_mac(&ev.mac).unwrap_or_else(|| ev.mac.clone());
             if suppressed_ghost_macs.contains(&emac) {
                 continue;
@@ -3210,8 +3213,11 @@ impl ZoraDispatcher {
                 "duration_s": ev.duration_s,
                 "inferred": ev.inferred,
             }));
-            if !emac.is_empty() {
-                *ev_count_by_mac.entry(emac).or_insert(0) += 1;
+            if ev.ts >= ev_cutoff {
+                events_24h += 1;
+                if !emac.is_empty() {
+                    *ev_count_by_mac.entry(emac).or_insert(0) += 1;
+                }
             }
         }
         events_out.sort_by_key(|a| Reverse(val_u64(a.get("ts"))));
@@ -3386,7 +3392,8 @@ impl ZoraDispatcher {
                 "offline_now": total_devices.saturating_sub(online_now),
                 "steady_online": steady_online,
                 "flapped_devices": ev_count_by_mac.len(),
-                "events_24h": events_out.len(),
+                "events_24h": events_24h,
+                "events_total": events_out.len(),
             },
             "devices": devices_tmp,
             "events": events_out,

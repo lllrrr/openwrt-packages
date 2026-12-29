@@ -2264,13 +2264,15 @@ local function report_proxy_stats(day_str)
 end
 
 local function report_apps_stats(day_str)
-	local st = load_json(D.APPSTAT_FILE or (report_state_dir() .. "/appstats.json"), function() return {} end)
-	local apps = nil
-	if st.day == day_str and type(st.apps) == "table" then apps = st.apps
-	elseif type(st.hist) == "table" and type(st.hist[day_str]) == "table" then apps = st.hist[day_str].apps end
+	local ok_l, al = pcall(require, "zora.app_ledger")
+	if not ok_l then return {} end
+	local sd = report_state_dir()
+	local doc = al.load({ app = D.APPSTAT_FILE or (sd .. "/appstats.json"), app_tmp = "/tmp/zora-appstats.json", dev = sd .. "/devapps.json", dev_tmp = "/tmp/zora-devapps.json" }, day_str)
+	local day = doc.days and doc.days[day_str]
+	local apps = type(day) == "table" and al.day_app_rows(day) or {}
 	local arr = {}
-	for k, v in pairs(type(apps) == "table" and apps or {}) do
-		local b = tonumber(v) or 0
+	for k, r in pairs(apps) do
+		local b = tonumber(type(r) == "table" and r.b or r) or 0
 		if b > 0 then arr[#arr + 1] = { name = tostring(k), bytes = b } end
 	end
 	table.sort(arr, function(a, b) if a.bytes ~= b.bytes then return a.bytes > b.bytes end; return a.name < b.name end)

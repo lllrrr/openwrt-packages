@@ -32,6 +32,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{interval_at, timeout, Duration, Instant as TokioInstant, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
+use crate::app_ledger::{AppLedgerDoc, LedgerEvent};
 use crate::honk::HonkConnection;
 use crate::params::{param_i64, param_str};
 use crate::ringlog::{DnsLogEntry, FlowLogEntry};
@@ -1364,86 +1365,6 @@ fn format_local_hh_and_min(ts: i64) -> (String, String) {
     (format!("{h:02}"), format!("{y:04}-{m:02}-{d:02} {h:02}:{mm:02}"))
 }
 
-fn parse_u64_map(val: Option<&Value>) -> BTreeMap<String, u64> {
-    let mut out = BTreeMap::new();
-    let Some(obj) = val.and_then(Value::as_object) else {
-        return out;
-    };
-    for (k, v) in obj {
-        let n = val_u64(Some(v));
-        if n > 0 {
-            out.insert(k.clone(), n);
-        }
-    }
-    out
-}
-
-fn parse_4w_array(val: &Value) -> Option<[u64; 4]> {
-    let arr = val.as_array()?;
-    Some([
-        val_u64(arr.first()),
-        val_u64(arr.get(1)),
-        val_u64(arr.get(2)),
-        val_u64(arr.get(3)),
-    ])
-}
-
-fn parse_4w_map(val: Option<&Value>) -> BTreeMap<String, [u64; 4]> {
-    let mut out = BTreeMap::new();
-    let Some(obj) = val.and_then(Value::as_object) else {
-        return out;
-    };
-    for (k, v) in obj {
-        if let Some(q) = parse_4w_array(v) {
-            if q.iter().any(|&x| x > 0) {
-                out.insert(k.clone(), q);
-            }
-        }
-    }
-    out
-}
-
-fn parse_nested_u64_map(val: Option<&Value>) -> BTreeMap<String, BTreeMap<String, u64>> {
-    let mut out = BTreeMap::new();
-    let Some(obj) = val.and_then(Value::as_object) else {
-        return out;
-    };
-    for (k, v) in obj {
-        let inner = parse_u64_map(Some(v));
-        if !inner.is_empty() {
-            out.insert(k.clone(), inner);
-        }
-    }
-    out
-}
-
-fn parse_nested_4w_map(val: Option<&Value>) -> BTreeMap<String, BTreeMap<String, [u64; 4]>> {
-    let mut out = BTreeMap::new();
-    let Some(obj) = val.and_then(Value::as_object) else {
-        return out;
-    };
-    for (k, v) in obj {
-        let inner = parse_4w_map(Some(v));
-        if !inner.is_empty() {
-            out.insert(k.clone(), inner);
-        }
-    }
-    out
-}
-
-fn prune_btreemap_oldest<T>(map: &mut BTreeMap<String, T>, keep: usize) -> bool {
-    let keep = keep.max(1);
-    if map.len() <= keep {
-        return false;
-    }
-    let drop_n = map.len() - keep;
-    let keys: Vec<String> = map.keys().take(drop_n).cloned().collect();
-    for k in keys {
-        map.remove(&k);
-    }
-    true
-}
-
 #[derive(Clone, Debug)]
 struct FlowDeltaEvent {
     dev_ip: String,
@@ -1455,668 +1376,6 @@ struct FlowDeltaEvent {
     is_proxy: bool,
     outbound: String,
     node: String,
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-struct HostLedgerEntry {
-    b: u64,
-    n: BTreeMap<String, u64>,
-    g: BTreeMap<String, u64>,
-}
-
-impl HostLedgerEntry {
-    fn from_value(v: &Value) -> Option<Self> {
-        let obj = v.as_object()?;
-        let b = val_u64(obj.get("b"));
-        let mut n = BTreeMap::new();
-        match obj.get("n") {
-            Some(Value::String(s)) if !s.trim().is_empty() && b > 0 => {
-                n.insert(s.trim().to_string(), b);
-            }
-            other => n = parse_u64_map(other),
-        }
-        let mut g = BTreeMap::new();
-        match obj.get("g") {
-            Some(Value::String(s)) if !s.trim().is_empty() && b > 0 => {
-                g.insert(s.trim().to_string(), b);
-            }
-            other => g = parse_u64_map(other),
-        }
-        Some(Self { b, n, g })
-    }
-
-    fn add(&mut self, delta: u64, leaf: Option<&str>, ob: &str) {
-        self.b = self.b.saturating_add(delta);
-        if let Some(l) = leaf {
-            let slot = self.n.entry(l.to_string()).or_insert(0);
-            *slot = slot.saturating_add(delta);
-        }
-        let slot = self.g.entry(ob.to_string()).or_insert(0);
-        *slot = slot.saturating_add(delta);
-    }
-}
-
-fn parse_host_ledger_map(val: Option<&Value>) -> BTreeMap<String, HostLedgerEntry> {
-    let mut out = BTreeMap::new();
-    let Some(obj) = val.and_then(Value::as_object) else {
-        return out;
-    };
-    for (k, v) in obj {
-        if let Some(e) = HostLedgerEntry::from_value(v) {
-            out.insert(k.clone(), e);
-        }
-    }
-    out
-}
-
-fn trim_host_ledger(
-    map: &mut BTreeMap<String, HostLedgerEntry>,
-    cap: usize,
-    keep_n: usize,
-) -> bool {
-    if map.len() <= cap {
-        return false;
-    }
-    let mut ranked: Vec<(u64, String)> = map.iter().map(|(k, v)| (v.b, k.clone())).collect();
-    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let keep: HashSet<String> = ranked.into_iter().take(keep_n).map(|(_, k)| k).collect();
-    map.retain(|k, _| keep.contains(k));
-    true
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-struct ProxyDayEntry {
-    g: BTreeMap<String, u64>,
-    n: BTreeMap<String, u64>,
-    h: BTreeMap<String, HostLedgerEntry>,
-}
-
-impl ProxyDayEntry {
-    fn from_value(v: &Value) -> Self {
-        let Some(obj) = v.as_object() else {
-            return Self::default();
-        };
-        Self {
-            g: parse_u64_map(obj.get("g")),
-            n: parse_u64_map(obj.get("n")),
-            h: parse_host_ledger_map(obj.get("h")),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-struct AppStatsHistBucket {
-    apps: BTreeMap<String, u64>,
-    dev: BTreeMap<String, BTreeMap<String, u64>>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    low: BTreeMap<String, u64>,
-    apps_up: BTreeMap<String, u64>,
-    apps_dn: BTreeMap<String, u64>,
-    dev_up: BTreeMap<String, BTreeMap<String, u64>>,
-    dev_dn: BTreeMap<String, BTreeMap<String, u64>>,
-    apps_4w: BTreeMap<String, [u64; 4]>,
-    dev_4w: BTreeMap<String, BTreeMap<String, [u64; 4]>>,
-}
-
-impl AppStatsHistBucket {
-    fn from_value(v: &Value) -> Self {
-        let Some(obj) = v.as_object() else {
-            return Self::default();
-        };
-        Self {
-            apps: parse_u64_map(obj.get("apps")),
-            dev: parse_nested_u64_map(obj.get("dev")),
-            low: parse_u64_map(obj.get("low")),
-            apps_up: parse_u64_map(obj.get("apps_up")),
-            apps_dn: parse_u64_map(obj.get("apps_dn")),
-            dev_up: parse_nested_u64_map(obj.get("dev_up")),
-            dev_dn: parse_nested_u64_map(obj.get("dev_dn")),
-            apps_4w: parse_4w_map(obj.get("apps_4w")),
-            dev_4w: parse_nested_4w_map(obj.get("dev_4w")),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-struct AppStatsDocMem {
-    day: String,
-    apps: BTreeMap<String, u64>,
-    apps_up: BTreeMap<String, u64>,
-    apps_dn: BTreeMap<String, u64>,
-    apps_4w: BTreeMap<String, [u64; 4]>,
-    dev: BTreeMap<String, BTreeMap<String, u64>>,
-    dev_up: BTreeMap<String, BTreeMap<String, u64>>,
-    dev_dn: BTreeMap<String, BTreeMap<String, u64>>,
-    dev_4w: BTreeMap<String, BTreeMap<String, [u64; 4]>>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    low: BTreeMap<String, u64>,
-    proxy: BTreeMap<String, u64>,
-    node: BTreeMap<String, u64>,
-    ph: BTreeMap<String, HostLedgerEntry>,
-    pdays: BTreeMap<String, ProxyDayEntry>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    hist: BTreeMap<String, AppStatsHistBucket>,
-}
-
-impl AppStatsDocMem {
-    fn from_map(obj: &Map<String, Value>) -> Self {
-        let mut pdays = BTreeMap::new();
-        if let Some(pm) = obj.get("pdays").and_then(Value::as_object) {
-            for (d, v) in pm {
-                pdays.insert(d.clone(), ProxyDayEntry::from_value(v));
-            }
-        }
-        let mut hist = BTreeMap::new();
-        if let Some(hm) = obj.get("hist").and_then(Value::as_object) {
-            for (d, v) in hm {
-                if v.is_object() {
-                    hist.insert(d.clone(), AppStatsHistBucket::from_value(v));
-                }
-            }
-        }
-        let day = obj
-            .get("day")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        Self {
-            day,
-            apps: parse_u64_map(obj.get("apps")),
-            apps_up: parse_u64_map(obj.get("apps_up")),
-            apps_dn: parse_u64_map(obj.get("apps_dn")),
-            apps_4w: parse_4w_map(obj.get("apps_4w")),
-            dev: parse_nested_u64_map(obj.get("dev")),
-            dev_up: parse_nested_u64_map(obj.get("dev_up")),
-            dev_dn: parse_nested_u64_map(obj.get("dev_dn")),
-            dev_4w: parse_nested_4w_map(obj.get("dev_4w")),
-            low: parse_u64_map(obj.get("low")),
-            proxy: parse_u64_map(obj.get("proxy")),
-            node: parse_u64_map(obj.get("node")),
-            ph: parse_host_ledger_map(obj.get("ph")),
-            pdays,
-            hist,
-        }
-    }
-
-    fn roll_day(&mut self, today: &str, app_days: usize) -> bool {
-        if self.day == today {
-            return false;
-        }
-        if !self.day.is_empty() {
-            let old_day = std::mem::take(&mut self.day);
-            let bucket = AppStatsHistBucket {
-                apps: std::mem::take(&mut self.apps),
-                dev: std::mem::take(&mut self.dev),
-                low: std::mem::take(&mut self.low),
-                apps_up: std::mem::take(&mut self.apps_up),
-                apps_dn: std::mem::take(&mut self.apps_dn),
-                dev_up: std::mem::take(&mut self.dev_up),
-                dev_dn: std::mem::take(&mut self.dev_dn),
-                apps_4w: std::mem::take(&mut self.apps_4w),
-                dev_4w: std::mem::take(&mut self.dev_4w),
-            };
-            self.hist.insert(old_day, bucket);
-        } else {
-            self.apps.clear();
-            self.dev.clear();
-            self.low.clear();
-            self.apps_up.clear();
-            self.apps_dn.clear();
-            self.dev_up.clear();
-            self.dev_dn.clear();
-            self.apps_4w.clear();
-            self.dev_4w.clear();
-        }
-        prune_btreemap_oldest(&mut self.hist, app_days);
-        self.day = today.to_string();
-        true
-    }
-
-    fn record_flow(&mut self, today: &str, ev: &FlowDeltaEvent) {
-        let delta = ev.up.saturating_add(ev.dn);
-        if delta == 0 || ev.dev_ip.is_empty() {
-            return;
-        }
-        let aname = if ev.app.is_empty() {
-            UNKNOWN_APP_NAME
-        } else {
-            ev.app.as_str()
-        };
-        *self.apps.entry(aname.to_string()).or_insert(0) += delta;
-        let dm = self.dev.entry(ev.dev_ip.clone()).or_default();
-        *dm.entry(aname.to_string()).or_insert(0) += delta;
-        if ev.up > 0 {
-            *self.apps_up.entry(aname.to_string()).or_insert(0) += ev.up;
-            let du = self.dev_up.entry(ev.dev_ip.clone()).or_default();
-            *du.entry(aname.to_string()).or_insert(0) += ev.up;
-        }
-        if ev.dn > 0 {
-            *self.apps_dn.entry(aname.to_string()).or_insert(0) += ev.dn;
-            let dd = self.dev_dn.entry(ev.dev_ip.clone()).or_default();
-            *dd.entry(aname.to_string()).or_insert(0) += ev.dn;
-        }
-        // Tuple order matches Lua zora.core & rpc_appid.rs: [dd, du, pd, pu].
-        let (di, ui) = if ev.is_proxy {
-            (2usize, 3usize)
-        } else {
-            (0usize, 1usize)
-        };
-        let a4 = self.apps_4w.entry(aname.to_string()).or_insert([0; 4]);
-        a4[di] = a4[di].saturating_add(ev.dn);
-        a4[ui] = a4[ui].saturating_add(ev.up);
-        let d4 = self
-            .dev_4w
-            .entry(ev.dev_ip.clone())
-            .or_default()
-            .entry(aname.to_string())
-            .or_insert([0; 4]);
-        d4[di] = d4[di].saturating_add(ev.dn);
-        d4[ui] = d4[ui].saturating_add(ev.up);
-
-        if ev.is_proxy {
-            let ob = ev.outbound.trim();
-            if !ob.is_empty() && !is_non_proxy_ob(ob) {
-                *self.proxy.entry(ob.to_string()).or_insert(0) += delta;
-                let leaf_raw = ev.node.trim();
-                let leaf = (!leaf_raw.is_empty() && !is_non_proxy_ob(leaf_raw)).then_some(leaf_raw);
-                if let Some(l) = leaf {
-                    *self.node.entry(l.to_string()).or_insert(0) += delta;
-                }
-                let host = ev.domain.trim();
-                if !host.is_empty() {
-                    self.ph
-                        .entry(host.to_string())
-                        .or_default()
-                        .add(delta, leaf, ob);
-                }
-                let pd = self.pdays.entry(today.to_string()).or_default();
-                *pd.g.entry(ob.to_string()).or_insert(0) += delta;
-                if let Some(l) = leaf {
-                    *pd.n.entry(l.to_string()).or_insert(0) += delta;
-                }
-                if !host.is_empty() {
-                    pd.h.entry(host.to_string())
-                        .or_default()
-                        .add(delta, leaf, ob);
-                }
-            }
-        }
-    }
-
-    fn prune_ledgers(&mut self, today: &str, ledger_days: usize) -> bool {
-        let mut changed = trim_host_ledger(&mut self.ph, APPSTATS_PH_CAP, APPSTATS_PH_KEEP);
-        if let Some(pd) = self.pdays.get_mut(today) {
-            changed |= trim_host_ledger(&mut pd.h, APPSTATS_PDAY_H_CAP, APPSTATS_PDAY_H_KEEP);
-        }
-        changed |= prune_btreemap_oldest(&mut self.pdays, ledger_days);
-        changed
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-struct DevAppRowMem {
-    b: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    u: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    d: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    dd: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    du: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    pd: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    pu: u64,
-    m: u64,
-    last: u64,
-}
-
-impl DevAppRowMem {
-    fn from_value(v: &Value) -> Option<Self> {
-        let o = v.as_object()?;
-        Some(Self {
-            b: val_u64(o.get("b")),
-            u: val_u64(o.get("u")),
-            d: val_u64(o.get("d")),
-            dd: val_u64(o.get("dd")),
-            du: val_u64(o.get("du")),
-            pd: val_u64(o.get("pd")),
-            pu: val_u64(o.get("pu")),
-            m: val_u64(o.get("m")).min(1440),
-            last: val_u64(o.get("last")),
-        })
-    }
-
-    fn merge_from(&mut self, src: Self) {
-        self.b = self.b.saturating_add(src.b);
-        self.u = self.u.saturating_add(src.u);
-        self.d = self.d.saturating_add(src.d);
-        self.dd = self.dd.saturating_add(src.dd);
-        self.du = self.du.saturating_add(src.du);
-        self.pd = self.pd.saturating_add(src.pd);
-        self.pu = self.pu.saturating_add(src.pu);
-        self.m = self.m.saturating_add(src.m).min(1440);
-        self.last = self.last.max(src.last);
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-struct DevHourRowMem {
-    b: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    u: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    d: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    dd: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    du: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    pd: u64,
-    #[serde(skip_serializing_if = "is_zero_u64")]
-    pu: u64,
-    m: u64,
-}
-
-impl DevHourRowMem {
-    fn from_value(v: &Value) -> Option<Self> {
-        let o = v.as_object()?;
-        Some(Self {
-            b: val_u64(o.get("b")),
-            u: val_u64(o.get("u")),
-            d: val_u64(o.get("d")),
-            dd: val_u64(o.get("dd")),
-            du: val_u64(o.get("du")),
-            pd: val_u64(o.get("pd")),
-            pu: val_u64(o.get("pu")),
-            m: val_u64(o.get("m")).min(60),
-        })
-    }
-
-    fn merge_from(&mut self, src: Self) {
-        self.b = self.b.saturating_add(src.b);
-        self.u = self.u.saturating_add(src.u);
-        self.d = self.d.saturating_add(src.d);
-        self.dd = self.dd.saturating_add(src.dd);
-        self.du = self.du.saturating_add(src.du);
-        self.pd = self.pd.saturating_add(src.pd);
-        self.pu = self.pu.saturating_add(src.pu);
-        self.m = self.m.saturating_add(src.m).min(60);
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-struct DevDayRecMem {
-    ip: String,
-    mac: String,
-    apps: BTreeMap<String, DevAppRowMem>,
-    hours: BTreeMap<String, BTreeMap<String, DevHourRowMem>>,
-}
-
-impl DevDayRecMem {
-    fn from_value(v: &Value) -> Option<Self> {
-        let o = v.as_object()?;
-        let mut apps = BTreeMap::new();
-        if let Some(am) = o.get("apps").and_then(Value::as_object) {
-            for (k, rv) in am {
-                if let Some(row) = DevAppRowMem::from_value(rv) {
-                    apps.insert(k.clone(), row);
-                }
-            }
-        }
-        let mut hours = BTreeMap::new();
-        if let Some(hms) = o.get("hours").and_then(Value::as_object) {
-            for (hh, hv) in hms {
-                if let Some(hm) = hv.as_object() {
-                    let mut inner = BTreeMap::new();
-                    for (app, rv) in hm {
-                        if let Some(row) = DevHourRowMem::from_value(rv) {
-                            inner.insert(app.clone(), row);
-                        }
-                    }
-                    if !inner.is_empty() {
-                        hours.insert(hh.clone(), inner);
-                    }
-                }
-            }
-        }
-        Some(Self {
-            ip: o.get("ip").and_then(Value::as_str).unwrap_or("").to_string(),
-            mac: o
-                .get("mac")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            apps,
-            hours,
-        })
-    }
-
-    fn merge_from(&mut self, src: Self) {
-        if self.ip.is_empty() && !src.ip.is_empty() {
-            self.ip = src.ip;
-        }
-        for (app, row) in src.apps {
-            self.apps
-                .entry(app)
-                .and_modify(|cur| cur.merge_from(row.clone()))
-                .or_insert(row);
-        }
-        for (hh, hmap) in src.hours {
-            let dst_h = self.hours.entry(hh).or_default();
-            for (app, hrow) in hmap {
-                dst_h
-                    .entry(app)
-                    .and_modify(|cur| cur.merge_from(hrow.clone()))
-                    .or_insert(hrow);
-            }
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-struct DevMinAppMem {
-    b: u64,
-    counted: bool,
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-struct DevAppsMinMem {
-    key: String,
-    k: u64,
-    devs: BTreeMap<String, BTreeMap<String, DevMinAppMem>>,
-}
-
-impl DevAppsMinMem {
-    fn from_value(v: Option<&Value>) -> Self {
-        let Some(o) = v.and_then(Value::as_object) else {
-            return Self::default();
-        };
-        let mut devs = BTreeMap::new();
-        if let Some(dm) = o.get("devs").and_then(Value::as_object) {
-            for (dk, dv) in dm {
-                if let Some(am) = dv.as_object() {
-                    let mut inner = BTreeMap::new();
-                    for (ak, av) in am {
-                        if let Some(ao) = av.as_object() {
-                            inner.insert(
-                                ak.clone(),
-                                DevMinAppMem {
-                                    b: val_u64(ao.get("b")),
-                                    counted: ao
-                                        .get("counted")
-                                        .and_then(Value::as_bool)
-                                        .unwrap_or(false),
-                                },
-                            );
-                        }
-                    }
-                    if !inner.is_empty() {
-                        devs.insert(dk.clone(), inner);
-                    }
-                }
-            }
-        }
-        Self {
-            key: o
-                .get("key")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            k: val_u64(o.get("k")),
-            devs,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize)]
-struct DevAppsDocMem {
-    last_ckpt: u64,
-    days: BTreeMap<String, BTreeMap<String, DevDayRecMem>>,
-    _min: DevAppsMinMem,
-}
-
-impl DevAppsDocMem {
-    fn from_map(obj: &Map<String, Value>) -> Self {
-        let mut days = BTreeMap::new();
-        if let Some(dm) = obj.get("days").and_then(Value::as_object) {
-            for (dk, dv) in dm {
-                if let Some(devs) = dv.as_object() {
-                    let mut day_map = BTreeMap::new();
-                    for (k, rv) in devs {
-                        if let Some(rec) = DevDayRecMem::from_value(rv) {
-                            day_map.insert(k.clone(), rec);
-                        }
-                    }
-                    days.insert(dk.clone(), day_map);
-                }
-            }
-        }
-        Self {
-            last_ckpt: val_u64(obj.get("last_ckpt")),
-            days,
-            _min: DevAppsMinMem::from_value(obj.get("_min")),
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn record_batch(
-        &mut self,
-        now: u64,
-        today: &str,
-        hh: &str,
-        min_key: &str,
-        events: &[FlowDeltaEvent],
-        ip_to_mac: &HashMap<String, String>,
-        app_days: usize,
-    ) -> bool {
-        if events.is_empty() {
-            return false;
-        }
-        let cur_min = now / 60;
-        let prev_min = self._min.k;
-        let step_back = (prev_min > 0 && cur_min < prev_min)
-            || (prev_min == 0 && !self._min.key.is_empty() && min_key < self._min.key.as_str());
-        if !step_back {
-            if self._min.key != min_key || (prev_min > 0 && cur_min > prev_min) {
-                self._min = DevAppsMinMem {
-                    key: min_key.to_string(),
-                    k: cur_min,
-                    devs: BTreeMap::new(),
-                };
-            } else {
-                self._min.key = min_key.to_string();
-                self._min.k = cur_min;
-            }
-        }
-
-        let day_map = self.days.entry(today.to_string()).or_default();
-        let mut recorded = false;
-        for ev in events {
-            let bytes = ev.up.saturating_add(ev.dn);
-            if bytes == 0 || ev.dev_ip.is_empty() {
-                continue;
-            }
-            let aname = if ev.app.is_empty() {
-                UNKNOWN_APP_NAME
-            } else {
-                ev.app.as_str()
-            };
-            let mac = ip_to_mac.get(&ev.dev_ip).and_then(|m| normalize_mac(m));
-            let dev_key = mac.clone().unwrap_or_else(|| ev.dev_ip.clone());
-
-            let merged_old = if mac.is_some() && dev_key != ev.dev_ip {
-                day_map.remove(&ev.dev_ip)
-            } else {
-                None
-            };
-            let drec = day_map.entry(dev_key.clone()).or_insert_with(|| DevDayRecMem {
-                ip: ev.dev_ip.clone(),
-                mac: mac.clone().unwrap_or_default(),
-                apps: BTreeMap::new(),
-                hours: BTreeMap::new(),
-            });
-            if let Some(old) = merged_old {
-                drec.merge_from(old);
-            }
-            drec.ip = ev.dev_ip.clone();
-            if let Some(ref m) = mac {
-                drec.mac = m.clone();
-            }
-
-            let (e_dd, e_du, e_pd, e_pu) = if ev.is_proxy {
-                (0, 0, ev.dn, ev.up)
-            } else {
-                (ev.dn, ev.up, 0, 0)
-            };
-
-            let arow = drec.apps.entry(aname.to_string()).or_default();
-            arow.b = arow.b.saturating_add(bytes);
-            arow.u = arow.u.saturating_add(ev.up);
-            arow.d = arow.d.saturating_add(ev.dn);
-            arow.dd = arow.dd.saturating_add(e_dd);
-            arow.du = arow.du.saturating_add(e_du);
-            arow.pd = arow.pd.saturating_add(e_pd);
-            arow.pu = arow.pu.saturating_add(e_pu);
-            arow.last = arow.last.max(now);
-
-            let hrow = drec
-                .hours
-                .entry(hh.to_string())
-                .or_default()
-                .entry(aname.to_string())
-                .or_default();
-            hrow.b = hrow.b.saturating_add(bytes);
-            hrow.u = hrow.u.saturating_add(ev.up);
-            hrow.d = hrow.d.saturating_add(ev.dn);
-            hrow.dd = hrow.dd.saturating_add(e_dd);
-            hrow.du = hrow.du.saturating_add(e_du);
-            hrow.pd = hrow.pd.saturating_add(e_pd);
-            hrow.pu = hrow.pu.saturating_add(e_pu);
-
-            if !step_back {
-                let mapp = self
-                    ._min
-                    .devs
-                    .entry(dev_key)
-                    .or_default()
-                    .entry(aname.to_string())
-                    .or_default();
-                mapp.b = mapp.b.saturating_add(bytes);
-                if mapp.b >= DEVAPPS_MIN_ACTIVE_BYTES && !mapp.counted {
-                    mapp.counted = true;
-                    arow.m = arow.m.saturating_add(1).min(1440);
-                    hrow.m = hrow.m.saturating_add(1).min(60);
-                }
-            }
-            recorded = true;
-        }
-        if recorded {
-            prune_btreemap_oldest(&mut self.days, app_days);
-        }
-        recorded
-    }
 }
 
 fn norm_dest_entry(raw_host: &str, raw_ip: &str) -> Option<(String, String, String)> {
@@ -2395,22 +1654,23 @@ impl AppDestsDocMem {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LedgerDiskKey {
+    app_tmp: Option<(u64, u64, u64)>,
+    app_ckpt: Option<(u64, u64, u64)>,
+    dev_tmp: Option<(u64, u64, u64)>,
+    dev_ckpt: Option<(u64, u64, u64)>,
+}
+
 #[derive(Default)]
 struct AppStatsPersistState {
-    appstats: AppStatsDocMem,
-    appstats_key: Option<(u64, u64, u64)>,
-    appstats_loaded: bool,
-    appstats_dirty: bool,
-    appstats_ckpt_dirty: bool,
-    appstats_tmp_save_ts: u64,
-    appstats_last_ckpt_ts: u64,
-
-    devapps: DevAppsDocMem,
-    devapps_key: Option<(u64, u64, u64)>,
-    devapps_loaded: bool,
-    devapps_dirty: bool,
-    devapps_ckpt_dirty: bool,
-    devapps_tmp_save_ts: u64,
+    ledger: AppLedgerDoc,
+    ledger_key: LedgerDiskKey,
+    ledger_loaded: bool,
+    ledger_dirty: bool,
+    ledger_ckpt_dirty: bool,
+    ledger_tmp_save_ts: u64,
+    ledger_last_ckpt_ts: u64,
 
     dests: AppDestsDocMem,
     dests_key: Option<(u64, u64, u64)>,
@@ -2420,54 +1680,39 @@ struct AppStatsPersistState {
 }
 
 impl AppStatsPersistState {
-    fn sync_appstats_from_disk(&mut self, tmp_path: &Path, ckpt_path: &Path) {
-        let tmp_k = file_stat_key(tmp_path);
-        let ckpt_k = file_stat_key(ckpt_path);
-        let cur_k = tmp_k.or(ckpt_k);
-        if self.appstats_loaded && cur_k == self.appstats_key {
-            return;
+    fn sync_ledger_from_disk(
+        &mut self,
+        app_tmp: &Path,
+        app_ckpt: &Path,
+        dev_tmp: &Path,
+        dev_ckpt: &Path,
+        today: &str,
+    ) -> bool {
+        let key = LedgerDiskKey {
+            app_tmp: file_stat_key(app_tmp),
+            app_ckpt: file_stat_key(app_ckpt),
+            dev_tmp: file_stat_key(dev_tmp),
+            dev_ckpt: file_stat_key(dev_ckpt),
+        };
+        if self.ledger_loaded && key == self.ledger_key {
+            return false;
         }
-        let src = if tmp_k.is_some() {
-            tmp_path
-        } else {
-            ckpt_path
-        };
-        self.appstats = if cur_k.is_some() {
-            AppStatsDocMem::from_map(&read_json_object_fresh(src))
-        } else {
-            AppStatsDocMem::default()
-        };
-        self.appstats_key = cur_k;
-        self.appstats_loaded = true;
-        self.appstats_dirty = false;
-        self.appstats_ckpt_dirty = false;
-        self.appstats_tmp_save_ts = 0;
-        if self.appstats_last_ckpt_ts == 0 {
-            self.appstats_last_ckpt_ts = ckpt_k.map(|k| k.0).unwrap_or(0);
+        let (mut doc, migrated) = crate::app_ledger::load_ledger(
+            app_tmp, app_ckpt, dev_tmp, dev_ckpt, today,
+        );
+        if doc.day.is_empty() {
+            doc.day = today.to_string();
         }
-    }
-
-    fn sync_devapps_from_disk(&mut self, tmp_path: &Path, ckpt_path: &Path) {
-        let tmp_k = file_stat_key(tmp_path);
-        let cur_k = tmp_k.or_else(|| file_stat_key(ckpt_path));
-        if self.devapps_loaded && cur_k == self.devapps_key {
-            return;
+        self.ledger = doc;
+        self.ledger_key = key;
+        self.ledger_loaded = true;
+        self.ledger_dirty = migrated;
+        self.ledger_ckpt_dirty = migrated;
+        self.ledger_tmp_save_ts = 0;
+        if self.ledger_last_ckpt_ts == 0 {
+            self.ledger_last_ckpt_ts = key.app_ckpt.map(|k| k.0).unwrap_or(0);
         }
-        let src = if tmp_k.is_some() {
-            tmp_path
-        } else {
-            ckpt_path
-        };
-        self.devapps = if cur_k.is_some() {
-            DevAppsDocMem::from_map(&read_json_object_fresh(src))
-        } else {
-            DevAppsDocMem::default()
-        };
-        self.devapps_key = cur_k;
-        self.devapps_loaded = true;
-        self.devapps_dirty = false;
-        self.devapps_ckpt_dirty = false;
-        self.devapps_tmp_save_ts = 0;
+        migrated
     }
 
     fn sync_dests_from_disk(&mut self, tmp_path: &Path) {
@@ -3574,22 +2819,29 @@ impl ZoraDispatcher {
                 total_apps,
                 total_flows,
             };
-            // Feed full un-truncated tick into the 1-minute rollup ring before 2s truncation.
+            // Feed full un-truncated tick into the rollup ring before 2s truncation.
             let lat = self.latest_wan_pulse_latency();
             let max_flows_cap = {
                 let mut mring = self
                     .minute_slice_ring
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                if mring.max_frames() < crate::timeslice::ARCHIVE_HOT_RAM_FRAMES + 20 {
+                let cur_bsec = mring.bucket_sec().max(1);
+                let hot_keep_frames = (3600 / cur_bsec as usize).max(1);
+                if mring.max_frames() < hot_keep_frames + 20 {
                     let pol =
                         read_storage_policy_for_mem(&self.cfg.state_dir, read_meminfo().total_mb);
                     if pol.timeslice_archive_days > 0 {
-                        let cap = crate::timeslice::effective_minute_ring_cap(
-                            pol.timeslice_1m_hours,
-                            pol.timeslice_archive_days,
+                        let cap = crate::timeslice::effective_minute_ring_cap_for_bucket(
+                            pol.timeslice_1m_hours as u32,
+                            pol.timeslice_archive_days as u32,
+                            pol.timeslice_bucket_sec,
                         );
-                        mring.set_limits(cap, pol.timeslice_1m_max_flows as usize);
+                        mring.set_config(
+                            cap,
+                            pol.timeslice_1m_max_flows as usize,
+                            pol.timeslice_bucket_sec,
+                        );
                     }
                 }
                 if mring.record_tick(&snapshot, lat) {
@@ -3597,11 +2849,17 @@ impl ZoraDispatcher {
                 }
                 mring.max_flows()
             };
+            let max_frames_2s = self.snapshot_2s_cap.load(Ordering::Relaxed);
             let mut ring = self
                 .snapshot_ring
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            crate::timeslice::record_tick_snapshot_with_cap(&mut ring, snapshot, max_flows_cap);
+            crate::timeslice::record_tick_snapshot_with_limits(
+                &mut ring,
+                snapshot,
+                max_frames_2s,
+                max_flows_cap,
+            );
         }
 
         // 1h. Drain passive eBPF DNS query-response events into dns_log ring
@@ -5292,6 +4550,9 @@ impl ZoraDispatcher {
         if pol.timeslice_archive_days == 0 {
             return;
         }
+        let bsec = crate::state::normalize_timeslice_bucket_sec(pol.timeslice_bucket_sec);
+        let hot_keep_frames = (3600 / bsec as usize).max(1);
+        let safety_margin = hot_keep_frames;
         let (ring_len, ring_max) = {
             let mring = self
                 .minute_slice_ring
@@ -5299,9 +4560,9 @@ impl ZoraDispatcher {
                 .unwrap_or_else(|e| e.into_inner());
             (mring.len(), mring.max_frames())
         };
-        let safety_valve = ring_len > crate::timeslice::ARCHIVE_HOT_RAM_FRAMES + 60
-            || (ring_len > crate::timeslice::ARCHIVE_HOT_RAM_FRAMES
-                && ring_max <= crate::timeslice::ARCHIVE_HOT_RAM_FRAMES + 60
+        let safety_valve = ring_len > hot_keep_frames + safety_margin
+            || (ring_len > hot_keep_frames
+                && ring_max <= hot_keep_frames + safety_margin
                 && ring_len >= ring_max.saturating_sub(2));
         let last = self.last_timeslice_archive_ts.load(Ordering::Relaxed);
         if !force
@@ -5312,22 +4573,21 @@ impl ZoraDispatcher {
             return;
         }
         let pol = read_storage_policy_for_mem(&self.cfg.state_dir, read_meminfo().total_mb);
-        let keep_hot = if force {
-            0
-        } else {
-            crate::timeslice::ARCHIVE_HOT_RAM_FRAMES
-        };
+        let bsec = crate::state::normalize_timeslice_bucket_sec(pol.timeslice_bucket_sec);
+        let hot_keep_frames = (3600 / bsec as usize).max(1);
+        let keep_hot = if force { 0 } else { hot_keep_frames };
         let frames = {
             let mut mring = self
                 .minute_slice_ring
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let min_cap = crate::timeslice::effective_minute_ring_cap(
-                pol.timeslice_1m_hours,
-                pol.timeslice_archive_days,
+            let min_cap = crate::timeslice::effective_minute_ring_cap_for_bucket(
+                pol.timeslice_1m_hours as u32,
+                pol.timeslice_archive_days as u32,
+                bsec,
             );
-            if mring.max_frames() < min_cap {
-                mring.set_limits(min_cap, pol.timeslice_1m_max_flows as usize);
+            if mring.max_frames() < min_cap || mring.bucket_sec() != bsec {
+                mring.set_config(min_cap, pol.timeslice_1m_max_flows as usize, bsec);
             }
             mring.peek_archivable(keep_hot)
         };
@@ -5374,6 +4634,7 @@ impl ZoraDispatcher {
         let pol = read_storage_policy(&self.cfg.state_dir);
         let app_days = (pol.app_days as usize).max(1);
         let ledger_days = (pol.ledger_days as usize).max(1);
+        let hourly_days = crate::state::app_hourly_keep_days(pol.app_days);
         let today = format_local_day(now as i64);
         let (hh, min_key) = format_local_hh_and_min(now as i64);
         let known = self
@@ -5409,6 +4670,21 @@ impl ZoraDispatcher {
         let reg_key = (self.cfg.state_dir.clone(), self.cfg.tmp_dir.clone());
         let mut invalidate_appstats_tmp = false;
         let mut invalidate_appstats_ckpt = false;
+        let mut legacy_dev_removed = false;
+
+        let ledger_events: Vec<LedgerEvent> = events
+            .iter()
+            .map(|ev| LedgerEvent {
+                dev_ip: ev.dev_ip.clone(),
+                app: ev.app.clone(),
+                up: ev.up,
+                dn: ev.dn,
+                is_proxy: ev.is_proxy,
+                outbound: ev.outbound.clone(),
+                node: ev.node.clone(),
+                domain: ev.domain.clone(),
+            })
+            .collect();
 
         {
             let mut reg = appstats_registry()
@@ -5416,66 +4692,76 @@ impl ZoraDispatcher {
                 .unwrap_or_else(|e| e.into_inner());
             let st = reg.entry(reg_key).or_default();
 
-            st.sync_appstats_from_disk(&appstats_tmp, &appstats_ckpt);
-            let had_prev_day = !st.appstats.day.is_empty();
-            let app_rolled = st.appstats.roll_day(&today, app_days);
-            for ev in events {
-                st.appstats.record_flow(&today, ev);
+            let migrated = st.sync_ledger_from_disk(
+                &appstats_tmp,
+                &appstats_ckpt,
+                &devapps_tmp,
+                &devapps_ckpt,
+                &today,
+            );
+            let mut changed = migrated;
+            if st.ledger.day != today {
+                st.ledger.day = today.to_string();
+                changed = true;
             }
-            st.appstats_dirty = true;
-            st.appstats_ckpt_dirty = true;
-            if app_rolled && had_prev_day {
-                st.appstats.prune_ledgers(&today, ledger_days);
-                if let Ok(val) = serde_json::to_value(&st.appstats) {
-                    if write_json_atomic(&appstats_tmp, &val, 0o644).is_ok() {
-                        st.appstats_key = file_stat_key(&appstats_tmp);
-                        st.appstats_tmp_save_ts = now;
-                        st.appstats_dirty = false;
+            let rec = st.ledger.record_batch(
+                now,
+                &today,
+                &hh,
+                &min_key,
+                &ledger_events,
+                &ip_to_mac,
+                DEVAPPS_MIN_ACTIVE_BYTES,
+            );
+            let retention = st.ledger.apply_retention(
+                &today,
+                app_days,
+                ledger_days,
+                hourly_days,
+                APPSTATS_PH_CAP,
+                APPSTATS_PH_KEEP,
+                APPSTATS_PDAY_H_CAP,
+                APPSTATS_PDAY_H_KEEP,
+            );
+            if rec || changed || retention {
+                st.ledger_dirty = true;
+                st.ledger_ckpt_dirty = true;
+            }
+            let app_tmp_due = st.ledger_dirty
+                && (st.ledger_tmp_save_ts == 0
+                    || now.saturating_sub(st.ledger_tmp_save_ts) >= APPSTATS_TMP_FLUSH_SEC
+                    || now < st.ledger_tmp_save_ts);
+            let migration_ckpt = migrated;
+            if app_tmp_due || migration_ckpt {
+                if let Ok(val) = serde_json::to_value(&st.ledger) {
+                    let tmp_ok = (app_tmp_due || migration_ckpt)
+                        && write_json_atomic(&appstats_tmp, &val, 0o644).is_ok();
+                    if tmp_ok {
+                        st.ledger_tmp_save_ts = now;
+                        st.ledger_dirty = false;
                         invalidate_appstats_tmp = true;
                     }
-                    if write_json_atomic(&appstats_ckpt, &val, 0o644).is_ok() {
-                        st.appstats_last_ckpt_ts = now;
-                        st.appstats_ckpt_dirty = false;
+                    if migration_ckpt && write_json_atomic(&appstats_ckpt, &val, 0o644).is_ok() {
+                        st.ledger_last_ckpt_ts = now;
+                        st.ledger_ckpt_dirty = false;
                         invalidate_appstats_ckpt = true;
-                    }
-                }
-            } else {
-                let app_tmp_due = st.appstats_tmp_save_ts == 0
-                    || now.saturating_sub(st.appstats_tmp_save_ts) >= APPSTATS_TMP_FLUSH_SEC
-                    || now < st.appstats_tmp_save_ts;
-                if app_tmp_due {
-                    if let Ok(val) = serde_json::to_value(&st.appstats) {
-                        if write_json_atomic(&appstats_tmp, &val, 0o644).is_ok() {
-                            st.appstats_key = file_stat_key(&appstats_tmp);
-                            st.appstats_tmp_save_ts = now;
-                            st.appstats_dirty = false;
+                        if !tmp_ok {
+                            let _ = fs::remove_file(&appstats_tmp);
                             invalidate_appstats_tmp = true;
                         }
+                        // Unified v2 is durable in flash; retire legacy devapps split file.
+                        let _ = fs::remove_file(&devapps_tmp);
+                        let _ = fs::remove_file(&devapps_ckpt);
+                        legacy_dev_removed = true;
                     }
                 }
             }
-
-            st.sync_devapps_from_disk(&devapps_tmp, &devapps_ckpt);
-            if st
-                .devapps
-                .record_batch(now, &today, &hh, &min_key, events, &ip_to_mac, app_days)
-            {
-                st.devapps_dirty = true;
-                st.devapps_ckpt_dirty = true;
-            }
-            let dev_due = st.devapps_dirty
-                && (st.devapps_tmp_save_ts == 0
-                    || now.saturating_sub(st.devapps_tmp_save_ts) >= APPSTATS_TMP_FLUSH_SEC
-                    || now < st.devapps_tmp_save_ts);
-            if dev_due {
-                if let Ok(val) = serde_json::to_value(&st.devapps) {
-                    if write_json_atomic(&devapps_tmp, &val, 0o644).is_ok() {
-                        st.devapps_key = file_stat_key(&devapps_tmp);
-                        st.devapps_tmp_save_ts = now;
-                        st.devapps_dirty = false;
-                    }
-                }
-            }
+            st.ledger_key = LedgerDiskKey {
+                app_tmp: file_stat_key(&appstats_tmp),
+                app_ckpt: file_stat_key(&appstats_ckpt),
+                dev_tmp: file_stat_key(&devapps_tmp),
+                dev_ckpt: file_stat_key(&devapps_ckpt),
+            };
 
             st.sync_dests_from_disk(&dests_tmp);
             let (dest_rec, dest_rolled) = st.dests.record_batch(now, &today, events);
@@ -5504,6 +4790,80 @@ impl ZoraDispatcher {
         if invalidate_appstats_ckpt {
             self.invalidate_path(&appstats_ckpt);
         }
+        if legacy_dev_removed {
+            self.invalidate_path(&devapps_tmp);
+            self.invalidate_path(&devapps_ckpt);
+        }
+    }
+
+    /// Shared mutation path for ledger-mutating RPCs. Holds the scheduler's
+    /// `appstats_registry()` lock, preserves buffered RAM deltas, applies the mutation to a
+    /// cloned in-memory ledger, writes both durable state and tmpfs atomically (`0o644`),
+    /// retires legacy split files, and refreshes `ledger_key`.
+    pub(crate) fn mutate_app_ledger<R>(
+        &self,
+        fallback_day: &str,
+        mutate: impl FnOnce(&mut AppLedgerDoc) -> Result<(R, bool), String>,
+    ) -> Result<R, String> {
+        if self.cfg.read_only {
+            return Err("read-only mode".to_string());
+        }
+        let appstats_tmp = self.tmp_path("zora-appstats.json");
+        let appstats_ckpt = self.state_path("appstats.json");
+        let devapps_tmp = self.tmp_path("zora-devapps.json");
+        let devapps_ckpt = self.state_path("devapps.json");
+        let reg_key = (self.cfg.state_dir.clone(), self.cfg.tmp_dir.clone());
+        let mut reg = appstats_registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let st = reg.entry(reg_key).or_default();
+        let migrated = st.sync_ledger_from_disk(
+            &appstats_tmp,
+            &appstats_ckpt,
+            &devapps_tmp,
+            &devapps_ckpt,
+            fallback_day,
+        );
+        let mut next = st.ledger.clone();
+        let (out, want_persist) = mutate(&mut next)?;
+        let persist = want_persist || migrated;
+        if !persist {
+            st.ledger = next;
+            st.ledger_key = LedgerDiskKey {
+                app_tmp: file_stat_key(&appstats_tmp),
+                app_ckpt: file_stat_key(&appstats_ckpt),
+                dev_tmp: file_stat_key(&devapps_tmp),
+                dev_ckpt: file_stat_key(&devapps_ckpt),
+            };
+            return Ok(out);
+        }
+        let val = serde_json::to_value(&next)
+            .map_err(|e| format!("serialize appstats: {e}"))?;
+        write_json_atomic(&appstats_ckpt, &val, 0o644)
+            .map_err(|e| format!("cannot save appstats: {e}"))?;
+        if write_json_atomic(&appstats_tmp, &val, 0o644).is_err() {
+            let _ = fs::remove_file(&appstats_tmp);
+        }
+        let _ = fs::remove_file(&devapps_tmp);
+        let _ = fs::remove_file(&devapps_ckpt);
+        self.invalidate_path(&appstats_ckpt);
+        self.invalidate_path(&appstats_tmp);
+        self.invalidate_path(&devapps_tmp);
+        self.invalidate_path(&devapps_ckpt);
+        let now = now_unix_secs();
+        st.ledger = next;
+        st.ledger_loaded = true;
+        st.ledger_dirty = false;
+        st.ledger_ckpt_dirty = false;
+        st.ledger_tmp_save_ts = now;
+        st.ledger_last_ckpt_ts = now;
+        st.ledger_key = LedgerDiskKey {
+            app_tmp: file_stat_key(&appstats_tmp),
+            app_ckpt: file_stat_key(&appstats_ckpt),
+            dev_tmp: file_stat_key(&devapps_tmp),
+            dev_ckpt: file_stat_key(&devapps_ckpt),
+        };
+        Ok(out)
     }
 
     pub(crate) fn flush_appstats_and_devapps(&self, now: u64, force_ckpt: bool) {
@@ -5513,6 +4873,7 @@ impl ZoraDispatcher {
         let pol = read_storage_policy(&self.cfg.state_dir);
         let app_days = (pol.app_days as usize).max(1);
         let ledger_days = (pol.ledger_days as usize).max(1);
+        let hourly_days = crate::state::app_hourly_keep_days(pol.app_days);
         let today = format_local_day(now as i64);
 
         let appstats_tmp = self.tmp_path("zora-appstats.json");
@@ -5523,7 +4884,7 @@ impl ZoraDispatcher {
         let reg_key = (self.cfg.state_dir.clone(), self.cfg.tmp_dir.clone());
         let mut invalidate_appstats_tmp = false;
         let mut invalidate_appstats_ckpt = false;
-        let mut invalidate_devapps = false;
+        let mut legacy_dev_removed = false;
 
         {
             let mut reg = appstats_registry()
@@ -5531,62 +4892,74 @@ impl ZoraDispatcher {
                 .unwrap_or_else(|e| e.into_inner());
             let st = reg.entry(reg_key).or_default();
 
-            let has_appstats_on_disk =
-                file_stat_key(&appstats_tmp).is_some() || file_stat_key(&appstats_ckpt).is_some();
-            if st.appstats_loaded || has_appstats_on_disk {
-                st.sync_appstats_from_disk(&appstats_tmp, &appstats_ckpt);
-                let app_rolled = (has_appstats_on_disk || !st.appstats.day.is_empty())
-                    && st.appstats.roll_day(&today, app_days);
-                if app_rolled {
-                    st.appstats_dirty = true;
-                    st.appstats_ckpt_dirty = true;
+            let has_ledger_on_disk = file_stat_key(&appstats_tmp).is_some()
+                || file_stat_key(&appstats_ckpt).is_some()
+                || file_stat_key(&devapps_tmp).is_some()
+                || file_stat_key(&devapps_ckpt).is_some();
+            if st.ledger_loaded || has_ledger_on_disk {
+                let migrated = st.sync_ledger_from_disk(
+                    &appstats_tmp,
+                    &appstats_ckpt,
+                    &devapps_tmp,
+                    &devapps_ckpt,
+                    &today,
+                );
+                let day_rolled = st.ledger.day != today && !st.ledger.day.is_empty();
+                if st.ledger.day != today {
+                    st.ledger.day = today.to_string();
+                    if day_rolled {
+                        st.ledger_dirty = true;
+                        st.ledger_ckpt_dirty = true;
+                    }
                 }
-                let do_ckpt = st.appstats_ckpt_dirty
+                let retention = st.ledger.apply_retention(
+                    &today,
+                    app_days,
+                    ledger_days,
+                    hourly_days,
+                    APPSTATS_PH_CAP,
+                    APPSTATS_PH_KEEP,
+                    APPSTATS_PDAY_H_CAP,
+                    APPSTATS_PDAY_H_KEEP,
+                );
+                if retention {
+                    st.ledger_dirty = true;
+                    st.ledger_ckpt_dirty = true;
+                }
+                let do_ckpt = st.ledger_ckpt_dirty
                     && (force_ckpt
-                        || app_rolled
-                        || now.saturating_sub(st.appstats_last_ckpt_ts) >= FLASH_CHECKPOINT_SEC);
-                if st.appstats_dirty || do_ckpt {
-                    st.appstats.prune_ledgers(&today, ledger_days);
-                    if let Ok(val) = serde_json::to_value(&st.appstats) {
-                        if st.appstats_dirty
-                            && write_json_atomic(&appstats_tmp, &val, 0o644).is_ok()
-                        {
-                            st.appstats_key = file_stat_key(&appstats_tmp);
-                            st.appstats_tmp_save_ts = now;
-                            st.appstats_dirty = false;
+                        || migrated
+                        || day_rolled
+                        || now.saturating_sub(st.ledger_last_ckpt_ts) >= FLASH_CHECKPOINT_SEC);
+                if st.ledger_dirty || do_ckpt {
+                    if let Ok(val) = serde_json::to_value(&st.ledger) {
+                        let tmp_ok = st.ledger_dirty
+                            && write_json_atomic(&appstats_tmp, &val, 0o644).is_ok();
+                        if tmp_ok {
+                            st.ledger_tmp_save_ts = now;
+                            st.ledger_dirty = false;
                             invalidate_appstats_tmp = true;
                         }
                         if do_ckpt && write_json_atomic(&appstats_ckpt, &val, 0o644).is_ok() {
-                            st.appstats_last_ckpt_ts = now;
-                            st.appstats_ckpt_dirty = false;
+                            st.ledger_last_ckpt_ts = now;
+                            st.ledger_ckpt_dirty = false;
                             invalidate_appstats_ckpt = true;
+                            if !tmp_ok {
+                                let _ = fs::remove_file(&appstats_tmp);
+                                invalidate_appstats_tmp = true;
+                            }
+                            let _ = fs::remove_file(&devapps_tmp);
+                            let _ = fs::remove_file(&devapps_ckpt);
+                            legacy_dev_removed = true;
                         }
                     }
                 }
-            }
-
-            if st.devapps_loaded {
-                if st.devapps_dirty {
-                    if let Ok(val) = serde_json::to_value(&st.devapps) {
-                        if write_json_atomic(&devapps_tmp, &val, 0o644).is_ok() {
-                            st.devapps_key = file_stat_key(&devapps_tmp);
-                            st.devapps_tmp_save_ts = now;
-                            st.devapps_dirty = false;
-                        }
-                    }
-                }
-                let do_ckpt = st.devapps_ckpt_dirty
-                    && (force_ckpt
-                        || now.saturating_sub(st.devapps.last_ckpt) >= FLASH_CHECKPOINT_SEC);
-                if do_ckpt {
-                    st.devapps.last_ckpt = now;
-                    if let Ok(val) = serde_json::to_value(&st.devapps) {
-                        if write_json_atomic(&devapps_ckpt, &val, 0o644).is_ok() {
-                            st.devapps_ckpt_dirty = false;
-                            invalidate_devapps = true;
-                        }
-                    }
-                }
+                st.ledger_key = LedgerDiskKey {
+                    app_tmp: file_stat_key(&appstats_tmp),
+                    app_ckpt: file_stat_key(&appstats_ckpt),
+                    dev_tmp: file_stat_key(&devapps_tmp),
+                    dev_ckpt: file_stat_key(&devapps_ckpt),
+                };
             }
 
             if st.dests_loaded && st.dests_dirty {
@@ -5606,7 +4979,8 @@ impl ZoraDispatcher {
         if invalidate_appstats_ckpt {
             self.invalidate_path(&appstats_ckpt);
         }
-        if invalidate_devapps {
+        if legacy_dev_removed {
+            self.invalidate_path(&devapps_tmp);
             self.invalidate_path(&devapps_ckpt);
         }
     }
@@ -8650,7 +8024,7 @@ exec sleep 60
         );
 
         // Flash appstats.json MUST NOT be written during a normal same-day 2s honkpoll;
-        // hot tmpfs zora-appstats.json / zora-devapps.json / zora-app-dests.json ARE written.
+        // only the unified hot tmpfs zora-appstats.json and app-dests tmpfs are written.
         let appstats_path = dir.state().join("appstats.json");
         let appstats_tmp = dir.tmp().join("zora-appstats.json");
         assert!(!appstats_path.exists());
@@ -8658,29 +8032,27 @@ exec sleep 60
         assert_eq!(fs::metadata(&appstats_tmp).unwrap().permissions().mode() & 0o777, 0o644);
         let devapps_tmp = dir.tmp().join("zora-devapps.json");
         let dests_tmp = dir.tmp().join("zora-app-dests.json");
-        assert!(devapps_tmp.exists());
+        assert!(!devapps_tmp.exists(), "split devapps ledger must not be written");
         assert!(dests_tmp.exists());
-        assert_eq!(fs::metadata(&devapps_tmp).unwrap().permissions().mode() & 0o777, 0o644);
         assert_eq!(fs::metadata(&dests_tmp).unwrap().permissions().mode() & 0o777, 0o644);
 
-        // Initial checkpoint flush writes appstats.json to flash with 0o644.
+        // Initial checkpoint flush writes unified appstats.json to flash with 0o644.
         disp.sched_flush_checkpoints(false);
         assert!(appstats_path.exists());
         assert_eq!(fs::metadata(&appstats_path).unwrap().permissions().mode() & 0o777, 0o644);
 
         let st = read_json_object_fresh(&appstats_path);
+        assert_eq!(st["v"], json!(2));
         assert_eq!(st["day"], json!(today));
-        assert_eq!(st["apps"]["VideoApp"], json!(6000));
-        assert_eq!(st["apps"]["DirectApp"], json!(9000));
-        // AutoDirect (1000) + h3 (1200) = 2200 unmatched
-        assert_eq!(st["apps"]["未识别"], json!(2200));
-        assert_eq!(st["apps_up"]["VideoApp"], json!(1000));
-        assert_eq!(st["apps_dn"]["VideoApp"], json!(5000));
-        assert_eq!(st["apps_4w"]["VideoApp"], json!([0, 0, 5000, 1000]));
-        assert_eq!(st["apps_4w"]["DirectApp"], json!([7000, 2000, 0, 0]));
-        assert_eq!(st["apps_4w"]["未识别"], json!([600, 400, 900, 300]));
-        assert_eq!(st["dev"]["192.168.1.42"]["VideoApp"], json!(6000));
-        assert_eq!(st["dev_4w"]["192.168.1.42"]["DirectApp"], json!([7000, 2000, 0, 0]));
+        assert!(st.get("apps").is_none() && st.get("dev").is_none() && st.get("hist").is_none());
+        let mac = "aa:bb:cc:dd:ee:42";
+        let h = &st["days"][&today]["hours"][&hh][mac];
+        assert_eq!(h["VideoApp"]["b"], json!(6000));
+        assert_eq!(h["DirectApp"]["b"], json!(9000));
+        assert_eq!(h["未识别"]["b"], json!(2200));
+        assert_eq!(h["DirectApp"]["m"], json!(1));
+        // Device identity map carries the resolved DHCP MAC.
+        assert_eq!(st["days"][&today]["devs"][mac]["ip"], json!("192.168.1.42"));
         // Proxy ledger MUST include Proxy/HK-01/JP-01 and exclude AutoDirect.
         assert_eq!(st["proxy"]["Proxy"], json!(7200));
         assert!(st["proxy"].get("AutoDirect").is_none());
@@ -8694,18 +8066,23 @@ exec sleep 60
         assert_eq!(st["pdays"][&today]["n"]["HK-01"], json!(6000));
         assert_eq!(st["pdays"][&today]["h"]["video.example.com"]["b"], json!(6000));
 
-        // Verify zora-devapps.json schema (MAC-keyed, hour bucket, active minutes, 4-way).
-        let da = read_json_object_fresh(&devapps_tmp);
-        let drec = &da["days"][&today]["aa:bb:cc:dd:ee:42"];
-        assert_eq!(drec["ip"], json!("192.168.1.42"));
-        assert_eq!(drec["mac"], json!("aa:bb:cc:dd:ee:42"));
-        assert_eq!(drec["apps"]["DirectApp"]["b"], json!(9000));
-        assert_eq!(drec["apps"]["DirectApp"]["dd"], json!(7000));
-        assert_eq!(drec["apps"]["DirectApp"]["du"], json!(2000));
-        assert_eq!(drec["apps"]["DirectApp"]["m"], json!(1));
-        assert_eq!(drec["apps"]["VideoApp"]["pd"], json!(5000));
-        assert_eq!(drec["apps"]["VideoApp"]["pu"], json!(1000));
-        assert_eq!(drec["hours"][&hh]["DirectApp"]["b"], json!(9000));
+        // Verify exact conservation: app totals === device totals === hour buckets.
+        let doc: crate::app_ledger::AppLedgerDoc =
+            serde_json::from_value(Value::Object(st.clone())).expect("unified ledger json");
+        let day = &doc.days[&today];
+        let app_rows = day.app_rows();
+        let app_sum: u64 = app_rows.values().map(|r| r.b).sum();
+        let dev_sum: u64 = day.device_rows().values().flat_map(|m| m.values()).map(|r| r.b).sum();
+        let hour_sum: u64 = day
+            .hours
+            .values()
+            .flat_map(|m| m.values())
+            .flat_map(|m| m.values())
+            .map(|r| r.b)
+            .sum();
+        assert_eq!(app_sum, 6000 + 9000 + 2200);
+        assert_eq!(dev_sum, app_sum);
+        assert_eq!(hour_sum, app_sum);
 
         // Verify zora-app-dests.json schema.
         let dd = read_json_object_fresh(&dests_tmp);
@@ -8744,24 +8121,32 @@ exec sleep 60
         );
         disp.flush_appstats_and_devapps(ckpt_now + 55, false);
         assert_eq!(fs::metadata(&appstats_path).unwrap().ino(), appstats_ino_before);
+        let tmp_doc: crate::app_ledger::AppLedgerDoc =
+            serde_json::from_value(Value::Object(read_json_object_fresh(&appstats_tmp))).unwrap();
         assert_eq!(
-            read_json_object_fresh(&appstats_tmp)["apps"]["VideoApp"],
-            json!(6500)
+            tmp_doc.days[&today].app_rows().get("VideoApp").unwrap().b,
+            6500
         );
+        let disk_doc: crate::app_ledger::AppLedgerDoc =
+            serde_json::from_value(Value::Object(read_json_object_fresh(&appstats_path))).unwrap();
         assert_eq!(
-            read_json_object_fresh(&appstats_path)["apps"]["VideoApp"],
-            json!(6000)
+            disk_doc.days[&today].app_rows().get("VideoApp").unwrap().b,
+            6000
         );
         // Once >= 900s elapses, flash appstats.json checkpoints cleanly.
         disp.flush_appstats_and_devapps(ckpt_now + 905, false);
+        let disk_doc2: crate::app_ledger::AppLedgerDoc =
+            serde_json::from_value(Value::Object(read_json_object_fresh(&appstats_path))).unwrap();
         assert_eq!(
-            read_json_object_fresh(&appstats_path)["apps"]["VideoApp"],
-            json!(6500)
+            disk_doc2.days[&today].app_rows().get("VideoApp").unwrap().b,
+            6500
         );
 
-        // Forced checkpoint writes /etc/zora/devapps.json.
+        // Forced checkpoint keeps unified appstats only (no legacy devapps split file).
         disp.sched_flush_checkpoints(true);
-        assert!(dir.state().join("devapps.json").exists());
+        assert!(dir.state().join("appstats.json").exists());
+        assert!(!dir.state().join("devapps.json").exists());
+        assert!(!devapps_tmp.exists());
 
         // End-to-end compatibility with read-only AppID RPCs.
         let app_res = disp.rpc_appstats(&json!({ "range": "today" }));
@@ -8827,26 +8212,23 @@ exec sleep 60
         disp.flush_appstats_and_devapps(now, false);
 
         let st = read_json_object_fresh(&appstats_path);
+        assert_eq!(st["v"], json!(2));
         assert_eq!(st["day"], json!(today));
-        assert_eq!(st["apps"], json!({}));
-        assert_eq!(st["dev"], json!({}));
-        assert_eq!(st["apps_4w"], json!({}));
-        assert_eq!(st["dev_4w"], json!({}));
-        assert!(st.get("low").is_none());
-
-        // Old day MUST be archived into hist[d_minus_1], and oldest day (d_minus_4) pruned.
-        let hist = st["hist"].as_object().unwrap();
-        assert_eq!(hist.len(), 3);
-        assert!(!hist.contains_key(&d_minus_4));
-        assert!(hist.contains_key(&d_minus_3));
-        assert!(hist.contains_key(&d_minus_2));
-        let archived = &hist[&d_minus_1];
-        assert_eq!(archived["apps"]["YouTube"], json!(12345));
-        assert_eq!(archived["apps_up"]["YouTube"], json!(2345));
-        assert_eq!(archived["apps_dn"]["YouTube"], json!(10000));
-        assert_eq!(archived["apps_4w"]["YouTube"], json!([0, 0, 10000, 2345]));
-        assert_eq!(archived["dev"]["192.168.1.50"]["YouTube"], json!(12345));
-        assert_eq!(archived["low"]["GuessApp"], json!(50));
+        assert!(st.get("apps").is_none() && st.get("hist").is_none());
+        let days = st["days"].as_object().unwrap();
+        // app_days=3 keeps the 3 newest days; oldest (d_minus_4) is pruned.
+        assert_eq!(days.len(), 3);
+        assert!(!days.contains_key(&d_minus_4));
+        assert!(days.contains_key(&d_minus_3));
+        assert!(days.contains_key(&d_minus_2));
+        assert!(days.contains_key(&d_minus_1));
+        let archived = &days[&d_minus_1]["daily"]["192.168.1.50"]["YouTube"];
+        assert_eq!(archived["b"], json!(12345));
+        assert_eq!(archived["u"], json!(2345));
+        assert_eq!(archived["d"], json!(10000));
+        assert_eq!(archived["pd"], json!(10000));
+        assert_eq!(archived["pu"], json!(2345));
+        assert_eq!(days[&d_minus_1]["low"]["GuessApp"], json!(50));
 
         // Legacy string host ledger normalized + pdays pruned to ledger_days=7.
         assert_eq!(st["ph"]["legacy.example"]["n"]["HK-01"], json!(100));
@@ -8864,10 +8246,7 @@ exec sleep 60
         let now = now_unix_secs();
         let today = format_local_day(now as i64);
 
-        let mut doc = AppStatsDocMem {
-            day: today.clone(),
-            ..AppStatsDocMem::default()
-        };
+        let mut doc = AppLedgerDoc::new_v2(&today);
         for i in 0..2050usize {
             let host = format!("h{i:04}.example.com");
             let b = (i as u64) + 1;
@@ -8882,7 +8261,10 @@ exec sleep 60
                     .add(b, Some("HK-01"), "Proxy");
             }
         }
-        assert!(doc.prune_ledgers(&today, 35));
+        assert!(doc.apply_retention(
+            &today, 35, 35, 7, APPSTATS_PH_CAP, APPSTATS_PH_KEEP,
+            APPSTATS_PDAY_H_CAP, APPSTATS_PDAY_H_KEEP,
+        ));
         assert_eq!(doc.ph.len(), APPSTATS_PH_KEEP);
         assert!(doc.ph.contains_key("h2049.example.com"));
         assert!(!doc.ph.contains_key("h0000.example.com"));
@@ -9440,4 +8822,144 @@ exec sleep 60
         let flows_bytes: u64 = snap.flows.iter().map(|f| f.bytes).sum();
         assert_eq!(flows_bytes, c.bytes);
     }
+
+    #[tokio::test]
+    async fn test_appstats_migrates_legacy_devapps_once_and_retires_split_file() {
+        let dir = TestDir::new("appstats-migrate-devapps");
+        let now = now_unix_secs();
+        let today = format_local_day(now as i64);
+        write_json_atomic(
+            &dir.state().join("appstats.json"),
+            &json!({
+                "day": today,
+                "apps": { "YouTube": 9000 },
+                "dev": { "192.168.1.50": { "YouTube": 9000 } }
+            }),
+            0o644,
+        )
+        .unwrap();
+        let legacy_tmp = dir.tmp().join("zora-devapps.json");
+        write_json_atomic(
+            &legacy_tmp,
+            &json!({
+                "days": {
+                    (today.clone()): {
+                        "aa:bb:cc:dd:ee:50": {
+                            "ip": "192.168.1.50",
+                            "mac": "aa:bb:cc:dd:ee:50",
+                            "apps": { "YouTube": { "b": 2000, "u": 200, "d": 1800, "m": 3, "last": now } },
+                            "hours": {
+                                "09": { "YouTube": { "b": 2000, "u": 200, "d": 1800, "m": 3 } }
+                            }
+                        }
+                    }
+                }
+            }),
+            0o644,
+        )
+        .unwrap();
+        let legacy_ckpt = dir.state().join("devapps.json");
+        write_json_atomic(&legacy_ckpt, &json!({"days": {}}), 0o644).unwrap();
+
+        let disp = build_test_dispatcher(&dir, false).await;
+        disp.flush_appstats_and_devapps(now, false);
+
+        // Unified v2 durable in flash; devapps source won for the same day (not summed with 9000).
+        let st = read_json_object_fresh(&dir.state().join("appstats.json"));
+        assert_eq!(st["v"], json!(2));
+        assert_eq!(
+            st["days"][&today]["hours"]["09"]["aa:bb:cc:dd:ee:50"]["YouTube"]["b"],
+            json!(2000)
+        );
+        assert!(st["days"][&today].get("daily").is_none());
+        assert!(!dir.tmp().join("zora-devapps.json").exists());
+        assert!(!dir.state().join("devapps.json").exists());
+
+        // Read-only RPCs serve from the unified ledger with exact conservation.
+        let app = disp.rpc_appstats(&json!({"range": "today"}));
+        assert_eq!(app["hourly_available"], true);
+        assert_eq!(app["total_bytes"], 2000);
+        let dev = disp.rpc_devapps(&json!({"ip": "192.168.1.50", "range": "today"}));
+        assert_eq!(dev["total_bytes"], 2000);
+        assert_eq!(dev["hours"][9]["total_bytes"], 2000);
+    }
+    #[tokio::test]
+    async fn test_ledger_mutating_rpc_preserves_buffered_ram_deltas() {
+        let dir = TestDir::new("appstats-rpc-ram");
+        let disp = build_test_dispatcher(&dir, false).await;
+        let now = now_unix_secs();
+        let today = format_local_day(now as i64);
+        let hour_full = format_local_hour(now as i64);
+        let hh = &hour_full[11..13];
+        let app_tmp = disp.tmp_path("zora-appstats.json");
+        let app_ckpt = disp.state_path("appstats.json");
+        let dev_tmp = disp.tmp_path("zora-devapps.json");
+        let dev_ckpt = disp.state_path("devapps.json");
+        // Stale empty v2 on disk, while the scheduler holds a buffered RAM delta not yet flushed.
+        write_json_atomic(
+            &app_ckpt,
+            &serde_json::to_value(AppLedgerDoc::new_v2(&today)).unwrap(),
+            0o644,
+        )
+        .unwrap();
+        let key = (disp.cfg.state_dir.clone(), disp.cfg.tmp_dir.clone());
+        {
+            let mut reg = appstats_registry().lock().unwrap();
+            let st = reg.entry(key.clone()).or_default();
+            let mut ledger = AppLedgerDoc::new_v2(&today);
+            let mut macs = HashMap::new();
+            macs.insert("192.168.1.10".to_string(), "aa:bb:cc:dd:ee:10".to_string());
+            let ev = LedgerEvent {
+                dev_ip: "192.168.1.10".to_string(),
+                app: "BufferedApp".to_string(),
+                up: 100,
+                dn: 400,
+                is_proxy: false,
+                outbound: String::new(),
+                node: String::new(),
+                domain: String::new(),
+            };
+            assert!(ledger.record_batch(
+                now,
+                &today,
+                hh,
+                &hour_full,
+                &[ev],
+                &macs,
+                6144,
+            ));
+            st.ledger = ledger;
+            st.ledger_loaded = true;
+            st.ledger_dirty = true;
+            st.ledger_ckpt_dirty = true;
+            st.ledger_key = LedgerDiskKey {
+                app_tmp: file_stat_key(&app_tmp),
+                app_ckpt: file_stat_key(&app_ckpt),
+                dev_tmp: file_stat_key(&dev_tmp),
+                dev_ckpt: file_stat_key(&dev_ckpt),
+            };
+        }
+
+        // Mutating RPC must preserve the buffered delta while clearing proxy ledger fields.
+        let pruned = disp.rpc_proxyledgerprune(&json!({"mode": "all"}));
+        assert_eq!(pruned["success"], true);
+        let st_after = read_json_object_fresh(&app_ckpt);
+        let row = &st_after["days"][&today]["hours"][hh]["aa:bb:cc:dd:ee:10"]["BufferedApp"];
+        assert_eq!(row["b"], json!(500));
+        assert_eq!(row["u"], json!(100));
+        assert_eq!(row["d"], json!(400));
+
+        // A subsequent scheduler checkpoint/flush must keep the buffered delta (no stale overwrite).
+        disp.flush_appstats_and_devapps(now + 20, true);
+        let st_flushed = read_json_object_fresh(&app_ckpt);
+        let row_flushed =
+            &st_flushed["days"][&today]["hours"][hh]["aa:bb:cc:dd:ee:10"]["BufferedApp"];
+        assert_eq!(row_flushed["b"], json!(500));
+        let tmp_flushed = read_json_object_fresh(&app_tmp);
+        assert_eq!(
+            tmp_flushed["days"][&today]["hours"][hh]["aa:bb:cc:dd:ee:10"]["BufferedApp"]["b"],
+            json!(500)
+        );
+    }
+
 }

@@ -404,25 +404,22 @@ impl ZoraDispatcher {
             return err_running("mode must be stale or all");
         }
 
-        let appstat_path = self.state_path("appstats.json");
-        let appstat_tmp = self.tmp_path("zora-appstats.json");
-        let mut st = read_json_object_fresh(&self.appstats_read_path());
-
+        let today = crate::state::format_local_day(now_unix_secs() as i64);
         if mode == "all" {
-            let rg = obj_len(st.get("proxy"));
-            let rn = obj_len(st.get("node"));
-            let rh = obj_len(st.get("ph"));
-            st.insert("proxy".to_string(), json!({}));
-            st.insert("node".to_string(), json!({}));
-            st.insert("ph".to_string(), json!({}));
-            st.insert("pdays".to_string(), json!({}));
-
-            if let Err(e) = write_json_atomic(&appstat_path, &Value::Object(st), 0o644) {
-                return err_running(format!("cannot save appstats: {e}"));
-            }
-            let _ = fs::remove_file(&appstat_tmp);
-            self.invalidate_path(&appstat_path);
-            self.invalidate_path(&appstat_tmp);
+            let res = self.mutate_app_ledger(&today, |ledger| {
+                let rg = ledger.proxy.len();
+                let rn = ledger.node.len();
+                let rh = ledger.ph.len();
+                ledger.proxy.clear();
+                ledger.node.clear();
+                ledger.ph.clear();
+                ledger.pdays.clear();
+                Ok(((rg, rn, rh), true))
+            });
+            let (rg, rn, rh) = match res {
+                Ok(v) => v,
+                Err(e) => return err_running(e),
+            };
             append_evlog(
                 &self.cfg.tmp_dir,
                 "info",
@@ -443,25 +440,21 @@ impl ZoraDispatcher {
 
         // mode == "stale": prune non-proxy outbounds and zero-byte counters across
         // proxy/node/ph/pdays, plus non-proxy keys in proxy_budget.json.
-        let removed_groups = prune_stale_counter_map(st.get_mut("proxy"));
-        let removed_nodes = prune_stale_counter_map(st.get_mut("node"));
-        let mut removed_hosts = prune_ph_map(st.get_mut("ph"));
-
-        if let Some(pdays) = st.get_mut("pdays").and_then(Value::as_object_mut) {
-            for pd in pdays.values_mut() {
-                let Some(pd_obj) = pd.as_object_mut() else { continue };
-                let _ = prune_stale_counter_map(pd_obj.get_mut("g"));
-                let _ = prune_stale_counter_map(pd_obj.get_mut("n"));
-                removed_hosts += prune_ph_map(pd_obj.get_mut("h"));
+        let res = self.mutate_app_ledger(&today, |ledger| {
+            let removed_groups = prune_ledger_counter_map(&mut ledger.proxy);
+            let removed_nodes = prune_ledger_counter_map(&mut ledger.node);
+            let mut removed_hosts = prune_ledger_ph_map(&mut ledger.ph);
+            for pd in ledger.pdays.values_mut() {
+                let _ = prune_ledger_counter_map(&mut pd.g);
+                let _ = prune_ledger_counter_map(&mut pd.n);
+                removed_hosts += prune_ledger_ph_map(&mut pd.h);
             }
-        }
-
-        if let Err(e) = write_json_atomic(&appstat_path, &Value::Object(st), 0o644) {
-            return err_running(format!("cannot save appstats: {e}"));
-        }
-        let _ = fs::remove_file(&appstat_tmp);
-        self.invalidate_path(&appstat_path);
-        self.invalidate_path(&appstat_tmp);
+            Ok(((removed_groups, removed_nodes, removed_hosts), true))
+        });
+        let (removed_groups, removed_nodes, removed_hosts) = match res {
+            Ok(v) => v,
+            Err(e) => return err_running(e),
+        };
 
         let bpath = self.state_path("proxy_budget.json");
         let mut removed_budgets = 0usize;
@@ -2315,10 +2308,6 @@ fn val_id_str(v: Option<&Value>) -> String {
     }
 }
 
-fn obj_len(v: Option<&Value>) -> usize {
-    v.and_then(Value::as_object).map(Map::len).unwrap_or(0)
-}
-
 fn ensure_object_field(doc: &mut Map<String, Value>, key: &str) {
     let needs_init = !doc.get(key).is_some_and(Value::is_object);
     if needs_init {
@@ -2802,21 +2791,28 @@ fn upsert_manual_route_block(src: &str, domain: &str, group: &str) -> Result<Str
 
 // ---------- Proxy ledger prune helpers ----------
 
-fn is_zero_counter(v: &Value) -> bool {
-    match v {
-        Value::Number(n) => n.as_u64() == Some(0) || n.as_f64() == Some(0.0),
-        Value::Null => true,
-        _ => false,
-    }
+fn prune_ledger_counter_map(map: &mut std::collections::BTreeMap<String, u64>) -> usize {
+    let before = map.len();
+    map.retain(|k, v| !is_non_proxy_ob(k) && *v != 0);
+    before.saturating_sub(map.len())
 }
 
-fn prune_stale_counter_map(val: Option<&mut Value>) -> usize {
-    let Some(map) = val.and_then(Value::as_object_mut) else {
-        return 0;
-    };
-    let before = map.len();
-    map.retain(|k, v| !is_non_proxy_ob(k) && !is_zero_counter(v));
-    before.saturating_sub(map.len())
+fn prune_ledger_ph_map(
+    ph: &mut std::collections::BTreeMap<String, crate::app_ledger::HostLedgerEntry>,
+) -> usize {
+    let mut rm_hosts: Vec<String> = Vec::new();
+    for (host, entry) in ph.iter_mut() {
+        entry.g.retain(|k, v| !is_non_proxy_ob(k) && *v != 0);
+        entry.n.retain(|k, v| !is_non_proxy_ob(k) && *v != 0);
+        if entry.g.is_empty() && entry.n.is_empty() {
+            rm_hosts.push(host.clone());
+        }
+    }
+    let count = rm_hosts.len();
+    for host in rm_hosts {
+        ph.remove(&host);
+    }
+    count
 }
 
 fn prune_non_proxy_keys(val: Option<&mut Value>) -> usize {
@@ -2826,47 +2822,6 @@ fn prune_non_proxy_keys(val: Option<&mut Value>) -> usize {
     let before = map.len();
     map.retain(|k, _| !is_non_proxy_ob(k));
     before.saturating_sub(map.len())
-}
-
-fn prune_ph_map(val: Option<&mut Value>) -> usize {
-    let Some(ph) = val.and_then(Value::as_object_mut) else {
-        return 0;
-    };
-    let mut rm_hosts: Vec<String> = Vec::new();
-    for (host, entry) in ph.iter_mut() {
-        let Some(eobj) = entry.as_object_mut() else {
-            continue;
-        };
-        for field in ["g", "n"] {
-            if let Some(sub) = eobj.get_mut(field) {
-                match sub {
-                    Value::Object(m) => {
-                        m.retain(|k, v| !is_non_proxy_ob(k) && !is_zero_counter(v));
-                    }
-                    Value::String(s) if is_non_proxy_ob(s) => {
-                        *sub = Value::Object(Map::new());
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let g_empty = eobj
-            .get("g")
-            .and_then(Value::as_object)
-            .is_none_or(Map::is_empty);
-        let n_empty = eobj
-            .get("n")
-            .and_then(Value::as_object)
-            .is_none_or(Map::is_empty);
-        if g_empty && n_empty {
-            rm_hosts.push(host.clone());
-        }
-    }
-    let count = rm_hosts.len();
-    for host in rm_hosts {
-        ph.remove(&host);
-    }
-    count
 }
 
 // ---------- AutoDirect helpers ----------
@@ -4380,8 +4335,10 @@ mod tests {
         let rs = disp.rpc_proxyledgerprune(&json!({"mode": "stale"}));
         assert_eq!(rs["success"], true);
         assert_eq!(rs["mode"], "stale");
-        assert_eq!(rs["removed_groups"], 2);
-        assert_eq!(rs["removed_nodes"], 2);
+        // Legacy flat migration drops zero-valued counters before typed ledger pruning,
+        // so only the nonzero non-proxy group/node entries are counted here.
+        assert_eq!(rs["removed_groups"], 1);
+        assert_eq!(rs["removed_nodes"], 1);
         assert_eq!(rs["removed_hosts"], 2);
         assert_eq!(rs["removed_budgets"], 2);
 

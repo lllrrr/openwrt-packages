@@ -1159,14 +1159,26 @@ end
 function M.proxyledgerprune(mode)
 	mode = trim(tostring(mode or "")):lower()
 	if mode ~= "stale" and mode ~= "all" then return err("mode must be stale or all") end
-	local appstat_path = D.APPSTAT_FILE or (sdir() .. "/appstats.json")
+	local sd = sdir()
+	local appstat_path = D.APPSTAT_FILE or (sd .. "/appstats.json")
+	local app_paths = { app = appstat_path, app_tmp = D.APPSTAT_TMP or ((D.TMP_DIR or "/tmp") .. "/zora-appstats.json"), dev = D.DEVAPPS_FILE or (sd .. "/devapps.json"), dev_tmp = D.DEVAPPS_TMP or ((D.TMP_DIR or "/tmp") .. "/zora-devapps.json") }
 	local lk = jsonm.lock(appstat_path, 5)
 	if not lk then return err("busy") end
-	local st = load_json_map(appstat_path, empty_tbl)
+	local ok_al, al = pcall(require, "zora.app_ledger")
+	local st
+	if ok_al and al then st = al.load(app_paths, os.date("%Y-%m-%d", (D.now_fn and D.now_fn()) or os.time()))
+	else st = load_json_map(appstat_path, empty_tbl) end
+	if type(st.proxy) ~= "table" then st.proxy = {} end
+	if type(st.node) ~= "table" then st.node = {} end
+	if type(st.ph) ~= "table" then st.ph = {} end
+	local function save_st()
+		if ok_al and al then return al.save(app_paths, st) end
+		return save_json_map(appstat_path, st) ~= false
+	end
 	if mode == "all" then
 		local rg, rn, rh = H.count_keys(st.proxy), H.count_keys(st.node), H.count_keys(st.ph)
 		st.proxy, st.node, st.ph, st.pdays = {}, {}, {}, {}
-		local saved = save_json_map(appstat_path, st)
+		local saved = save_st()
 		jsonm.unlock(lk)
 		if not saved then return err("cannot save appstats") end
 		return ok({ ok = true, mode = "all", removed = rg + rn, removed_groups = rg, removed_nodes = rn, removed_hosts = rh })
@@ -1194,7 +1206,7 @@ function M.proxyledgerprune(mode)
 	for _, pd in pairs(type(st.pdays) == "table" and st.pdays or {}) do
 		if type(pd) == "table" then H.prune_keys(pd.g, stale_g); H.prune_keys(pd.n, stale_n); prune_ph_map(pd.h) end
 	end
-	local saved = save_json_map(appstat_path, st)
+	local saved = save_st()
 	jsonm.unlock(lk)
 	if not saved then return err("cannot save appstats") end
 
@@ -3647,10 +3659,9 @@ function M.storagestatus()
 		{ id = "traffic", loc = "flash+tmpfs", f = sp.traffic_flash, t = sp.traffic_tmpfs,
 			ret = string.format("3m(1s) · %dd(1m) · %dd(1h) · %dd(1d)", pol.traffic_1m_days, pol.traffic_1h_days, pol.traffic_1d_days) },
 		{ custom = build_proxyledger_item },
-		{ id = "appstats", loc = "flash", f = { sp.appstat, sp.appips }, ret = string.format("%dd rolling", pol.app_days) },
+		{ id = "appstats", loc = "flash+tmpfs", f = { sp.appstat, sp.appips }, t = { sp.td .. "/zora-appstats.json", sp.td .. "/zora-app-dests.json" }, ret = string.format("%dd rolling · 7d hourly", pol.app_days) },
 		{ id = "presence", loc = "flash+tmpfs", f = sp.presence_flash, t = sp.presence_tmpfs,
 			ret = string.format("25h slots · 300 events · %dd offline", pol.presence_days) },
-		{ id = "devapps", loc = "flash+tmpfs", f = sp.devapps_flash, t = sp.devapps_tmpfs, ret = string.format("%dd rolling", pol.app_days) },
 		{ id = "loginlog", loc = "flash", f = sp.loginlog_flash, ret = string.format("rolling ≤%dKB", pol.log_max_kb) },
 		{ id = "evlog", loc = "tmpfs", t = sp.evlog_tmpfs, ret = string.format("%d–%d lines / %dKB", pol.evlog_max_lines, pol.evlog_max_lines + 200, pol.log_max_kb) },
 		{ id = "dnshits", loc = "flash+tmpfs", f = sp.dnshits_flash, t = sp.dnshits_tmpfs, ret = string.format("%dd hourly + 300 recent", pol.dnshits_days or 30) },
@@ -3719,10 +3730,19 @@ function M.storagepolicyset(payload)
 	local sp = H.storage_paths()
 	local lk = jsonm.lock(sp.appstat, 3)
 	if lk then
-		local st = load_json_map(sp.appstat, nil_fn)
-		if type(st) == "table" then
-			local c1, c2 = H.prune_oldest_keys(st.pdays, pol.ledger_days), H.prune_oldest_keys(st.hist, pol.app_days)
-			if (c1 or c2) and save_json_map(sp.appstat, st) == false then warnings[#warnings + 1] = "appstat" end
+		local ok_al, al = pcall(require, "zora.app_ledger")
+		if ok_al and al then
+			local today = os.date("%Y-%m-%d", (D.now_fn and D.now_fn()) or os.time())
+			local doc = al.load({ app = sp.appstat, app_tmp = sp.td .. "/zora-appstats.json", dev = sp.sd .. "/devapps.json", dev_tmp = sp.td .. "/zora-devapps.json" }, today)
+			if al.apply_retention(doc, today, pol.app_days, pol.ledger_days, math.min(7, pol.app_days)) then
+				if not al.save({ app = sp.appstat, app_tmp = sp.td .. "/zora-appstats.json", dev = sp.sd .. "/devapps.json", dev_tmp = sp.td .. "/zora-devapps.json" }, doc) then warnings[#warnings + 1] = "appstat" end
+			end
+		else
+			local st = load_json_map(sp.appstat, nil_fn)
+			if type(st) == "table" then
+				local c1, c2 = H.prune_oldest_keys(st.pdays, pol.ledger_days), H.prune_oldest_keys(st.hist, pol.app_days)
+				if (c1 or c2) and save_json_map(sp.appstat, st) == false then warnings[#warnings + 1] = "appstat" end
+			end
 		end
 		jsonm.unlock(lk)
 	end
@@ -3786,7 +3806,6 @@ function M.storageclean(target, confirm)
 	local specs = {
 		traffic = { lists = { sp.traffic_flash, sp.traffic_tmpfs }, hook = D.traffic_reset },
 		presence = { lists = { sp.presence_tmpfs, sp.presence_flash } },
-		devapps = { lists = { sp.devapps_tmpfs, sp.devapps_flash } },
 		loginlog = { lists = { sp.loginlog_flash }, trunc = true },
 		evlog = { lists = { sp.evlog_tmpfs }, hook = D.evlog_clear, trunc = true },
 		dnshits = { lists = { sp.dnshits_flash, sp.dnshits_tmpfs }, hook = D.dnshits_clear, pcall_hook = true },
@@ -3809,17 +3828,54 @@ function M.storageclean(target, confirm)
 		local b1, r = H.stat_file_bytes(sp.appstat), M.proxyledgerprune("all")
 		if is_fail(r) then return r end
 		return cleaned_res(b1 - H.stat_file_bytes(sp.appstat))
-	elseif target == "appstats" then
-		local b1 = H.stat_file_bytes(sp.appstat) + H.stat_file_bytes(sp.appips)
-		local lk = jsonm.lock(sp.appstat, 5); if not lk then return err("busy") end
-		local st = load_json_map(sp.appstat, empty_tbl)
-		st.apps, st.dev, st.low, st.hist = {}, {}, nil, {} -- preserve proxy ledger fields
-		st.apps_up, st.apps_dn, st.dev_up, st.dev_dn = {}, {}, {}, {}
-		st.apps_4w, st.dev_4w = {}, {}
-		local saved = save_json_map(sp.appstat, st); jsonm.unlock(lk)
-		if not saved then return err("cannot save appstats") end
-		save_json_map(sp.appips, {}); if D.invalidate_idx then pcall(D.invalidate_idx) end
-		return cleaned_res(b1 - (H.stat_file_bytes(sp.appstat) + H.stat_file_bytes(sp.appips)))
+	elseif target == "devapps" or target == "appstats" then
+		local app_tmp = D.APPSTAT_TMP or (sp.td .. "/zora-appstats.json")
+		local dest_tmp = D.DESTS_TMP or (sp.td .. "/zora-app-dests.json")
+		local dev_ckpt = D.DEVAPPS_FILE or (sp.sd .. "/devapps.json")
+		local dev_tmp = D.DEVAPPS_TMP or (sp.td .. "/zora-devapps.json")
+		local is_appstats = (target == "appstats")
+		local function sum_ledger_bytes()
+			local tot = H.stat_file_bytes(sp.appstat) + H.stat_file_bytes(app_tmp)
+				+ H.stat_file_bytes(dev_ckpt) + H.stat_file_bytes(dev_tmp) + H.stat_file_bytes(dest_tmp)
+			if is_appstats then tot = tot + H.stat_file_bytes(sp.appips) end
+			return tot
+		end
+		local b1 = sum_ledger_bytes()
+		local _, ex_a = H.stat_file_bytes(sp.appstat)
+		local _, ex_at = H.stat_file_bytes(app_tmp)
+		local _, ex_d = H.stat_file_bytes(dev_ckpt)
+		local _, ex_dt = H.stat_file_bytes(dev_tmp)
+		local had_ledger = ex_a or ex_at or ex_d or ex_dt
+		if is_appstats or had_ledger then
+			local lk = jsonm.lock(sp.appstat, 5); if not lk then return err("busy") end
+			local ok_al, al = pcall(require, "zora.app_ledger")
+			local ok_c, saved = pcall(function()
+				if ok_al and al then
+					local today = os.date("%Y-%m-%d", (D.now_fn and D.now_fn()) or os.time())
+					local paths = { app = sp.appstat, app_tmp = app_tmp, dev = dev_ckpt, dev_tmp = dev_tmp }
+					local doc = al.load(paths, today)
+					al.clear_app_data(doc)
+					return al.save(paths, doc)
+				else
+					local st = load_json_map(sp.appstat, empty_tbl)
+					st.apps, st.dev, st.low, st.hist = {}, {}, nil, {} -- preserve proxy ledger fields
+					st.apps_up, st.apps_dn, st.dev_up, st.dev_dn = {}, {}, {}, {}
+					st.apps_4w, st.dev_4w = {}, {}
+					local s_ok = save_json_map(sp.appstat, st)
+					os.remove(app_tmp)
+					return s_ok
+				end
+			end)
+			jsonm.unlock(lk)
+			if not ok_c or not saved then return err("cannot save appstats") end
+		end
+		apply_files(sp.devapps_tmpfs, false)
+		apply_files(sp.devapps_flash, false)
+		os.remove(dest_tmp)
+		if is_appstats then
+			save_json_map(sp.appips, {}); if D.invalidate_idx then pcall(D.invalidate_idx) end
+		end
+		return cleaned_res(b1 - sum_ledger_bytes())
 	end
 	return err("invalid target: " .. target)
 end

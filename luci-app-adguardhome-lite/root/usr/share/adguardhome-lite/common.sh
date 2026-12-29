@@ -425,20 +425,29 @@ download_file() {
 }
 
 # 根据设备 CPU 架构匹配 AdGuard Home 官方发布包后缀
-# 优先使用 opkg 的架构信息，因为部分 MIPS 设备 uname -m 无法区分大小端
+# 优先使用发行版架构标识（apk 系统没有 opkg），uname -m 作为后备
 detect_agh_arch() {
-    _opkg_arch=$(opkg info kernel 2>/dev/null | awk -F '[: _]' '/^Architecture:/ {print $2; exit}')
+    _dist_arch=""
+    if [ -r /etc/openwrt_release ]; then
+        _dist_arch=$( ( . /etc/openwrt_release 2>/dev/null; printf '%s' "$DISTRIB_ARCH" ) )
+    fi
+    if [ -z "$_dist_arch" ] && command -v apk >/dev/null 2>&1; then
+        _dist_arch=$(apk --print-arch 2>/dev/null)
+    fi
+    if [ -z "$_dist_arch" ] && command -v opkg >/dev/null 2>&1; then
+        _dist_arch=$(opkg info kernel 2>/dev/null | awk -F '[: _]' '/^Architecture:/ {print $2; exit}')
+    fi
 
-    case "$_opkg_arch" in
-        mipsel|mipsle) echo "mipsle_softfloat"; return ;;
-        mips64el|mips64le) echo "mips64le_softfloat"; return ;;
-        mips64) echo "mips64_softfloat"; return ;;
-        mips) echo "mips_softfloat"; return ;;
-        aarch64|arm64) echo "arm64"; return ;;
-        x86_64|amd64) echo "amd64"; return ;;
-        i386|i486|i586|i686) echo "386"; return ;;
-        riscv64) echo "riscv64"; return ;;
-        ppc64le) echo "ppc64le"; return ;;
+    case "$_dist_arch" in
+        mipsel*|mipsle*) echo "mipsle_softfloat"; return ;;
+        mips64el*|mips64le*) echo "mips64le_softfloat"; return ;;
+        mips64*) echo "mips64_softfloat"; return ;;
+        mips*) echo "mips_softfloat"; return ;;
+        aarch64*|arm64*) echo "arm64"; return ;;
+        x86_64*|amd64*) echo "amd64"; return ;;
+        i386*|i486*|i586*|i686*) echo "386"; return ;;
+        riscv64*) echo "riscv64"; return ;;
+        ppc64le*|powerpc64le*) echo "ppc64le"; return ;;
     esac
 
     case "$(uname -m 2>/dev/null)" in

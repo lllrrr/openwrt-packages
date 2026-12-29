@@ -1,15 +1,17 @@
 -- zora/devapps.lua — Per-device Screen-Time app usage & dual-plane honk block renderer
--- Hot updates go to /tmp/zora-devapps.json (tmpfs); /etc/zora/devapps.json is
--- checkpointed atomically at most once every 900s to prevent flash wear.
+-- Uses the unified app ledger (app_ledger.lua): hot updates go to tmpfs
+-- /tmp/zora-appstats.json, while /etc/zora/appstats.json is checkpointed on flush.
 
 local netm = require "zora.net"
+local appledger = require "zora.app_ledger"
 local ok_jm, jsonm = pcall(require, "zora.json")
 if not ok_jm then jsonm = nil end
 local ok_u, util = pcall(require, "zora.util")
 if not ok_u then util = nil end
 
 local M, D, S = {}, {}, {
-	doc_mem = nil, doc_disk_key = nil, doc_dirty = false, doc_save_ts = 0,
+	doc_mem = nil, doc_disk_key = nil, doc_dirty = false, doc_ckpt_dirty = false,
+	doc_save_ts = 0, doc_last_ckpt_ts = 0,
 	dests_mem = nil, dests_disk_key = nil, dests_dirty = false, dests_save_ts = 0,
 	TMP_FLUSH_INTERVAL = 30,
 }
@@ -28,7 +30,9 @@ function S.clear_caches()
 	S.doc_mem = nil
 	S.doc_disk_key = nil
 	S.doc_dirty = false
+	S.doc_ckpt_dirty = false
 	S.doc_save_ts = 0
+	S.doc_last_ckpt_ts = 0
 	S.dests_mem = nil
 	S.dests_disk_key = nil
 	S.dests_dirty = false
@@ -56,6 +60,16 @@ local function dests_path() return D.DESTS_TMP or D.DEVAPPS_DESTS_TMP or "/tmp/z
 local function ckpt_path() return D.DEVAPPS_FILE or "/etc/zora/devapps.json" end
 local function appstat_path() return D.APPSTAT_FILE or "/etc/zora/appstats.json" end
 local function known_path() return D.KNOWN_FILE or "/etc/zora/known_devices.json" end
+local function ledger_paths()
+	local app_tmp = D.APPSTAT_TMP
+	if not app_tmp and type(D.DEVAPPS_TMP) == "string" then app_tmp = D.DEVAPPS_TMP:match("^(.+)/[^/]+$") and (D.DEVAPPS_TMP:match("^(.+)/[^/]+$") .. "/zora-appstats.json") or nil end
+	return {
+		app = appstat_path(),
+		app_tmp = app_tmp or "/tmp/zora-appstats.json",
+		dev = ckpt_path(),
+		dev_tmp = tmp_path(),
+	}
+end
 
 function S.is_public_ip(raw)
 	if type(raw) ~= "string" then return nil end
@@ -94,6 +108,12 @@ function S.doc_disk_key_now()
 	local fk = S.file_stat_key(ckpt_path())
 	if fk then return "f:" .. fk end
 	return "none"
+end
+
+local function ledger_disk_key_now(paths)
+	if not S.fs or type(S.fs.stat) ~= "function" then return nil end
+	local function pk(p) return p and S.file_stat_key(p) or "" end
+	return "tmp:" .. tostring(pk(paths.app_tmp)) .. "|state:" .. tostring(pk(paths.app))
 end
 
 function S.dests_disk_key_now()
@@ -224,56 +244,46 @@ local function norm_mac(m)
 	return m
 end
 
-local function load_doc()
+local function load_ledger_doc(now)
+	local ts = tonumber(now) or now_ts()
+	local paths = ledger_paths()
 	if S.is_daemon() then
-		local cur_key = S.doc_disk_key_now()
-		if cur_key ~= nil and S.doc_mem and S.doc_disk_key == cur_key then
-			return S.doc_mem
+		local key = ledger_disk_key_now(paths)
+		if S.doc_mem ~= nil and (S.doc_dirty or key == nil or S.doc_disk_key == key) then
+			return S.doc_mem, paths, false
 		end
-		local j = jm()
-		local doc = j.load(tmp_path(), function() return nil end)
-		if type(doc) ~= "table" or type(doc.days) ~= "table" then doc = j.load(ckpt_path(), function() return nil end) end
-		if type(doc) ~= "table" or type(doc.days) ~= "table" then doc = { last_ckpt = 0, days = {}, _min = { key = "", devs = {} } } end
-		if type(doc._min) ~= "table" then doc._min = { key = "", devs = {} } end
-		if type(doc._min.devs) ~= "table" then doc._min.devs = {} end
-		S.doc_mem = doc
-		S.doc_disk_key = cur_key
+		local doc, migrated = appledger.load(paths, os.date("%Y-%m-%d", ts))
+		S.doc_mem, S.doc_disk_key = doc, key
 		S.doc_dirty = false
-		return doc
+		S.doc_ckpt_dirty = false
+		S.doc_last_ckpt_ts = ts
+		return doc, paths, migrated
 	end
-	S.doc_mem = nil
-	S.doc_disk_key = nil
-	S.doc_dirty = false
-	local j = jm()
-	local doc = j.load(tmp_path(), function() return nil end)
-	if type(doc) ~= "table" or type(doc.days) ~= "table" then doc = j.load(ckpt_path(), function() return nil end) end
-	if type(doc) ~= "table" or type(doc.days) ~= "table" then doc = { last_ckpt = 0, days = {}, _min = { key = "", devs = {} } } end
-	if type(doc._min) ~= "table" then doc._min = { key = "", devs = {} } end
-	if type(doc._min.devs) ~= "table" then doc._min.devs = {} end
-	return doc
+	local doc, migrated = appledger.load(paths, os.date("%Y-%m-%d", ts))
+	return doc, paths, migrated
+end
+
+local function load_doc()
+	local doc = load_ledger_doc()
+	local view = appledger.to_compat_days(doc)
+	view._ledger_day = doc.day
+	return view
 end
 
 local function save_doc(doc, flush_ckpt, now, force_tmp)
-	if S.is_daemon() then
-		local ts = tonumber(now) or now_ts()
-		S.doc_mem = doc
-		S.doc_dirty = true
-		local need_tmp = force_tmp or flush_ckpt or S.doc_save_ts == 0
-			or (ts - S.doc_save_ts) >= S.TMP_FLUSH_INTERVAL or ts < S.doc_save_ts
-		if need_tmp then
-			local j = jm()
-			if flush_ckpt then j.save(ckpt_path(), doc) end
-			if j.save(tmp_path(), doc) ~= false then
-				S.doc_disk_key = S.doc_disk_key_now()
-				S.doc_save_ts = ts
-				S.doc_dirty = false
-			end
-		end
-		return
-	end
-	local j = jm()
-	if flush_ckpt then j.save(ckpt_path(), doc) end
-	j.save(tmp_path(), doc)
+	local ts = tonumber(now) or now_ts()
+	local paths = ledger_paths()
+	local base = appledger.load(paths, os.date("%Y-%m-%d", ts))
+	appledger.replace_days_from_compat(base, doc.days, doc._hourly_days or {})
+	if type(doc._min) == "table" then base._min = doc._min end
+	base.updated = ts
+	local ok = appledger.save(paths, base)
+	S.doc_mem = nil
+	S.doc_dirty = false
+	S.doc_ckpt_dirty = false
+	S.doc_save_ts = ts
+	S.doc_last_ckpt_ts = ts
+	return ok
 end
 
 function S.load_dests()
@@ -619,94 +629,89 @@ local function record_dests(now, entries, force_flush)
 end
 
 local function record_batch_unlocked(now, entries)
-	local doc = load_doc()
+	local day = os.date("%Y-%m-%d", now)
+	local doc, paths, migrated = load_ledger_doc(now)
 	local ip_to_mac = build_ip_mac_lookup()
-	local day, hh, min_key = os.date("%Y-%m-%d", now), os.date("%H", now), os.date("%Y-%m-%d %H:%M", now)
-	local cur_min, prev_min = math.floor(now / 60), tonumber(doc._min.k) or 0
-	-- CE-10: monotonic _min.k prevents clock step-back from double-counting minutes
-	local step_back = (prev_min > 0 and cur_min < prev_min)
-		or (prev_min == 0 and type(doc._min.key) == "string" and doc._min.key ~= "" and min_key < doc._min.key)
-	if not step_back then
-		if doc._min.key ~= min_key or (prev_min > 0 and cur_min > prev_min) then
-			doc._min = { key = min_key, k = cur_min, devs = {} }
-		else
-			doc._min.key, doc._min.k = min_key, cur_min
-		end
-	end
-
-	local day_map = doc.days[day]
-	if type(day_map) ~= "table" then day_map = {}; doc.days[day] = day_map end
-	local recorded = 0
+	local evs = {}
 	for _, e in ipairs(entries) do
 		if type(e) == "table" then
 			local bytes, app, ip = tonumber(e.bytes) or 0, trim(e.app), trim(e.ip)
-			local ub, db = tonumber(e.up) or 0, tonumber(e.dn) or 0
-			if bytes > 0 and app ~= "" then
-				local mac = norm_mac(e.mac) or (ip ~= "" and norm_mac(ip_to_mac[ip])) or nil
-				local dev_key = mac or (ip ~= "" and ip) or nil
-				if dev_key then
-					local drec = day_map[dev_key]
-					if type(drec) ~= "table" then drec = { ip = ip, mac = mac or "", apps = {}, hours = {} }; day_map[dev_key] = drec end
-					if mac and ip ~= "" and dev_key == mac and type(day_map[ip]) == "table" then
-						merge_dev_bucket(drec, day_map[ip]); day_map[ip] = nil
-					end
-					if ip ~= "" then drec.ip = ip end
-					if mac then drec.mac = mac end
-					if type(drec.apps) ~= "table" then drec.apps = {} end
-					if type(drec.hours) ~= "table" then drec.hours = {} end
-
-					local is_proxy = entry_is_proxy(e)
-					local e_dd, e_du = is_proxy and 0 or db, is_proxy and 0 or ub
-					local e_pd, e_pu = is_proxy and db or 0, is_proxy and ub or 0
-
-					local arow = drec.apps[app]
-					if type(arow) ~= "table" then arow = { b = 0, m = 0, last = 0 }; drec.apps[app] = arow end
-					arow.b = (tonumber(arow.b) or 0) + bytes
-					if ub > 0 then arow.u = (tonumber(arow.u) or 0) + ub end
-					if db > 0 then arow.d = (tonumber(arow.d) or 0) + db end
-					add_4w_fields(arow, e_dd, e_du, e_pd, e_pu)
-					if now > (tonumber(arow.last) or 0) then arow.last = now end
-
-					local hmap = drec.hours[hh]; if type(hmap) ~= "table" then hmap = {}; drec.hours[hh] = hmap end
-					local hrow = hmap[app]; if type(hrow) ~= "table" then hrow = { b = 0, m = 0 }; hmap[app] = hrow end
-					hrow.b = (tonumber(hrow.b) or 0) + bytes
-					if ub > 0 then hrow.u = (tonumber(hrow.u) or 0) + ub end
-					if db > 0 then hrow.d = (tonumber(hrow.d) or 0) + db end
-					add_4w_fields(hrow, e_dd, e_du, e_pd, e_pu)
-
-					if not step_back then
-						local mdev = doc._min.devs[dev_key]; if type(mdev) ~= "table" then mdev = {}; doc._min.devs[dev_key] = mdev end
-						local mapp = mdev[app]; if type(mapp) ~= "table" then mapp = { b = 0, counted = false }; mdev[app] = mapp end
-						mapp.b = (tonumber(mapp.b) or 0) + bytes
-						if mapp.b >= MIN_ACTIVE_BYTES and mapp.counted ~= true then
-							mapp.counted = true
-							arow.m = math.min(1440, (tonumber(arow.m) or 0) + 1)
-							hrow.m = math.min(60, (tonumber(hrow.m) or 0) + 1)
-						end
-					end
-					recorded = recorded + 1
-				end
+			if bytes > 0 and app ~= "" and ip ~= "" then
+				local is_proxy, ob = entry_is_proxy(e)
+				local ub, db = tonumber(e.up) or 0, tonumber(e.dn) or 0
+				evs[#evs + 1] = {
+					ip = ip, mac = e.mac, app = app, up = ub, dn = db, bytes = bytes,
+					is_proxy = is_proxy, outbound = ob,
+					node = trim(e.node or e.leaf), host = trim(e.host),
+					low = (e.low == true),
+				}
 			end
 		end
 	end
-	if recorded == 0 then return 0 end
-
-	prune_days(doc.days, now)
-	local do_ckpt = (now - (tonumber(doc.last_ckpt) or 0)) >= CKPT_INTERVAL
-	if do_ckpt then doc.last_ckpt = now end
-	save_doc(doc, do_ckpt, now, false)
-	record_dests(now, entries, do_ckpt)
-	return recorded
+	if #evs == 0 then return 0, 0 end
+	local n = appledger.record_events(doc, now, evs, { ip_to_mac = ip_to_mac, active_min_bytes = MIN_ACTIVE_BYTES })
+	local ac = 0
+	if n > 0 or migrated then
+		local pol = (jm().load_storage_policy and jm().load_storage_policy(D.STATE_DIR)) or {}
+		local app_days = math.max(1, tonumber(pol.app_days) or effective_keep_days())
+		local ledger_days = math.max(1, tonumber(pol.ledger_days) or 35)
+		appledger.apply_retention(doc, day, app_days, ledger_days, math.min(7, app_days))
+		local need_ckpt = false
+		if S.is_daemon() then
+			S.doc_mem = doc
+			S.doc_dirty = true
+			S.doc_ckpt_dirty = true
+			local last_ckpt = tonumber(S.doc_last_ckpt_ts) or 0
+			need_ckpt = migrated or last_ckpt == 0 or (now - last_ckpt) >= CKPT_INTERVAL or now < last_ckpt
+			if need_ckpt then
+				doc.last_ckpt = now
+				if appledger.save(paths, doc) then
+					S.doc_disk_key = ledger_disk_key_now(paths)
+					S.doc_save_ts = now
+					S.doc_last_ckpt_ts = now
+					S.doc_dirty = false
+					S.doc_ckpt_dirty = false
+				end
+			else
+				local need_tmp = (tonumber(S.doc_save_ts) or 0) == 0
+					or (now - S.doc_save_ts) >= S.TMP_FLUSH_INTERVAL or now < S.doc_save_ts
+				if need_tmp and appledger.save_tmp(paths, doc) then
+					S.doc_disk_key = ledger_disk_key_now(paths)
+					S.doc_save_ts = now
+					S.doc_dirty = false
+				end
+			end
+		else
+			local last_ckpt = tonumber(doc.last_ckpt) or 0
+			need_ckpt = migrated or last_ckpt == 0 or (now - last_ckpt) >= CKPT_INTERVAL or now < last_ckpt
+			if need_ckpt then
+				doc.last_ckpt = now
+				if appledger.save(paths, doc) then
+					S.doc_dirty = false
+					S.doc_ckpt_dirty = false
+					S.doc_last_ckpt_ts = now
+				end
+			else
+				if appledger.save_tmp(paths, doc) then
+					S.doc_dirty = false
+				end
+			end
+		end
+		if n > 0 then record_dests(now, entries, need_ckpt) end
+	end
+	local today_day = doc.days and doc.days[day]
+	if type(today_day) == "table" then for _ in pairs(appledger.day_app_rows(today_day)) do ac = ac + 1 end end
+	return n, ac
 end
 
 function M.record_batch(now, entries)
-	if type(entries) ~= "table" or #entries == 0 then return 0 end
+	if type(entries) ~= "table" or #entries == 0 then return 0, 0 end
 	local j = jm()
-	local lk = j.lock(tmp_path(), 2)
-	local ok_run, res = pcall(record_batch_unlocked, tonumber(now) or now_ts(), entries)
+	local lk = j.lock(appstat_path(), 2)
+	local ok_run, res, ac = pcall(record_batch_unlocked, tonumber(now) or now_ts(), entries)
 	if lk then j.unlock(lk) end
 	if not ok_run then return 0, res end
-	return res
+	return res, ac
 end
 
 local function ip4_to_num(s)
@@ -928,7 +933,8 @@ function M.reclassify_dest(target_app, host, ip)
 							hdu = tonumber(hmap[src_app].du) or 0,
 							hpd = tonumber(hmap[src_app].pd) or 0,
 							hpu = tonumber(hmap[src_app].pu) or 0,
-							move = 0,
+							move = 0, move_u = 0, move_d = 0,
+							move_dd = 0, move_du = 0, move_pd = 0, move_pu = 0,
 						}
 						sum_hb = sum_hb + hb
 					end
@@ -937,56 +943,130 @@ function M.reclassify_dest(target_app, host, ip)
 			if sum_hb <= 0 then return end
 			table.sort(hlist, function(a, b) return tostring(a.hh) < tostring(b.hh) end)
 			local to_move = math.min(actual, sum_hb)
-			if to_move >= sum_hb then
-				for i = 1, #hlist do hlist[i].move = hlist[i].hb end
-			else
-				local allocated = 0
-				for i = 1, #hlist do
-					local m = math.min(hlist[i].hb, math.floor(to_move * hlist[i].hb / sum_hb))
-					hlist[i].move = m; allocated = allocated + m
+			local n = #hlist
+
+			-- Allocate a target total across hour buckets inside per-bucket bounds,
+			-- proportional to each bucket's expected contribution, with exact remainder fill.
+			local function alloc(total, his, weights)
+				local vals, hi_sum = {}, 0
+				for i = 1, n do hi_sum = hi_sum + his[i]; vals[i] = 0 end
+				local target = math.max(0, math.min(hi_sum, tonumber(total) or 0))
+				if target <= 0 then return vals end
+				local wsum = 0
+				for i = 1, n do wsum = wsum + (weights[i] or 0) end
+				local add, added = {}, 0
+				for i = 1, n do
+					local share = 0
+					if wsum > 0 then share = math.floor(target * (weights[i] or 0) / wsum) end
+					if share > his[i] then share = his[i] end
+					add[i] = share; added = added + share
 				end
-				local rem = to_move - allocated
-				for i = #hlist, 1, -1 do
-					if rem <= 0 then break end
-					local add = math.min(hlist[i].hb - hlist[i].move, rem)
-					if add > 0 then hlist[i].move = hlist[i].move + add; rem = rem - add end
+				local leftover = target - added
+				while leftover > 0 do
+					local progressed = false
+					for i = 1, n do
+						if leftover <= 0 then break end
+						if (add[i] or 0) < his[i] then
+							add[i] = add[i] + 1; leftover = leftover - 1; progressed = true
+						end
+					end
+					if not progressed then break end
+				end
+				for i = 1, n do vals[i] = add[i] or 0 end
+				return vals
+			end
+
+			local a4 = type(actual_4w) == "table" and actual_4w or nil
+			local a_dd = a4 and (tonumber(a4[1]) or 0) or 0
+			local a_du = a4 and (tonumber(a4[2]) or 0) or 0
+			local a_pd = a4 and (tonumber(a4[3]) or 0) or 0
+			local a_pu = a4 and (tonumber(a4[4]) or 0) or 0
+			local full4 = (a_dd + a_du + a_pd + a_pu == to_move)
+			for i = 1, n do
+				local it = hlist[i]
+				if it.hdd + it.hdu + it.hpd + it.hpu ~= it.hb then full4 = false end
+			end
+			if full4 then
+				local his_dd, his_du, his_pd, his_pu = {}, {}, {}, {}
+				for i = 1, n do
+					local it = hlist[i]
+					his_dd[i], his_du[i], his_pd[i], his_pu[i] = it.hdd, it.hdu, it.hpd, it.hpu
+				end
+				local dds = alloc(a_dd, his_dd, his_dd)
+				local dus = alloc(a_du, his_du, his_du)
+				local pds = alloc(a_pd, his_pd, his_pd)
+				local pus = alloc(a_pu, his_pu, his_pu)
+				for i = 1, n do
+					local it = hlist[i]
+					it.move_dd, it.move_du, it.move_pd, it.move_pu = dds[i], dus[i], pds[i], pus[i]
+					it.move_u = it.move_du + it.move_pu
+					it.move_d = it.move_dd + it.move_pd
+					it.move = it.move_u + it.move_d
+				end
+			else
+				if to_move >= sum_hb then
+					for i = 1, n do hlist[i].move = hlist[i].hb end
+				else
+					local allocated = 0
+					for i = 1, n do
+						local m = math.min(hlist[i].hb, math.floor(to_move * hlist[i].hb / sum_hb))
+						hlist[i].move = m; allocated = allocated + m
+					end
+					local rem = to_move - allocated
+					for i = #hlist, 1, -1 do
+						if rem <= 0 then break end
+						local add = math.min(hlist[i].hb - hlist[i].move, rem)
+						if add > 0 then hlist[i].move = hlist[i].move + add; rem = rem - add end
+					end
+				end
+				local au, ad = tonumber(actual_u) or 0, tonumber(actual_d) or 0
+				local his_u, w_u = {}, {}
+				local full_ud = (au + ad == to_move)
+				for i = 1, n do
+					local it = hlist[i]
+					if it.hu + it.hd ~= it.hb then full_ud = false end
+					his_u[i] = math.min(it.hu, it.move)
+					w_u[i] = it.hb > 0 and (it.hu * it.move / it.hb) or 0
+				end
+				local us
+				if full_ud then
+					local los_u = {}
+					for i = 1, n do los_u[i] = math.max(0, hlist[i].move - hlist[i].hd) end
+					us = alloc(au, his_u, w_u)
+					-- Respect lower bounds when directions must sum to moved bytes.
+					local cur = 0
+					for i = 1, n do if us[i] < los_u[i] then us[i] = los_u[i]; cur = cur + us[i] else cur = cur + us[i] end end
+					while cur > au do
+						local changed = false
+						for i = n, 1, -1 do
+							if cur <= au then break end
+							if us[i] > los_u[i] then us[i] = us[i] - 1; cur = cur - 1; changed = true end
+						end
+						if not changed then break end
+					end
+					for i = 1, n do hlist[i].move_u = us[i]; hlist[i].move_d = hlist[i].move - us[i] end
+				else
+					us = alloc(au, his_u, w_u)
+					local his_d, w_d = {}, {}
+					for i = 1, n do
+						local it = hlist[i]
+						it.move_u = us[i]
+						his_d[i] = math.max(0, math.min(it.hd, it.move - it.move_u))
+						w_d[i] = it.hb > 0 and (it.hd * it.move / it.hb) or 0
+					end
+					local ds = alloc(ad, his_d, w_d)
+					for i = 1, n do hlist[i].move_d = ds[i] end
 				end
 			end
-			local au, ad = tonumber(actual_u) or 0, tonumber(actual_d) or 0
-			local a4 = type(actual_4w) == "table" and actual_4w or nil
-			local a_dd, a_du = a4 and (tonumber(a4[1]) or 0) or 0, a4 and (tonumber(a4[2]) or 0) or 0
-			local a_pd, a_pu = a4 and (tonumber(a4[3]) or 0) or 0, a4 and (tonumber(a4[4]) or 0) or 0
-			for i = 1, #hlist do
+
+			for i = 1, n do
 				local it = hlist[i]
 				if it.move > 0 then
-					local rem_b, move_m, move_u, move_d = it.hb - it.move, 0, 0, 0
-					local move_dd, move_du, move_pd, move_pu = 0, 0, 0, 0
-					if rem_b <= 0 then
-						move_m = tonumber(it.s.m) or 0
-						move_u, move_d = it.hu, it.hd
-						move_dd, move_du, move_pd, move_pu = it.hdd, it.hdu, it.hpd, it.hpu
-						it.hmap[src_app] = nil
+					local rem_b, move_m = it.hb - it.move, 0
+					local move_u, move_d = it.move_u, it.move_d
+					local move_dd, move_du, move_pd, move_pu = it.move_dd, it.move_du, it.move_pd, it.move_pu
+					if rem_b <= 0 then move_m = tonumber(it.s.m) or 0; it.hmap[src_app] = nil
 					else
-						if #hlist == 1 and (au > 0 or ad > 0) and au <= it.hu and ad <= it.hd and (au + ad) <= it.move then
-							move_u, move_d = au, ad
-						else
-							if it.hu > 0 then move_u = math.min(it.hu, math.floor(it.hu * it.move / it.hb)) end
-							if it.hd > 0 then move_d = math.min(it.hd, math.floor(it.hd * it.move / it.hb)) end
-							if it.hu + it.hd == it.hb and (move_u + move_d) < it.move then
-								local r1 = it.move - (move_u + move_d)
-								local ad_add = math.min(it.hd - move_d, r1)
-								move_d, r1 = move_d + ad_add, r1 - ad_add
-								if r1 > 0 then move_u = move_u + math.min(it.hu - move_u, r1) end
-							end
-						end
-						if #hlist == 1 and (a_dd + a_du + a_pd + a_pu) > 0
-							and a_dd <= it.hdd and a_du <= it.hdu and a_pd <= it.hpd and a_pu <= it.hpu
-							and (a_dd + a_du + a_pd + a_pu) <= it.move then
-							move_dd, move_du, move_pd, move_pu = a_dd, a_du, a_pd, a_pu
-						else
-							move_dd, move_pd = split_pair(it.hdd, it.hpd, move_d, it.hd)
-							move_du, move_pu = split_pair(it.hdu, it.hpu, move_u, it.hu)
-						end
 						it.s.b = rem_b
 						local rem_u, rem_d = it.hu - move_u, it.hd - move_d
 						it.s.u = rem_u > 0 and rem_u or nil
@@ -1008,8 +1088,7 @@ function M.reclassify_dest(target_app, host, ip)
 				end
 			end
 		end
-
-		local lk_t = j.lock(tmp_path(), 2)
+		local lk_t = j.lock(appstat_path(), 2)
 		local ok_t = pcall(function()
 			local doc = load_doc()
 			local day = (ddoc_day ~= "" and type(doc.days[ddoc_day]) == "table") and ddoc_day or os.date("%Y-%m-%d", now_ts())
@@ -1168,7 +1247,7 @@ function M.view(ip, mac, range, now_override)
 		or (resolved_ip ~= "" and resolved_ip) or (resolved_mac ~= "" and resolved_mac) or ""
 
 	local today, yday = os.date("%Y-%m-%d", now), os.date("%Y-%m-%d", now - 86400)
-	local week_cutoff = os.date("%Y-%m-%d", now - (math.min(KEEP_DAYS, effective_keep_days()) - 1) * 86400)
+	local week_cutoff = appledger.shift_day(today, 6)
 	local target_days = {}
 	if range == "yesterday" then target_days[1] = yday
 	elseif range == "week" then
@@ -1210,77 +1289,22 @@ function M.view(ip, mac, range, now_override)
 		local dmap = doc.days and doc.days[dk]
 		if type(dmap) == "table" then
 			local used = {}
-			if resolved_mac ~= "" and type(dmap[resolved_mac]) == "table" then add_dev_record(dmap[resolved_mac]); used[resolved_mac] = true end
-			if resolved_ip ~= "" and not used[resolved_ip] and type(dmap[resolved_ip]) == "table" then add_dev_record(dmap[resolved_ip]) end
-		end
-	end
-
-	if resolved_ip ~= "" then
-		local st = jm().load(appstat_path(), function() return {} end)
-		if type(st) == "table" then
-			local buckets = {}
-			if range == "week" then
-				if type(st.day) == "string" and st.day ~= "" then buckets[#buckets + 1] = st end
-				for dk, hb in pairs(st.hist or {}) do if dk ~= st.day and type(hb) == "table" then buckets[#buckets + 1] = hb end end
-			elseif range == "yesterday" then
-				local hb = (type(st.hist) == "table") and st.hist[yday] or (st.day == yday and st or nil)
-				if type(hb) == "table" then buckets[#buckets + 1] = hb end
-			elseif st.day == today then buckets[#buckets + 1] = st end
-
-			local st_dev_bytes, st_dev_up, st_dev_dn, st_dev_4w = {}, {}, {}, {}
-			for _, b in ipairs(buckets) do
-				local dm = (type(b.dev) == "table") and b.dev[resolved_ip] or nil
-				if type(dm) == "table" then
-					for app, bv in pairs(dm) do
-						local n = tonumber(bv) or 0
-						if n > 0 then st_dev_bytes[app] = (st_dev_bytes[app] or 0) + n end
+			for k, rec in pairs(dmap) do
+				if type(rec) == "table" then
+					local dmac = norm_mac(rec.mac) or norm_mac(k)
+					local rip = trim(type(rec.ip) == "string" and rec.ip or "")
+					if rip == "" and not tostring(k):find(":", 1, true) then rip = trim(tostring(k)) end
+					local match_mac = resolved_mac ~= "" and dmac ~= nil and dmac == resolved_mac
+					local match_ip = resolved_ip ~= "" and rip == resolved_ip and (resolved_mac == "" or dmac == nil)
+					if (match_mac or match_ip) and not used[k] then
+						add_dev_record(rec)
+						used[k] = true
 					end
-				end
-				local du = (type(b.dev_up) == "table") and b.dev_up[resolved_ip] or nil
-				if type(du) == "table" then
-					for app, bv in pairs(du) do
-						local n = tonumber(bv) or 0
-						if n > 0 then st_dev_up[app] = (st_dev_up[app] or 0) + n end
-					end
-				end
-				local dd = (type(b.dev_dn) == "table") and b.dev_dn[resolved_ip] or nil
-				if type(dd) == "table" then
-					for app, bv in pairs(dd) do
-						local n = tonumber(bv) or 0
-						if n > 0 then st_dev_dn[app] = (st_dev_dn[app] or 0) + n end
-					end
-				end
-				local d4 = (type(b.dev_4w) == "table") and b.dev_4w[resolved_ip] or nil
-				if type(d4) == "table" then
-					for app, tv in pairs(d4) do
-						if type(tv) == "table" then
-							local tdd, tdu = tonumber(tv[1]) or 0, tonumber(tv[2]) or 0
-							local tpd, tpu = tonumber(tv[3]) or 0, tonumber(tv[4]) or 0
-							if tdd > 0 or tdu > 0 or tpd > 0 or tpu > 0 then
-								local cur = st_dev_4w[app]
-								if not cur then st_dev_4w[app] = { tdd, tdu, tpd, tpu }
-								else cur[1], cur[2], cur[3], cur[4] = cur[1] + tdd, cur[2] + tdu, cur[3] + tpd, cur[4] + tpu end
-							end
-						end
-					end
-				end
-			end
-			for app, sb in pairs(st_dev_bytes) do
-				local a = agg_apps[app]; if not a then a = { b = 0, u = 0, d = 0, dd = 0, du = 0, pd = 0, pu = 0, m = 0, last = 0 }; agg_apps[app] = a end
-				if sb > a.b then a.b = sb end
-				local su, sd = st_dev_up[app] or 0, st_dev_dn[app] or 0
-				if su > a.u then a.u = su end
-				if sd > a.d then a.d = sd end
-				local s4 = st_dev_4w[app]
-				if s4 then
-					if s4[1] > a.dd then a.dd = s4[1] end
-					if s4[2] > a.du then a.du = s4[2] end
-					if s4[3] > a.pd then a.pd = s4[3] end
-					if s4[4] > a.pu then a.pu = s4[4] end
 				end
 			end
 		end
 	end
+
 
 	local q = (D.load_qos and D.load_qos()) or { rules = {} }
 	local dev_rule_by_app, global_block_by_app = {}, {}
@@ -1366,9 +1390,13 @@ function M.view(ip, mac, range, now_override)
 		}
 	end
 
+	local hourly_available = true
+	for _, dk in ipairs(target_days) do
+		if type(doc.days[dk]) == "table" and not (doc._hourly_days and doc._hourly_days[dk]) then hourly_available = false; break end
+	end
 	local res = {
 		success = true, running = true, ip = resolved_ip, mac = resolved_mac, name = resolved_name,
-		range = range, total_bytes = total_bytes, total_up_bytes = total_up, total_dn_bytes = total_dn,
+		range = range, hourly_available = hourly_available, total_bytes = total_bytes, total_up_bytes = total_up, total_dn_bytes = total_dn,
 		total_dd_bytes = total_dd, total_du_bytes = total_du, total_pd_bytes = total_pd, total_pu_bytes = total_pu,
 		total_mins = total_mins, active_now = active_now, apps = apps_out, hours = hours_out,
 	}
@@ -1643,20 +1671,23 @@ function M.endpoints(app_name, filter_ip, filter_mac, now_override, meta)
 							local dr, alast = dev_agg[akey], tonumber(arow.last) or 0
 							if not dr then
 								dev_agg[akey] = {
-									ip = dip, mac = dmac, bytes = ab, direct_bytes = 0, proxy_bytes = 0,
+									ip = dip, mac = dmac, bytes = ab, direct_bytes = add_b + adu_b, proxy_bytes = apd_b + apu_b,
 									up_bytes = au, dn_bytes = ad,
 									dd_bytes = add_b, du_bytes = adu_b, pd_bytes = apd_b, pu_bytes = apu_b,
 									endpoints_count = 0, last_ts = alast,
 								}
 							else
 								if dr.mac == "" and dmac ~= "" then dr.mac = dmac end
-								if ab > dr.bytes then dr.bytes = ab end
-								if au > dr.up_bytes then dr.up_bytes = au end
-								if ad > dr.dn_bytes then dr.dn_bytes = ad end
-								if add_b > dr.dd_bytes then dr.dd_bytes = add_b end
-								if adu_b > dr.du_bytes then dr.du_bytes = adu_b end
-								if apd_b > dr.pd_bytes then dr.pd_bytes = apd_b end
-								if apu_b > dr.pu_bytes then dr.pu_bytes = apu_b end
+								-- Match the unified ledger authoritatively; do not take max across dests.
+								dr.bytes = ab
+								dr.up_bytes = au
+								dr.dn_bytes = ad
+								dr.dd_bytes = add_b
+								dr.du_bytes = adu_b
+								dr.pd_bytes = apd_b
+								dr.pu_bytes = apu_b
+								dr.direct_bytes = add_b + adu_b
+								dr.proxy_bytes = apd_b + apu_b
 								if alast > dr.last_ts then dr.last_ts = alast end
 							end
 						end
@@ -1850,13 +1881,17 @@ end
 
 function M.apply_storage_policy()
 	local j = jm()
-	local lk = j and j.lock and j.lock(tmp_path(), 2) or nil
+	local paths = ledger_paths()
+	local lk = j and j.lock and j.lock(appstat_path(), 2) or nil
 	local ok_run, res = pcall(function()
-		local doc = load_doc()
-		if type(doc) == "table" and type(doc.days) == "table" then
-			prune_days(doc.days, now_ts())
-			save_doc(doc, true, now_ts(), true)
-		end
+		local now = now_ts()
+		local day = os.date("%Y-%m-%d", now)
+		local doc = appledger.load(paths, day)
+		local pol = (j.load_storage_policy and j.load_storage_policy(D.STATE_DIR)) or {}
+		local app_days = math.max(1, tonumber(pol.app_days) or effective_keep_days())
+		local ledger_days = math.max(1, tonumber(pol.ledger_days) or 35)
+		local changed = appledger.apply_retention(doc, day, app_days, ledger_days, math.min(7, app_days))
+		if changed then appledger.save(paths, doc) end
 		return true
 	end)
 	if not ok_run then S.clear_caches() end
@@ -1868,26 +1903,23 @@ function M.shutdown_flush(now)
 	local ts = tonumber(now) or now_ts()
 	local j = jm()
 	local ok_all = true
-	if S.doc_mem ~= nil then
-		local overdue = (ts - (tonumber(S.doc_mem.last_ckpt) or 0)) >= CKPT_INTERVAL
-		if S.doc_dirty or overdue then
-			local lk = j and j.lock and j.lock(tmp_path(), 2) or nil
-			local ok_r = pcall(function()
-				if overdue then
-					S.doc_mem.last_ckpt = ts
-					j.save(ckpt_path(), S.doc_mem)
-				end
-				if j.save(tmp_path(), S.doc_mem) ~= false then
-					S.doc_disk_key = S.doc_disk_key_now()
-					S.doc_save_ts = ts
-					S.doc_dirty = false
-				else
-					ok_all = false
-				end
-			end)
-			if lk and j and j.unlock then j.unlock(lk) end
-			if not ok_r then ok_all = false end
-		end
+	if S.doc_mem ~= nil and (S.doc_dirty or S.doc_ckpt_dirty) then
+		local paths = ledger_paths()
+		local lk = j and j.lock and j.lock(appstat_path(), 2) or nil
+		local ok_r = pcall(function()
+			S.doc_mem.last_ckpt = ts
+			if appledger.save(paths, S.doc_mem) then
+				S.doc_disk_key = ledger_disk_key_now(paths)
+				S.doc_save_ts = ts
+				S.doc_last_ckpt_ts = ts
+				S.doc_dirty = false
+				S.doc_ckpt_dirty = false
+			else
+				ok_all = false
+			end
+		end)
+		if lk and j and j.unlock then j.unlock(lk) end
+		if not ok_r then ok_all = false end
 	end
 	if S.dests_mem ~= nil and S.dests_dirty then
 		local lk_d = j and j.lock and j.lock(dests_path(), 2) or nil

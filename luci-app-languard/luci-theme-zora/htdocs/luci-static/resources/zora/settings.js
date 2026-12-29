@@ -791,7 +791,7 @@ return baseclass.extend({
 
 	create: function(opts) {
 		var self = Object.create(this);
-		self.opts = opts || {}; self.section = normalizeSection(opts && opts.section); self.currentVersion = '4.3.0';
+		self.opts = opts || {}; self.section = normalizeSection(opts && opts.section); self.currentVersion = '4.4.0';
 		self.cache = { devices: [], apps: [], wgConfigs: {} };
 		self._ipCatSeq = 0; self._updPollTimer = null; self._geoipPollTimer = null; self._logsPollTimer = null; self._logsSearchTimer = null; self._logsReqSeq = 0;
 		self._logsSubtab = 'events';
@@ -911,7 +911,7 @@ return baseclass.extend({
 				backBtn,
 				E('div', { 'class': 'zora-settings-heading' }, [
 					E('h1', { 'class': 'zora-settings-title' }, L('Zora 设置', 'Zora Settings')),
-					E('p', { 'class': 'zora-settings-sub', id: 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '4.3.0') + ' · OpenWrt')
+					E('p', { 'class': 'zora-settings-sub', id: 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '4.4.0') + ' · OpenWrt')
 				])
 			]),
 			this.pillsEl = E('nav', { 'class': 'zora-settings-pills', 'aria-label': L('设置分组', 'Settings sections') }, getSections().map(function(sec) {
@@ -1379,8 +1379,8 @@ return baseclass.extend({
 				segBtns([{ v: 'auto', l: L('跟随系统', 'Auto') }, { v: 'zh', l: '中文' }, { v: 'en', l: 'English' }], 'data-set-lang', curLangPref) +
 			'</div><div class="zora-field-hint">' + esc(L('即时切换，无需「保存并应用」，后台自动同步至 OpenWrt。', 'Switches instantly with no Save & Apply needed; syncs to OpenWrt in the background.')) + '</div></div>' +
 			'<div><div class="zora-field-label">' + esc(zi18n.t('studio.poll_interval')) + '</div><div class="seg-control">' +
-				segBtns([1, 2, 5].map(function(sec) { return fmtSecOpt(sec, 2); }), 'data-set-poll', curPoll) +
-			'</div><div class="zora-field-hint">' + esc(L('控制实时流量曲线、终端速率、活跃连接与终端/应用抽屉刷新频率（后端采样周期 2 秒）。', 'Controls Real-Time chart, Client rates, Live Flows & open Inspector drawers (backend samples every 2s).')) + '</div></div>' +
+				segBtns([2, 5, 10].map(function(sec) { return fmtSecOpt(sec, 2); }), 'data-set-poll', curPoll) +
+			'</div><div class="zora-field-hint">' + esc(L('控制实时流量曲线、终端速率、活跃连接与终端/应用抽屉的前端刷新间隔（后端采样周期固定 2 秒）。', 'Controls frontend refresh interval for Real-Time chart, Client rates, Live Flows & open Inspector drawers (backend samples every 2s).')) + '</div></div>' +
 			'<div><div class="zora-field-label">' + esc(zi18n.t('studio.slow_poll_interval')) + '</div><div class="seg-control">' +
 				segBtns([5, 15, 30].map(function(sec) { return fmtSecOpt(sec, 15); }), 'data-set-slow-poll', curSlowPoll) +
 			'</div><div class="zora-field-hint">' + esc(L('控制网关状态、代理拓扑、终端活动、应用排行、分流与安全概览卡片的轮询周期。', 'Controls Gateway, Topology, Activity, Apps, Auto-Direct & Security overview cards.')) + '</div></div>' +
@@ -2659,6 +2659,8 @@ return baseclass.extend({
 		var intervals = getFeedIntervals(), initKind = 'ip', initGuide = FEED_GUIDE[initKind];
 		var initFileTip = L('支持格式：', 'Supported: ') + initGuide.suffixes;
 
+		var adPresetsOpts = { noStack: true };
+		if (!appidPresets.length) adPresetsOpts.style = 'grid-column:1 / -1;';
 		var adPresetsHtml = adPresets.length ? secCard(
 			L('广告拦截预设', 'AdBlock Presets'),
 			L('一键添加主流 DNS 广告拦截订阅（自动启用 ||domain^ 与 @@ 放行解析）', 'One-click mainstream DNS filter lists (supports ||domain^ & @@ allow rules)'),
@@ -2668,9 +2670,11 @@ return baseclass.extend({
 					'<div class="zora-compact-actions" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + (inst
 						? (dom.badge(L('已订阅', 'Added'), 'is-ok') + actBtn(L('删除', 'Delete'), 'btn-ghost is-xs is-danger-txt', { 'data-del-preset-feed': inst.id }))
 						: actBtn('+ ' + L('一键添加', 'Add'), 'micro-pill is-live', { 'data-add-preset': p.id })) + '</div></div>';
-			}).join('') + '</div>', { noStack: true }
+			}).join('') + '</div>', adPresetsOpts
 		) : '';
 
+		var appidPresetsOpts = { noStack: true };
+		if (!adPresets.length) appidPresetsOpts.style = 'grid-column:1 / -1;';
 		var appidPresetsHtml = appidPresets.length ? secCard(
 			L('应用识别扩展库（按需下载 / 随时可删）', 'AppID Extension Packs (Download / Remove)'),
 			L('按需下载外部应用域名扩展库（v2fly / GeoSite），导入后增强应用识别覆盖面；随时可一键删除并清理条目', 'Download external AppID domain packs (v2fly / GeoSite) on demand and remove anytime with full cleanup'),
@@ -2681,15 +2685,17 @@ return baseclass.extend({
 					'<div class="zora-compact-actions" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + (inst
 						? (dom.badge(L('已安装', 'Installed'), 'is-ok') + actBtn(L('删除', 'Delete'), 'btn-ghost is-xs is-danger-txt', { 'data-del-preset-feed': inst.id }))
 						: actBtn('+ ' + L('下载启用', 'Download & Enable'), 'micro-pill is-live', { 'data-add-preset': p.id })) + '</div></div>';
-			}).join('') + '</div>', { noStack: true }
+			}).join('') + '</div>', appidPresetsOpts
 		) : '';
 
 		var addBody =
 			'<div class="zora-feed-form-grid">' +
 				fieldRow(L('订阅名称', 'Name'), '<input type="text" class="zora-input" id="zora-fd-name" placeholder="' + esc(L('例如：Spamhaus DROP', 'e.g. Spamhaus DROP')) + '">') +
 				fieldRow(L('规则类型', 'Type'), '<select class="zora-select" id="zora-fd-kind"><option value="ip">' + esc(L('IP 列表 (nftables)', 'IP List (nftables)')) + '</option><option value="domain">' + esc(L('DNS 广告拦截 (AdBlock / Hosts)', 'DNS AdBlock (AdBlock / Hosts)')) + '</option><option value="app">' + esc(L('应用特征列表', 'App Signatures')) + '</option><option value="geosite">' + esc(L('Geosite 域名包', 'Geosite Pack')) + '</option><option value="urlpack">' + esc(L('应用扩展包 (URL Pack)', 'App Extension Pack (URL Pack)')) + '</option></select>') +
-				fieldRow(L('订阅 URL', 'Feed URL'), '<input type="text" class="zora-input mono" id="zora-fd-url" placeholder="' + esc(initGuide.placeholder) + '">', 'zora-feed-url-col') +
-				'<div class="zora-field zora-feed-act-col"><span>&nbsp;</span>' + actBtn('+ ' + L('添加订阅', 'Add Feed'), 'btn-tactile is-primary', { id: 'zora-fd-add' }) + '</div>' +
+				'<div class="zora-feed-url-row">' +
+					fieldRow(L('订阅 URL', 'Feed URL'), '<input type="text" class="zora-input mono" id="zora-fd-url" placeholder="' + esc(initGuide.placeholder) + '">', 'zora-feed-url-col') +
+					'<div class="zora-field zora-feed-act-col">' + actBtn('+ ' + L('添加订阅', 'Add Feed'), 'btn-tactile is-primary', { id: 'zora-fd-add' }) + '</div>' +
+				'</div>' +
 			'</div>' +
 			'<div class="zora-feed-dest-hint">' + esc(L('IP 黑名单 → 防火墙拦截 · DNS 广告拦截 → dnsmasq 前置屏蔽 · Geosite / 扩展包 → 应用识别特征库', 'IP Blacklist → Firewall Drop · DNS AdBlock → dnsmasq Pre-Block · Geosite / URL Pack → AppID Signature Library')) + '</div>' +
 			'<div class="zora-divider" style="margin:12px 0;"></div>' +
@@ -2719,9 +2725,9 @@ return baseclass.extend({
 			this.buildGeoipCardInner(this.geoipData || {}) +
 		'</article>';
 
-		this.bodyEl.innerHTML = '<div class="zora-settings-stack">' + adPresetsHtml + appidPresetsHtml + geoipCardHtml +
+		this.bodyEl.innerHTML = '<div class="zora-settings-grid">' + adPresetsHtml + appidPresetsHtml + geoipCardHtml +
 			secCard(L('添加订阅', 'Add Feed'), L('支持 IP/CIDR、DNS 广告拦截、应用特征、Geosite 与应用扩展包；支持本地上传', 'Supports IP/CIDR, DNS AdBlock, AppID signatures, Geosite, or URL packs; local upload supported'), addBody, { noStack: true }) +
-			secCard(L('订阅列表', 'Feeds'), L('定时刷新仅增量更新集合，不重载 fw4 防火墙', 'Scheduled updates reconcile sets in-place without reloading fw4'), listBody, { badges: dom.badge(String(feeds.length), 'tabular'), noStack: true }) +
+			secCard(L('订阅列表', 'Feeds'), L('定时刷新仅增量更新集合，不重载 fw4 防火墙', 'Scheduled updates reconcile sets in-place without reloading fw4'), listBody, { badges: dom.badge(String(feeds.length), 'tabular'), noStack: true, style: 'grid-column:1 / -1;' }) +
 		'</div>';
 		this.bindGeoipHandlers();
 
@@ -2884,10 +2890,15 @@ return baseclass.extend({
 					actBtn(L('保存特征', 'Save Signature'), 'btn-tactile is-primary', { id: 'zora-sig-save-btn' }) +
 					actBtn(L('收起', 'Cancel'), 'btn-ghost', { id: 'zora-sig-cancel-btn' }) +
 				'</div></div></div></div>' +
-			'<div class="zora-sig-toolbar"><div class="seg-control" id="zora-sig-filter-seg" role="group">' +
-				segBtns([{ v: 'custom', l: L('自定义 / 手动', 'Custom') }, { v: 'all', l: L('全部', 'All') }, { v: 'builtin', l: L('内置', 'Built-in') }], 'data-sig-flt', '') +
-			'</div><input type="search" class="zora-input zora-sig-search" id="zora-sig-search" placeholder="' + esc(L('搜索应用名称…', 'Search app name...')) + '"></div>' +
-			'<div class="zora-sig-list" id="zora-sig-list"></div>';
+			'<div class="zora-sig-split">' +
+				'<div class="zora-sig-master">' +
+					'<div class="zora-sig-toolbar"><div class="seg-control" id="zora-sig-filter-seg" role="group">' +
+						segBtns([{ v: 'custom', l: L('自定义 / 手动', 'Custom') }, { v: 'all', l: L('全部', 'All') }, { v: 'builtin', l: L('内置', 'Built-in') }], 'data-sig-flt', '') +
+					'</div><input type="search" class="zora-input zora-sig-search" id="zora-sig-search" placeholder="' + esc(L('搜索应用名称…', 'Search app name...')) + '"></div>' +
+					'<div class="zora-sig-list" id="zora-sig-list"></div>' +
+				'</div>' +
+				'<div class="zora-sig-detail-pane" id="zora-sig-detail-pane" aria-live="polite"></div>' +
+			'</div>';
 
 		var gameBody =
 			'<div class="zora-collapse" id="zora-q-game-guide" aria-hidden="true" inert><div class="zora-collapse-inner"><div class="zora-game-guide">' + renderGameGuideHtml() + '</div></div></div>' +
@@ -2934,11 +2945,35 @@ return baseclass.extend({
 
 		/* ---- Custom Signature Library Manager ---- */
 		var sigCustomCnt = function(list) { return (list || []).filter(function(a) { return a.custom || (Number(a.manual) || 0) > 0; }).length; };
-		var sigState = self._sigMgrState || (self._sigMgrState = { filter: sigCustomCnt(apps) > 0 ? 'custom' : 'all', q: '', limit: 24, expanded: null, sigCache: Object.create(null) });
+		var sigState = self._sigMgrState || (self._sigMgrState = { filter: sigCustomCnt(apps) > 0 ? 'custom' : 'all', q: '', limit: 24, expanded: null, ruleQ: '', ruleLimit: 100, ruleApp: null, sigCache: Object.create(null) });
+		if (typeof sigState.ruleQ !== 'string') sigState.ruleQ = '';
+		if (!sigState.ruleLimit) sigState.ruleLimit = 100;
+		var setSigExpanded = function(nm) {
+			var next = nm || null;
+			if (sigState.ruleApp !== next) {
+				sigState.ruleApp = next;
+				sigState.ruleQ = '';
+				sigState.ruleLimit = 100;
+			}
+			sigState.expanded = next;
+		};
+		var findSigApp = function(nm, list) {
+			if (!nm) return null;
+			return (list || []).find(function(a) { return a.name === nm; }) || (self.qosApps || []).find(function(a) { return a.name === nm; }) || null;
+		};
 		var refreshSigDatalist = function(list) { var dl = gEl('zora-sig-apps-dl'); if (dl) dl.innerHTML = (list || []).map(function(a) { return '<option value="' + esc(a.name) + '"></option>'; }).join(''); };
-		var sigListEl = gEl('zora-sig-list'), sigCustomBadge = gEl('zora-app-custom-count'), sigAddPanel = gEl('zora-sig-add-panel');
+		var sigListEl = gEl('zora-sig-list'), sigDetailPaneEl = gEl('zora-sig-detail-pane'), sigCustomBadge = gEl('zora-app-custom-count'), sigAddPanel = gEl('zora-sig-add-panel');
 		var sigAddToggle = gEl('zora-sig-add-toggle'), sigSearchEl = gEl('zora-sig-search'), sigFilterSeg = gEl('zora-sig-filter-seg');
+		var sigInFlight = Object.create(null);
+		var isSigDesktop = function() { return !!(window.matchMedia && window.matchMedia('(min-width: 1024px)').matches); };
 		var packSigCache = function(r) { return { sigs: asArr(r && r.sigs), excluded: asArr(r && r.excluded) }; };
+		var getCachedSig = function(nm) {
+			if (!nm || !Object.prototype.hasOwnProperty.call(sigState.sigCache, nm)) return { hit: false, sigs: null, excluded: [] };
+			var cached = sigState.sigCache[nm];
+			var cSigs = Array.isArray(cached) ? cached : (cached && Array.isArray(cached.sigs) ? cached.sigs : []);
+			var cExcl = (cached && !Array.isArray(cached) && Array.isArray(cached.excluded)) ? cached.excluded : [];
+			return { hit: true, sigs: cSigs, excluded: cExcl };
+		};
 		var updateSigCounts = function() {
 			var list = self.qosApps || [], cCnt = sigCustomCnt(list), cntEl = gEl('zora-app-seed-count');
 			if (cntEl) cntEl.textContent = L('已加载 ' + list.length + ' 个应用', list.length + ' apps');
@@ -2956,9 +2991,35 @@ return baseclass.extend({
 				}
 			});
 		};
-		var renderSigDetailHtml = function(appObj, sigs, excluded, startClosed) {
-			excluded = asArr(excluded);
-			var rows = (sigs || []).map(function(sg) {
+		var matchSigRule = function(sg, rq) {
+			if (!rq) return true;
+			if (typeof sg === 'string') return sg.toLowerCase().indexOf(rq) !== -1;
+			if (!sg || typeof sg !== 'object') return false;
+			var hay = (
+				String(sg.host || '') + ' ' +
+				String(sg.ip || '') + ' ' +
+				String(sg.proto || '') + ' ' +
+				String(sg.dport || '') + ' ' +
+				(sg.proto && sg.dport ? (String(sg.proto) + ':' + String(sg.dport) + ' ') : '') +
+				String(sg.dict || '')
+			).toLowerCase();
+			return hay.indexOf(rq) !== -1;
+		};
+		var buildSigRulesView = function(appObj, sigs, excluded) {
+			if (sigState.ruleApp !== appObj.name) {
+				sigState.ruleApp = appObj.name;
+				sigState.ruleQ = '';
+				sigState.ruleLimit = 100;
+			}
+			var allSigs = asArr(sigs), allExcl = asArr(excluded);
+			var rawQ = String(sigState.ruleQ || ''), rq = rawQ.trim().toLowerCase();
+			var matchedSigs = rq ? allSigs.filter(function(sg) { return matchSigRule(sg, rq); }) : allSigs;
+			var matchedExcl = rq ? allExcl.filter(function(ex) { return matchSigRule(ex, rq); }) : allExcl;
+			var baseLim = rq ? 200 : 100;
+			var effLim = Math.max(Number(sigState.ruleLimit) || baseLim, baseLim);
+			var shownSigs = matchedSigs.slice(0, effLim);
+			var rem = matchedSigs.length - shownSigs.length;
+			var rows = shownSigs.map(function(sg) {
 				var parts = [];
 				if (sg.host) parts.push('<span class="mono">' + esc(sg.host) + '</span>');
 				if (sg.ip) parts.push(dom.badge(sg.ip, 'mono'));
@@ -2968,14 +3029,173 @@ return baseclass.extend({
 				return '<div class="zora-sig-rule-row"><div class="zora-sig-rule-main">' + (parts.length ? parts.join(' ') : '<span class="zora-muted-note">-</span>') + '</div>' +
 					actBtn(L('删除', 'Delete'), 'btn-ghost is-xs is-danger-txt', { 'data-sig-del-app': appObj.name, 'data-sig-del-idx': sg.idx }) + '</div>';
 			}).join('');
-			var exclHtml = excluded.length ? ('<div class="zora-sig-rule-row"><div class="zora-sig-rule-main"><span class="zora-muted-note">' +
-				esc(L('已排除 ' + excluded.length + ' 条内置规则（同步不会复活）', excluded.length + ' built-in rule' + (excluded.length > 1 ? 's' : '') + ' excluded (won\'t return on sync)')) +
-				'</span></div>' + actBtn(L('恢复默认', 'Restore defaults'), 'micro-pill is-xs', { 'data-sig-restore': appObj.name }) + '</div>') : '';
-			return '<div class="zora-collapse' + (startClosed ? '' : ' is-open') + '" data-sig-collapse="1"><div class="zora-collapse-inner"><div class="zora-sig-detail">' + (rows || '<div class="zora-muted-note">' + esc(L('该应用当前暂无规则', 'No signatures for this app')) + '</div>') + exclHtml +
+			var moreHtml = rem > 0 ? ('<div class="zora-sig-rule-more">' +
+				actBtn(L('显示更多（剩余 ' + rem + ' 条）', 'Show more (' + rem + ' remaining)'), 'micro-pill', { 'data-sig-rule-more': '1', 'data-sig-rule-app': appObj.name }) +
+				'</div>') : '';
+			var exclHtml = '';
+			if (matchedExcl.length) {
+				var exclTxt = rq
+					? L('已排除内置规则中匹配 ' + matchedExcl.length + ' / ' + allExcl.length + ' 条（同步不会复活）', matchedExcl.length + ' / ' + allExcl.length + ' excluded built-in rule' + (allExcl.length > 1 ? 's' : '') + ' matched')
+					: L('已排除 ' + allExcl.length + ' 条内置规则（同步不会复活）', allExcl.length + ' built-in rule' + (allExcl.length > 1 ? 's' : '') + ' excluded (won\'t return on sync)');
+				exclHtml = '<div class="zora-sig-rule-row"><div class="zora-sig-rule-main"><span class="zora-muted-note">' + esc(exclTxt) +
+					'</span></div>' + actBtn(L('恢复默认', 'Restore defaults'), 'micro-pill is-xs', { 'data-sig-restore': appObj.name }) + '</div>';
+			}
+			var emptyMsg = rq
+				? L('未找到匹配「' + rawQ.trim() + '」的规则', 'No rules matching "' + rawQ.trim() + '"')
+				: L('该应用当前暂无规则', 'No signatures for this app');
+			var rowsHtml = (rows || (exclHtml ? '' : '<div class="zora-muted-note">' + esc(emptyMsg) + '</div>')) + moreHtml + exclHtml;
+			var totalAll = allSigs.length + allExcl.length, matchedAll = matchedSigs.length + matchedExcl.length;
+			var countText = rq
+				? L('匹配 ' + matchedAll + ' / ' + totalAll, matchedAll + ' / ' + totalAll + ' matched')
+				: (rem > 0
+					? L('显示前 ' + shownSigs.length + ' / ' + allSigs.length + ' 条', 'Showing ' + shownSigs.length + ' / ' + allSigs.length)
+					: L('共 ' + allSigs.length + ' 条', allSigs.length + ' rules'));
+			return { rowsHtml: rowsHtml, countText: countText, totalAll: totalAll, activeCount: allSigs.length };
+		};
+		var renderSigRuleToolbarHtml = function(appObj, countText) {
+			return '<div class="zora-sig-rule-toolbar">' +
+				'<input type="search" class="zora-input zora-sig-rule-search" data-sig-rule-search="1" data-sig-rule-app="' + esc(appObj.name) + '" value="' + esc(sigState.ruleQ || '') + '" placeholder="' + esc(L('搜索域名 / IP / 端口…', 'Filter domain / IP / port...')) + '" aria-label="' + esc(L('搜索应用规则', 'Filter app rules')) + '">' +
+				'<span class="zora-sig-rule-count mono tabular" data-sig-rule-count="1">' + esc(countText || '') + '</span>' +
+			'</div>';
+		};
+		var renderSigRulesHtml = function(appObj, sigs, excluded) {
+			var view = buildSigRulesView(appObj, sigs, excluded);
+			var showBar = view.activeCount >= 8 || !!String(sigState.ruleQ || '').trim();
+			return (showBar ? renderSigRuleToolbarHtml(appObj, view.countText) : '') +
+				'<div class="zora-sig-rule-rows" data-sig-rule-rows="1" data-sig-rule-app="' + esc(appObj.name) + '">' + view.rowsHtml + '</div>';
+		};
+		var renderSigDetailHtml = function(appObj, sigs, excluded, startClosed) {
+			return '<div class="zora-collapse zora-sig-inline-collapse' + (startClosed ? '' : ' is-open') + '" data-sig-collapse="1"><div class="zora-collapse-inner"><div class="zora-sig-detail">' +
+				renderSigRulesHtml(appObj, sigs, excluded) +
 				'<div class="zora-sig-detail-foot">' + actBtn('+ ' + L('为此应用追加特征', 'Add rule to this app'), 'micro-pill is-live', { 'data-sig-quick-add': appObj.name }) +
 				(appObj.custom ? actBtn(L('删除自定义应用', 'Delete App'), 'btn-ghost is-xs is-danger-txt', { 'data-sig-del-whole': appObj.id, 'data-sig-del-name': appObj.name }) : '') + '</div></div></div></div>';
 		};
-		var renderSigList = function(animateName) {
+		var renderSigList, bindSigDetailActions;
+		var updateSigRuleRows = function(wrapEl, appObj) {
+			if (!wrapEl || !appObj) return;
+			var rowsEl = wrapEl.querySelector('[data-sig-rule-rows]');
+			if (!rowsEl) return;
+			var c = getCachedSig(appObj.name);
+			if (!c.hit) return;
+			var view = buildSigRulesView(appObj, c.sigs, c.excluded);
+			rowsEl.innerHTML = view.rowsHtml;
+			var cntEl = wrapEl.querySelector('[data-sig-rule-count]');
+			if (cntEl) cntEl.textContent = view.countText;
+			bindSigDetailActions(rowsEl);
+		};
+		bindSigDetailActions = function(scopeEl) {
+			if (!scopeEl) return;
+			scopeEl.querySelectorAll('[data-sig-rule-search]').forEach(function(inp) {
+				inp.addEventListener('input', function() {
+					var nm = inp.getAttribute('data-sig-rule-app') || sigState.expanded || '';
+					sigState.ruleApp = nm;
+					sigState.ruleQ = inp.value || '';
+					sigState.ruleLimit = sigState.ruleQ.trim() ? 200 : 100;
+					var wrap = inp.closest ? (inp.closest('.zora-sig-detail-pane') || inp.closest('.zora-sig-detail')) : null;
+					var appObj = findSigApp(nm);
+					if (wrap && appObj) updateSigRuleRows(wrap, appObj);
+				});
+			});
+			scopeEl.querySelectorAll('[data-sig-rule-more]').forEach(function(btn) {
+				btn.addEventListener('click', function() {
+					var nm = btn.getAttribute('data-sig-rule-app') || sigState.expanded || '';
+					var rq = String(sigState.ruleQ || '').trim();
+					var baseLim = rq ? 200 : 100;
+					var curLim = Math.max(Number(sigState.ruleLimit) || baseLim, baseLim);
+					sigState.ruleLimit = curLim + 150;
+					var wrap = btn.closest ? (btn.closest('.zora-sig-detail-pane') || btn.closest('.zora-sig-detail')) : null;
+					var appObj = findSigApp(nm);
+					if (wrap && appObj) updateSigRuleRows(wrap, appObj);
+					else renderSigList();
+				});
+			});
+			scopeEl.querySelectorAll('[data-sig-quick-add]').forEach(function(btn) {
+				btn.addEventListener('click', function() {
+					var nm = btn.getAttribute('data-sig-quick-add') || '';
+					if (sigAddPanel) { setCollapseOpen(sigAddPanel, true); if (sigAddPanel.scrollIntoView) try { sigAddPanel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {} }
+					var nInp = gEl('zora-sig-name'), hInp = gEl('zora-sig-host');
+					if (nInp) nInp.value = nm; if (hInp) hInp.focus();
+				});
+			});
+			scopeEl.querySelectorAll('[data-sig-del-idx]').forEach(function(btn) {
+				btn.addEventListener('click', function() {
+					var nm = btn.getAttribute('data-sig-del-app') || '', idx = btn.getAttribute('data-sig-del-idx') || '';
+					zConfirm(L('确认删除应用「' + nm + '」的这条特征规则？', 'Delete this signature rule from "' + nm + '"?'), { title: L('删除特征规则', 'Delete Signature'), confirmText: L('确认删除', 'Delete'), danger: true }).then(function(ok) {
+						if (!ok) return;
+						runBtn(btn, function() { return zrpc.callSigDel(nm, idx).then(function() { return reloadSigApp(nm, false); }); },
+							function() { toast(L('已删除该条特征规则', 'Signature deleted'), 'ok'); renderSigList(); }, L('删除失败', 'Delete failed'), true);
+					});
+				});
+			});
+			scopeEl.querySelectorAll('[data-sig-restore]').forEach(function(btn) {
+				btn.addEventListener('click', function() {
+					var nm = btn.getAttribute('data-sig-restore') || ''; if (!nm) return;
+					runBtn(btn, function() { return zrpc.callSigRestore(nm).then(function() { return reloadSigApp(nm, false); }); },
+						function() { toast(L('已恢复「' + nm + '」的默认内置规则', 'Restored default rules for "' + nm + '"'), 'ok'); renderSigList(); }, L('恢复默认规则失败', 'Restore defaults failed'), true);
+				});
+			});
+			scopeEl.querySelectorAll('[data-sig-del-whole]').forEach(function(btn) {
+				btn.addEventListener('click', function() {
+					var id = btn.getAttribute('data-sig-del-whole') || '', nm = btn.getAttribute('data-sig-del-name') || id;
+					zConfirm(L('确认删除自定义应用「' + nm + '」及其关联的 QoS 规则？', 'Delete custom app "' + nm + '" and its linked QoS rules?'), { title: L('删除自定义应用', 'Delete Custom App'), confirmText: L('确认删除', 'Delete'), danger: true }).then(function(ok) {
+						if (!ok) return;
+						runBtn(btn, function() { return zrpc.callAppDel(id, 'yes'); }, function() {
+							setSigExpanded(null); delete sigState.sigCache[nm]; toast(L('已删除自定义应用「' + nm + '」', 'Deleted "' + nm + '"'), 'ok'); self.renderQos(true);
+						}, L('删除失败', 'Delete failed'), true);
+					});
+				});
+			});
+		};
+		var renderSigDetailPane = function(list) {
+			if (!sigDetailPaneEl) return;
+			var selName = sigState.expanded;
+			var appObj = findSigApp(selName, list);
+			if (!appObj) {
+				sigDetailPaneEl.innerHTML = '<div class="zora-sig-pane-empty">' + emptyBox(
+					(list && list.length)
+						? L('在左侧选择一个应用以查看和管理其识别规则', 'Select an app on the left to inspect and manage its rules')
+						: (sigState.filter === 'custom' ? L('暂无自定义应用特征', 'No custom app signatures yet') : L('无匹配的应用特征', 'No matching applications'))
+				) + '</div>';
+				return;
+			}
+			var disp = zrpc.stripEmoji(appObj.name) || appObj.name, mCnt = Number(appObj.manual) || 0, c = getCachedSig(appObj.name);
+			var ruleCnt = c.hit ? c.sigs.length : (Number(appObj.sigs) || 0);
+			var view = c.hit ? buildSigRulesView(appObj, c.sigs, c.excluded) : null;
+			var toolbarHtml = (view && view.totalAll > 0) ? renderSigRuleToolbarHtml(appObj, view.countText) : '';
+			var rulesHtml = view
+				? ('<div class="zora-sig-rule-rows" data-sig-rule-rows="1" data-sig-rule-app="' + esc(appObj.name) + '">' + view.rowsHtml + '</div>')
+				: ('<div class="zora-muted-note">' + esc(L('正在读取特征规则…', 'Loading signatures...')) + '</div>');
+			sigDetailPaneEl.innerHTML =
+				'<div class="zora-sig-pane-head">' +
+					'<div class="zora-sig-pane-title">' +
+						'<strong class="zora-sig-pane-name">' + esc(disp) + '</strong>' +
+						'<div class="zora-sig-pane-badges">' +
+							(appObj.custom ? dom.badge(L('自定义', 'Custom'), 'is-ok') : dom.badge(L('内置', 'Built-in'), '')) +
+							(mCnt > 0 ? dom.badge(L('手动 ' + mCnt, mCnt + ' manual'), 'is-accent tabular') : '') +
+							'<span class="zora-muted-note tabular">' + esc(L(ruleCnt + ' 条特征', ruleCnt + ' rules')) + '</span>' +
+						'</div>' +
+					'</div>' +
+					'<div class="zora-sig-pane-acts">' +
+						actBtn('+ ' + L('新增规则', 'Add Rule'), 'micro-pill is-live', { 'data-sig-quick-add': appObj.name }) +
+						(appObj.custom ? actBtn(L('删除自定义应用', 'Delete App'), 'btn-ghost is-xs is-danger-txt', { 'data-sig-del-whole': appObj.id, 'data-sig-del-name': appObj.name }) : '') +
+					'</div>' +
+				'</div>' +
+				toolbarHtml +
+				'<div class="zora-sig-pane-rules">' + rulesHtml + '</div>';
+			bindSigDetailActions(sigDetailPaneEl);
+		};
+		var ensureSigLoaded = function(nm, seq) {
+			if (!nm || sigInFlight[nm]) return;
+			sigInFlight[nm] = true;
+			safeCall(zrpc.callSigList(nm)).then(function(r) {
+				delete sigInFlight[nm];
+				sigState.sigCache[nm] = packSigCache(r);
+				if (!sigListEl || !sigListEl.isConnected || sigState.expanded !== nm) return;
+				if (seq != null && sigState.expandSeq !== seq) return;
+				renderSigList();
+			}).catch(function() { delete sigInFlight[nm]; });
+		};
+		renderSigList = function(animateName) {
 			if (!sigListEl) return;
 			updateSigCounts();
 			if (sigFilterSeg) sigFilterSeg.querySelectorAll('[data-sig-flt]').forEach(function(b) { b.classList.toggle('is-active', b.getAttribute('data-sig-flt') === sigState.filter); });
@@ -2992,26 +3212,34 @@ return baseclass.extend({
 				sigListEl.innerHTML = emptyBox(sigState.filter === 'custom'
 					? L('尚未添加自定义特征，点击右上角「+ 新增特征」或在首页「实时连接」点击「归类」即可创建', 'No custom signatures yet — click "+ Add Signature" or classify a flow on Overview')
 					: L('无匹配的应用特征', 'No matching applications'));
+				renderSigDetailPane([]);
 				return;
 			}
+			var isDesktop = isSigDesktop();
+			var expInList = !!(sigState.expanded && list.some(function(a) { return a.name === sigState.expanded; }));
+			if (isDesktop && !expInList) setSigExpanded(list[0].name);
+
 			var shown = list.slice(0, sigState.limit), html = shown.map(function(a) {
 				var disp = zrpc.stripEmoji(a.name) || a.name, isExp = (sigState.expanded === a.name), mCnt = Number(a.manual) || 0, detailHtml = '';
 				var startClosed = !!(animateName && animateName === a.name);
-				if (isExp) {
-					var cached = Object.prototype.hasOwnProperty.call(sigState.sigCache, a.name) ? sigState.sigCache[a.name] : null;
-					var cSigs = Array.isArray(cached) ? cached : (cached && Array.isArray(cached.sigs) ? cached.sigs : null);
-					var cExcl = (cached && !Array.isArray(cached) && Array.isArray(cached.excluded)) ? cached.excluded : [];
-					detailHtml = cSigs ? renderSigDetailHtml(a, cSigs, cExcl, startClosed) : ('<div class="zora-collapse' + (startClosed ? '' : ' is-open') + '" data-sig-collapse="1"><div class="zora-collapse-inner"><div class="zora-sig-detail"><span class="zora-muted-note">' + esc(L('正在读取特征规则…', 'Loading signatures...')) + '</span></div></div></div>');
+				if (isExp && !isDesktop) {
+					var c = getCachedSig(a.name);
+					detailHtml = c.hit ? renderSigDetailHtml(a, c.sigs, c.excluded, startClosed) : ('<div class="zora-collapse zora-sig-inline-collapse' + (startClosed ? '' : ' is-open') + '" data-sig-collapse="1"><div class="zora-collapse-inner"><div class="zora-sig-detail"><span class="zora-muted-note">' + esc(L('正在读取特征规则…', 'Loading signatures...')) + '</span></div></div></div>');
 				}
-				return '<div class="zora-sig-item' + (isExp ? ' is-open' : '') + '"><div class="zora-compact-row zora-sig-row" data-sig-toggle="' + esc(a.name) + '" aria-expanded="' + (isExp ? 'true' : 'false') + '"><div class="zora-compact-main">' +
+				return '<div class="zora-sig-item' + (isExp ? (isDesktop ? ' is-selected' : ' is-open is-selected') : '') + '"><div class="zora-compact-row zora-sig-row" data-sig-toggle="' + esc(a.name) + '" aria-expanded="' + (isExp ? 'true' : 'false') + '"><div class="zora-compact-main">' +
 					'<strong>' + esc(disp) + '</strong>' + (a.custom ? dom.badge(L('自定义', 'Custom'), 'is-ok') : '') +
 					(mCnt > 0 ? dom.badge(L('手动 ' + mCnt, mCnt + ' manual'), 'is-accent tabular') : '') +
 					'<span class="zora-muted-note tabular">' + esc(L((a.sigs || 0) + ' 条特征', (a.sigs || 0) + ' rules')) + '</span></div>' +
-					actBtn(isExp ? L('收起', 'Hide') : L('管理规则', 'Rules'), 'micro-pill is-xs' + (isExp ? ' is-active' : ''), { 'data-sig-toggle': a.name }) + '</div>' + detailHtml + '</div>';
+					actBtn(isExp ? L('收起', 'Hide') : L('管理规则', 'Rules'), 'micro-pill is-xs zora-sig-mob-btn' + (isExp ? ' is-active' : ''), { 'data-sig-toggle': a.name }) +
+					'<span class="zora-sig-chevron" aria-hidden="true">›</span></div>' + detailHtml + '</div>';
 			}).join('');
 			if (list.length > shown.length) html += '<div style="display:flex;justify-content:center;padding-top:6px;">' + actBtn(L('加载更多（还有 ' + (list.length - shown.length) + ' 个）', 'Show more (' + (list.length - shown.length) + ' remaining)'), 'micro-pill', { id: 'zora-sig-more-btn' }) + '</div>';
 			var prevScroll = sigListEl.scrollTop; sigListEl.innerHTML = html; sigListEl.scrollTop = prevScroll;
-			if (animateName) {
+			renderSigDetailPane(list);
+			if (sigState.expanded && !Object.prototype.hasOwnProperty.call(sigState.sigCache, sigState.expanded)) {
+				ensureSigLoaded(sigState.expanded, sigState.expandSeq);
+			}
+			if (animateName && !isDesktop) {
 				var colEl = sigListEl.querySelector('[data-sig-collapse="1"]');
 				if (colEl) {
 					void colEl.offsetHeight;
@@ -3028,12 +3256,38 @@ return baseclass.extend({
 					ev.stopPropagation();
 					var nm = el.getAttribute('data-sig-toggle') || ''; if (!nm) return;
 					var seq = (sigState.expandSeq = (sigState.expandSeq || 0) + 1);
+					if (isSigDesktop()) {
+						var hasCachedDesk = Object.prototype.hasOwnProperty.call(sigState.sigCache, nm);
+						if (sigState.expanded === nm) {
+							if (!hasCachedDesk) ensureSigLoaded(nm, seq);
+							return;
+						}
+						setSigExpanded(nm);
+						renderSigList();
+						if (hasCachedDesk) {
+							var prevDesk = sigState.sigCache[nm];
+							safeCall(zrpc.callSigList(nm)).then(function(r) {
+								var nextDesk = packSigCache(r);
+								sigState.sigCache[nm] = nextDesk;
+								if (sigState.expandSeq !== seq || sigState.expanded !== nm || !sigListEl.isConnected) return;
+								if (JSON.stringify(nextDesk) === JSON.stringify(prevDesk)) return;
+								var activeInp = sigDetailPaneEl && sigDetailPaneEl.querySelector('[data-sig-rule-search]');
+								if (activeInp && document.activeElement === activeInp && activeInp.getAttribute('data-sig-rule-app') === nm) {
+									var appObj = findSigApp(nm, list);
+									if (appObj) updateSigRuleRows(sigDetailPaneEl, appObj);
+								} else {
+									renderSigDetailPane(list);
+								}
+							});
+						}
+						return;
+					}
 					if (sigState.expanded === nm) {
-						sigState.expanded = null;
+						setSigExpanded(null);
 						var itemEl = el.closest ? el.closest('.zora-sig-item') : null;
 						var colEl = itemEl ? itemEl.querySelector('[data-sig-collapse="1"]') : null;
 						if (colEl && !dom.prefersReducedMotion()) {
-							itemEl.classList.remove('is-open');
+							itemEl.classList.remove('is-open', 'is-selected');
 							var rowEl = itemEl.querySelector('.zora-sig-row');
 							if (rowEl) rowEl.setAttribute('aria-expanded', 'false');
 							var toggleBtn = itemEl.querySelector('button[data-sig-toggle]');
@@ -3059,7 +3313,7 @@ return baseclass.extend({
 					var hasCached = Object.prototype.hasOwnProperty.call(sigState.sigCache, nm);
 					if (hasCached) {
 						var prevPacked = sigState.sigCache[nm], openedAt = Date.now();
-						sigState.expanded = nm; renderSigList(nm);
+						setSigExpanded(nm); renderSigList(nm);
 						safeCall(zrpc.callSigList(nm)).then(function(r) {
 							var nextPacked = packSigCache(r);
 							sigState.sigCache[nm] = nextPacked;
@@ -3073,48 +3327,24 @@ return baseclass.extend({
 						safeCall(zrpc.callSigList(nm)).then(function(r) {
 							sigState.sigCache[nm] = packSigCache(r);
 							if (sigState.expandSeq !== seq || !sigListEl.isConnected) return;
-							sigState.expanded = nm; renderSigList(nm);
+							setSigExpanded(nm); renderSigList(nm);
 						});
 					}
 				});
 			});
-			sigListEl.querySelectorAll('[data-sig-quick-add]').forEach(function(btn) {
-				btn.addEventListener('click', function() {
-					var nm = btn.getAttribute('data-sig-quick-add') || '';
-					if (sigAddPanel) { setCollapseOpen(sigAddPanel, true); if (sigAddPanel.scrollIntoView) try { sigAddPanel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {} }
-					var nInp = gEl('zora-sig-name'), hInp = gEl('zora-sig-host');
-					if (nInp) nInp.value = nm; if (hInp) hInp.focus();
-				});
-			});
-			sigListEl.querySelectorAll('[data-sig-del-idx]').forEach(function(btn) {
-				btn.addEventListener('click', function() {
-					var nm = btn.getAttribute('data-sig-del-app') || '', idx = btn.getAttribute('data-sig-del-idx') || '';
-					zConfirm(L('确认删除应用「' + nm + '」的这条特征规则？', 'Delete this signature rule from "' + nm + '"?'), { title: L('删除特征规则', 'Delete Signature'), confirmText: L('确认删除', 'Delete'), danger: true }).then(function(ok) {
-						if (!ok) return;
-						runBtn(btn, function() { return zrpc.callSigDel(nm, idx).then(function() { return reloadSigApp(nm, false); }); },
-							function() { toast(L('已删除该条特征规则', 'Signature deleted'), 'ok'); renderSigList(); }, L('删除失败', 'Delete failed'), true);
-					});
-				});
-			});
-			sigListEl.querySelectorAll('[data-sig-restore]').forEach(function(btn) {
-				btn.addEventListener('click', function() {
-					var nm = btn.getAttribute('data-sig-restore') || ''; if (!nm) return;
-					runBtn(btn, function() { return zrpc.callSigRestore(nm).then(function() { return reloadSigApp(nm, false); }); },
-						function() { toast(L('已恢复「' + nm + '」的默认内置规则', 'Restored default rules for "' + nm + '"'), 'ok'); renderSigList(); }, L('恢复默认规则失败', 'Restore defaults failed'), true);
-				});
-			});
-			sigListEl.querySelectorAll('[data-sig-del-whole]').forEach(function(btn) {
-				btn.addEventListener('click', function() {
-					var id = btn.getAttribute('data-sig-del-whole') || '', nm = btn.getAttribute('data-sig-del-name') || id;
-					zConfirm(L('确认删除自定义应用「' + nm + '」及其关联的 QoS 规则？', 'Delete custom app "' + nm + '" and its linked QoS rules?'), { title: L('删除自定义应用', 'Delete Custom App'), confirmText: L('确认删除', 'Delete'), danger: true }).then(function(ok) {
-						if (!ok) return;
-						runBtn(btn, function() { return zrpc.callAppDel(id, 'yes'); }, function() {
-							sigState.expanded = null; delete sigState.sigCache[nm]; toast(L('已删除自定义应用「' + nm + '」', 'Deleted "' + nm + '"'), 'ok'); self.renderQos(true);
-						}, L('删除失败', 'Delete failed'), true);
-					});
-				});
-			});
+			if (!isDesktop) bindSigDetailActions(sigListEl);
 		};
+		if (window.matchMedia) {
+			var sigDesktopMq = window.matchMedia('(min-width: 1024px)');
+			var onSigDesktopChange = function() {
+				if (!sigListEl || !sigListEl.isConnected) {
+					if (sigDesktopMq.removeEventListener) sigDesktopMq.removeEventListener('change', onSigDesktopChange);
+					return;
+				}
+				renderSigList();
+			};
+			if (sigDesktopMq.addEventListener) sigDesktopMq.addEventListener('change', onSigDesktopChange);
+		}
 
 		if (sigFilterSeg) sigFilterSeg.querySelectorAll('[data-sig-flt]').forEach(function(btn) {
 			btn.addEventListener('click', function() { sigState.filter = btn.getAttribute('data-sig-flt') || 'all'; sigState.limit = 24; renderSigList(); });
@@ -3133,7 +3363,7 @@ return baseclass.extend({
 			runBtn(btn, function() {
 				return zrpc.callSigAdd(nm, proto, dport, host, ip).then(function(r) {
 					var finalName = (r && r.name) || nm;
-					sigState.filter = 'custom'; sigState.q = ''; if (sigSearchEl) sigSearchEl.value = ''; sigState.expanded = finalName;
+					sigState.filter = 'custom'; sigState.q = ''; if (sigSearchEl) sigSearchEl.value = ''; setSigExpanded(finalName);
 					['zora-sig-host', 'zora-sig-ip', 'zora-sig-dport'].forEach(function(id) { var el = gEl(id); if (el) el.value = ''; });
 					return reloadSigApp(finalName, true).then(function() { return finalName; });
 				});
@@ -5134,15 +5364,17 @@ return baseclass.extend({
 			safeCall(zrpc.callSelfCheck()),
 			safeCall(callStorageStatus()),
 			safeCall(zrpc.callFeaturesGet ? zrpc.callFeaturesGet() : Promise.resolve({})),
-			safeCall(zrpc.callCapabilities())
+			safeCall(zrpc.callCapabilities()),
+			safeCall(typeof zrpc.callSysHealth === 'function' ? zrpc.callSysHealth() : Promise.resolve({}))
 		]).then(function(res) {
 			if (self.section !== 'system') return;
 			if (res[3] && typeof res[3] === 'object') self.caps = res[3];
 			self.sysData = {
-				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '4.3.0' },
+				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '4.4.0' },
 				selfcheck: res[0] || {},
 				storage: res[1] || null,
-				featuresData: res[2] || {}
+				featuresData: res[2] || {},
+				health: res[4] || {}
 			};
 			self.paintPreservingScroll(silent, function() { self.paintSystem(); });
 			updPromise.then(function(upd) {
@@ -5681,7 +5913,7 @@ return baseclass.extend({
 		var s = this.sysData || {};
 		var upd = s.update || {};
 		var updBadge = this.renderUpdateStatusBadge(upd);
-		var curVer = upd.current || this.currentVersion || '4.3.0';
+		var curVer = upd.current || this.currentVersion || '4.4.0';
 		var canUpdate = !!(upd.has_update && upd.latest);
 		var updBody = (typeof upd.body === 'string') ? upd.body.trim() : '';
 		var notesVer = String(upd.latest || curVer).replace(/^[vV]/, '');
@@ -5709,34 +5941,55 @@ return baseclass.extend({
 			: '';
 		var storageParts = this.buildStorageParts(s.storage || null);
 
+		var updateCardHtml =
+			'<article class="bento-card zora-set-card">' +
+				'<div class="card-head" style="margin-bottom:10px;">' +
+					'<div style="min-width:0;flex:1;">' +
+						'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+							'<h2 class="card-title">' + esc(L('版本更新', 'Updates')) + '</h2>' +
+							'<span class="badge-pill ' + updBadge.cls + '" id="zora-upd-badge">' + esc(updBadge.text) + '</span>' +
+						'</div>' +
+						'<p class="zora-card-desc">' + esc(L('SHA-256 校验原地热更新，保留 /etc/zora 配置', 'SHA-256 verified hot update preserving /etc/zora config')) + '</p>' +
+					'</div>' +
+					'<div class="zora-btn-row">' +
+						'<button type="button" class="btn-tactile" id="zora-upd-check">' + esc(L('检查更新', 'Check Updates')) + '</button>' +
+						'<button type="button" class="btn-tactile is-primary" id="zora-upd-apply" data-version="' + esc(upd.latest || '') + '" ' + (canUpdate ? '' : 'disabled') + '>' + esc(L('立即更新', 'Update Now')) + '</button>' +
+					'</div>' +
+				'</div>' +
+				'<div class="zora-set-stack">' +
+					'<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;">' +
+						'<span style="color:var(--ink-secondary);font-weight:600;">' + esc(L('当前版本', 'Installed Version')) + ': <span class="mono" id="zora-upd-cur-ver" style="color:var(--ink-primary);">v' + esc(curVer) + '</span></span>' +
+						'<span class="zora-muted-note mono" id="zora-upd-checked">' + esc(L('上次检查', 'Last checked')) + ': ' + (upd.checked_at ? fmtTime(upd.checked_at) : esc(L('从未', 'Never'))) + (upd.has_update && upd.latest ? (' · ' + esc(L('最新', 'Latest')) + ': v' + esc(upd.latest)) : '') + '</span>' +
+					'</div>' +
+					updNotesHtml +
+					'<div id="zora-upd-progress" class="zora-muted-note mono" hidden></div>' +
+				'</div>' +
+			'</article>';
+
+		var backupCardHtml =
+			'<article class="bento-card zora-set-card">' +
+				'<div class="card-head">' +
+					'<div><h2 class="card-title">' + esc(L('配置备份', 'Backup')) + '</h2><p class="zora-card-desc">' + esc(L('导出或恢复 /etc/zora JSON 配置与规则列表', 'Export or restore /etc/zora configuration and rule sets')) + '</p></div>' +
+					'<button type="button" class="btn-tactile" id="zora-bk-export" style="flex-shrink:0;">' + esc(L('导出 JSON 备份', 'Export JSON Backup')) + '</button>' +
+				'</div>' +
+				'<div class="zora-set-stack">' +
+					'<div class="zora-field-label" style="margin-bottom:0;">' + esc(L('从备份恢复', 'Import & Restore')) + '</div>' +
+					'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+						'<label class="btn-tactile zora-file-label">' +
+							'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>' +
+							'<span>' + esc(L('选择 .json 备份…', 'Choose .json backup...')) + '</span>' +
+							'<input type="file" id="zora-bk-file" accept=".json,application/json" hidden>' +
+						'</label>' +
+						'<span class="zora-file-chip mono" id="zora-bk-file-chip">' + esc(L('未选择备份文件', 'No backup file selected')) + '</span>' +
+					'</div>' +
+					'<textarea class="zora-textarea mono" id="zora-bk-text" style="margin-top:0;" placeholder="' + esc(L('或在此粘贴备份 JSON 文本后点击「恢复配置」', 'Or paste backup JSON text here and click Restore')) + '"></textarea>' +
+					'<div class="zora-btn-row"><button type="button" class="btn-tactile is-primary" id="zora-bk-import-txt">' + esc(L('恢复配置', 'Restore')) + '</button></div>' +
+				'</div>' +
+			'</article>';
+
 		this.bodyEl.innerHTML =
 			'<div class="zora-settings-grid">' +
-				/* Top Card: Software Update (clean card surface, zero nested box-in-box) */
-				'<article class="bento-card zora-set-card" style="grid-column:1 / -1;">' +
-					'<div class="card-head" style="margin-bottom:10px;">' +
-						'<div style="min-width:0;flex:1;">' +
-							'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-								'<h2 class="card-title">' + esc(L('版本更新', 'Updates')) + '</h2>' +
-								'<span class="badge-pill ' + updBadge.cls + '" id="zora-upd-badge">' + esc(updBadge.text) + '</span>' +
-							'</div>' +
-							'<p class="zora-card-desc">' + esc(L('SHA-256 校验原地热更新，保留 /etc/zora 配置', 'SHA-256 verified hot update preserving /etc/zora config')) + '</p>' +
-						'</div>' +
-						'<div class="zora-btn-row">' +
-							'<button type="button" class="btn-tactile" id="zora-upd-check">' + esc(L('检查更新', 'Check Updates')) + '</button>' +
-							'<button type="button" class="btn-tactile is-primary" id="zora-upd-apply" data-version="' + esc(upd.latest || '') + '" ' + (canUpdate ? '' : 'disabled') + '>' + esc(L('立即更新', 'Update Now')) + '</button>' +
-						'</div>' +
-					'</div>' +
-					'<div class="zora-set-stack">' +
-						'<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;">' +
-							'<span style="color:var(--ink-secondary);font-weight:600;">' + esc(L('当前版本', 'Installed Version')) + ': <span class="mono" id="zora-upd-cur-ver" style="color:var(--ink-primary);">v' + esc(curVer) + '</span></span>' +
-							'<span class="zora-muted-note mono" id="zora-upd-checked">' + esc(L('上次检查', 'Last checked')) + ': ' + (upd.checked_at ? fmtTime(upd.checked_at) : esc(L('从未', 'Never'))) + (upd.has_update && upd.latest ? (' · ' + esc(L('最新', 'Latest')) + ': v' + esc(upd.latest)) : '') + '</span>' +
-						'</div>' +
-						updNotesHtml +
-						'<div id="zora-upd-progress" class="zora-muted-note mono" hidden></div>' +
-					'</div>' +
-				'</article>' +
-
-				/* Full-width Card: Self-Check (all 13 checks visible in crisp 2-column grid, zero clipping) */
+				/* Row 1 (Full Width): Self-Check (3-col on wide desktop >= 1100px, 2-col 760-1099px, 1-col < 760px) */
 				'<article class="bento-card zora-set-card" style="grid-column:1 / -1;">' +
 					'<div class="card-head">' +
 						'<div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><h2 class="card-title">' + esc(L('健康自检', 'Self-Check')) + '</h2><span class="badge-pill tabular">' + checks.length + '</span>' + ebpfPillHtml + '</div><p class="zora-card-desc">' + esc(L('内核集合、规则链与关键依赖巡检', 'Kernel sets, nftables chains, and dependency checks')) + '</p></div>' +
@@ -5745,7 +5998,7 @@ return baseclass.extend({
 							'<button type="button" class="btn-tactile" id="zora-sc-sync">' + esc(L('内核同步', 'Sync')) + '</button>' +
 						'</div>' +
 					'</div>' +
-					'<div class="zora-check-grid zora-form-grid-2" style="display:grid;max-height:none;overflow:visible;gap:8px;">' +
+					'<div class="zora-check-grid">' +
 						checks.map(function(c) {
 							var isOptMissing = !!(c.optional && c.installed === false);
 							var ok = !!c.ok;
@@ -5772,7 +6025,7 @@ return baseclass.extend({
 					'</div>' +
 				'</article>' +
 
-				/* Left Column: Plug-and-Play Modules + Backup + Diagnostics */
+				/* Row 2 Left Column: Plug-and-Play Modules + Probe Targets */
 				'<div class="zora-settings-stack">' +
 					'<article class="bento-card zora-set-card" id="zora-sys-features-card">' +
 						(function() {
@@ -5842,26 +6095,6 @@ return baseclass.extend({
 						})() +
 					'</article>' +
 
-					'<article class="bento-card zora-set-card">' +
-						'<div class="card-head">' +
-							'<div><h2 class="card-title">' + esc(L('配置备份', 'Backup')) + '</h2><p class="zora-card-desc">' + esc(L('导出或恢复 /etc/zora JSON 配置与规则列表', 'Export or restore /etc/zora configuration and rule sets')) + '</p></div>' +
-							'<button type="button" class="btn-tactile" id="zora-bk-export" style="flex-shrink:0;">' + esc(L('导出 JSON 备份', 'Export JSON Backup')) + '</button>' +
-						'</div>' +
-						'<div class="zora-set-stack">' +
-							'<div class="zora-field-label" style="margin-bottom:0;">' + esc(L('从备份恢复', 'Import & Restore')) + '</div>' +
-							'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-								'<label class="btn-tactile zora-file-label">' +
-									'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>' +
-									'<span>' + esc(L('选择 .json 备份…', 'Choose .json backup...')) + '</span>' +
-									'<input type="file" id="zora-bk-file" accept=".json,application/json" hidden>' +
-								'</label>' +
-								'<span class="zora-file-chip mono" id="zora-bk-file-chip">' + esc(L('未选择备份文件', 'No backup file selected')) + '</span>' +
-							'</div>' +
-							'<textarea class="zora-textarea mono" id="zora-bk-text" style="margin-top:0;" placeholder="' + esc(L('或在此粘贴备份 JSON 文本后点击「恢复配置」', 'Or paste backup JSON text here and click Restore')) + '"></textarea>' +
-							'<div class="zora-btn-row"><button type="button" class="btn-tactile is-primary" id="zora-bk-import-txt">' + esc(L('恢复配置', 'Restore')) + '</button></div>' +
-						'</div>' +
-					'</article>' +
-
 					'<article class="bento-card zora-set-card" id="zora-sys-diag-card">' +
 						'<div class="card-head">' +
 							'<div><h2 class="card-title">' + esc(L('探测节点', 'Probe Targets')) + '</h2><p class="zora-card-desc">' + esc(L('自定义 NAT FullCone (STUN) 与服务连通探测节点（供网关、延迟与分流诊断卡片使用）', 'Customize NAT FullCone (STUN) and connectivity probe targets for Gateway, Latency & Split-Routing cards')) + '</p></div>' +
@@ -5913,8 +6146,9 @@ return baseclass.extend({
 					'</article>' +
 				'</div>' +
 
-				/* Right Column: Storage & Data */
+				/* Row 2 Right Column: Updates + Storage & Data + Backup */
 				'<div class="zora-settings-stack">' +
+					updateCardHtml +
 					'<article class="bento-card zora-set-card" id="zora-sys-storage-card">' +
 						'<div class="card-head">' +
 							'<div style="min-width:0;flex:1;">' +
@@ -5940,45 +6174,66 @@ return baseclass.extend({
 							var pev = pol.evlog_max_lines || 800;
 							var pdl = pol.dns_log_max_rows || 2000;
 							var pfl = pol.flow_log_max_rows || 2000;
+							var pts2s = pol.timeslice_2s_minutes != null && isFinite(Number(pol.timeslice_2s_minutes)) ? Number(pol.timeslice_2s_minutes) : 5;
+							var ptsBsecRaw = pol.timeslice_bucket_sec != null && isFinite(Number(pol.timeslice_bucket_sec)) ? Number(pol.timeslice_bucket_sec) : 60;
+							var ptsBsec = ptsBsecRaw <= 20 ? 10 : (ptsBsecRaw <= 45 ? 30 : 60);
 							var ptsH = pol.timeslice_1m_hours != null && isFinite(Number(pol.timeslice_1m_hours)) ? Number(pol.timeslice_1m_hours) : 24;
 							var ptsF = pol.timeslice_1m_max_flows != null && isFinite(Number(pol.timeslice_1m_max_flows)) ? Number(pol.timeslice_1m_max_flows) : 50;
 							var ptsA = pol.timeslice_archive_days != null && isFinite(Number(pol.timeslice_archive_days)) ? Number(pol.timeslice_archive_days) : 0;
-							var tsHOpts = [
-								{ v: 0, l: zi18n.t('st.ts_1m_off') },
-								{ v: 6, l: '6h' },
-								{ v: 24, l: '24h' },
-								{ v: 48, l: '48h' }
-							];
-							var tsFOpts = [
-								{ v: 20,  l: L('20 条/分（省内存）', '20 / min (low RAM)') },
-								{ v: 50,  l: L('50 条/分（默认）', '50 / min (default)') },
-								{ v: 100, l: L('100 条/分', '100 / min') },
-								{ v: 250, l: L('250 条/分（高精）', '250 / min (high detail)') },
-								{ v: 500, l: L('500 条/分（近似全量）', '500 / min (near-full)') }
-							];
-							if (tsFOpts.every(function(o) { return o.v !== ptsF; }) && ptsF >= 10 && ptsF <= 500) {
-								tsFOpts.push({ v: ptsF, l: L(ptsF + ' 条/分', ptsF + ' / min') });
-								tsFOpts.sort(function(a, b) { return a.v - b.v; });
-							}
-							var tsAOpts = [
-								{ v: 0,   l: zi18n.t('st.ts_archive_off') },
-								{ v: 7,   l: L('7 天', '7d') },
-								{ v: 30,  l: L('30 天', '30d') },
-								{ v: 90,  l: L('90 天', '90d') },
-								{ v: 180, l: L('180 天（半年）', '180d (6 mo)') },
-								{ v: 365, l: L('365 天（一年）', '365d (1 yr)') }
-							];
-							if (tsAOpts.every(function(o) { return o.v !== ptsA; }) && ptsA > 0 && ptsA <= 365) {
-								tsAOpts.push({ v: ptsA, l: L(ptsA + ' 天', ptsA + 'd') });
-								tsAOpts.sort(function(a, b) { return a.v - b.v; });
-							}
-							var tsPerDayMb = Math.max(0.6, (ptsF * 0.045)).toFixed(1);
-							var tsTotalMb = Math.round(Number(tsPerDayMb) * ptsA);
-							var tsEstMb = ptsH === 0 ? 0 : Math.max(0.5, (ptsH * 60 * (2.2 + ptsF * 0.14)) / 1024).toFixed(1);
-							var tsEstTxt = ptsA > 0
-								? zi18n.t('st.ts_archive_est', { mb: tsPerDayMb, days: ptsA, tot: tsTotalMb })
-								: zi18n.t('st.ts_1m_mem_est', { mb: tsEstMb });
-							var tsDescTxt = ptsA > 0 ? zi18n.t('st.ts_archive_days_desc') : zi18n.t('st.ts_1m_hours_desc');
+							var fmtDays = function(v) { return L(v + ' 天', v + 'd'); };
+							var fmtKb = function(v) { return v < 1024 ? (v + ' KB') : ((v % 1024 === 0 ? (v / 1024) : (v / 1024).toFixed(1)) + ' MB'); };
+							var fmtRows = function(v) { return L(Number(v).toLocaleString('en-US') + ' 条', Number(v).toLocaleString('en-US')); };
+							var fmtMin = function(v) { return L(v + ' 分钟', v + ' min'); };
+							var fmtBsec = function(v) { return v <= 20 ? zi18n.t('st.ts_bsec_10') : (v <= 45 ? zi18n.t('st.ts_bsec_30') : zi18n.t('st.ts_bsec_60')); };
+							var fmtTsH = function(v, arch) { return arch > 0 ? zi18n.t('st.ts_1m_archived') : (v === 0 ? zi18n.t('st.ts_off') : (v + 'h')); };
+							var fmtTsF = function(v) { return L(v + ' 条/切片', v + ' / slice'); };
+							var fmtTsA = function(v) { return v === 0 ? zi18n.t('st.ts_archive_off_short') : fmtDays(v); };
+							var buildStops = function(base, savedVal, minV, maxV) {
+								var arr = base.slice();
+								var sv = Number(savedVal);
+								if (isFinite(sv) && sv >= minV && sv <= maxV && arr.indexOf(sv) === -1) {
+									arr.push(sv);
+									arr.sort(function(a, b) { return a - b; });
+								}
+								var idx = arr.indexOf(sv);
+								if (idx === -1) {
+									idx = 0;
+									for (var i = 0; i < arr.length; i++) {
+										if (Math.abs(arr[i] - sv) < Math.abs(arr[idx] - sv)) idx = i;
+									}
+								}
+								return { stops: arr, idx: idx, val: arr[idx] };
+							};
+							var pctOf = function(v, mn, mx) {
+								return mx > mn ? Math.max(0, Math.min(100, ((v - mn) / (mx - mn)) * 100)).toFixed(2) + '%' : '0%';
+							};
+							var renderSlider = function(o) {
+								var isDisc = !!o.stops;
+								var mn = isDisc ? 0 : o.min;
+								var mx = isDisc ? (o.stops.length - 1) : o.max;
+								var st = isDisc ? 1 : (o.step || 1);
+								var rawV = isDisc ? o.idx : o.val;
+								var pct = pctOf(rawV, mn, mx);
+								return '<div class="zora-sp-slider-field' + (o.disabled ? ' is-disabled' : '') + '" data-sp-field="' + o.id + '"' +
+									(o.full ? ' style="grid-column:1 / -1;"' : '') +
+									(o.title ? ' title="' + esc(o.title) + '"' : '') + '>' +
+									'<div class="zora-sp-slider-top">' +
+										'<label class="zora-sp-slider-lbl" for="' + o.id + '">' + esc(o.label) + '</label>' +
+										'<span class="zora-sp-slider-val mono tabular" data-sp-val="' + o.id + '">' + esc(o.valText) + '</span>' +
+									'</div>' +
+									'<input type="range" class="zora-sp-range" id="' + o.id + '" min="' + mn + '" max="' + mx + '" step="' + st + '" value="' + esc(rawV) + '"' +
+										(isDisc ? ' data-sp-stops="' + o.stops.join(',') + '"' : '') +
+										(o.disabled ? ' disabled' : '') +
+										' style="--pct:' + pct + ';">' +
+								'</div>';
+							};
+							var kbStop = buildStops([64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384], pkb, 64, 16384);
+							var evStop = buildStops([200, 400, 800, 1500, 3000, 5000, 10000, 20000], pev, 200, 20000);
+							var dlStop = buildStops([500, 1000, 2000, 5000, 10000, 20000], pdl, 500, 20000);
+							var flStop = buildStops([500, 1000, 2000, 5000, 10000, 20000], pfl, 500, 20000);
+							var tsAStop = buildStops([0, 3, 7, 14, 30, 60, 90, 120, 180, 270, 365], ptsA, 0, 365);
+							var tsOff = (ptsH === 0 && ptsA === 0);
+							var tsHDisabled = (ptsA > 0);
 							return '<div class="zora-st-policy-box" id="zora-st-policy-box">' +
 								'<div class="zora-st-policy-head">' +
 									'<span class="zora-field-label" style="margin:0;">' + esc(L('保留策略与回滚上限', 'Retention & Rollover Policy')) + '</span>' +
@@ -5990,31 +6245,73 @@ return baseclass.extend({
 									'</div>' +
 								'</div>' +
 								'<div class="zora-form-grid-2">' +
-									'<label class="zora-field"><span>' + esc(L('1m 精细流量保留 (1–90 天)', '1m Traffic Retention (1–90d)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-1m" min="1" max="90" value="' + esc(p1m) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('1h 小时趋势保留 (7–365 天)', '1h Traffic Retention (7–365d)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-1h" min="7" max="365" value="' + esc(p1h) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('1d 日趋势保留 (30–730 天)', '1d Traffic Retention (30–730d)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-1d" min="30" max="730" value="' + esc(p1d) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('代理账本日明细 (7–365 天)', 'Proxy Ledger Daily (7–365d)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-ld" min="7" max="365" value="' + esc(pld) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('应用/设备统计 (3–365 天)', 'App & Device Stats (3–365d)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-app" min="3" max="365" value="' + esc(pap) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('离线终端记录 (1–365 天)', 'Offline Presence (1–365d)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-pr" min="1" max="365" value="' + esc(ppr) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('DNS 拦截历史 (1–365 天)', 'DNS Block History (1–365d)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-dh" min="1" max="365" value="' + esc(pdh) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('延迟监测历史 (1–90 天)', 'Latency History (1–90d)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-wp" min="1" max="90" value="' + esc(pwp) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('日志回滚上限 (64–16384 KB)', 'Log Rollover Cap (64–16384 KB)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-kb" min="64" max="16384" step="64" value="' + esc(pkb) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('事件日志条数上限 (200–20000)', 'Event Log Max Lines (200–20000)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-ev" min="200" max="20000" step="100" value="' + esc(pev) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('DNS 查询日志条数 (500–20000)', 'DNS Query Log Rows (500–20000)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-dl" min="500" max="20000" step="100" value="' + esc(pdl) + '"></label>' +
-									'<label class="zora-field"><span>' + esc(L('连接流日志条数 (500–20000)', 'Flow History Rows (500–20000)')) + '</span><input type="number" class="zora-input tabular" id="zora-sp-fl" min="500" max="20000" step="100" value="' + esc(pfl) + '"></label>' +
-									'<label class="zora-field" title="' + esc(zi18n.t('st.ts_1m_hours_desc')) + '"><span>' + esc(zi18n.t('st.ts_1m_hours')) + '</span><select class="zora-select tabular" id="zora-sp-ts1m-h">' +
-										tsHOpts.map(function(o) { return '<option value="' + o.v + '"' + (ptsH === o.v ? ' selected' : '') + '>' + esc(o.l) + '</option>'; }).join('') +
-									'</select></label>' +
-									'<label class="zora-field" title="' + esc(zi18n.t('st.ts_1m_flows_desc')) + '"><span>' + esc(zi18n.t('st.ts_1m_flows')) + '</span><select class="zora-select tabular" id="zora-sp-ts1m-f"' + ((ptsH === 0 && ptsA === 0) ? ' disabled' : '') + '>' +
-										tsFOpts.map(function(o) { return '<option value="' + o.v + '"' + (ptsF === o.v ? ' selected' : '') + '>' + esc(o.l) + '</option>'; }).join('') +
-									'</select></label>' +
-									'<label class="zora-field" style="grid-column:1 / -1;" title="' + esc(zi18n.t('st.ts_archive_days_desc')) + '"><span>' + esc(zi18n.t('st.ts_archive_days')) + '</span><select class="zora-select tabular" id="zora-sp-ts-archive">' +
-										tsAOpts.map(function(o) { return '<option value="' + o.v + '"' + (ptsA === o.v ? ' selected' : '') + '>' + esc(o.l) + '</option>'; }).join('') +
-									'</select></label>' +
+									renderSlider({ id: 'zora-sp-1m',  label: L('1m 精细流量', '1m Traffic'),        min: 1,  max: 90,  step: 1, val: p1m, valText: fmtDays(p1m) }) +
+									renderSlider({ id: 'zora-sp-1h',  label: L('1h 小时趋势', '1h Traffic'),        min: 7,  max: 365, step: 1, val: p1h, valText: fmtDays(p1h) }) +
+									renderSlider({ id: 'zora-sp-1d',  label: L('1d 日趋势', '1d Traffic'),          min: 30, max: 730, step: 5, val: p1d, valText: fmtDays(p1d) }) +
+									renderSlider({ id: 'zora-sp-ld',  label: L('代理账本日明细', 'Proxy Ledger'),   min: 7,  max: 365, step: 1, val: pld, valText: fmtDays(pld) }) +
+									renderSlider({ id: 'zora-sp-app', label: L('应用/设备统计', 'App & Device'),    min: 3,  max: 365, step: 1, val: pap, valText: fmtDays(pap) }) +
+									renderSlider({ id: 'zora-sp-pr',  label: L('离线终端记录', 'Offline Presence'), min: 1,  max: 365, step: 1, val: ppr, valText: fmtDays(ppr) }) +
+									renderSlider({ id: 'zora-sp-dh',  label: L('DNS 拦截历史', 'DNS Block History'),min: 1,  max: 365, step: 1, val: pdh, valText: fmtDays(pdh) }) +
+									renderSlider({ id: 'zora-sp-wp',  label: L('延迟监测历史', 'Latency History'),  min: 1,  max: 90,  step: 1, val: pwp, valText: fmtDays(pwp) }) +
+									renderSlider({ id: 'zora-sp-kb',  label: L('日志回滚上限', 'Log Rollover Cap'), stops: kbStop.stops, idx: kbStop.idx, valText: fmtKb(kbStop.val) }) +
+									renderSlider({ id: 'zora-sp-ev',  label: L('事件日志条数', 'Event Log Lines'),  stops: evStop.stops, idx: evStop.idx, valText: fmtRows(evStop.val) }) +
+									renderSlider({ id: 'zora-sp-dl',  label: L('DNS 查询日志', 'DNS Query Log'),    stops: dlStop.stops, idx: dlStop.idx, valText: fmtRows(dlStop.val) }) +
+									renderSlider({ id: 'zora-sp-fl',  label: L('连接流日志', 'Flow History Log'),   stops: flStop.stops, idx: flStop.idx, valText: fmtRows(flStop.val) }) +
 								'</div>' +
-								'<div class="zora-muted-note" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px;">' +
-									'<span id="zora-sp-ts1m-desc">' + esc(tsDescTxt) + '</span>' +
-									'<span class="mono tabular" id="zora-sp-ts1m-est" style="color:var(--ink-secondary);font-weight:600;">' + esc(tsEstTxt) + '</span>' +
+								'<div class="zora-ts-cfg-box" id="zora-ts-cfg-box">' +
+									'<div class="zora-ts-cfg-head">' +
+										'<span class="zora-field-label" style="margin:0;">' + esc(zi18n.t('st.ts_tier_label')) + '</span>' +
+										'<div class="zora-ts-tiers">' +
+											'<button type="button" class="micro-pill is-xs" data-ts-tier="low_ram">' + esc(zi18n.t('st.ts_tier_low')) + '</button>' +
+											'<button type="button" class="micro-pill is-xs" data-ts-tier="balanced">' + esc(zi18n.t('st.ts_tier_bal')) + '</button>' +
+											'<button type="button" class="micro-pill is-xs" data-ts-tier="aggressive">' + esc(zi18n.t('st.ts_tier_agg')) + '</button>' +
+											'<span class="zora-ts-custom-tag" id="zora-ts-tier-custom" hidden>' + esc(zi18n.t('st.ts_tier_custom')) + '</span>' +
+										'</div>' +
+									'</div>' +
+									'<div class="zora-form-grid-2">' +
+										renderSlider({ id: 'zora-sp-ts2s-m', label: zi18n.t('st.ts_2s_min'), title: zi18n.t('st.ts_2s_min_desc'), min: 5, max: 60, step: 5, val: pts2s, valText: fmtMin(pts2s) }) +
+										'<div class="zora-sp-slider-field zora-sp-seg-field' + (tsOff ? ' is-disabled' : '') + '" data-sp-field="zora-sp-ts-bsec" title="' + esc(zi18n.t('st.ts_bucket_sec_desc')) + '">' +
+											'<div class="zora-sp-slider-top">' +
+												'<span class="zora-sp-slider-lbl">' + esc(zi18n.t('st.ts_bucket_sec')) + '</span>' +
+												'<span class="zora-sp-slider-val mono tabular" data-sp-val="zora-sp-ts-bsec">' + esc(tsOff ? zi18n.t('st.ts_off') : fmtBsec(ptsBsec)) + '</span>' +
+											'</div>' +
+											'<div class="seg-control zora-mini-seg zora-ts-bsec-seg" id="zora-sp-ts-bsec" data-ts-bsec="' + ptsBsec + '" role="group" aria-label="' + esc(zi18n.t('st.ts_bucket_sec')) + '">' +
+												[10, 30, 60].map(function(v) {
+													var on = ptsBsec === v;
+													return '<button type="button" class="seg-btn' + (on ? ' is-active' : '') + '" data-ts-bsec-opt="' + v + '" aria-pressed="' + (on ? 'true' : 'false') + '"' + (tsOff ? ' disabled' : '') + '>' + esc(fmtBsec(v)) + '</button>';
+												}).join('') +
+											'</div>' +
+										'</div>' +
+										renderSlider({ id: 'zora-sp-ts1m-h', label: zi18n.t('st.ts_1m_hours'), title: zi18n.t('st.ts_1m_hours_desc'), min: 0, max: 48, step: 6, val: ptsH, valText: fmtTsH(ptsH, ptsA), disabled: tsHDisabled }) +
+										renderSlider({ id: 'zora-sp-ts1m-f', label: zi18n.t('st.ts_1m_flows'), title: zi18n.t('st.ts_1m_flows_desc'), min: 10, max: 500, step: 10, val: ptsF, valText: fmtTsF(ptsF), disabled: tsOff }) +
+										renderSlider({ id: 'zora-sp-ts-archive', label: zi18n.t('st.ts_archive_days'), title: zi18n.t('st.ts_archive_days_desc'), stops: tsAStop.stops, idx: tsAStop.idx, valText: fmtTsA(tsAStop.val), full: true }) +
+									'</div>' +
+								'</div>' +
+								'<div class="zora-sp-budget" id="zora-ts-calc">' +
+									'<div class="zora-sp-budget-col">' +
+										'<div class="zora-ts-calc-top">' +
+											'<span class="zora-ts-calc-lbl">' + esc(zi18n.t('st.ts_calc_ram')) + '</span>' +
+											'<span class="zora-ts-calc-pct mono tabular" id="zora-ts-calc-ram-pct" hidden></span>' +
+										'</div>' +
+										'<div class="zora-ts-calc-val-row">' +
+											'<span class="zora-ts-calc-val mono tabular" id="zora-ts-calc-ram-val"></span>' +
+											'<span class="zora-ts-calc-delta mono tabular" id="zora-ts-calc-ram-delta" hidden></span>' +
+										'</div>' +
+										'<div class="zora-ts-meter"><div class="zora-ts-meter-fill is-ok" id="zora-ts-calc-ram-bar" style="width:2%;"></div></div>' +
+										'<div class="zora-ts-calc-sub" id="zora-ts-calc-ram-sub"></div>' +
+									'</div>' +
+									'<div class="zora-sp-budget-col">' +
+										'<div class="zora-ts-calc-top">' +
+											'<span class="zora-ts-calc-lbl">' + esc(zi18n.t('st.ts_calc_disk')) + '</span>' +
+											'<span class="zora-ts-calc-pct mono tabular" id="zora-ts-calc-disk-pct" hidden></span>' +
+										'</div>' +
+										'<div class="zora-ts-calc-val-row">' +
+											'<span class="zora-ts-calc-val mono tabular" id="zora-ts-calc-disk-val"></span>' +
+											'<span class="zora-ts-calc-delta mono tabular" id="zora-ts-calc-disk-delta" hidden></span>' +
+										'</div>' +
+										'<div class="zora-ts-meter"><div class="zora-ts-meter-fill is-ok" id="zora-ts-calc-disk-bar" style="width:2%;"></div></div>' +
+										'<div class="zora-ts-calc-sub" id="zora-ts-calc-disk-sub"></div>' +
+									'</div>' +
 								'</div>' +
 								'<div class="zora-btn-row" style="justify-content:space-between;align-items:center;">' +
 									'<span class="zora-muted-note">' + esc(L('调低上限后将立即裁剪超出部分，不影响网络转发', 'Lowering limits trims excess data immediately without interrupting LAN')) + '</span>' +
@@ -6030,6 +6327,7 @@ return baseclass.extend({
 							'</div>';
 						})() +
 					'</article>' +
+					backupCardHtml +
 				'</div>' +
 			'</div>';
 		/* Update Check & Apply handlers */
@@ -6494,67 +6792,380 @@ return baseclass.extend({
 		var stPolicyBox = document.getElementById('zora-st-policy-box');
 		if (stPolicyBox) {
 			var ST_PRESETS = {
-				lite:     { label: L('省空间', 'Compact'),    '1m': 2,  '1h': 14,  '1d': 30,  ld: 14,  app: 3,   pr: 3,   dh: 7,   wp: 3,  kb: 128,  ev: 400,   dl: 1000,  fl: 1000,  tsH: 6,  tsF: 20,  tsA: 0 },
-				balanced: { label: L('均衡 (默认)', 'Balanced'), '1m': 7,  '1h': 30,  '1d': 90,  ld: 35,  app: 7,   pr: 7,   dh: 30,  wp: 7,  kb: 256,  ev: 800,   dl: 2000,  fl: 2000,  tsH: 24, tsF: 50,  tsA: 0 },
-				halfyear: { label: L('半年归档', '6 Months'),   '1m': 30, '1h': 180, '1d': 365, ld: 180, app: 180, pr: 180, dh: 180, wp: 30, kb: 2048, ev: 3000,  dl: 5000,  fl: 5000,  tsH: 48, tsF: 50,  tsA: 0 },
-				year:     { label: L('年度满配', '1 Year+'),    '1m': 60, '1h': 365, '1d': 730, ld: 365, app: 365, pr: 365, dh: 365, wp: 90, kb: 8192, ev: 10000, dl: 10000, fl: 10000, tsH: 48, tsF: 100, tsA: 0 }
+				lite:     { label: L('省空间', 'Compact'),    '1m': 2,  '1h': 14,  '1d': 30,  ld: 14,  app: 3,   pr: 3,   dh: 7,   wp: 3,  kb: 128,  ev: 400,   dl: 1000,  fl: 1000,  ts2s: 5,  bsec: 60, tsH: 6,  tsF: 20,  tsA: 0 },
+				balanced: { label: L('均衡 (默认)', 'Balanced'), '1m': 7,  '1h': 30,  '1d': 90,  ld: 35,  app: 7,   pr: 7,   dh: 30,  wp: 7,  kb: 256,  ev: 800,   dl: 2000,  fl: 2000,  ts2s: 5,  bsec: 60, tsH: 24, tsF: 50,  tsA: 0 },
+				halfyear: { label: L('半年归档', '6 Months'),   '1m': 30, '1h': 180, '1d': 365, ld: 180, app: 180, pr: 180, dh: 180, wp: 30, kb: 2048, ev: 3000,  dl: 5000,  fl: 5000,  ts2s: 15, bsec: 30, tsH: 48, tsF: 50,  tsA: 7 },
+				year:     { label: L('年度满配', '1 Year+'),    '1m': 60, '1h': 365, '1d': 730, ld: 365, app: 365, pr: 365, dh: 365, wp: 90, kb: 8192, ev: 10000, dl: 10000, fl: 10000, ts2s: 30, bsec: 30, tsH: 48, tsF: 100, tsA: 30 }
+			};
+			var TS_TIERS = {
+				low_ram:    { label: zi18n.t('st.ts_tier_low'), ts2s: 5,  bsec: 60, tsH: 6,  tsF: 20,  tsA: 0 },
+				balanced:   { label: zi18n.t('st.ts_tier_bal'), ts2s: 15, bsec: 30, tsH: 24, tsF: 50,  tsA: 7 },
+				aggressive: { label: zi18n.t('st.ts_tier_agg'), ts2s: 60, bsec: 10, tsH: 24, tsF: 250, tsA: 14 }
+			};
+			var normBsec = function(v) {
+				var n = (v != null && isFinite(Number(v))) ? Number(v) : 60;
+				return n <= 20 ? 10 : (n <= 45 ? 30 : 60);
+			};
+			var getSpVal = function(id, fallback) {
+				var el = document.getElementById(id);
+				if (!el) return fallback;
+				if (id === 'zora-sp-ts-bsec') return normBsec(el.getAttribute('data-ts-bsec'));
+				var rawStops = el.getAttribute('data-sp-stops');
+				if (rawStops) {
+					var stops = rawStops.split(',').map(Number);
+					var idx = Math.max(0, Math.min(stops.length - 1, Math.round(Number(el.value) || 0)));
+					return isFinite(stops[idx]) ? stops[idx] : fallback;
+				}
+				var n = Number(el.value);
+				return isFinite(n) ? n : fallback;
 			};
 			var setSpVal = function(id, v) {
 				var el = document.getElementById(id);
-				if (el) el.value = String(v);
-			};
-			var syncTs1mEst = function() {
-				var hEl = document.getElementById('zora-sp-ts1m-h');
-				var fEl = document.getElementById('zora-sp-ts1m-f');
-				var aEl = document.getElementById('zora-sp-ts-archive');
-				var estEl = document.getElementById('zora-sp-ts1m-est');
-				var descEl = document.getElementById('zora-sp-ts1m-desc');
-				var hours = hEl ? (Number(hEl.value) || 0) : 0;
-				var maxFlows = fEl ? (Number(fEl.value) || 50) : 50;
-				var archiveDays = aEl ? (Number(aEl.value) || 0) : 0;
-				if (fEl) fEl.disabled = (hours === 0 && archiveDays === 0);
-				if (descEl) {
-					descEl.textContent = archiveDays > 0 ? zi18n.t('st.ts_archive_days_desc') : zi18n.t('st.ts_1m_hours_desc');
+				if (!el) return;
+				if (id === 'zora-sp-ts-bsec') {
+					var b = normBsec(v);
+					el.setAttribute('data-ts-bsec', String(b));
+					el.querySelectorAll('[data-ts-bsec-opt]').forEach(function(opt) {
+						var on = Number(opt.getAttribute('data-ts-bsec-opt')) === b;
+						opt.classList.toggle('is-active', on);
+						opt.setAttribute('aria-pressed', on ? 'true' : 'false');
+					});
+					return;
 				}
-				if (estEl) {
-					if (archiveDays > 0) {
-						var perDayMb = Math.max(0.6, (maxFlows * 0.045)).toFixed(1);
-						var totalMb = Math.round(Number(perDayMb) * archiveDays);
-						estEl.textContent = zi18n.t('st.ts_archive_est', { mb: perDayMb, days: archiveDays, tot: totalMb });
-					} else {
-						var estMb = hours === 0 ? 0 : Math.max(0.5, (hours * 60 * (2.2 + maxFlows * 0.14)) / 1024).toFixed(1);
-						estEl.textContent = zi18n.t('st.ts_1m_mem_est', { mb: estMb });
+				var rawStops = el.getAttribute('data-sp-stops');
+				if (rawStops) {
+					var stops = rawStops.split(',').map(Number);
+					var nv = Number(v);
+					if (isFinite(nv) && stops.indexOf(nv) === -1) {
+						stops.push(nv);
+						stops.sort(function(a, b) { return a - b; });
+						el.setAttribute('data-sp-stops', stops.join(','));
+						el.max = String(stops.length - 1);
+					}
+					var idx = stops.indexOf(nv);
+					if (idx === -1) idx = 0;
+					el.value = String(idx);
+					return;
+				}
+				el.value = String(v);
+			};
+			var fmtDays = function(v) { return L(v + ' 天', v + 'd'); };
+			var fmtKb = function(v) { return v < 1024 ? (v + ' KB') : ((v % 1024 === 0 ? (v / 1024) : (v / 1024).toFixed(1)) + ' MB'); };
+			var fmtRows = function(v) { return L(Number(v).toLocaleString('en-US') + ' 条', Number(v).toLocaleString('en-US')); };
+			var fmtMin = function(v) { return L(v + ' 分钟', v + ' min'); };
+			var fmtBsec = function(v) { return v <= 20 ? zi18n.t('st.ts_bsec_10') : (v <= 45 ? zi18n.t('st.ts_bsec_30') : zi18n.t('st.ts_bsec_60')); };
+			var fmtEstMb = function(mb) {
+				var v = Number(mb);
+				if (!isFinite(v) || v <= 0) return '0 MB';
+				if (v >= 1024) return (v / 1024).toFixed(2) + ' GB';
+				if (v < 0.1) return '<0.1 MB';
+				return v.toFixed(1) + ' MB';
+			};
+			var fmtPct = function(p) {
+				if (!isFinite(p) || p <= 0) return '0';
+				if (p < 0.1) return '<0.1';
+				if (p >= 10) return String(Math.round(p));
+				return p.toFixed(1);
+			};
+			var extractPolicy = function(src, fb) {
+				var s0 = src || {};
+				var f0 = fb || {};
+				var num = function(k, def) {
+					var v = s0[k] != null ? s0[k] : f0[k];
+					return (v != null && isFinite(Number(v))) ? Number(v) : def;
+				};
+				return {
+					'1m': num('traffic_1m_days', 7),
+					'1h': num('traffic_1h_days', 30),
+					'1d': num('traffic_1d_days', 90),
+					ld:   num('ledger_days', 35),
+					app:  num('app_days', 7),
+					pr:   num('presence_days', 7),
+					dh:   num('dnshits_days', 30),
+					wp:   num('wan_pulse_days', 7),
+					kb:   num('log_max_kb', 256),
+					ev:   num('evlog_max_lines', 800),
+					dl:   num('dns_log_max_rows', 2000),
+					fl:   num('flow_log_max_rows', 2000),
+					ts2s: num('timeslice_2s_minutes', 5),
+					bsec: normBsec(num('timeslice_bucket_sec', 60)),
+					tsH:  num('timeslice_1m_hours', 24),
+					tsF:  num('timeslice_1m_max_flows', 50),
+					tsA:  num('timeslice_archive_days', 0)
+				};
+			};
+			var readPolicy = function() {
+				return {
+					'1m': getSpVal('zora-sp-1m', 7),
+					'1h': getSpVal('zora-sp-1h', 30),
+					'1d': getSpVal('zora-sp-1d', 90),
+					ld:   getSpVal('zora-sp-ld', 35),
+					app:  getSpVal('zora-sp-app', 7),
+					pr:   getSpVal('zora-sp-pr', 7),
+					dh:   getSpVal('zora-sp-dh', 30),
+					wp:   getSpVal('zora-sp-wp', 7),
+					kb:   getSpVal('zora-sp-kb', 256),
+					ev:   getSpVal('zora-sp-ev', 800),
+					dl:   getSpVal('zora-sp-dl', 2000),
+					fl:   getSpVal('zora-sp-fl', 2000),
+					ts2s: getSpVal('zora-sp-ts2s-m', 5),
+					bsec: normBsec(getSpVal('zora-sp-ts-bsec', 60)),
+					tsH:  getSpVal('zora-sp-ts1m-h', 24),
+					tsF:  getSpVal('zora-sp-ts1m-f', 50),
+					tsA:  getSpVal('zora-sp-ts-archive', 0)
+				};
+			};
+			// Empirically calibrated x86_64-musl VmRSS & gzip archive model (R^2 >= 0.998)
+			var calcPolicyBudget = function(p) {
+				var d1m = p['1m'], d1h = p['1h'], d1d = p['1d'], dld = p.ld, dapp = p.app, dpr = p.pr, ddh = p.dh, dwp = p.wp;
+				var kb = p.kb, ev = p.ev, dl = p.dl, fl = p.fl;
+				var m2s = p.ts2s, bsec = normBsec(p.bsec), hours = p.tsH, flows = p.tsF, archiveDays = p.tsA;
+
+				// General logs & history: heap RSS + tmpfs JSONL ring copies + cached history
+				var genRam = (dl * 0.000445) + (fl * 0.000470) + (ev * 0.00028) +
+					((dl * 0.000203) + (fl * 0.000275)) +
+					(d1m * 0.0612 + d1h * 0.0276 + dapp * 0.025 + ddh * 0.012 + dwp * 0.040) / 1024;
+				var genFlash = (dl * 0.0000282) + (fl * 0.0000573) +
+					(d1m * 0.0612 + d1h * 0.0276 + d1d * 0.0015 + dld * 0.008 + dapp * 0.025 + dpr * 0.004 + ddh * 0.012 + dwp * 0.040) / 1024 +
+					(kb * 2) / 1024 + (ev * 0.00022) + 0.3;
+
+				// Time-Slice 2s ring (typical ~50 concurrent home flows vs 32-client saturated peak)
+				var effF_2s = Math.min(flows, 50);
+				var ram2sTyp = (m2s * 30 * (12.8 + effF_2s * 0.253)) / 1024;
+				var ram2sPeak = (m2s * 30 * (29.1 + flows * 0.253)) / 1024;
+
+				// Time-Slice aggregated ring (hourly flush oscillates 1.0x -> 2.0x fph when archiving)
+				var fph = 3600 / bsec;
+				var aggFramesTyp = archiveDays > 0 ? (1.5 * fph) : (hours * fph);
+				var aggFramesPeak = archiveDays > 0 ? (2.0 * fph) : (hours * fph);
+				var effF_agg = Math.min(flows, 84);
+				var ramAggTyp = (hours === 0 && archiveDays === 0) ? 0 : (aggFramesTyp * (22.9 + effF_agg * 0.178)) / 1024;
+				var ramAggPeak = (hours === 0 && archiveDays === 0) ? 0 : (aggFramesPeak * (29.3 + flows * 0.235)) / 1024;
+
+				// Time-Slice cold daily .jsonl.gz archive
+				var perDayTyp = archiveDays > 0 ? ((3.65 + 0.0407 * effF_agg) * (60 / bsec)) : 0;
+				var perDayPeak = archiveDays > 0 ? ((9.71 + 0.0375 * flows) * (60 / bsec)) : 0;
+				var diskTsTyp = archiveDays > 0 ? (perDayTyp * archiveDays) : 0;
+				var diskTsPeak = archiveDays > 0 ? (perDayPeak * archiveDays) : 0;
+
+				var ramTotal = Math.max(0.5, genRam + ram2sTyp + ramAggTyp);
+				var ramPeak = Math.max(0.5, genRam + ram2sPeak + ramAggPeak);
+				var diskTotal = Math.max(0, genFlash + diskTsTyp);
+				var diskPeak = Math.max(0, genFlash + diskTsPeak);
+				return {
+					genRam: genRam,
+					ram2s: ram2sTyp, ram2sPeak: ram2sPeak,
+					ramAgg: ramAggTyp, ramAggPeak: ramAggPeak,
+					ramTotal: ramTotal, ramPeak: ramPeak,
+					genDisk: genFlash,
+					diskPerDay: perDayTyp, diskPerDayPeak: perDayPeak,
+					diskArchive: diskTsTyp, diskArchivePeak: diskTsPeak,
+					diskTotal: diskTotal, diskPeak: diskPeak
+				};
+			};
+			var getRouterRamMb = function() {
+				var sysD = self.sysData || {};
+				var h = sysD.health || {};
+				var mem = (h.memory && typeof h.memory === 'object') ? h.memory : {};
+				if (Number(mem.total_kb) > 0) return Number(mem.total_kb) / 1024;
+				if (Number(h.mem_total_kb) > 0) return Number(h.mem_total_kb) / 1024;
+				var fd = sysD.featuresData || {};
+				if (Number(fd.mem_total_mb) > 0) return Number(fd.mem_total_mb);
+				return 0;
+			};
+			var getDiskAvailMb = function() {
+				var sysD = self.sysData || {};
+				var h = sysD.health || {};
+				var gwSt = (h.gateway && h.gateway.storage && typeof h.gateway.storage === 'object') ? h.gateway.storage : {};
+				if (Number(gwSt.avail_kb) > 0) return Number(gwSt.avail_kb) / 1024;
+				var st = sysD.storage || {};
+				if (st.mount && Number(st.mount.avail_bytes) > 0) return Number(st.mount.avail_bytes) / 1048576;
+				if (Number(st.avail_bytes) > 0) return Number(st.avail_bytes) / 1048576;
+				if (Number(st.flash_free_bytes) > 0) return Number(st.flash_free_bytes) / 1048576;
+				return 0;
+			};
+			var savedPolicy = extractPolicy((s.storage && s.storage.policy) || {});
+			var applyDeltaBadge = function(el, deltaMb) {
+				if (!el) return;
+				if (Math.abs(deltaMb) >= 0.1) {
+					var isUp = deltaMb > 0;
+					el.textContent = (isUp ? '+' : '-') + fmtEstMb(Math.abs(deltaMb));
+					el.className = 'zora-ts-calc-delta mono tabular ' + (isUp ? 'is-up' : 'is-down');
+					el.hidden = false;
+				} else {
+					el.textContent = '';
+					el.className = 'zora-ts-calc-delta mono tabular';
+					el.hidden = true;
+				}
+			};
+			var syncSliderUI = function(cur) {
+				var setValText = function(id, txt) {
+					var el = stPolicyBox.querySelector('[data-sp-val="' + id + '"]');
+					if (el) el.textContent = txt;
+				};
+				var setFieldDisabled = function(id, dis) {
+					var wrap = stPolicyBox.querySelector('[data-sp-field="' + id + '"]');
+					if (wrap) wrap.classList.toggle('is-disabled', !!dis);
+					var inp = document.getElementById(id);
+					if (inp && inp.tagName && inp.tagName.toLowerCase() === 'input') inp.disabled = !!dis;
+				};
+				setValText('zora-sp-1m', fmtDays(cur['1m']));
+				setValText('zora-sp-1h', fmtDays(cur['1h']));
+				setValText('zora-sp-1d', fmtDays(cur['1d']));
+				setValText('zora-sp-ld', fmtDays(cur.ld));
+				setValText('zora-sp-app', fmtDays(cur.app));
+				setValText('zora-sp-pr', fmtDays(cur.pr));
+				setValText('zora-sp-dh', fmtDays(cur.dh));
+				setValText('zora-sp-wp', fmtDays(cur.wp));
+				setValText('zora-sp-kb', fmtKb(cur.kb));
+				setValText('zora-sp-ev', fmtRows(cur.ev));
+				setValText('zora-sp-dl', fmtRows(cur.dl));
+				setValText('zora-sp-fl', fmtRows(cur.fl));
+				setValText('zora-sp-ts2s-m', fmtMin(cur.ts2s));
+				var tsOff = (cur.tsH === 0 && cur.tsA === 0);
+				var tsHDisabled = (cur.tsA > 0);
+				setFieldDisabled('zora-sp-ts-bsec', tsOff);
+				setValText('zora-sp-ts-bsec', tsOff ? zi18n.t('st.ts_off') : fmtBsec(cur.bsec));
+				var bsecSeg = document.getElementById('zora-sp-ts-bsec');
+				if (bsecSeg) {
+					bsecSeg.setAttribute('data-ts-bsec', String(cur.bsec));
+					bsecSeg.querySelectorAll('[data-ts-bsec-opt]').forEach(function(opt) {
+						var on = Number(opt.getAttribute('data-ts-bsec-opt')) === cur.bsec;
+						opt.classList.toggle('is-active', on);
+						opt.setAttribute('aria-pressed', on ? 'true' : 'false');
+						opt.disabled = tsOff;
+					});
+				}
+				setFieldDisabled('zora-sp-ts1m-h', tsHDisabled);
+				setValText('zora-sp-ts1m-h', tsHDisabled ? zi18n.t('st.ts_1m_archived') : (cur.tsH === 0 ? zi18n.t('st.ts_off') : (cur.tsH + 'h')));
+				setFieldDisabled('zora-sp-ts1m-f', tsOff);
+				setValText('zora-sp-ts1m-f', L(cur.tsF + ' 条/切片', cur.tsF + ' / slice'));
+				setValText('zora-sp-ts-archive', cur.tsA === 0 ? zi18n.t('st.ts_archive_off_short') : fmtDays(cur.tsA));
+				stPolicyBox.querySelectorAll('.zora-sp-range').forEach(function(r) {
+					var mn = Number(r.min), mx = Number(r.max), rv = Number(r.value);
+					var pct = mx > mn ? Math.max(0, Math.min(100, ((rv - mn) / (mx - mn)) * 100)) : 0;
+					r.style.setProperty('--pct', pct.toFixed(2) + '%');
+				});
+			};
+			var syncTs1mEst = function(curPol) {
+				var cur = curPol || readPolicy();
+				syncSliderUI(cur);
+				var customEl = document.getElementById('zora-ts-tier-custom');
+				var matchedTier = false;
+				stPolicyBox.querySelectorAll('[data-ts-tier]').forEach(function(b) {
+					var t = TS_TIERS[b.getAttribute('data-ts-tier')];
+					var match = !!(t && cur.ts2s === t.ts2s && cur.bsec === t.bsec && (t.tsA > 0 ? cur.tsA === t.tsA : (cur.tsA === 0 && cur.tsH === t.tsH)) && cur.tsF === t.tsF);
+					if (match) matchedTier = true;
+					b.classList.toggle('is-active', match);
+					b.setAttribute('aria-pressed', match ? 'true' : 'false');
+				});
+				if (customEl) customEl.hidden = matchedTier;
+
+				var est = calcPolicyBudget(cur);
+				var base = calcPolicyBudget(savedPolicy);
+
+				var ramValEl = document.getElementById('zora-ts-calc-ram-val');
+				var ramPctEl = document.getElementById('zora-ts-calc-ram-pct');
+				var ramBarEl = document.getElementById('zora-ts-calc-ram-bar');
+				var ramSubEl = document.getElementById('zora-ts-calc-ram-sub');
+				var ramDeltaEl = document.getElementById('zora-ts-calc-ram-delta');
+				if (ramValEl) ramValEl.textContent = '~' + fmtEstMb(est.ramTotal);
+				if (ramSubEl) ramSubEl.textContent = zi18n.t('st.ts_calc_ram_split', { gen: fmtEstMb(est.genRam), m2s: fmtEstMb(est.ram2s), agg: fmtEstMb(est.ramAgg), peak: fmtEstMb(est.ramPeak) });
+				applyDeltaBadge(ramDeltaEl, est.ramTotal - base.ramTotal);
+				var routerRamMb = getRouterRamMb();
+				if (routerRamMb > 0) {
+					var ramPct = (est.ramTotal / routerRamMb) * 100;
+					var ramPeakPct = (est.ramPeak / routerRamMb) * 100;
+					if (ramPctEl) {
+						ramPctEl.textContent = zi18n.t('st.ts_calc_of', { tot: fmtEstMb(routerRamMb), pct: fmtPct(ramPct) });
+						ramPctEl.hidden = false;
+					}
+					if (ramBarEl) {
+						ramBarEl.style.width = Math.max(2, Math.min(100, ramPct)).toFixed(1) + '%';
+						ramBarEl.className = 'zora-ts-meter-fill ' + ((ramPct > 15 || ramPeakPct > 40) ? 'is-danger' : ((ramPct >= 5 || ramPeakPct > 25) ? 'is-warn' : 'is-ok'));
+					}
+				} else {
+					if (ramPctEl) { ramPctEl.textContent = ''; ramPctEl.hidden = true; }
+					if (ramBarEl) {
+						var fbRamPct = Math.max(2, Math.min(100, (est.ramTotal / 128) * 100));
+						ramBarEl.style.width = fbRamPct.toFixed(1) + '%';
+						ramBarEl.className = 'zora-ts-meter-fill ' + ((est.ramTotal > 96 || est.ramPeak > 128) ? 'is-danger' : ((est.ramTotal >= 32 || est.ramPeak > 64) ? 'is-warn' : 'is-ok'));
+					}
+				}
+
+				var diskValEl = document.getElementById('zora-ts-calc-disk-val');
+				var diskPctEl = document.getElementById('zora-ts-calc-disk-pct');
+				var diskBarEl = document.getElementById('zora-ts-calc-disk-bar');
+				var diskSubEl = document.getElementById('zora-ts-calc-disk-sub');
+				var diskDeltaEl = document.getElementById('zora-ts-calc-disk-delta');
+				if (diskValEl) diskValEl.textContent = '~' + fmtEstMb(est.diskTotal);
+				applyDeltaBadge(diskDeltaEl, est.diskTotal - base.diskTotal);
+				if (diskSubEl) {
+					diskSubEl.textContent = cur.tsA > 0
+						? zi18n.t('st.ts_calc_disk_split', { gen: fmtEstMb(est.genDisk), arch: fmtEstMb(est.diskArchive), day: fmtEstMb(est.diskPerDay), days: cur.tsA, peak: fmtEstMb(est.diskPeak) })
+						: zi18n.t('st.ts_calc_disk_off', { gen: fmtEstMb(est.genDisk) });
+				}
+				var diskAvailMb = getDiskAvailMb();
+				if (diskAvailMb > 0) {
+					var diskPct = (est.diskTotal / diskAvailMb) * 100;
+					var diskPeakPct = (est.diskPeak / diskAvailMb) * 100;
+					if (diskPctEl) {
+						diskPctEl.textContent = zi18n.t('st.ts_calc_of_avail', { tot: fmtEstMb(diskAvailMb), pct: fmtPct(diskPct) });
+						diskPctEl.hidden = false;
+					}
+					if (diskBarEl) {
+						diskBarEl.style.width = Math.max(est.diskTotal > 0 ? 2 : 0, Math.min(100, diskPct)).toFixed(1) + '%';
+						diskBarEl.className = 'zora-ts-meter-fill ' + ((diskPct > 80 || diskPeakPct > 100) ? 'is-danger' : ((diskPct >= 50 || diskPeakPct > 90) ? 'is-warn' : 'is-ok'));
+					}
+				} else {
+					if (diskPctEl) { diskPctEl.textContent = ''; diskPctEl.hidden = true; }
+					if (diskBarEl) {
+						var fbDiskPct = Math.max(est.diskTotal > 0 ? 2 : 0, Math.min(100, (est.diskTotal / 1024) * 100));
+						diskBarEl.style.width = fbDiskPct.toFixed(1) + '%';
+						diskBarEl.className = 'zora-ts-meter-fill ' + ((est.diskTotal > 1024 || est.diskPeak > 2048) ? 'is-danger' : ((est.diskTotal >= 512 || est.diskPeak > 1024) ? 'is-warn' : 'is-ok'));
 					}
 				}
 			};
 			var syncPresetHighlight = function() {
-				syncTs1mEst();
-				var cur = {
-					'1m': Number((document.getElementById('zora-sp-1m') || {}).value),
-					'1h': Number((document.getElementById('zora-sp-1h') || {}).value),
-					'1d': Number((document.getElementById('zora-sp-1d') || {}).value),
-					ld:   Number((document.getElementById('zora-sp-ld') || {}).value),
-					app:  Number((document.getElementById('zora-sp-app') || {}).value),
-					pr:   Number((document.getElementById('zora-sp-pr') || {}).value),
-					dh:   Number((document.getElementById('zora-sp-dh') || {}).value),
-					wp:   Number((document.getElementById('zora-sp-wp') || {}).value),
-					kb:   Number((document.getElementById('zora-sp-kb') || {}).value),
-					ev:   Number((document.getElementById('zora-sp-ev') || {}).value),
-					dl:   Number((document.getElementById('zora-sp-dl') || {}).value),
-					fl:   Number((document.getElementById('zora-sp-fl') || {}).value),
-					tsH:  Number((document.getElementById('zora-sp-ts1m-h') || {}).value),
-					tsF:  Number((document.getElementById('zora-sp-ts1m-f') || {}).value),
-					tsA:  Number((document.getElementById('zora-sp-ts-archive') || {}).value)
-				};
+				var cur = readPolicy();
+				syncTs1mEst(cur);
 				stPolicyBox.querySelectorAll('[data-st-preset]').forEach(function(b) {
 					var p = ST_PRESETS[b.getAttribute('data-st-preset')];
-					var match = !!(p && cur['1m'] === p['1m'] && cur['1h'] === p['1h'] && cur['1d'] === p['1d'] && cur.ld === p.ld && cur.app === p.app && cur.pr === p.pr && cur.dh === p.dh && cur.wp === p.wp && cur.kb === p.kb && cur.ev === p.ev && cur.dl === p.dl && cur.fl === p.fl && cur.tsH === p.tsH && cur.tsF === p.tsF && cur.tsA === p.tsA);
+					var match = !!(p && cur['1m'] === p['1m'] && cur['1h'] === p['1h'] && cur['1d'] === p['1d'] && cur.ld === p.ld && cur.app === p.app && cur.pr === p.pr && cur.dh === p.dh && cur.wp === p.wp && cur.kb === p.kb && cur.ev === p.ev && cur.dl === p.dl && cur.fl === p.fl && cur.ts2s === p.ts2s && cur.bsec === p.bsec && (p.tsA > 0 ? cur.tsA === p.tsA : (cur.tsA === 0 && cur.tsH === p.tsH)) && cur.tsF === p.tsF);
 					b.classList.toggle('is-active', match);
 					b.setAttribute('aria-pressed', match ? 'true' : 'false');
 				});
 			};
 			stPolicyBox.addEventListener('input', syncPresetHighlight);
 			stPolicyBox.addEventListener('change', syncPresetHighlight);
+			var bsecSegEl = document.getElementById('zora-sp-ts-bsec');
+			if (bsecSegEl) {
+				bsecSegEl.addEventListener('click', function(ev) {
+					var btn = ev.target && ev.target.closest ? ev.target.closest('[data-ts-bsec-opt]') : null;
+					if (!btn || btn.disabled) return;
+					setSpVal('zora-sp-ts-bsec', Number(btn.getAttribute('data-ts-bsec-opt')));
+					syncPresetHighlight();
+					var sb = document.getElementById('zora-sp-save');
+					if (sb) sb.classList.add('is-dirty');
+					self.updateDirtyBar();
+				});
+			}
+			stPolicyBox.querySelectorAll('[data-ts-tier]').forEach(function(btn) {
+				btn.addEventListener('click', function() {
+					var t = TS_TIERS[btn.getAttribute('data-ts-tier')];
+					if (!t) return;
+					setSpVal('zora-sp-ts2s-m', t.ts2s);
+					setSpVal('zora-sp-ts-bsec', t.bsec);
+					setSpVal('zora-sp-ts1m-h', t.tsH);
+					setSpVal('zora-sp-ts1m-f', t.tsF);
+					setSpVal('zora-sp-ts-archive', t.tsA);
+					syncPresetHighlight();
+					var sb = document.getElementById('zora-sp-save');
+					if (sb) sb.classList.add('is-dirty');
+					self.updateDirtyBar();
+					toast(L('已填入「' + t.label + '」采样档位，点击「保存策略」生效', 'Applied "' + t.label + '" Time-Slice profile — click Save Policy to apply'), 'info');
+				});
+			});
 			stPolicyBox.querySelectorAll('[data-st-preset]').forEach(function(btn) {
 				btn.addEventListener('click', function() {
 					var p = ST_PRESETS[btn.getAttribute('data-st-preset')];
@@ -6571,6 +7182,8 @@ return baseclass.extend({
 					setSpVal('zora-sp-ev', p.ev);
 					setSpVal('zora-sp-dl', p.dl);
 					setSpVal('zora-sp-fl', p.fl);
+					setSpVal('zora-sp-ts2s-m', p.ts2s);
+					setSpVal('zora-sp-ts-bsec', p.bsec);
 					setSpVal('zora-sp-ts1m-h', p.tsH);
 					setSpVal('zora-sp-ts1m-f', p.tsF);
 					setSpVal('zora-sp-ts-archive', p.tsA);
@@ -6586,34 +7199,39 @@ return baseclass.extend({
 			if (spSaveBtn) {
 				spSaveBtn.addEventListener('click', function() {
 					var specs = [
-						{ id: 'zora-sp-1m',     key: 'traffic_1m_days',       min: 1,   max: 90,    label: L('1 分钟流量明细', '1m Traffic') },
-						{ id: 'zora-sp-1h',     key: 'traffic_1h_days',       min: 7,   max: 365,   label: L('小时流量历史', 'Hourly Traffic') },
-						{ id: 'zora-sp-1d',     key: 'traffic_1d_days',       min: 30,  max: 730,   label: L('每日流量汇总', 'Daily Traffic') },
-						{ id: 'zora-sp-ld',     key: 'ledger_days',           min: 7,   max: 365,   label: L('代理节点账本', 'Proxy Ledger') },
-						{ id: 'zora-sp-app',    key: 'app_days',              min: 3,   max: 365,   label: L('应用识别历史', 'App History') },
-						{ id: 'zora-sp-pr',     key: 'presence_days',         min: 1,   max: 365,   label: L('在线状态记录', 'Presence History') },
-						{ id: 'zora-sp-dh',     key: 'dnshits_days',          min: 1,   max: 365,   label: L('DNS 拦截历史', 'DNS Block History') },
-						{ id: 'zora-sp-wp',     key: 'wan_pulse_days',        min: 1,   max: 90,    label: L('延迟监测历史', 'Latency History') },
-						{ id: 'zora-sp-kb',     key: 'log_max_kb',            min: 64,  max: 16384, label: L('单日志上限 (KB)', 'Log Cap (KB)') },
-						{ id: 'zora-sp-ev',     key: 'evlog_max_lines',       min: 200, max: 20000, label: L('运行日志条数', 'Event Log Lines') },
-						{ id: 'zora-sp-dl',     key: 'dns_log_max_rows',      min: 500, max: 20000, label: L('DNS 查询日志条数', 'DNS Query Log Rows') },
-						{ id: 'zora-sp-fl',     key: 'flow_log_max_rows',     min: 500, max: 20000, label: L('连接流日志条数', 'Flow History Rows') },
-						{ id: 'zora-sp-ts1m-h', key: 'timeslice_1m_hours',    min: 0,   max: 48,    label: zi18n.t('st.ts_1m_hours') },
-						{ id: 'zora-sp-ts1m-f', key: 'timeslice_1m_max_flows', min: 10, max: 500,   label: zi18n.t('st.ts_1m_flows') },
-						{ id: 'zora-sp-ts-archive', key: 'timeslice_archive_days', min: 0, max: 365, label: zi18n.t('st.ts_archive_days') }
+						{ id: 'zora-sp-1m',         key: 'traffic_1m_days',        min: 1,   max: 90,    label: L('1 分钟流量明细', '1m Traffic') },
+						{ id: 'zora-sp-1h',         key: 'traffic_1h_days',        min: 7,   max: 365,   label: L('小时流量历史', 'Hourly Traffic') },
+						{ id: 'zora-sp-1d',         key: 'traffic_1d_days',        min: 30,  max: 730,   label: L('每日流量汇总', 'Daily Traffic') },
+						{ id: 'zora-sp-ld',         key: 'ledger_days',            min: 7,   max: 365,   label: L('代理节点账本', 'Proxy Ledger') },
+						{ id: 'zora-sp-app',        key: 'app_days',               min: 3,   max: 365,   label: L('应用识别历史', 'App History') },
+						{ id: 'zora-sp-pr',         key: 'presence_days',          min: 1,   max: 365,   label: L('在线状态记录', 'Presence History') },
+						{ id: 'zora-sp-dh',         key: 'dnshits_days',           min: 1,   max: 365,   label: L('DNS 拦截历史', 'DNS Block History') },
+						{ id: 'zora-sp-wp',         key: 'wan_pulse_days',         min: 1,   max: 90,    label: L('延迟监测历史', 'Latency History') },
+						{ id: 'zora-sp-kb',         key: 'log_max_kb',             min: 64,  max: 16384, label: L('单日志上限 (KB)', 'Log Cap (KB)') },
+						{ id: 'zora-sp-ev',         key: 'evlog_max_lines',        min: 200, max: 20000, label: L('运行日志条数', 'Event Log Lines') },
+						{ id: 'zora-sp-dl',         key: 'dns_log_max_rows',       min: 500, max: 20000, label: L('DNS 查询日志条数', 'DNS Query Log Rows') },
+						{ id: 'zora-sp-fl',         key: 'flow_log_max_rows',      min: 500, max: 20000, label: L('连接流日志条数', 'Flow History Rows') },
+						{ id: 'zora-sp-ts2s-m',     key: 'timeslice_2s_minutes',   min: 5,   max: 60,    label: zi18n.t('st.ts_2s_min') },
+						{ id: 'zora-sp-ts-bsec',    key: 'timeslice_bucket_sec',   min: 10,  max: 60,    label: zi18n.t('st.ts_bucket_sec'), snap: [10, 30, 60] },
+						{ id: 'zora-sp-ts1m-h',     key: 'timeslice_1m_hours',     min: 0,   max: 48,    label: zi18n.t('st.ts_1m_hours') },
+						{ id: 'zora-sp-ts1m-f',     key: 'timeslice_1m_max_flows', min: 10,  max: 500,   label: zi18n.t('st.ts_1m_flows') },
+						{ id: 'zora-sp-ts-archive', key: 'timeslice_archive_days', min: 0,   max: 365,   label: zi18n.t('st.ts_archive_days') }
 					];
 					var payload = {};
 					for (var si = 0; si < specs.length; si++) {
 						var spc = specs[si];
 						var el = document.getElementById(spc.id);
-						var rawVal = el ? String(el.value || '').trim() : '';
-						var n = rawVal !== '' ? Number(rawVal) : NaN;
+						var n = getSpVal(spc.id, NaN);
 						if (!isFinite(n) || n < spc.min || n > spc.max) {
 							toast(L(spc.label + ' 需在 ' + spc.min + '–' + spc.max + ' 范围内', spc.label + ' must be between ' + spc.min + ' and ' + spc.max), 'warn');
 							if (el) { try { el.focus(); } catch (err) {} }
 							return;
 						}
-						payload[spc.key] = Math.round(n);
+						var rounded = Math.round(n);
+						if (spc.snap && spc.snap.indexOf(rounded) === -1) {
+							rounded = rounded <= 20 ? 10 : (rounded <= 45 ? 30 : 60);
+						}
+						payload[spc.key] = rounded;
 					}
 					spSaveBtn.disabled = true;
 					zrpc.callStoragePolicySet(JSON.stringify(payload)).then(function(r) {
@@ -6630,9 +7248,13 @@ return baseclass.extend({
 						setSpVal('zora-sp-ev', pol.evlog_max_lines);
 						setSpVal('zora-sp-dl', pol.dns_log_max_rows != null ? pol.dns_log_max_rows : payload.dns_log_max_rows);
 						setSpVal('zora-sp-fl', pol.flow_log_max_rows != null ? pol.flow_log_max_rows : payload.flow_log_max_rows);
+						setSpVal('zora-sp-ts2s-m', pol.timeslice_2s_minutes != null ? pol.timeslice_2s_minutes : payload.timeslice_2s_minutes);
+						setSpVal('zora-sp-ts-bsec', pol.timeslice_bucket_sec != null ? pol.timeslice_bucket_sec : payload.timeslice_bucket_sec);
 						setSpVal('zora-sp-ts1m-h', pol.timeslice_1m_hours != null ? pol.timeslice_1m_hours : payload.timeslice_1m_hours);
 						setSpVal('zora-sp-ts1m-f', pol.timeslice_1m_max_flows != null ? pol.timeslice_1m_max_flows : payload.timeslice_1m_max_flows);
 						setSpVal('zora-sp-ts-archive', pol.timeslice_archive_days != null ? pol.timeslice_archive_days : payload.timeslice_archive_days);
+						savedPolicy = extractPolicy(pol, payload);
+						if (self.sysData && self.sysData.storage) self.sysData.storage.policy = pol;
 						syncPresetHighlight();
 						spSaveBtn.classList.remove('is-dirty');
 						self.updateDirtyBar();

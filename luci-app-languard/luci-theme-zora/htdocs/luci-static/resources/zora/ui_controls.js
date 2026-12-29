@@ -204,9 +204,9 @@ function mountRangeCalendar(container, opts) {
 				presetsHtml +
 				'<div class="zora-cal-main">' +
 					'<div class="zora-cal-nav">' +
-						'<button type="button" class="micro-pill zora-icon-pill" data-cal-nav="-1" aria-label="' + esc(curEn ? 'Previous month' : '上个月') + '">‹</button>' +
+						'<button type="button" class="micro-pill zora-icon-pill" data-cal-nav="-1" aria-label="' + esc(curEn ? 'Previous month' : '上个月') + '"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;"><path d="m15 18-6-6 6-6"/></svg></button>' +
 						'<span class="zora-cal-month tabular">' + esc(mTitle) + '</span>' +
-						'<button type="button" class="micro-pill zora-icon-pill" data-cal-nav="1"' + (isNextDisabled ? ' disabled' : '') + ' aria-label="' + esc(curEn ? 'Next month' : '下个月') + '">›</button>' +
+						'<button type="button" class="micro-pill zora-icon-pill" data-cal-nav="1"' + (isNextDisabled ? ' disabled' : '') + ' aria-label="' + esc(curEn ? 'Next month' : '下个月') + '"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:block;"><path d="m9 18 6-6-6-6"/></svg></button>' +
 					'</div>' +
 					'<div class="zora-cal-wds">' + wdLabels.map(function(w) { return '<span>' + w + '</span>'; }).join('') + '</div>' +
 					'<div class="zora-cal-grid">' + daysHtml + '</div>' +
