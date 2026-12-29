@@ -157,7 +157,7 @@ test('renders interface cards without Uplink connectivity or descriptive prose',
 	assert.equal(rows[2][2], '-');
 	assert.equal(rows[2][4], '-');
 	assert.equal(rows[2][7], '-');
-	assert.match(rows[2][8], /connection to the Hysteria 2 server was lost · 3s ago/);
+	assert.equal(rows[2][8], 'Connection lost');
 	assert.match(text(p.holder), /Slot 2: route pin missing/);
 	assert.ok(text(p.holder).indexOf('— <b>dev</b>') > -1);
 	assert.equal(dom.withMarkup(p.root).length, 0);
@@ -302,5 +302,64 @@ test('DNS-discovered links display origin domain, transport badge, and LINK_DEGR
 	const rows = bodyRows(dom.byTag(p.holder, 'table')[0]);
 	assert.equal(rows[0][1], 'UDP198.51.100.10:20000-50000 (pool.example.net)');
 	assert.equal(rows[1][1], 'TCP198.51.100.11:20000-50000 (pool.example.net)');
-	assert.match(rows[1][8], /temporarily quarantined/);
+	assert.equal(rows[1][8], 'Link degraded');
+});
+
+test('schema 2 failed, refused, and connecting rows show concise Last event without duplicate timer', async function() {
+	const p = open(answersFor({
+		'hysteria.status': {
+			schema: 2,
+			interfaces: [
+				bundle({
+					links: [
+						{
+							slot: 1,
+							server: '198.51.100.10:443',
+							transport: 'udp',
+							role: 'holder',
+							state: 'failed',
+							'for': 42,
+							rx_bytes: 500000,
+							tx_bytes: 120000,
+							last_event: { layer: 'transport', code: 'DIAL_TIMEOUT', permanent: false, ago: 42 }
+						},
+						{
+							slot: 2,
+							server: '198.51.100.10:443',
+							transport: 'faketcp',
+							role: 'member',
+							state: 'refused',
+							'for': 15,
+							last_event: { layer: 'ppp', code: 'MLPPP_JOIN_REFUSED', permanent: false, ago: 15 }
+						},
+						{
+							slot: 3,
+							server: '198.51.100.11:443',
+							transport: 'udp',
+							role: 'member',
+							state: 'connecting',
+							'for': 7
+						}
+					],
+					links_configured: 3,
+					links_up: 0
+				})
+			]
+		}
+	}));
+
+	await settle();
+
+	const rows = bodyRows(dom.byTag(p.holder, 'table')[0]);
+	assert.deepEqual(rows[0], [
+		'1', 'UDP198.51.100.10:443', 'holder', 'Failed', '42s', '500.00 KB', '120.00 KB', '-',
+		'Dial timeout'
+	]);
+	assert.deepEqual(rows[1], [
+		'2', 'TCP198.51.100.10:443', 'member', 'Refused', '15s', '-', '-', '-',
+		'Bundle join refused'
+	]);
+	assert.deepEqual(rows[2], [
+		'3', 'UDP198.51.100.11:443', 'member', 'Connecting', '7s', '-', '-', '-', '-'
+	]);
 });

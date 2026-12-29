@@ -115,7 +115,7 @@ while true; do
 
 	cooldown="$(uci -q get vnt1.@vnt-cli[0].wd_cooldown)"
 	case "$cooldown" in ''|*[!0-9]*) cooldown=3 ;; esac
-	[ "$cooldown" -lt 3 ] && cooldown=3
+	[ "$cooldown" -lt 1 ] && cooldown=1
 	[ "$cooldown" -gt 10 ] && cooldown=10
 
 	# 计算本轮检测间隔：启用退避时按连续异常轮数指数递增

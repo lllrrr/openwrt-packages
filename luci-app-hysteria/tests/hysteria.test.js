@@ -835,3 +835,41 @@ test('problems takes the IPv6 sentence from the status document alone', function
 	assert.match(small[0], /^IPv6: MTU too small/);
 	assert.deepEqual(fine, []);
 });
+
+test('shortReasonText covers every reason code concisely', function() {
+	const hy = fresh().hy;
+
+	Object.keys(hy.REASONS).forEach(function(code) {
+		const short = hy.shortReasonText(code);
+		assert.equal(typeof short, 'string', code);
+		assert.ok(short.length > 0 && short.length <= 40, code + ': ' + short);
+	});
+	assert.equal(hy.shortReasonText('CUSTOM_CODE'), 'CUSTOM_CODE');
+	assert.equal(hy.shortReasonText(null), null);
+});
+
+test('problems reports no errors for idle standby pool slots or a full-capacity bundle', function() {
+	const hy = fresh().hy;
+	const full = hy.problems({
+		bundle_state: 'formed', links_configured: 2, links_pool: 4,
+		links: [
+			{ slot: 1, server: '192.0.2.1:443', state: 'carrying' },
+			{ slot: 2, server: '192.0.2.2:443', state: 'carrying' },
+			{ slot: 3, server: '192.0.2.3:443', state: 'idle' },
+			{ slot: 4, server: '192.0.2.4:443', state: 'failed', last_event: { code: 'DIAL_TIMEOUT' } }
+		]
+	});
+	const degradedWithStandby = hy.problems({
+		bundle_state: 'formed', links_configured: 2, links_pool: 4,
+		links: [
+			{ slot: 1, server: '192.0.2.1:443', state: 'carrying' },
+			{ slot: 2, server: '192.0.2.2:443', state: 'failed', last_event: { code: 'DIAL_TIMEOUT' } },
+			{ slot: 3, server: '192.0.2.3:443', state: 'idle' },
+			{ slot: 4, server: '192.0.2.4:443', state: 'idle' }
+		]
+	});
+
+	assert.deepEqual(full, []);
+	assert.equal(degradedWithStandby.length, 1);
+	assert.match(degradedWithStandby[0], /192\.0\.2\.2:443/);
+});

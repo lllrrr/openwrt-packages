@@ -301,10 +301,11 @@ wd_method:value("both", translate("两者兼顾"))
 wd_method.default = "status"
 wd_method:depends("watchdog", "1")
 
-wd_interval = s:taboption("watchdog",Value, "wd_interval", translate("检测间隔 (秒)"),
+wd_interval = s:taboption("watchdog",ListValue, "wd_interval", translate("检测间隔 (秒)"),
 	translate("范围 15-120 秒，默认 15。间隔越短，服务端重启后发现掉线并重连越快，但会略微增加设备负载"))
-wd_interval.datatype = "range(15,120)"
-wd_interval.rmempty = false
+for _, wdi in ipairs({15, 30, 45, 60, 90, 120}) do
+	wd_interval:value(wdi)
+end
 wd_interval.default = "15"
 wd_interval:depends("watchdog", "1")
 
@@ -316,10 +317,11 @@ end
 wd_threshold.default = "2"
 wd_threshold:depends("watchdog", "1")
 
-wd_cooldown = s:taboption("watchdog",Value, "wd_cooldown", translate("重启后冷却 (秒)"),
-	translate("重启客户端后等待一段时间再继续检测，给重新连接留出时间。范围 3-10 秒，默认 3"))
-wd_cooldown.datatype = "range(3,10)"
-wd_cooldown.rmempty = false
+wd_cooldown = s:taboption("watchdog",ListValue, "wd_cooldown", translate("重启后冷却 (秒)"),
+	translate("重启客户端后等待一段时间再继续检测，给重新连接留出时间。范围 1-10 秒，默认 3"))
+for _, wdc in ipairs({1, 2, 3, 5, 8, 10}) do
+	wd_cooldown:value(wdc)
+end
 wd_cooldown.default = "3"
 wd_cooldown:depends("watchdog", "1")
 

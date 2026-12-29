@@ -232,6 +232,8 @@ var REASONS = {
 	IPV6_MTU_TOO_SMALL: _('IPv6 disabled: MTU below 1280'),
 
 	LINK_DOWN: _('The connection to the Hysteria 2 server was lost'),
+	DIAL_TIMEOUT: _('Connection to the Hysteria 2 server timed out'),
+	HANDSHAKE_FAILED: _('QUIC/TLS handshake with the Hysteria 2 server failed'),
 	LINK_DEGRADED: _('The download path of this server failed its health check or collapsed relative to the bundle; the server is temporarily quarantined'),
 	LNS_UNREACHABLE: _('The server could not establish an L2TP tunnel to the LNS'),
 	LNS_DISCONNECTED: _('The LNS disconnected the session'),
@@ -286,14 +288,75 @@ var REASONS = {
 	CAMOUFLAGE_SERVER_IP_MULTILINK: _('A camouflage server IP names one concentrator and cannot be set alongside additional servers; leave it empty so each link takes the address it dials')
 };
 
+/* Concise reason labels for per-link table cells (Last event column). */
+var SHORT_REASONS = {
+	CONFIG_FILE_MISSING: _('Config missing'),
+	CONFIG_WRITE_FAILED: _('Config write failed'),
+	MISSING_SERVER: _('No server'),
+	AUTH_FAILED: _('Auth failed'),
+	NO_ROUTE: _('No LNS route'),
+	CONNECTIVITY_WAIT: _('Waiting for uplink'),
+	IPV6_MTU_TOO_SMALL: _('IPv6 MTU too small'),
+	LINK_DOWN: _('Connection lost'),
+	DIAL_TIMEOUT: _('Dial timeout'),
+	HANDSHAKE_FAILED: _('Handshake failed'),
+	LINK_DEGRADED: _('Link degraded'),
+	LNS_UNREACHABLE: _('LNS unreachable'),
+	LNS_DISCONNECTED: _('LNS disconnected'),
+	NO_LNS: _('No LNS available'),
+	PATH_NARROWED: _('Path narrowed'),
+	UNKNOWN: _('Session ended'),
+	DNS_SERVER_INVALID: _('Invalid DNS server'),
+	DNS_RESOLVE_FAILED: _('DNS discovery failed'),
+	PORT_HOP_RANGE_MISSING: _('Missing port hop range'),
+	PORT_HOP_RANGE_INVALID: _('Invalid port hop range'),
+	HOP_INTERVAL_INVALID: _('Invalid hop interval'),
+	BANDWIDTH_INVALID: _('Invalid bandwidth'),
+	TRANSPORT_INVALID: _('Invalid transport'),
+	FAKETCP_PORT_INVALID: _('Invalid Fake-TCP port'),
+	MAX_LINKS_INVALID: _('Invalid max links'),
+	AUTH_TOPEER_FAILED: _('PPP auth failed'),
+	PEER_AUTH_FAILED: _('Peer auth failed'),
+	CNID_AUTH_FAILED: _('CNID auth failed'),
+	OPTION_ERROR: _('PPP option error'),
+	FATAL_ERROR: _('PPP fatal error'),
+	NOT_ROOT: _('Not root'),
+	NO_KERNEL_SUPPORT: _('No kernel PPP'),
+	USER_REQUEST: _('Stopped by user'),
+	LOCK_FAILED: _('Device lock failed'),
+	OPEN_FAILED: _('Device open failed'),
+	CONNECT_FAILED: _('Connect failed'),
+	PTYCMD_FAILED: _('Client start failed'),
+	NEGOTIATION_FAILED: _('PPP negotiation failed'),
+	IDLE_TIMEOUT: _('Idle timeout'),
+	CONNECT_TIME: _('Connect time limit'),
+	CALLBACK: _('Callback requested'),
+	PEER_DEAD: _('Peer dead'),
+	HANGUP: _('Hangup'),
+	LOOPBACK: _('Link loopback'),
+	INIT_FAILED: _('PPP init failed'),
+	TRAFFIC_LIMIT: _('Traffic limit'),
+	UNKNOWN_ERROR: _('Unknown PPP error'),
+	MLPPP_UNSUPPORTED: _('Multilink unsupported'),
+	MLPPP_CONFIG_FILE_CONFLICT: _('Config file conflict'),
+	MLPPP_DATASTREAMS_CONFLICT: _('Data streams conflict'),
+	MLPPP_JOIN_REFUSED: _('Bundle join refused'),
+	OBFS_TYPE_INVALID: _('Invalid obfuscation'),
+	OBFS_PASSWORD_MISSING: _('Missing obfs password'),
+	OBFS_WITH_CAMOUFLAGE: _('Obfs/camouflage conflict'),
+	CAMOUFLAGE_SERVER_IP_MULTILINK: _('Camouflage IP conflict')
+};
+
 /* One word per link state, matching the vocabulary the collector emits. Anything
  * outside it is reported as unknown rather than guessed into one of these. */
 var STATES = {
 	carrying: _('In bundle'),
 	connected: _('Connected'),
+	connecting: _('Connecting'),
 	dialling: _('Connecting'),
 	refused: _('Refused'),
 	retrying: _('Retrying'),
+	failed: _('Failed'),
 	blocked: _('Stopped'),
 	idle: _('Idle')
 };
@@ -305,9 +368,11 @@ var CONNECTED_IN_BUNDLE = _('Unconfirmed');
 var SEVERITY = {
 	carrying: 'ok',
 	connected: 'ok',
+	connecting: 'busy',
 	dialling: 'busy',
 	refused: 'bad',
 	retrying: 'bad',
+	failed: 'bad',
 	blocked: 'bad',
 	idle: 'idle'
 };
@@ -987,6 +1052,7 @@ function start() {
 
 return baseclass.extend({
 	REASONS: REASONS,
+	SHORT_REASONS: SHORT_REASONS,
 
 	/* The sentence for a reason code, or the code itself when it is one this
 	 * version does not know. Showing the bare code beats showing nothing: it is
@@ -996,6 +1062,13 @@ return baseclass.extend({
 		if (!code)
 			return null;
 		return REASONS[code] || _('Unrecognised failure (%s)').format(code);
+	},
+
+	/* Short reason label for compact status table cells (Last event column). */
+	shortReasonText: function(code) {
+		if (!code)
+			return null;
+		return SHORT_REASONS[code] || code;
 	},
 
 	/* The label for a link state. "bundled" says whether this interface has a
@@ -1272,7 +1345,9 @@ return baseclass.extend({
 	 * away would otherwise push every other interface on the page off the screen.
 	 * The status page is where the full list belongs. */
 	problems: function(st, limit) {
-		var rv = [], links = Array.isArray(st.links) ? st.links : [], i, l, name, code;
+		var rv = [], links = Array.isArray(st.links) ? st.links : [], i, l, name, code,
+		    atCapacity = (st.bundle_state == 'formed' && isFigure(st.links_configured) &&
+		                  this.tally(st).carrying >= st.links_configured);
 
 		if (st.ipv6 == 'mtu_too_small')
 			rv.push(ipv6Notice(st).text);
@@ -1282,20 +1357,24 @@ return baseclass.extend({
 				? _('The server did not accept Multilink PPP, so this is a single link; the other %d servers stay idle.').format(Math.max(0, st.links_configured - 1))
 				: _('The server did not accept Multilink PPP, so this is a single link.'));
 
-		for (i = 0; i < links.length; i++) {
-			l = links[i];
-			if (!L.isObject(l) || l.state == 'carrying' || l.state == 'connected')
-				continue;
+		if (!atCapacity) {
+			for (i = 0; i < links.length; i++) {
+				l = links[i];
+				if (!L.isObject(l) || l.state == 'carrying' || l.state == 'connected' || l.state == 'idle')
+					continue;
 
-			name = (typeof l.server == 'string' && l.server != '') ? l.server : _('server %s').format(figure(l.slot));
-			code = L.isObject(l.last_error) ? l.last_error.code : null;
+				name = (typeof l.server == 'string' && l.server != '') ? l.server : _('server %s').format(figure(l.slot));
+				code = (L.isObject(l.last_event) && l.last_event.code)
+					? l.last_event.code
+					: (L.isObject(l.last_error) ? l.last_error.code : null);
 
-			if (l.state == 'refused')
-				rv.push('%s: %s'.format(name, REASONS.MLPPP_JOIN_REFUSED));
-			else if (code)
-				rv.push(_('%s is not connected — %s').format(name, this.reasonText(code)));
-			else if (st.bundle_state != 'down')
-				rv.push(_('%s is not connected').format(name));
+				if (l.state == 'refused')
+					rv.push('%s: %s'.format(name, REASONS.MLPPP_JOIN_REFUSED));
+				else if (code)
+					rv.push(_('%s is not connected — %s').format(name, this.reasonText(code)));
+				else if (st.bundle_state != 'down')
+					rv.push(_('%s is not connected').format(name));
+			}
 		}
 
 		limit = limit || 3;

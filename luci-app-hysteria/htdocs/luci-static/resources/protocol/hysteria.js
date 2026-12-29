@@ -850,7 +850,8 @@ return network.registerProtocol('hysteria', {
 		o.depends('transport', 'dual');
 		o.depends('transport', 'faketcp');
 
-		o = s.taboption('advanced', form.Value, 'faketcp_secret', _('Fake-TCP secret'));
+		o = s.taboption('advanced', form.Value, 'faketcp_secret', _('Fake-TCP secret'),
+			_('Optional base64 pre-shared key. Leave empty to derive automatically from the camouflage secret or authentication credential.'));
 		o.password = true;
 		o.depends('transport', 'dual');
 		o.depends('transport', 'faketcp');
@@ -878,18 +879,21 @@ return network.registerProtocol('hysteria', {
 		o = s.taboption('general', form.Value, 'pin_sha256', _('Certificate fingerprint'));
 		o.placeholder = 'xx:xx:...';
 
-		o = s.taboption('general', form.Value, 'bandwidth_down', _('Download bandwidth per link'));
+		o = s.taboption('general', form.Value, 'bandwidth_down', _('Download bandwidth per link'),
+			_('Rate in bits/s with unit (e.g. 100 mbps, 500 kbps). Leave empty or enter bbr for BBR.'));
 		o.placeholder = 'bbr';
 		o.validate = validate_bandwidth;
 
-		o = s.taboption('general', form.Value, 'bandwidth_up', _('Upload bandwidth per link'));
+		o = s.taboption('general', form.Value, 'bandwidth_up', _('Upload bandwidth per link'),
+			_('Rate in bits/s with unit (e.g. 20 mbps, 500 kbps). Leave empty or enter bbr for BBR.'));
 		o.placeholder = 'bbr';
 		o.validate = validate_bandwidth;
 
 		o = s.taboption('advanced', form.Flag, 'camouflage_enabled', _('Enable camouflage'));
 		o.default = o.disabled;
 
-		o = s.taboption('advanced', form.Value, 'camouflage_secret', _('Camouflage secret'));
+		o = s.taboption('advanced', form.Value, 'camouflage_secret', _('Camouflage secret'),
+			_('Optional base64 pre-shared key. Leave empty to derive automatically from the Hysteria authentication credential.'));
 		o.password = true;
 		o.depends({ camouflage_enabled: '1' });
 		o.validate = function (section_id, value) {
@@ -900,7 +904,8 @@ return network.registerProtocol('hysteria', {
 			return true;
 		};
 
-		o = s.taboption('advanced', form.Value, 'camouflage_server_ip', _('Camouflage server IP'));
+		o = s.taboption('advanced', form.Value, 'camouflage_server_ip', _('Camouflage server IP'),
+			_('Optional server IP override (single-server only). Leave empty to use each server\'s resolved IP.'));
 		o.datatype = 'ipaddr';
 		o.depends({ camouflage_enabled: '1' });
 		o.validate = function(section_id, value) {
