@@ -9,19 +9,91 @@
 
 var esc = zrpc.esc, safeCall = zrpc.safeCall, fmtBytes = zrpc.fmtBytes, fmtRate = zrpc.fmtRate, fmtTime = zrpc.fmtTime, stripEmoji = zrpc.stripEmoji, toast = zrpc.toast;
 
-// 8 client-side connectivity targets (fast zero-redirect CDN/204 endpoints; warm HTTP RTT after 1st TLS handshake)
-var WP_SITES = [
-	{ id: 'taobao',     group: 'cn',   icon: 'taobao',     zh: '淘宝',     en: 'Taobao',     url: 'https://g.alicdn.com/favicon.ico' },
-	{ id: 'wechat',     group: 'cn',   icon: 'wechat',     zh: '微信',     en: 'WeChat',     url: 'https://res.wx.qq.com/a/wx_fed/assets/res/NTI4MWU5.ico' },
-	{ id: 'bytedance',  group: 'cn',   icon: 'bytedance',  zh: '字节',     en: 'ByteDance',  url: 'https://lf3-cdn-tos.bytescm.com/obj/static/xitu_juejin_web/static/favicons/favicon-32x32.png' },
-	{ id: 'bilibili',   group: 'cn',   icon: 'bilibili',   zh: '哔哩哔哩', en: 'Bilibili',   url: 'https://i0.hdslb.com/bfs/static/jinkela/long/images/favicon.ico' },
-	{ id: 'github',     group: 'intl', icon: 'github',     zh: 'GitHub',   en: 'GitHub',     url: 'https://github.githubassets.com/favicons/favicon.svg' },
-	{ id: 'cloudflare', group: 'intl', icon: 'cloudflare', zh: 'Cloudflare', en: 'Cloudflare', url: 'https://cp.cloudflare.com/generate_204' },
-	{ id: 'google',     group: 'intl', icon: 'google',     zh: 'Google',   en: 'Google',     url: 'https://www.google.com/generate_204' },
-	{ id: 'youtube',    group: 'intl', icon: 'youtube',    zh: 'YouTube',  en: 'YouTube',    url: 'https://www.youtube.com/generate_204' }
+// Default 8 client-side connectivity targets (fast zero-redirect CDN/204 endpoints; warm HTTP RTT after 1st TLS handshake)
+var DEFAULT_SITE_PROBES = [
+	{ id: 'taobao',     group: 'cn',   icon: 'taobao',     zh: '淘宝',       en: 'Taobao',     url: 'https://g.alicdn.com/favicon.ico',                                                             builtin: true, enabled: true },
+	{ id: 'wechat',     group: 'cn',   icon: 'wechat',     zh: '微信',       en: 'WeChat',     url: 'https://res.wx.qq.com/a/wx_fed/assets/res/NTI4MWU5.ico',                                       builtin: true, enabled: true },
+	{ id: 'bytedance',  group: 'cn',   icon: 'bytedance',  zh: '字节',       en: 'ByteDance',  url: 'https://lf3-cdn-tos.bytescm.com/obj/static/xitu_juejin_web/static/favicons/favicon-32x32.png', builtin: true, enabled: true },
+	{ id: 'bilibili',   group: 'cn',   icon: 'bilibili',   zh: '哔哩哔哩',   en: 'Bilibili',   url: 'https://i0.hdslb.com/bfs/static/jinkela/long/images/favicon.ico',                              builtin: true, enabled: true },
+	{ id: 'github',     group: 'intl', icon: 'github',     zh: 'GitHub',     en: 'GitHub',     url: 'https://github.githubassets.com/favicons/favicon.svg',                                         builtin: true, enabled: true },
+	{ id: 'cloudflare', group: 'intl', icon: 'cloudflare', zh: 'Cloudflare', en: 'Cloudflare', url: 'https://cp.cloudflare.com/generate_204',                                                       builtin: true, enabled: true },
+	{ id: 'google',     group: 'intl', icon: 'google',     zh: 'Google',     en: 'Google',     url: 'https://www.google.com/generate_204',                                                          builtin: true, enabled: true },
+	{ id: 'youtube',    group: 'intl', icon: 'youtube',    zh: 'YouTube',    en: 'YouTube',    url: 'https://www.youtube.com/generate_204',                                                         builtin: true, enabled: true }
 ];
-var WP_SITE_MAP = {};
-WP_SITES.forEach(function(s) { WP_SITE_MAP[s.id] = s; });
+var DEFAULT_SITE_PROBE_MAP = {};
+DEFAULT_SITE_PROBES.forEach(function(s) { DEFAULT_SITE_PROBE_MAP[s.id] = s; });
+var MAX_SITE_PROBES = 16;
+
+function cloneSiteProbe(s) {
+	return {
+		id: s.id,
+		group: s.group,
+		icon: s.icon || '',
+		name: s.name || s.en || s.zh || s.id,
+		zh: s.zh || '',
+		en: s.en || '',
+		url: s.url,
+		builtin: !!s.builtin,
+		enabled: s.enabled !== false
+	};
+}
+
+function getDefaultSiteProbes() {
+	return DEFAULT_SITE_PROBES.map(cloneSiteProbe);
+}
+
+function getConfiguredSiteProbes() {
+	var saved = (typeof zrpc.getSiteProbes === 'function') ? zrpc.getSiteProbes() : null;
+	if (!Array.isArray(saved) || !saved.length) return getDefaultSiteProbes();
+	var out = [], seen = Object.create(null);
+	for (var i = 0; i < saved.length && out.length < MAX_SITE_PROBES; i++) {
+		var item = saved[i];
+		if (!item || typeof item !== 'object') continue;
+		var id = String(item.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+		if (!id || seen[id]) continue;
+		var def = Object.prototype.hasOwnProperty.call(DEFAULT_SITE_PROBE_MAP, id) ? DEFAULT_SITE_PROBE_MAP[id] : null;
+		var url = String(item.url || (def ? def.url : '')).trim();
+		if (!/^https?:\/\/[^\s"'<>]+$/i.test(url)) continue;
+		var grp = (item.group === 'cn' || item.group === 'intl') ? item.group : (def ? def.group : 'intl');
+		var enabled = item.enabled !== false;
+		if (def) {
+			var defZh = (typeof item.zh === 'string' && item.zh.trim()) ? item.zh.trim() : def.zh;
+			var defEn = (typeof item.en === 'string' && item.en.trim()) ? item.en.trim() : def.en;
+			var defName = (typeof item.name === 'string' && item.name.trim()) ? item.name.trim() : defEn;
+			out.push({
+				id: id, group: grp, icon: String(item.icon || def.icon || '').trim(),
+				name: defName, zh: defZh, en: defEn, url: url, builtin: true, enabled: enabled
+			});
+		} else {
+			var name = String(item.name || item.zh || item.en || id).trim();
+			if (!name) continue;
+			out.push({
+				id: id, group: grp, icon: String(item.icon || '').trim(),
+				name: name, zh: String(item.zh || name).trim(), en: String(item.en || name).trim(),
+				url: url, builtin: false, enabled: enabled
+			});
+		}
+		seen[id] = true;
+	}
+	return out.length ? out : getDefaultSiteProbes();
+}
+
+function getEnabledSiteProbes() {
+	return getConfiguredSiteProbes().filter(function(s) { return s.enabled !== false; });
+}
+
+function findSiteProbeById(siteId) {
+	var id = String(siteId || '');
+	if (!id) return null;
+	var list = getConfiguredSiteProbes();
+	for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+	return null;
+}
+
+function siteProbeLabel(s) {
+	if (!s) return '';
+	return s.builtin ? L(s.zh || s.name || s.id, s.en || s.name || s.id) : (s.name || s.id);
+}
 var WP_PROBE_TIMEOUT_MS = 4500;
 var WP_WARM_WINDOW_MS = 45000;
 var WP_SITE_SLOTS = 12;
@@ -236,6 +308,10 @@ function fmtClockHMS(ts) {
 	var n = Number(ts) || 0; if (!n) return '--:--:--';
 	var d = new Date(n * 1000); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
 }
+function fmtClockHour(ts) {
+	var n = Number(ts) || 0; if (!n) return '--:00';
+	var d = new Date(n * 1000); return pad2(d.getHours()) + ':00';
+}
 function fmtMonthDayHour(ts) {
 	var n = Number(ts) || 0; if (!n) return '--';
 	var d = new Date(n * 1000); return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':00';
@@ -286,11 +362,12 @@ function fmtWpAxisX(ts, windowSec, resolution) {
 }
 function fmtWpHoverTime(ts, resolution, isLive) {
 	if (!ts) return '--';
-	if (resolution === '1h') return fmtMonthDayHour(ts);
-	if (resolution === '1d') return fmtDateOnly(ts);
-	if (resolution === '1m') return wpSameLocalDay(ts, Math.floor(Date.now() / 1000)) ? fmtClockShort(ts) : fmtDateHM(ts);
+	var nowSec = Math.floor(Date.now() / 1000);
+	if (resolution === '1d') return ((new Date(ts * 1000)).getFullYear() !== (new Date()).getFullYear()) ? fmtDateFull(ts) : fmtDateOnly(ts);
+	if (resolution === '1h') return wpSameLocalDay(ts, nowSec) ? fmtClockHour(ts) : fmtMonthDayHour(ts);
+	if (resolution === '1m') return wpSameLocalDay(ts, nowSec) ? fmtClockShort(ts) : fmtDateHM(ts);
 	if (isLive) return fmtClockHMS(ts);
-	return wpSameLocalDay(ts, Math.floor(Date.now() / 1000)) ? fmtClockHMS(ts) : fmtDateHMS(ts);
+	return wpSameLocalDay(ts, nowSec) ? fmtClockHMS(ts) : fmtDateHMS(ts);
 }
 function fmtWpScrubTick(ts, domainSec) {
 	if (!ts) return '--';
@@ -414,8 +491,9 @@ function pill(cls, txt, extra) { return '<span class="badge-pill' + (cls ? ' ' +
 function kv(cls, lbl, valHtml, subHtml, titleAttr) {
 	return '<div class="' + cls + '"' + (titleAttr ? ' title="' + esc(titleAttr) + '"' : '') + '><span class="zora-kpi-lbl">' + lbl + '</span>' + valHtml + (subHtml || '') + '</div>';
 }
-function switchSec(titleHtml, bodyHtml, gap) {
-	return '<div class="switch-row" style="flex-direction:column;align-items:stretch;gap:' + (gap || 8) + 'px;"><span class="switch-title">' + titleHtml + '</span>' + bodyHtml + '</div>';
+function switchSec(titleHtml, bodyHtml, gap, opts) {
+	var bodyCls = (opts && opts.well) ? 'zora-drawer-well' : 'zora-drawer-list';
+	return '<div class="zora-drawer-sec is-divided"><div class="zora-drawer-sec-head"><span>' + titleHtml + '</span></div><div class="' + bodyCls + '"' + (gap ? (' style="gap:' + gap + 'px;"') : '') + '>' + bodyHtml + '</div></div>';
 }
 function finishSpin(btn, startTs) {
 	if (!btn) return;
@@ -735,6 +813,344 @@ function formatGeoHtml(raw, cc) {
 	return '<span class="zora-geo-wrap">' + svg + (p.text ? ('<span class="zora-geo-txt">' + esc(p.text) + '</span>') : '') + '</span>';
 }
 
+function normalizeProxyEngineLabel(engineLabel, engine) {
+	var raw = String(engineLabel || engine || '').trim();
+	if (!raw) return 'Proxy';
+	var low = raw.toLowerCase();
+	if (low === 'honk') return 'Honk';
+	if (low === 'mihomo') return 'Mihomo';
+	if (low === 'openclash') return 'OpenClash';
+	if (low === 'nikki') return 'Nikki';
+	if (low === 'singbox' || low === 'sing-box') return 'sing-box';
+	return raw;
+}
+
+function isSingboxOldVersion(infoOrVer, reason) {
+	var ver = '';
+	var rsn = '';
+	if (infoOrVer && typeof infoOrVer === 'object') {
+		var adapter = String(infoOrVer.adapter || '').toLowerCase();
+		var eng = String(infoOrVer.proxy_engine || infoOrVer.engine || '').toLowerCase();
+		if (adapter && adapter !== 'singbox_rule_set') return false;
+		if (!adapter && eng && eng !== 'singbox' && eng !== 'sing-box') return false;
+		ver = infoOrVer.singbox_version != null ? infoOrVer.singbox_version : '';
+		rsn = infoOrVer.reason != null ? infoOrVer.reason : (reason || '');
+	} else {
+		ver = infoOrVer != null ? infoOrVer : '';
+		rsn = reason != null ? reason : '';
+	}
+	var s = String(ver || '').trim();
+	var m = s.match(/(\d+)\.(\d+)/);
+	if (m) {
+		var maj = Number(m[1]), min = Number(m[2]);
+		if (isFinite(maj) && isFinite(min)) return (maj < 1) || (maj === 1 && min < 10);
+	}
+	return /(?:<\s*1\.10\b|\bbelow\s+1\.10\b)/i.test(String(rsn || ''));
+}
+
+function resolveAutoDirectModeKey(info) {
+	var d = (info && typeof info === 'object') ? info : {};
+	if (d.writable) return 'dep.autodirect.mode_writable';
+	if (isSingboxOldVersion(d)) return 'dep.autodirect.mode_readonly';
+	if (d.mounted === true) return 'dep.autodirect.mode_readonly';
+	if (d.mounted === false || String(d.mount_hint || '').trim()) return 'dep.autodirect.mode_unmounted';
+	return 'dep.autodirect.mode_readonly';
+}
+
+function resolveAutoDirectModeText(info, engLabel) {
+	var d = (info && typeof info === 'object') ? info : {};
+	var eng = engLabel || normalizeProxyEngineLabel(d.engine_label || d.engine, d.proxy_engine || d.engine);
+	var key = resolveAutoDirectModeKey(d);
+	if (key === 'dep.autodirect.mode_writable') return zi18n.t('dep.autodirect.mode_writable', { engine: eng });
+	if (key === 'dep.autodirect.mode_unmounted') return zi18n.t('dep.autodirect.mode_unmounted', { engine: eng });
+	return zi18n.t('dep.autodirect.mode_readonly', { engine: eng });
+}
+
+function buildAutoDirectDepCaps(baseCaps, d) {
+	var base = (baseCaps && typeof baseCaps === 'object') ? baseCaps : {};
+	var ad = (d && typeof d === 'object') ? d : {};
+	var baseDeps = (base.deps && typeof base.deps === 'object') ? base.deps : {};
+	var baseAd = (baseDeps.autodirect && typeof baseDeps.autodirect === 'object') ? baseDeps.autodirect : {};
+	var adAvail = !!ad.available;
+	var adWritable = !!(adAvail && ad.writable);
+	var mergedAd = Object.assign({}, baseAd, {
+		status: adWritable ? 'running' : (adAvail ? 'readonly' : (baseAd.status || 'missing')),
+		writable: adWritable,
+		mounted: typeof ad.mounted === 'boolean' ? ad.mounted : baseAd.mounted,
+		adapter: ad.adapter != null ? ad.adapter : (baseAd.adapter || ''),
+		provider_name: ad.provider_name != null ? ad.provider_name : (baseAd.provider_name || ''),
+		provider_path: ad.provider_path != null ? ad.provider_path : (baseAd.provider_path || ''),
+		mount_hint: ad.mount_hint != null ? ad.mount_hint : (baseAd.mount_hint || ''),
+		reason: ad.reason != null ? ad.reason : (baseAd.reason || base.autodirect_reason || ''),
+		singbox_version: ad.singbox_version != null ? ad.singbox_version : (baseAd.singbox_version || ''),
+		proxy_engine: ad.engine || baseAd.proxy_engine || base.proxy_engine || '',
+		engine_label: ad.engine_label || baseAd.engine_label || base.proxy_label || ''
+	});
+	mergedAd.engine = mergedAd.engine_label || mergedAd.proxy_engine || baseAd.engine || '';
+	return Object.assign({}, base, {
+		autodirect: adWritable,
+		proxy_active: adAvail || !!base.proxy_active,
+		proxy_engine: mergedAd.proxy_engine || (adAvail ? '' : 'none'),
+		proxy_label: mergedAd.engine_label || base.proxy_label || '',
+		autodirect_reason: mergedAd.reason || '',
+		deps: Object.assign({}, baseDeps, { autodirect: mergedAd })
+	});
+}
+
+function getDepStatus(depId, caps) {
+	var id = String(depId || '').trim();
+	var c = (caps && typeof caps === 'object') ? caps : {};
+	var deps = (c.deps && typeof c.deps === 'object') ? c.deps : null;
+	var d = (deps && deps[id] && typeof deps[id] === 'object') ? deps[id] : null;
+	if (id === 'autodirect') {
+		var src = d || {};
+		var adSt = d ? String(src.status || '').toLowerCase() : '';
+		if (adSt !== 'running' && adSt !== 'stopped' && adSt !== 'readonly' && adSt !== 'missing') {
+			if (src.writable === true || (!d && (c.autodirect === true || c.writable === true))) adSt = 'running';
+			else if (src.writable === false && (src.mounted === false || src.readonly === true || src.adapter || c.proxy_active === true)) adSt = 'readonly';
+			else if (src.running === true) adSt = 'running';
+			else if (src.readonly === true || src.mounted === false) adSt = 'readonly';
+			else if (!d && c.proxy_active === true && ((c.proxy_engine && c.proxy_engine !== 'none') || c.autodirect_adapter || c.adapter || c.mounted === false)) adSt = 'readonly';
+			else if (src.installed === true) adSt = 'stopped';
+			else adSt = 'missing';
+		}
+		var adProxyEngine = String(src.proxy_engine || src.engine || c.proxy_engine || '');
+		var adEng = normalizeProxyEngineLabel(src.engine_label || src.engine || c.proxy_label, adProxyEngine || (adSt === 'running' ? 'honk' : ''));
+		var adReason = String(src.reason != null ? src.reason : (c.autodirect_reason || c.reason || ''));
+		var adInfo = Object.assign({}, src, {
+			engine: adEng,
+			proxy_engine: adProxyEngine,
+			adapter: String(src.adapter != null ? src.adapter : (c.autodirect_adapter || c.adapter || '')),
+			writable: typeof src.writable === 'boolean' ? src.writable : (adSt === 'running'),
+			mounted: typeof src.mounted === 'boolean' ? src.mounted : (typeof c.autodirect_mounted === 'boolean' ? c.autodirect_mounted : (typeof c.mounted === 'boolean' ? c.mounted : undefined)),
+			provider_name: String(src.provider_name != null ? src.provider_name : (c.provider_name || '')),
+			provider_path: String(src.provider_path != null ? src.provider_path : (c.provider_path || '')),
+			mount_hint: String(src.mount_hint != null ? src.mount_hint : (c.mount_hint || '')),
+			reason: adReason,
+			singbox_version: String(src.singbox_version != null ? src.singbox_version : (c.singbox_version || ''))
+		});
+		if (adSt === 'missing' && /\bjq\b/i.test(adReason) && adInfo.has_jq !== true) {
+			adInfo.has_jq = false;
+			adInfo.no_jq = true;
+		}
+		return {
+			status: adSt,
+			info: adInfo,
+			adapter: adInfo.adapter,
+			writable: adInfo.writable,
+			mounted: adInfo.mounted,
+			provider_name: adInfo.provider_name,
+			provider_path: adInfo.provider_path,
+			mount_hint: adInfo.mount_hint,
+			reason: adInfo.reason,
+			singbox_version: adInfo.singbox_version
+		};
+	}
+	if (d) {
+		var st = String(d.status || '').toLowerCase();
+		if (st !== 'running' && st !== 'stopped' && st !== 'readonly' && st !== 'missing') {
+			if (d.running === true) st = 'running';
+			else if (d.readonly === true) st = 'readonly';
+			else if (d.installed === true) st = 'stopped';
+			else st = 'missing';
+		}
+		return { status: st, info: d };
+	}
+	if (id === 'qosmate') {
+		return { status: c.qosmate === true ? 'running' : 'missing', info: { installed: c.qosmate === true, running: c.qosmate === true } };
+	}
+	if (id === 'proxy') {
+		if (c.proxy_active === true) return { status: 'running', info: { engine: c.proxy_label || c.proxy_engine || '' } };
+		if (c.proxy_engine && c.proxy_engine !== 'none') return { status: 'stopped', info: { engine: c.proxy_label || c.proxy_engine || '' } };
+		return { status: 'missing', info: {} };
+	}
+	if (id === 'wg') {
+		return { status: c.wg_home === true ? 'running' : 'missing', info: { installed: c.wg_home === true, running: c.wg_home === true } };
+	}
+	if (id === 'dns_learn') {
+		if (c.dns_learn === true || (c.ebpf && c.ebpf.active === true)) return { status: 'running', info: { ebpf: !!(c.ebpf && c.ebpf.active) } };
+		var dlReason = String(c.dns_learn_reason || '');
+		if (dlReason && !/tcpdump|未安装/i.test(dlReason) && /(未运行|关闭|stopped|disabled)/i.test(dlReason)) {
+			return { status: 'stopped', info: {} };
+		}
+		return { status: 'missing', info: {} };
+	}
+	if (id === 'appid') {
+		if (c.has_tcpdump === false) return { status: 'missing', info: { has_tcpdump: false } };
+		if (c.has_tcpdump === true || c.dns_learn === true || (c.ebpf && c.ebpf.active === true)) return { status: 'running', info: { has_tcpdump: true } };
+		if (/tcpdump/i.test(String(c.dns_learn_reason || ''))) return { status: 'missing', info: { has_tcpdump: false } };
+		return { status: 'running', info: {} };
+	}
+	if (id === 'geoip') {
+		var hasGeo = c.geoip_ready === true || c.has_geoip === true || c.geoip === true;
+		return { status: hasGeo ? 'running' : 'missing', info: { installed: hasGeo } };
+	}
+	if (id === 'dnsmasq') {
+		if (c.dnsmasq === false) return { status: 'stopped', info: { installed: true, running: false } };
+		return { status: 'running', info: { installed: true, running: true } };
+	}
+	return { status: 'missing', info: {} };
+}
+
+function renderDepGuideHtml(depId, caps, opts) {
+	var id = String(depId || '').trim();
+	var o = opts || {};
+	var st = getDepStatus(id, caps);
+	var status = st.status || 'missing';
+	var info = st.info || {};
+	if (o.hideWhenRunning && status === 'running') return '';
+
+	var statusKey = status === 'running' ? 'dep.status_running'
+		: (status === 'stopped' ? 'dep.status_stopped'
+		: (status === 'readonly' ? 'dep.status_readonly' : 'dep.status_missing'));
+	var title = zi18n.t('dep.' + id + '.title');
+
+	var isNoJq = (id === 'autodirect') && (info.has_jq === false || info.no_jq === true || info.missing_jq === true || info.reason_code === 'no_jq');
+	var desc = '';
+	var mountHintHtml = '';
+	if (id === 'autodirect' && isNoJq) {
+		desc = zi18n.t('dep.autodirect.no_jq');
+	} else if (id === 'autodirect' && status === 'readonly') {
+		var eng = normalizeProxyEngineLabel(info.engine || info.engine_label || (caps && caps.proxy_label), info.proxy_engine || (caps && caps.proxy_engine));
+		var adAdapter = String(info.adapter || '');
+		var sbOld = isSingboxOldVersion(info);
+		if (sbOld) {
+			title = zi18n.t('dep.autodirect.mode_readonly', { engine: eng });
+			desc = zi18n.t('dep.autodirect.singbox_old', { version: info.singbox_version || '< 1.10' });
+		} else if (info.mounted === true) {
+			title = zi18n.t('dep.autodirect.mode_readonly', { engine: eng });
+			desc = String(info.reason || '').trim() || zi18n.t('dep.autodirect.readonly', { engine: eng });
+		} else if (adAdapter === 'mihomo_rule_provider' && info.mounted === false) {
+			title = zi18n.t('dep.autodirect.mode_unmounted', { engine: eng });
+			desc = zi18n.t('dep.autodirect.unmounted_mihomo', {
+				engine: eng,
+				name: info.provider_name || 'zora-autodirect',
+				path: info.provider_path || '/etc/zora/providers/autodirect.yaml'
+			});
+		} else if (adAdapter === 'singbox_rule_set' && info.mounted === false) {
+			title = zi18n.t('dep.autodirect.mode_unmounted', { engine: eng });
+			desc = zi18n.t('dep.autodirect.unmounted_singbox', {
+				name: info.provider_name || 'zora-autodirect',
+				path: info.provider_path || '/etc/zora/providers/autodirect.json'
+			});
+		} else {
+			title = zi18n.t('dep.autodirect.mode_readonly', { engine: eng });
+			desc = zi18n.t('dep.autodirect.readonly', { engine: eng });
+			if (info.reason) desc += ' · ' + info.reason;
+		}
+		var hintStr = (!sbOld && info.mounted === false && (adAdapter === 'mihomo_rule_provider' || adAdapter === 'singbox_rule_set'))
+			? String(info.mount_hint || '').trim()
+			: '';
+		if (hintStr) {
+			var preHtml = '<pre class="zora-dep-cmd mono" style="white-space:pre-wrap;overflow-x:auto;text-align:left;max-width:100%;margin:4px 0 0;padding:8px 10px;border-radius:8px;font-size:11px;line-height:1.45;">' + esc(hintStr) + '</pre>';
+			var copyBtnHtml = '<button type="button" class="btn-ghost is-xs zora-dep-copy" data-dep-copy="' + esc(hintStr) + '">' + esc(zi18n.t('dep.copy_cmd')) + '</button>';
+			if (o.compact) {
+				mountHintHtml = '<div class="zora-dep-act-row">' + copyBtnHtml + '</div>' +
+					'<details class="zora-wdg-dep-det" style="width:100%;text-align:left;margin-top:4px;">' +
+						'<summary style="cursor:pointer;font-size:11.5px;color:var(--ink-secondary);">' + esc(zi18n.t('dep.guide_toggle')) + '</summary>' +
+						preHtml +
+					'</details>';
+			} else {
+				mountHintHtml = '<div style="display:flex;flex-direction:column;gap:6px;width:100%;margin-top:2px;">' +
+					preHtml +
+					'<div class="zora-dep-act-row" style="margin-top:0;">' + copyBtnHtml + '</div>' +
+				'</div>';
+			}
+		}
+	} else if (status === 'stopped' && zi18n.DICT && zi18n.DICT.zh && Object.prototype.hasOwnProperty.call(zi18n.DICT.zh, 'dep.' + id + '.stopped')) {
+		desc = zi18n.t('dep.' + id + '.stopped');
+	} else {
+		desc = zi18n.t('dep.' + id + '.desc');
+	}
+
+	var cmd = '';
+	var actionHtml = mountHintHtml;
+	if (!actionHtml && id === 'geoip') {
+		if (status !== 'running') {
+			actionHtml = '<div class="zora-dep-act-row"><button type="button" class="btn-tactile is-xs zora-dep-goto" data-dep-goto="feeds">' + esc(zi18n.t('dep.goto_feeds')) + '</button></div>';
+		}
+	} else if (!actionHtml && status !== 'running') {
+		if (id === 'qosmate') {
+			cmd = status === 'stopped'
+				? '/etc/init.d/qosmate enable && /etc/init.d/qosmate start'
+				: 'sh -c "$(wget -O - https://raw.githubusercontent.com/hudra0/qosmate/main/install.sh)"';
+		} else if (id === 'autodirect') {
+			if (isNoJq) cmd = 'apk add jq';
+			else if (status === 'stopped') cmd = '/etc/init.d/honk start';
+		} else if (id === 'proxy') {
+			if (status === 'stopped') cmd = '/etc/init.d/honk start';
+		} else if (id === 'wg') {
+			cmd = status === 'stopped'
+				? '/etc/init.d/wg-home start'
+				: 'apk add kmod-wireguard wireguard-tools';
+		} else if (id === 'dns_learn') {
+			cmd = status === 'stopped'
+				? '/etc/init.d/zora-dnslearn start'
+				: 'apk add tcpdump';
+		} else if (id === 'appid') {
+			cmd = 'apk add tcpdump';
+		} else if (id === 'dnsmasq') {
+			cmd = '/etc/init.d/dnsmasq start';
+		}
+		if (cmd) {
+			if (o.compact) {
+				actionHtml = '<div class="zora-dep-act-row">' +
+					'<button type="button" class="btn-ghost is-xs zora-dep-copy" data-dep-copy="' + esc(cmd) + '" title="' + esc(cmd) + '">' + esc(zi18n.t(status === 'stopped' ? 'dep.copy_cmd' : 'dep.copy_install')) + '</button>' +
+				'</div>';
+			} else {
+				actionHtml = '<div class="zora-dep-cmd-row">' +
+					'<code class="zora-dep-cmd mono" title="' + esc(cmd) + '">' + esc(cmd) + '</code>' +
+					'<button type="button" class="btn-ghost is-xs zora-dep-copy" data-dep-copy="' + esc(cmd) + '">' + esc(zi18n.t('dep.copy_cmd')) + '</button>' +
+				'</div>';
+			}
+		}
+	}
+
+	if (o.compact) {
+		return '<div class="zora-dep-guide is-' + esc(status) + ' is-compact" data-dep-id="' + esc(id) + '">' +
+			'<div class="zora-dep-title">' + esc(title) + '</div>' +
+			'<div class="zora-dep-desc">' + esc(desc) + '</div>' +
+			actionHtml +
+		'</div>';
+	}
+	return '<div class="zora-dep-guide is-' + esc(status) + '" data-dep-id="' + esc(id) + '">' +
+		'<div class="zora-dep-head">' +
+			'<span class="zora-dep-title">' + esc(title) + '</span>' +
+			'<span class="zora-dep-status is-' + esc(status) + '"><span class="zora-status-dot"></span>' + esc(zi18n.t(statusKey)) + '</span>' +
+		'</div>' +
+		'<div class="zora-dep-desc">' + esc(desc) + '</div>' +
+		actionHtml +
+	'</div>';
+}
+
+function bindDepGuideActions(root) {
+	if (!root || root._zoraDepBound) return;
+	root._zoraDepBound = true;
+	root.addEventListener('click', function(ev) {
+		var copyBtn = ev.target && ev.target.closest ? ev.target.closest('[data-dep-copy]') : null;
+		if (copyBtn) {
+			ev.stopPropagation();
+			var txt = String(copyBtn.getAttribute('data-dep-copy') || '').trim();
+			if (txt) {
+				dom.copyText(txt, function() {
+					toast(zi18n.t('dep.copied'), 'ok');
+				}, function() {
+					toast(L('复制失败', 'Copy failed'), 'warn');
+				});
+			}
+			return;
+		}
+		var gotoBtn = ev.target && ev.target.closest ? ev.target.closest('[data-dep-goto]') : null;
+		if (gotoBtn) {
+			ev.stopPropagation();
+			var targetTab = String(gotoBtn.getAttribute('data-dep-goto') || '').trim();
+			if (targetTab) {
+				window.dispatchEvent(new CustomEvent('zora:open-settings', { detail: { tab: targetTab } }));
+			}
+		}
+	});
+}
+
 return baseclass.extend({
 	ccToFlag: ccToFlag,
 	flagSvgHtml: flagSvgHtml,
@@ -747,6 +1163,18 @@ return baseclass.extend({
 	formatSchedWeekLabel: formatSchedWeekLabel,
 	formatSchedMonthLabel: formatSchedMonthLabel,
 	schedModeOf: schedModeOf,
+	normalizeProxyEngineLabel: normalizeProxyEngineLabel,
+	isSingboxOldVersion: isSingboxOldVersion,
+	resolveAutoDirectModeKey: resolveAutoDirectModeKey,
+	resolveAutoDirectModeText: resolveAutoDirectModeText,
+	getDepStatus: getDepStatus,
+	renderDepGuideHtml: renderDepGuideHtml,
+	bindDepGuideActions: bindDepGuideActions,
+	DEFAULT_SITE_PROBES: DEFAULT_SITE_PROBES,
+	getDefaultSiteProbes: getDefaultSiteProbes,
+	getConfiguredSiteProbes: getConfiguredSiteProbes,
+	getEnabledSiteProbes: getEnabledSiteProbes,
+	siteProbeLabel: siteProbeLabel,
 
 	create: function(ov) {
 		var inst = Object.create(this);
@@ -756,6 +1184,7 @@ return baseclass.extend({
 			_adDryOpen: false, _adDryPending: false, _adDryDismissed: false, _adDryTimers: [],
 			groupDrawerEl: null, classifyModalEl: null, splitDrawerEl: null, _classifyKeepInspector: false,
 			_wpSites: {}, _wpSiteHist: {}, _wpSiteTimer: null, _wpSiteIntervalMs: 0, _wpProbeInFlight: false, _wpProbeAutoDone: false, _wpSplitState: null, _wpSplitSeq: 0, _wpAsnCache: {},
+			_wpSitesChangedTimer: null,
 			_wpSpan: '15m', _wpZoom: null, _wpMode: 'all', _wpPaused: false, _wpForceRender: false, _wpSeries: null, _wpSeriesLoading: false, _wpSeriesError: '',
 			_wpScrubSeries: null, _wpScrubTs: 0, _wpScrubLoading: false, _wpScrubFailTs: 0,
 			_wpBrushing: false, _wpBrushCleanup: null, _wpScrubCleanup: null, _wpWheelTimer: null,
@@ -764,15 +1193,19 @@ return baseclass.extend({
 			_wpChartPts: null, _wpHoverIdx: -1, _wpLastDoc: null, _wpLegendHtml: '', _wpProxyActive: false,
 			_wpViewStart: 0, _wpViewEnd: 0, _wpResolution: '15s',
 			_schedProfiles: null, _schedFetching: false, _schedMenuEl: null, _schedMenuGid: null, _schedMenuCleanup: null,
-			_onPollChanged: null
+			_onPollChanged: null, _onSiteProbesChanged: null
 		});
 		inst._onPollChanged = function(ev) {
 			var k = ev && ev.detail && ev.detail.key;
 			if (!k || k === 'dns_poll_sec') inst.syncDnsLiveTimer();
 			if (!k || k === 'site_probe_sec') inst.syncWpSiteTimer();
 		};
+		inst._onSiteProbesChanged = function() {
+			inst._rebuildWpSitesDom();
+		};
 		if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
 			window.addEventListener('zora:poll-changed', inst._onPollChanged);
+			window.addEventListener('zora:site-probes-changed', inst._onSiteProbesChanged);
 		}
 		return inst;
 	},
@@ -809,6 +1242,11 @@ return baseclass.extend({
 			window.removeEventListener('zora:poll-changed', this._onPollChanged);
 			this._onPollChanged = null;
 		}
+		if (this._onSiteProbesChanged && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+			window.removeEventListener('zora:site-probes-changed', this._onSiteProbesChanged);
+			this._onSiteProbesChanged = null;
+		}
+		if (this._wpSitesChangedTimer) { clearTimeout(this._wpSitesChangedTimer); this._wpSitesChangedTimer = null; }
 		if (this._wpSiteTimer) { clearInterval(this._wpSiteTimer); this._wpSiteTimer = null; this._wpSiteIntervalMs = 0; }
 		this._wpBrushing = false;
 		this.closeGroupSchedMenu();
@@ -897,7 +1335,7 @@ return baseclass.extend({
 					if (tsInspect) {
 						ev.stopPropagation();
 						var tsVal = Number(tsInspect.getAttribute('data-wp-ts-inspect'));
-						if (isFinite(tsVal) && tsVal > 0) window.dispatchEvent(new CustomEvent('zora:time-slice', { detail: { ts: tsVal, source: 'latency' } }));
+						if (isFinite(tsVal) && tsVal > 0) window.dispatchEvent(new CustomEvent('zora:time-slice', { detail: { ts: tsVal, source: 'latency', windowSec: self._wpTimeSliceWindowSec() } }));
 						return;
 					}
 					var togBtn = ev.target && ev.target.closest ? ev.target.closest('[data-wp-toggle]') : null;
@@ -1079,7 +1517,7 @@ return baseclass.extend({
 		var st = (this._wpSites && this._wpSites[site.id]) || { state: 'idle' };
 		var hist = (this._wpSiteHist && Array.isArray(this._wpSiteHist[site.id])) ? this._wpSiteHist[site.id] : [];
 		var cls = wpSiteStateCls(st);
-		var name = en ? site.en : site.zh;
+		var name = siteProbeLabel(site);
 		var valTxt = st.state === 'ok' ? (Math.round(st.ms) + 'ms') : (st.state === 'err' ? (en ? 'Fail' : '超时') : '--');
 		var slots = [];
 		for (var i = 0; i < WP_SITE_SLOTS; i++) {
@@ -1087,7 +1525,11 @@ return baseclass.extend({
 				var h = hist[i];
 				var tCls = wpTickGradeCls(h.ok, h.ms);
 				var tVal = (h.ok && h.ms != null) ? (Math.round(h.ms) + 'ms') : (en ? 'Timeout' : '超时');
-				slots.push('<span class="zora-wp-tick ' + tCls + '" data-tip="' + esc(fmtClockHMS(h.ts) + ' · ' + tVal) + '"></span>');
+				var tGrade = (!h.ok || h.ms == null || !isFinite(Number(h.ms))) ? (en ? 'Unreachable' : '不可达')
+					: (tCls === 'is-ok' ? (en ? 'Good' : '良好') : (tCls === 'is-warn' ? (en ? 'Fair' : '一般') : (en ? 'High' : '偏高')));
+				var tMain = name + ' · ' + fmtClockHMS(h.ts);
+				var tSub = tVal + ' · ' + tGrade + (en ? ' · Click to re-probe' : ' · 点击单独重测');
+				slots.push('<span class="zora-wp-tick ' + tCls + '" data-tip="' + esc(tMain) + '" data-tip-sub="' + esc(tSub) + '" data-tip-anchor=".zora-wp-site"></span>');
 			} else if (i === 0 && !hist.length && (st.state === 'idle' || st.state === 'probing')) {
 				slots.push('<span class="zora-wp-tick is-pending" aria-hidden="true"></span>');
 			} else {
@@ -1095,7 +1537,7 @@ return baseclass.extend({
 			}
 		}
 		return '<span class="zora-wp-site-top">' +
-			'<span class="zora-wp-site-left">' + zicons.appBadgeHTML(site.icon, '', 14, 'zora-wp-site-ico is-micro') +
+			'<span class="zora-wp-site-left">' + zicons.appBadgeHTML(site.icon || site.name || site.id, '', 14, 'zora-wp-site-ico is-micro') +
 				'<span class="zora-wp-site-name">' + esc(name) + '</span></span>' +
 			'<span class="zora-wp-site-ms mono tabular ' + cls + '">' + esc(valTxt) + '</span>' +
 		'</span>' +
@@ -1119,7 +1561,7 @@ return baseclass.extend({
 		var statTxt = stats
 			? (' · ' + (en ? 'Min/Avg/Max ' : '低/均/峰 ') + Math.round(stats.min) + '/' + Math.round(stats.avg) + '/' + Math.round(stats.max) + 'ms')
 			: '';
-		var main = (en ? site.en : site.zh) + ' · ' + grp + ' · ' + rttTxt + statTxt;
+		var main = siteProbeLabel(site) + ' · ' + grp + ' · ' + rttTxt + statTxt;
 		var cntTxt = hist.length
 			? (hist.length + (en ? ' probes' : ' 次探测') + (failCnt ? (' · ' + failCnt + (en ? ' fail' : ' 超时')) : '') + ' · ')
 			: '';
@@ -1127,20 +1569,44 @@ return baseclass.extend({
 	},
 
 	buildSitesGridHtml: function(en) {
-		var self = this;
-		return '<div class="zora-wp-sites" id="zora-wp-sites">' + WP_SITES.map(function(s) {
+		var self = this, sites = getEnabledSiteProbes();
+		if (!sites.length) {
+			return '<div class="zora-wp-sites is-empty" id="zora-wp-sites"><div class="zora-muted-note">' + esc(zi18n.t('diag.probes_empty')) + '</div></div>';
+		}
+		return '<div class="zora-wp-sites" id="zora-wp-sites">' + sites.map(function(s) {
 			var tip = self.siteTileTip(s, en);
-			return '<button type="button" class="zora-wp-site" id="zora-wp-site-' + s.id + '" data-wp-site="' + s.id + '" data-wp-grp="' + (s.group === 'cn' ? 'direct' : 'proxy') + '" data-tip="' + esc(tip.main) + '" data-tip-sub="' + esc(tip.sub) + '" aria-label="' + esc(tip.main + ' · ' + tip.sub) + '">' + self.buildSiteTileInner(s, en) + '</button>';
+			return '<button type="button" class="zora-wp-site" id="zora-wp-site-' + esc(s.id) + '" data-wp-site="' + esc(s.id) + '" data-wp-grp="' + (s.group === 'cn' ? 'direct' : 'proxy') + '" data-tip="' + esc(tip.main) + '" data-tip-sub="' + esc(tip.sub) + '" aria-label="' + esc(tip.main + ' · ' + tip.sub) + '">' + self.buildSiteTileInner(s, en) + '</button>';
 		}).join('') + '</div>';
 	},
 
 	patchSiteTileDom: function(siteId) {
-		var s = WP_SITE_MAP[siteId]; if (!s) return;
+		var s = findSiteProbeById(siteId); if (!s) return;
 		var en = zi18n.isEn(), tip = this.siteTileTip(s, en), aria = tip.main + ' · ' + tip.sub;
 		var el = document.getElementById('zora-wp-site-' + siteId);
 		if (el) { el.innerHTML = this.buildSiteTileInner(s, en); el.setAttribute('data-tip', tip.main); el.setAttribute('data-tip-sub', tip.sub); el.setAttribute('aria-label', aria); }
 		var drawerEl = document.getElementById('zora-sp-site-' + siteId);
 		if (drawerEl) { drawerEl.innerHTML = this.buildSiteTileInner(s, en); drawerEl.setAttribute('data-tip', tip.main); drawerEl.setAttribute('data-tip-sub', tip.sub); drawerEl.setAttribute('aria-label', aria); }
+	},
+
+	_rebuildWpSitesDom: function() {
+		var self = this, en = zi18n.isEn();
+		var sitesEl = (this.ov && this.ov.byId) ? this.ov.byId('zora-wp-sites') : document.getElementById('zora-wp-sites');
+		if (sitesEl && sitesEl.parentNode) {
+			var wrap = document.createElement('div');
+			wrap.innerHTML = this.buildSitesGridHtml(en);
+			var next = wrap.firstElementChild;
+			if (next) sitesEl.parentNode.replaceChild(next, sitesEl);
+			this._syncWpModeSiteDim();
+		}
+		var drawerOpen = !!(this.splitDrawerEl && this.splitDrawerEl.classList && this.splitDrawerEl.classList.contains('is-open'));
+		if (drawerOpen) this.renderSplitDrawerBody();
+		if (this._wpSitesChangedTimer) { clearTimeout(this._wpSitesChangedTimer); this._wpSitesChangedTimer = null; }
+		if (sitesEl || drawerOpen) {
+			this._wpSitesChangedTimer = setTimeout(function() {
+				self._wpSitesChangedTimer = null;
+				self.probeAllSites(true);
+			}, 0);
+		}
 	},
 
 	_recordWpSiteHist: function(siteId, ok, ms) {
@@ -1175,7 +1641,7 @@ return baseclass.extend({
 	},
 
 	probeSingleSite: function(siteId, silent) {
-		var s = WP_SITE_MAP[siteId]; if (!s) return Promise.resolve();
+		var s = findSiteProbeById(siteId); if (!s) return Promise.resolve();
 		var self = this, prev = this._wpSites[siteId];
 		var isWarm = !!(prev && prev.state === 'ok' && prev.at && (Date.now() - prev.at) < WP_WARM_WINDOW_MS);
 		if (!silent) {
@@ -1210,9 +1676,14 @@ return baseclass.extend({
 
 	probeAllSites: function(force, btn, silent) {
 		if (this._wpProbeInFlight && !force) return Promise.resolve();
-		var self = this, en = zi18n.isEn();
-		this._wpProbeInFlight = true; this._wpProbeAutoDone = true;
+		var self = this, en = zi18n.isEn(), sites = getEnabledSiteProbes();
+		this._wpProbeAutoDone = true;
 		this._ensureWpSiteTimer();
+		if (!sites.length) {
+			this._wpProbeInFlight = false;
+			return Promise.resolve();
+		}
+		this._wpProbeInFlight = true;
 		var pBtn = !silent ? (btn || null) : null;
 		if (pBtn) {
 			pBtn.disabled = true;
@@ -1220,12 +1691,12 @@ return baseclass.extend({
 			var busyTip = en ? 'Probing…' : '测速中…';
 			pBtn.title = busyTip; pBtn.setAttribute('aria-label', busyTip);
 		}
-		return Promise.all(WP_SITES.map(function(s) { return self.probeSingleSite(s.id, !!silent); })).finally(function() {
+		return Promise.all(sites.map(function(s) { return self.probeSingleSite(s.id, !!silent); })).finally(function() {
 			self._wpProbeInFlight = false;
 			if (pBtn) {
 				pBtn.disabled = false;
 				if (pBtn.classList) pBtn.classList.remove('is-spinning');
-				var doneEn = zi18n.isEn(), doneTip = doneEn ? 'Re-probe all 8 sites' : '重新测速全部 8 个站点';
+				var doneEn = zi18n.isEn(), n = sites.length, doneTip = doneEn ? ('Re-probe all ' + n + ' sites') : ('重新测速全部 ' + n + ' 个站点');
 				pBtn.title = doneTip; pBtn.setAttribute('aria-label', doneTip);
 			}
 		});
@@ -1233,6 +1704,23 @@ return baseclass.extend({
 
 	_isWpLive: function() {
 		return this._wpSpan === '15m' && !this._wpZoom;
+	},
+
+	_wpTimeSliceWindowSec: function() {
+		if (this._isWpLive()) return 30;
+		var sp = String(this._wpSpan || '15m');
+		if (this._wpZoom || sp === 'custom') {
+			var b = this._getWpViewBounds();
+			var spanSec = Math.max(1, (b && b.end && b.start) ? (b.end - b.start) : 900);
+			if (spanSec <= 1800) return 30;
+			if (spanSec <= 7200) return 60;
+			if (spanSec <= 172800) return 300;
+			return 1800;
+		}
+		if (sp === '1h') return 60;
+		if (sp === '24h') return 300;
+		if (sp === '7d' || sp === '30d' || sp === '90d') return 1800;
+		return 30;
 	},
 
 	_syncWpModeVisibility: function() {
@@ -1277,6 +1765,7 @@ return baseclass.extend({
 		this._syncWpModesUi();
 		this._syncWpModeSiteDim();
 		this._wpHoverIdx = -1;
+		this._setWpHeadHovering(false);
 		this._wpLiveDirty = false;
 		this.updateWanPulse();
 	},
@@ -1293,6 +1782,7 @@ return baseclass.extend({
 			this._wpHidden = { cn: false, dns: false, prx: false };
 		}
 		this._wpHoverIdx = -1;
+		this._setWpHeadHovering(false);
 		this._wpLiveDirty = false;
 		this.updateWanPulse();
 	},
@@ -1334,6 +1824,7 @@ return baseclass.extend({
 		this._wpSeriesLoading = false;
 		this._wpSeriesError = '';
 		this._wpHoverIdx = -1;
+		this._setWpHeadHovering(false);
 		this._wpLiveDirty = false;
 		this._closeWpCalPop();
 		if (this._wpLastDoc) this.data.wan_pulse = this._wpLastDoc;
@@ -1347,6 +1838,7 @@ return baseclass.extend({
 		this._wpSpan = nextSpan;
 		this._wpZoom = null;
 		this._wpHoverIdx = -1;
+		this._setWpHeadHovering(false);
 		this._wpSeriesError = '';
 		this._fetchWpSeries(nextSpan, 0, 0);
 	},
@@ -1367,6 +1859,7 @@ return baseclass.extend({
 		this._wpSpan = 'custom';
 		this._wpZoom = { start: s, end: e };
 		this._wpHoverIdx = -1;
+		this._setWpHeadHovering(false);
 		this._wpSeriesError = '';
 		this._fetchWpSeries('custom', s, e, opts);
 	},
@@ -1652,7 +2145,7 @@ return baseclass.extend({
 				var touchLike = coarsePointer || isCoarseTouchEvent(e);
 				if (!wasBrushing && !touchLike && self._wpChartPts && self._wpHoverIdx != null && self._wpHoverIdx >= 0) {
 					var clickPt = self._wpChartPts[self._wpHoverIdx];
-					if (clickPt && clickPt.ts != null) window.dispatchEvent(new CustomEvent('zora:time-slice', { detail: { ts: Number(clickPt.ts), source: 'latency' } }));
+					if (clickPt && clickPt.ts != null) window.dispatchEvent(new CustomEvent('zora:time-slice', { detail: { ts: Number(clickPt.ts), source: 'latency', windowSec: self._wpTimeSliceWindowSec() } }));
 				}
 				if (self._wpLiveDirty && self._wpHoverIdx < 0) { self._wpLiveDirty = false; self.updateWanPulse(); }
 			}
@@ -1839,8 +2332,9 @@ return baseclass.extend({
 			? [(sd.resolution || ''), (sd.start_ts || 0), (sd.end_ts || 0), Array.isArray(sd.points) ? sd.points.length : 0, (sd.summary && sd.summary.count) || 0, (sd.summary && sd.summary.cn_avg != null) ? sd.summary.cn_avg : ''].join(':')
 			: '';
 		var scrubSig = scrubModel ? (scrubModel.minTs + ':' + scrubModel.maxTs + ':' + scrubModel.points.length) : '0';
+		var sitesSig = getEnabledSiteProbes().map(function(s) { return s.id + ':' + s.group + ':' + (s.name || '') + ':' + s.url; }).join(',');
 		var wanSig = [
-			lang, this._wpSpan, zw ? (zw.start + '-' + zw.end) : '', this._wpSeriesLoading ? 1 : 0, this._wpSeriesError || '', seriesSig, scrubSig, hiddenSig,
+			lang, this._wpSpan, zw ? (zw.start + '-' + zw.end) : '', this._wpSeriesLoading ? 1 : 0, this._wpSeriesError || '', seriesSig, scrubSig, hiddenSig, sitesSig,
 			d.wan_up ? 1 : 0, d.proxy_active ? 1 : 0, d.proxy_label || '', d.qosmate ? 1 : 0,
 			d.wan_target || '', d.wan_target_label || '', d.dns_target || '', d.proxy_target || '',
 			isLive ? [
@@ -2002,6 +2496,11 @@ return baseclass.extend({
 		var en = zi18n.isEn(), h = this._wpHidden || {};
 		var tsStr = fmtWpHoverTime(pt.ts, this._wpResolution, this._isWpLive());
 		var parts = ['<span class="zlc-d-badge is-scrub mono tabular">' + esc(tsStr) + '</span>'];
+		if (pt.ts != null) {
+			var inspectLabel = en ? 'Inspect moment' : '透视此时刻';
+			parts.push('<button type="button" class="zora-ts-inspect-btn zora-wp-ts-btn" data-wp-ts-inspect="' + esc(String(pt.ts)) + '" title="' + esc(inspectLabel) + '" aria-label="' + esc(inspectLabel) + '">' + SVG_TS_INSPECT + '</button>');
+		}
+		parts.push('<span class="ztd-sep">·</span>');
 		if (this._wpProxyActive && pt.proxy_ms != null) {
 			parts.push('<span class="zora-wp-leg-item' + (h.prx ? ' is-muted' : '') + '"><span class="cbd-dot" style="background:var(--proxy-down)"></span><span>' + esc(en ? 'Proxy' : '代理') + '</span><strong>' + fmtMsNum(pt.proxy_ms) + 'ms</strong></span>');
 		}
@@ -2021,11 +2520,13 @@ return baseclass.extend({
 				: (pt.loss_cnt > 0 ? ((en ? 'Loss ×' : '丢包 ×') + pt.loss_cnt) : ((en ? 'Loss ' : '丢包 ') + fmtMsNum(pt.loss) + '%'));
 			parts.push('<span class="badge-pill is-xs is-danger tabular">' + esc(lossTxt) + '</span>');
 		}
-		if (pt.ts != null) {
-			var inspectLabel = en ? 'Inspect moment' : '透视此时刻';
-			parts.push('<button type="button" class="zora-ts-inspect-btn zora-wp-ts-btn" data-wp-ts-inspect="' + esc(String(pt.ts)) + '" title="' + esc(inspectLabel) + '" aria-label="' + esc(inspectLabel) + '">' + SVG_TS_INSPECT + '</button>');
-		}
 		return '<div class="zora-wp-legend">' + parts.join('') + '</div>';
+	},
+
+	_setWpHeadHovering: function(on) {
+		var readoutEl = this.ov && this.ov.byId ? this.ov.byId('zora-wp-readout') : null;
+		var headEl = readoutEl && readoutEl.parentNode;
+		if (headEl && headEl.classList) headEl.classList.toggle('is-hovering', !!on);
 	},
 
 	_applyWpHover: function(hoverIdx) {
@@ -2036,6 +2537,8 @@ return baseclass.extend({
 		var dotDns = ov.byId('zora-wp-dot-dns');
 		var dotPrx = ov.byId('zora-wp-dot-prx');
 		var pt = (hoverIdx != null && hoverIdx >= 0 && pts && hoverIdx < pts.length) ? pts[hoverIdx] : null;
+		var headEl = readoutEl && readoutEl.parentNode;
+		if (headEl && headEl.classList) headEl.classList.toggle('is-hovering', !!pt);
 		if (!pt) {
 			if (readoutEl && !this._wpBrushing) readoutEl.innerHTML = this._wpLegendHtml || '';
 			if (lineEl) lineEl.classList.remove('is-visible');
@@ -2378,7 +2881,9 @@ return baseclass.extend({
 		}
 		if (same) return;
 		var d = this.data.autodirect || {};
+		var isNonHonk = !!(d.engine && d.engine !== 'honk');
 		var targetGrp = (d.config && d.config.target_group) ? String(d.config.target_group) : 'AutoDirect';
+		var srcGrp = String((d.src_group || (d.config && d.config.source_group)) || '').trim() || 'Final';
 		var rawGroups = Array.isArray(d.groups) ? d.groups : [];
 		var skipSet = { 'final': 1, 'match': 1, 'block': 1, 'reject': 1 };
 		var seenGrp = {}, ordered = [];
@@ -2388,7 +2893,7 @@ return baseclass.extend({
 			seenGrp[s] = 1; ordered.push(s);
 		};
 		pushGrp(targetGrp);
-		pushGrp('direct');
+		if (!isNonHonk) pushGrp('direct');
 		rawGroups.forEach(pushGrp);
 
 		var overlays = document.getElementById('zora-overlays-root') || document.body;
@@ -2464,12 +2969,12 @@ return baseclass.extend({
 		exclBtn.type = 'button';
 		exclBtn.className = 'zora-ad-route-item is-muted';
 		exclBtn.setAttribute('role', 'menuitem');
-		exclBtn.textContent = en ? 'Keep Proxy (Exclude)' : '保持代理（加入排除）';
+		exclBtn.textContent = en ? ('Keep ' + srcGrp + ' (Exclude)') : ('保持 ' + srcGrp + '（加入排除）');
 		exclBtn.addEventListener('click', function() {
 			closePop();
 			zrpc.callAutoDirectAct('ignore', domName).then(function(res) {
 				if (res && res.success === false) throw new Error(res.error || (en ? 'Action failed' : '操作失败'));
-				toast(en ? ('Kept as proxy: ' + domName) : ('已设为保持代理: ' + domName), 'ok');
+				toast(en ? ('Kept in ' + srcGrp + ' (excluded): ' + domName) : ('已保留在 ' + srcGrp + '（加入排除）: ' + domName), 'ok');
 				if (self._adProbeState) delete self._adProbeState[domName];
 				return safeCall(zrpc.callAutoDirectView());
 			}).then(function(res) {
@@ -2484,8 +2989,10 @@ return baseclass.extend({
 		overlays.appendChild(pop);
 		if (anchor) {
 			var r = anchor.getBoundingClientRect(), pw = pop.offsetWidth || 190, ph = pop.offsetHeight || 220;
+			var safeBottom = window.innerWidth <= 760 ? 78 : 10;
 			var left = Math.min(window.innerWidth - pw - 10, Math.max(10, r.right - pw));
-			var top = (r.bottom + ph + 10 <= window.innerHeight) ? (r.bottom + 6) : Math.max(10, r.top - ph - 6);
+			var top = (r.bottom + ph + safeBottom <= window.innerHeight) ? (r.bottom + 6) : Math.max(10, Math.min(window.innerHeight - ph - safeBottom, r.top - ph - 6));
+			pop.style.right = 'auto'; pop.style.bottom = 'auto';
 			pop.style.left = Math.round(left) + 'px'; pop.style.top = Math.round(top) + 'px';
 		}
 		void pop.offsetWidth; pop.classList.add('is-open');
@@ -2551,13 +3058,21 @@ return baseclass.extend({
 			}
 		}
 
+		var engLabel = normalizeProxyEngineLabel(d.engine_label, d.engine);
+		var adEffCaps = buildAutoDirectDepCaps((this.ov && this.ov.capabilities) || {}, d);
+		var adDep = (adEffCaps.deps && adEffCaps.deps.autodirect) || d;
+		var adModeKey = resolveAutoDirectModeKey(adDep);
 		if (modeEl) {
-			var nextCls = (d.available && d.writable) ? 'badge-pill is-ok' : 'badge-pill is-warn';
-			var nextTxt = !d.available ? (en ? 'Disabled' : '未启用') : (d.writable ? (en ? 'Honk · Writable' : 'Honk · 可写') : (en ? 'Read-only · OpenClash/sing-box' : '只读 · OpenClash/sing-box'));
+			var nextCls = !d.available ? 'badge-pill' : (d.writable ? 'badge-pill is-ok' : 'badge-pill is-warn');
+			var nextTxt = !d.available
+				? (en ? 'Disabled' : '未启用')
+				: resolveAutoDirectModeText(adDep, engLabel);
 			if (modeEl.className !== nextCls) modeEl.className = nextCls;
 			if (modeEl.textContent !== nextTxt) modeEl.textContent = nextTxt;
 		}
-		var roTitle = en ? 'Current engine only supports watching fallback domains; Auto-Direct needs Honk' : '当前内核仅支持观察兜底域名；自动直连需要 Honk';
+		var roTitle = adModeKey === 'dep.autodirect.mode_unmounted'
+			? zi18n.t('dep.autodirect.mode_unmounted', { engine: engLabel })
+			: (adDep.reason || zi18n.t('dep.autodirect.readonly', { engine: engLabel }));
 		if (toggleBtn) {
 			var adOn = !!d.enabled, runHr = (typeof d.run_hour === 'number' && !isNaN(d.run_hour)) ? d.run_hour : 2, hrStr = pad2(runHr) + ':00';
 			toggleBtn.hidden = !d.available; toggleBtn.disabled = !(d.available && d.writable);
@@ -2584,9 +3099,16 @@ return baseclass.extend({
 			if (dryBtn._adDrySig !== drySig || !dryBtn.childNodes.length) { dryBtn.innerHTML = dryBusy ? SVG_SPINNER : SVG_PROBE; dryBtn._adDrySig = drySig; }
 		}
 		if (!d.available) {
-			if (safeHtmlPatch(box, '_adSig', 'inactive:' + lang + ':' + (d.reason || ''), function() {
-				return self.renderInactiveCard('autodirect', en ? 'Auto-Direct Inactive' : '自动直连未启用', d.reason || (en ? 'No proxy engine detected' : '未检测到代理内核'));
-			})) this.bindHideButtons(box);
+			var adDepSt = getDepStatus('autodirect', adEffCaps);
+			var adDepSig = adDepSt.status + ':' + ((adDepSt.info && (adDepSt.info.has_jq === false || adDepSt.info.no_jq)) ? 'nojq' : '') + ':' + ((adDepSt.info && adDepSt.info.engine) || '');
+			if (safeHtmlPatch(box, '_adSig', 'inactive:' + lang + ':' + adDepSig, function() {
+				var guideHtml = renderDepGuideHtml('autodirect', adEffCaps, { compact: true });
+				return '<div class="zora-inactive-card zora-inactive-dep">' + guideHtml +
+					'<button type="button" class="btn-ghost is-xs zora-inactive-hide" data-hide-widget="autodirect">' + (en ? 'Hide Card' : '隐藏此卡片') + '</button></div>';
+			})) {
+				this.bindHideButtons(box);
+				bindDepGuideActions(box);
+			}
 			return;
 		}
 
@@ -2598,8 +3120,11 @@ return baseclass.extend({
 			var p = (self._adProbeState && self._adProbeState[dom || '']) || null;
 			return p ? [p.state || '', p.tls_s != null ? p.tls_s : '', p.code != null ? p.code : '', p.grade || '', p.rule || '', p.host || '', p.error || ''].join('~') : '';
 		};
+		var srcGrp = String((d.src_group || (d.config && d.config.source_group)) || '').trim() || 'Final';
 		var adSig = [
-			lang, d.enabled ? 1 : 0, d.run_hour != null ? d.run_hour : '', writable ? 1 : 0, lastRun.updated || 0, Number(lastRun.members_count || 0),
+			lang, d.enabled ? 1 : 0, d.run_hour != null ? d.run_hour : '', writable ? 1 : 0, engLabel, d.adapter || '',
+			d.mounted === false ? '0' : (d.mounted === true ? '1' : ''), d.provider_name || '', d.provider_path || '',
+			d.mount_hint || '', d.reason || '', d.singbox_version || '', srcGrp, lastRun.updated || 0, Number(lastRun.members_count || 0),
 			lastRun.status || '', consec, errMsg,
 			dryRun.running ? 1 : 0, dryTs, dryLog.length, dryLog.length ? dryLog[dryLog.length - 1] : '',
 			this._adDryOpen ? 1 : 0, this._adDryPending ? 1 : 0, this._adDryDismissed ? 1 : 0,
@@ -2635,7 +3160,7 @@ return baseclass.extend({
 				var probeTip = en ? 'Test direct reachability now without changing active rules' : '立即临时直连测试该域名，不修改当前规则';
 				var retestTip = en ? 'Retest direct reachability' : '重新直连测试';
 				var probeHtml = '', actsHtml = '';
-				var routeTip = en ? 'Choose a policy group or keep proxied' : '手动选择策略组或保持代理';
+				var routeTip = en ? ('Choose a policy group or keep in ' + srcGrp) : ('手动选择策略组或保持 ' + srcGrp);
 				if (probeState === 'probing') {
 					actsHtml = '<button type="button" class="micro-pill is-xs" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" disabled>' + esc(en ? 'Testing…' : '测试中…') + '</button>';
 				} else if (probeState === 'ok') {
@@ -2644,11 +3169,11 @@ return baseclass.extend({
 					if (probe.code != null && probe.code !== '') okBits.push(String(probe.code));
 					var okTitle = okBits.join(' · ') + (probe.host ? (' · ' + probe.host) : '') + (probe.grade ? (' · ' + probe.grade) : '') + (probe.rule ? (' · ' + probe.rule) : '');
 					probeHtml = '<span class="zora-ad-probe-res is-ok" title="' + esc(okTitle) + '">' + esc(okBits.join(' · ')) + '</span>';
-					actsHtml = '<span class="zora-ad-split">' +
+					actsHtml = '<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(retestTip) + '" aria-label="' + esc(retestTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_REFRESH + '</button>' +
+						'<span class="zora-ad-split">' +
 						'<button type="button" class="micro-pill is-xs is-active" data-ad-act="add_member" data-ad-target="' + esc(domName) + '" title="' + esc(en ? 'Add this domain to the direct group' : '将该域名加入直连分组') + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Add Direct' : '加入直连') + '</button>' +
 						'<button type="button" class="micro-pill is-xs is-active zora-ad-split-chev" data-ad-route-menu="1" data-ad-target="' + esc(domName) + '" data-ad-route-fail="0" title="' + esc(routeTip) + '" aria-label="' + esc(routeTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_CHEV_DOWN + '</button>' +
-						'</span>' +
-						'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(retestTip) + '" aria-label="' + esc(retestTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_REFRESH + '</button>';
+						'</span>';
 				} else if (probeState === 'fail' || probeState === 'error') {
 					var pTls = (probe.tls_s != null && probe.tls_s !== '' && isFinite(Number(probe.tls_s))) ? Number(probe.tls_s) : 0;
 					var pCode = (probe.code != null && probe.code !== '') ? String(probe.code) : '';
@@ -2669,11 +3194,11 @@ return baseclass.extend({
 					}
 					var failTitle = failText + (probe.host ? (' · ' + probe.host) : '') + (pTls > 0 ? (' · tls=' + (Math.round(pTls * 100) / 100) + 's') : '') + (pCode ? (' · code=' + pCode) : '');
 					probeHtml = '<span class="zora-ad-probe-res is-fail" title="' + esc(failTitle) + '">' + esc(failText) + '</span>';
-					actsHtml = '<span class="zora-ad-split">' +
+					actsHtml = '<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(retestTip) + '" aria-label="' + esc(retestTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_REFRESH + '</button>' +
+						'<span class="zora-ad-split is-neutral">' +
 						'<button type="button" class="btn-ghost is-xs" data-ad-act="ignore" data-ad-target="' + esc(domName) + '" title="' + esc(keepTip) + '">' + esc(en ? 'Keep Proxy' : '保持代理') + '</button>' +
 						'<button type="button" class="btn-ghost is-xs zora-ad-split-chev" data-ad-route-menu="1" data-ad-target="' + esc(domName) + '" data-ad-route-fail="1" title="' + esc(routeTip) + '" aria-label="' + esc(routeTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_CHEV_DOWN + '</button>' +
-						'</span>' +
-						'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(retestTip) + '" aria-label="' + esc(retestTip) + '"' + (!writable ? ' disabled' : '') + '>' + ACT_ICO_REFRESH + '</button>';
+						'</span>';
 				} else {
 					actsHtml = '<button type="button" class="micro-pill is-xs' + (isPri ? ' is-active' : '') + '" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(writable ? probeTip : roTitle) + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Direct Test' : '直连测试') + '</button>' +
 						'<button type="button" class="btn-ghost is-xs" data-ad-route-menu="1" data-ad-target="' + esc(domName) + '" data-ad-route-fail="0" title="' + esc(routeTip) + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Group ▾' : '归组 ▾') + '</button>';
@@ -2713,10 +3238,14 @@ return baseclass.extend({
 			} else if (lastRun.status === 'no_candidates') {
 				statusBanner = '<div class="zora-ad-ok-note">' + esc(en ? 'No new domains found in last run; rules unchanged' : '上次无新发现域名，规则未变动') + '</div>';
 			}
-			var roBanner = !writable ? '<div class="zora-ad-readonly-note">' + esc(roTitle) + '</div>' : '';
+			var roBanner = '';
+			if (!writable) {
+				roBanner = renderDepGuideHtml('autodirect', adEffCaps, { compact: true });
+			}
 			return statusBanner + roBanner + summaryHtml + dryHtml + candHtml + priHtml;
 		}, ['.zora-ad-dry-pre']);
 		if (!patched) return;
+		bindDepGuideActions(box);
 
 		var bOpen = box.querySelector('[data-ad-dry-open]'), bClose = box.querySelector('[data-ad-dry-close]'), bRef = box.querySelector('[data-ad-dry-refresh]');
 		if (bOpen) bOpen.addEventListener('click', function() { self._adDryOpen = true; self._adDryDismissed = false; self.updateAutoDirect(); });
@@ -3367,9 +3896,12 @@ return baseclass.extend({
 			return;
 		}
 
+		var drCaps = (this.ov && this.ov.capabilities) || {};
+		var drDepSt = getDepStatus('dns_learn', drCaps);
+		var drFeatOff = !!(drCaps.features && drCaps.features.dns_learn === false);
 		var drSig = [
 			lang, selfTab, d.feature_enabled === false ? 0 : 1, d.dnssec_proxy ? 1 : 0, d.dns_learn_active ? 1 : 0,
-			d.dns_learn_reason || '', Number(d.learned_count || 0), d.domain_log ? 1 : 0,
+			drDepSt.status, drFeatOff ? 1 : 0, Number(d.learned_count || 0), d.domain_log ? 1 : 0,
 			samples.map(function(s) { return (s.host || '') + '~' + (s.ip || '') + '~' + (s.geo || '') + '~' + (s.app || '') + '~' + fmtClockShort(s.ts); }).join(',')
 		].join('|');
 
@@ -3377,9 +3909,19 @@ return baseclass.extend({
 			/* space #5: status strip removed from body; header pill carries DNSSEC/learn state */
 			var bodyHtml;
 			if (selfTab === 'samples') {
-				bodyHtml = !samples.length
-					? emptyBox(esc(d.dns_learn_active ? (en ? 'No passive DNS samples yet (waiting for domestic CDN lookups)' : '暂无被动 DNS 学习样本（等待国内 CDN 解析）') : (d.dns_learn_reason || (en ? 'Passive DNS learning disabled' : '被动 DNS 学习未启用'))))
-					: '<div class="zora-dr-list">' + samples.map(function(s) {
+				if (!samples.length) {
+					if (d.dns_learn_active) {
+						bodyHtml = emptyBox(esc(en ? 'No passive DNS samples yet (waiting for domestic CDN lookups)' : '暂无被动 DNS 学习样本（等待国内 CDN 解析）'));
+					} else if (drFeatOff && drDepSt.status === 'running') {
+						bodyHtml = emptyBox(esc(en ? 'Passive DNS learning is disabled in System → Modules.' : '被动 DNS 学习已在「系统 → 功能模块」中停用'));
+					} else {
+						var dlEffCaps = (drCaps.deps && drCaps.deps.dns_learn && drDepSt.status !== 'running')
+							? drCaps
+							: Object.assign({}, drCaps, { dns_learn: false, ebpf: { active: false }, dns_learn_reason: d.dns_learn_reason || drCaps.dns_learn_reason || '' });
+						bodyHtml = '<div class="zora-dr-dep-slot">' + renderDepGuideHtml('dns_learn', dlEffCaps, { compact: true }) + '</div>';
+					}
+				} else {
+					bodyHtml = '<div class="zora-dr-list">' + samples.map(function(s) {
 						var appLabel = stripEmoji(s.app) || s.app || '', host = String(s.host || '').trim(), geo = self2.formatGeoFlag(s.geo, s.cc), geoHtml = self2.formatGeoHtml(s.geo, s.cc);
 						return '<div class="zora-dr-row"><span class="mono zora-dr-host" title="' + esc(host) + '">' + esc(host || '-') + '</span><span class="zora-lf-arrow">' + SVG_ARROW_RIGHT + '</span><span class="mono zora-dr-ip"' + (geo ? (' title="' + esc((s.ip || '-') + ' · ' + geo) + '"') : '') + '>' + esc(s.ip || '-') + '</span>' +
 							(geo ? '<span class="zora-muted-note" style="font-size:var(--fs-xs);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;min-width:0;" title="' + esc(geo) + '">' + geoHtml + '</span>' : '') +
@@ -3387,6 +3929,7 @@ return baseclass.extend({
 							'<span class="zora-audit-time mono tabular">' + fmtClockShort(s.ts) + '</span>' +
 							(host ? (function() { var lbl = en ? ('Block ' + host) : ('拦截域名 ' + host); return '<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico is-danger-txt" data-dr-block="' + esc(host) + '" style="flex-shrink:0;" title="' + esc(lbl) + '" aria-label="' + esc(lbl) + '">' + ACT_ICO_BAN + '</button>'; })() : '') + '</div>';
 					}).join('') + '</div>';
+				}
 			} else if (d.feature_enabled === false) {
 				bodyHtml = emptyBox(esc(en ? 'DNS Radar module is disabled in System → Modules.' : 'DNS 命中雷达已在「系统 → 功能模块」中停用'));
 			} else {
@@ -3394,7 +3937,10 @@ return baseclass.extend({
 			}
 			return bodyHtml + cardLogLinkHtml('dns');
 		});
-		if (patched) bindDrActionHandlers(box);
+		if (patched) {
+			bindDrActionHandlers(box);
+			bindDepGuideActions(box);
+		}
 	},
 
 	/* ======================================================================
@@ -3849,7 +4395,7 @@ return baseclass.extend({
 			switchSec(en ? ('Select Members (' + allDevs.length + ' available)') : ('选择成员终端 (' + allDevs.length + ' 台可选)'),
 				'<div class="zora-gd-dev-list">' + (allDevs.length ? allDevs.map(function(d) {
 					return '<label class="zora-gd-dev-item"><input type="checkbox" class="zora-gd-chk" value="' + esc(d.mac) + '"' + (selectedMap[d.mac] ? ' checked' : '') + '>' + zicons.deviceBadgeHTML(d, 18, 'is-micro') + '<span class="zora-gd-dev-name">' + esc(d.name) + '</span><span class="mono zora-muted-note">' + esc(d.ip || d.mac) + '</span></label>';
-				}).join('') : '<div class="zora-muted-note">' + (en ? 'No clients available' : '暂无可用终端记录') + '</div>') + '</div>') +
+				}).join('') : '<div class="zora-muted-note">' + (en ? 'No clients available' : '暂无可用终端记录') + '</div>') + '</div>', 0, { well: true }) +
 			(presets.length ? switchSec(en ? 'Port Restriction Templates (applied to selected)' : '一键下发端口管控模板（对所选成员生效）',
 				'<div class="zora-day-pills">' + presets.map(function(pr) { return '<button type="button" class="micro-pill" data-gd-preset="' + esc(pr.name) + '" title="' + esc(pr.ports || '') + '">' + esc(pr.name.toUpperCase()) + ' · ' + esc(pr.ports || '') + '</button>'; }).join('') + '</div>') : '') +
 			(groupPorts.length ? switchSec(en ? ('Member Port Rules (' + groupPorts.length + ')') : ('成员已绑定端口封禁 (' + groupPorts.length + ')'),
@@ -3857,8 +4403,8 @@ return baseclass.extend({
 					return '<div class="zora-audit-row">' + pill('mono', esc(String(r.proto || '').toUpperCase() + '/' + r.port)) + '<span class="mono zora-audit-ip">' + esc(r.host || r.mac) + '</span>' +
 						'<button type="button" class="micro-pill is-xs' + (r.enabled ? ' is-live' : '') + '" data-gd-ptoggle="' + esc(String(r.id)) + '" data-gd-pon="' + (r.enabled ? '0' : '1') + '">' + (r.enabled ? zi18n.t('common.enabled') : zi18n.t('common.disabled')) + '</button>' +
 						'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico is-danger-txt" data-gd-pdel="' + esc(String(r.id)) + '" title="' + esc(zi18n.t('common.delete')) + '" aria-label="' + esc(zi18n.t('common.delete')) + '">' + ACT_ICO_TRASH + '</button></div>';
-				}).join(''), 6) : '') +
-			'<div style="display:flex;justify-content:space-between;gap:8px;margin-top:auto;padding-top:8px;">' +
+				}).join('')) : '') +
+			'<div style="display:flex;justify-content:space-between;gap:8px;margin-top:auto;padding-top:12px;border-top:1px solid var(--hairline);">' +
 				(isEdit ? '<button type="button" class="btn-ghost is-danger-txt" id="zora-gd-del">' + (en ? 'Delete Group' : '删除分组') + '</button>' : '<span></span>') +
 				'<button type="button" class="btn-tactile is-primary" id="zora-gd-save">' + (isEdit ? (en ? 'Save Changes' : '保存变更') : (en ? 'Create Group' : '创建分组')) + '</button></div>';
 
@@ -4224,7 +4770,7 @@ return baseclass.extend({
 			var msTxt = it.ms != null ? (it.ms + 'ms') : (it.state === 'err' ? (en ? 'Fail' : '失败') : '···');
 			var msCls = it.state === 'ok' ? (it.ms < 300 ? 'is-ok' : (it.ms < 900 ? 'is-warn' : 'is-danger')) : (it.state === 'err' ? 'is-danger' : 'is-probing');
 			var asnHtml = (it.state === 'ok' && it.asn) ? ('<span class="zora-sp-asn mono">' + esc(it.asn) + '</span>') : '';
-			return '<div class="zora-sp-card">' +
+			return '<div class="zora-sp-card zora-drawer-card">' +
 				'<div class="zora-sp-card-head"><span class="zora-sp-card-lbl"><span class="zora-sp-tag is-' + it.group + '">' + esc(badge) + '</span><span>' + esc(en ? it.en : it.zh) + '</span></span><span class="zora-sp-card-src mono">' + esc(it.src) + ' · <span class="' + msCls + '">' + esc(msTxt) + '</span></span></div>' +
 				'<div class="zora-sp-ip-row">' +
 				(it.state === 'ok'
@@ -4235,7 +4781,7 @@ return baseclass.extend({
 		};
 
 		var wanAsnHtml = (st && st.wanAsn) ? ('<span class="zora-sp-asn mono">' + esc(st.wanAsn) + '</span>') : '';
-		var routerCard = '<div class="zora-sp-card is-router">' +
+		var routerCard = '<div class="zora-sp-card is-router zora-drawer-card">' +
 			'<div class="zora-sp-card-head"><span class="zora-sp-card-lbl"><span class="zora-sp-tag is-wan">' + esc(wanDev) + '</span><span>' + esc(en ? 'Router WAN Interface' : '路由器广域网出口') + '</span></span><span class="zora-sp-card-src mono">' + esc(d.wan_up ? (en ? 'Online' : '在线') : (en ? 'Offline' : '离线')) + '</span></div>' +
 			'<div class="zora-sp-ip-row">' +
 				(wanIp ? '<button type="button" class="zora-sp-ip mono tabular" data-copy-ip="' + esc(wanIp) + '" data-copy-lbl="WAN IPv4">' + esc(wanIp) + '</button>' : '<span class="zora-sp-ip is-muted mono">--</span>') +
@@ -4245,13 +4791,19 @@ return baseclass.extend({
 			((st && st.wanOrg) ? ('<div class="zora-sp-meta" title="' + esc(st.wanOrg) + '">' + esc(st.wanOrg) + '</div>') : '') +
 		'</div>';
 
-		var self = this;
-		var sitesSection = '<div class="zora-sp-sites-sec">' +
-			'<div class="zora-sp-sec-head"><span>' + esc(en ? '8-Site Connectivity (Click tile to re-probe)' : '8 站点实时连通性（点击单格重测）') + '</span><button type="button" class="micro-pill" data-sp-reprobe-sites="1">' + esc(en ? 'Probe All' : '全部重测') + '</button></div>' +
-			'<div class="zora-wp-sites is-drawer">' + WP_SITES.map(function(s) {
+		var self = this, enabledSites = getEnabledSiteProbes();
+		var spSitesTitle = enabledSites.length
+			? (en ? (enabledSites.length + '-Site Connectivity (Click tile to re-probe)') : (enabledSites.length + ' 站点实时连通性（点击单格重测）'))
+			: (en ? 'Site Connectivity' : '站点实时连通性');
+		var spSitesGrid = enabledSites.length
+			? ('<div class="zora-wp-sites is-drawer">' + enabledSites.map(function(s) {
 				var tip = self.siteTileTip(s, en);
-				return '<button type="button" class="zora-wp-site" id="zora-sp-site-' + s.id + '" data-wp-site="' + s.id + '" data-tip="' + esc(tip.main) + '" data-tip-sub="' + esc(tip.sub) + '" aria-label="' + esc(tip.main + ' · ' + tip.sub) + '">' + self.buildSiteTileInner(s, en) + '</button>';
-			}).join('') + '</div></div>';
+				return '<button type="button" class="zora-wp-site" id="zora-sp-site-' + esc(s.id) + '" data-wp-site="' + esc(s.id) + '" data-tip="' + esc(tip.main) + '" data-tip-sub="' + esc(tip.sub) + '" aria-label="' + esc(tip.main + ' · ' + tip.sub) + '">' + self.buildSiteTileInner(s, en) + '</button>';
+			}).join('') + '</div>')
+			: ('<div class="zora-wp-sites is-drawer is-empty"><div class="zora-muted-note">' + esc(zi18n.t('diag.probes_empty')) + '</div></div>');
+		var sitesSection = '<div class="zora-sp-sites-sec zora-drawer-sec">' +
+			'<div class="zora-sp-sec-head zora-drawer-sec-head"><span>' + esc(spSitesTitle) + '</span><button type="button" class="micro-pill" data-sp-reprobe-sites="1"' + (enabledSites.length ? '' : ' disabled') + '>' + esc(en ? 'Probe All' : '全部重测') + '</button></div>' +
+			spSitesGrid + '</div>';
 
 		body.innerHTML =
 			'<div class="zora-sp-verdict ' + verdictCls + '"><div class="zora-sp-verdict-title">' + esc(verdictTitle) + '</div><div class="zora-sp-verdict-sub mono tabular">' + esc(verdictSub) + '</div></div>' +

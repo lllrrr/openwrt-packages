@@ -138,7 +138,8 @@ IDX.RPC_SCHEMA = {
 	storageclean     = { target = "", confirm = "" },
 	storagepolicyset = { payload = "" },
 	autodirectview   = {},
-	autodirectact    = { action = "", target = "" },
+	autodirectstatus = {},
+	autodirectact    = { action = "", target = "", group = "" },
 	liveflows        = { limit = "", mode = "", ip = "" },
 	wanpulse         = {},
 	wanpulseseries   = { span = "", start_ts = "", end_ts = "", max_points = "" },
@@ -347,6 +348,8 @@ end
 IDX.detect_installed_proxy = function()
 	if fs.access("/etc/init.d/honk") ~= nil or fs.access("/usr/bin/honk-core") ~= nil or fs.access("/etc/honk/config.dae") ~= nil then return "honk" end
 	if fs.access("/etc/init.d/openclash") ~= nil then return "openclash" end
+	if fs.access("/etc/init.d/nikki") ~= nil or fs.access("/etc/nikki/run/config.yaml") ~= nil then return "mihomo" end
+	if fs.access("/etc/init.d/mihomo") ~= nil or fs.access("/usr/bin/mihomo") ~= nil or fs.access("/etc/mihomo/config.yaml") ~= nil then return "mihomo" end
 	if fs.access("/etc/init.d/homeproxy") ~= nil or fs.access("/etc/init.d/sing-box") ~= nil then return "singbox" end
 	return nil
 end
@@ -4235,7 +4238,7 @@ end
 function methods.honkpoll()
 	local now, info, added = os.time(), IDX.proxy and IDX.proxy.detect(false) or { engine = "none", label = "未启用" }, 0
 	if info.engine == "honk" then added = honk_poll(now)
-	elseif info.engine == "openclash" or info.engine == "singbox" then added = IDX.clash_poll(now, info)
+	elseif info.engine == "openclash" or info.engine == "mihomo" or info.engine == "singbox" then added = IDX.clash_poll(now, info)
 	elseif IDX.traffic then pcall(IDX.traffic.poll, now, nil) end
 	local pend = (rawget(_G, "ZORA_DAEMON") == true and type(IDX._honk_pend) == "table" and IDX.file_stat_key(HONK_PENDING) == IDX._honk_pend_key)
 		and IDX._honk_pend or load_json_map(HONK_PENDING, function() return {} end)
@@ -4967,7 +4970,8 @@ local HANDLERS = {
 	storageclean       = { f = function() return IDX.modules.storageclean(req.target, req.confirm) end, audit = "action" },
 	storagepolicyset   = { f = function() return IDX.modules.storagepolicyset(req.payload) end, audit = "action", redact = { payload = true } },
 	autodirectview     = { f = function() return IDX.modules.autodirectview() end, arrays = { "candidates", "priorities", "log", "exclude", "groups" } },
-	autodirectact      = { f = function() return IDX.modules.autodirectact(req.action, req.target) end, arrays = { "exclude" }, audit = "action" },
+	autodirectstatus   = { f = function() return IDX.modules.autodirectstatus() end },
+	autodirectact      = { f = function() return IDX.modules.autodirectact(req.action, req.target, req.group) end, arrays = { "exclude" }, audit = "action" },
 	liveflows          = { f = function() return IDX.modules.liveflows(req.limit, req.mode, req.ip) end, arrays = { "flows" } },
 	wanpulse           = { f = function() return IDX.modules.wanpulse() end, arrays = { "samples", "hourly", "ip_changes" } },
 	wanpulseseries     = { f = function() return IDX.modules.wanpulseseries({ span = req.span, start_ts = req.start_ts, end_ts = req.end_ts, max_points = req.max_points }) end, arrays = { "points", "available_days" } },

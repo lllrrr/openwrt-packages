@@ -1227,7 +1227,7 @@ impl ZoraDispatcher {
     // -------------------------------------------------------------------------
     // 10. proxyadd
     // -------------------------------------------------------------------------
-    pub(crate) fn rpc_proxyadd(&self, params: &Value) -> Value {
+    pub(crate) async fn rpc_proxyadd(&self, params: &Value) -> Value {
         if let Err(e) = self.ensure_writable("proxyadd") {
             return json!({"success": false, "error": e});
         }
@@ -1248,8 +1248,10 @@ impl ZoraDispatcher {
         }
         self.invalidate_path(&path);
 
-        // Non-negotiable invariant: a trusted proxy must never remain in blocked_ips.json.
+        // Non-negotiable invariant: a trusted proxy must never remain in blocked_ips.json
+        // or the live kernel `inet zora_block` table.
         let blocked_path = self.state_path(BLOCKED_IPS_FILE);
+        let mut removed_any = false;
         if blocked_path.exists() {
             let mut blocked = read_json_object_fresh(&blocked_path);
             let before = blocked.len();
@@ -1264,7 +1266,11 @@ impl ZoraDispatcher {
                 && write_json_atomic(&blocked_path, &Value::Object(blocked), 0o644).is_ok()
             {
                 self.invalidate_path(&blocked_path);
+                removed_any = true;
             }
+        }
+        if removed_any {
+            let _ = self.reconcile_zora_block().await;
         }
 
         append_evlog(
@@ -1798,7 +1804,7 @@ mod tests {
             "1.2.3.4/abc",
         ] {
             assert_eq!(
-                d.rpc_proxyadd(&json!({"ip": bad}))["success"],
+                d.rpc_proxyadd(&json!({"ip": bad})).await["success"],
                 false,
                 "expected proxyadd rejection for '{bad}'"
             );
@@ -1809,26 +1815,29 @@ mod tests {
             );
         }
 
-        let a1 = d.rpc_proxyadd(&json!({"ip": "192.168.1.5"}));
+        let a1 = d.rpc_proxyadd(&json!({"ip": "192.168.1.5"})).await;
         assert_eq!(a1["success"], true);
         assert_eq!(a1["ip"], "192.168.1.5");
         assert!(a1.get("duplicate").is_none());
 
         // Duplicate detection
-        let a1_dup = d.rpc_proxyadd(&json!({"ip": "192.168.1.5"}));
+        let a1_dup = d.rpc_proxyadd(&json!({"ip": "192.168.1.5"})).await;
         assert_eq!(a1_dup["success"], true);
         assert_eq!(a1_dup["duplicate"], true);
 
         // CIDR + IPv6 canonicalization
         assert_eq!(
-            d.rpc_proxyadd(&json!({"ip": "10.0.0.0/8"}))["ip"],
+            d.rpc_proxyadd(&json!({"ip": "10.0.0.0/8"})).await["ip"],
             "10.0.0.0/8"
         );
         assert_eq!(
-            d.rpc_proxyadd(&json!({"ip": "2001:0DB8::1"}))["ip"],
+            d.rpc_proxyadd(&json!({"ip": "2001:0DB8::1"})).await["ip"],
             "2001:db8::1"
         );
-        assert_eq!(d.rpc_proxyadd(&json!({"ip": "FD00::/8"}))["ip"], "fd00::/8");
+        assert_eq!(
+            d.rpc_proxyadd(&json!({"ip": "FD00::/8"})).await["ip"],
+            "fd00::/8"
+        );
 
         // Permissions must be 0o644
         let mode = fs::metadata(state.join("trusted_proxies.json"))
@@ -1881,7 +1890,7 @@ mod tests {
             d.rpc_alertcfgset(&json!({"report_hour": "9"})),
             d.rpc_dailyreporttest().await,
             d.rpc_autoset(&json!({"enabled": "0"})),
-            d.rpc_proxyadd(&json!({"ip": "192.168.1.5"})),
+            d.rpc_proxyadd(&json!({"ip": "192.168.1.5"})).await,
             d.rpc_proxydel(&json!({"ip": "192.168.1.5"})),
         ];
 
@@ -1916,7 +1925,7 @@ mod tests {
         )
         .unwrap();
 
-        let res_v4 = d.rpc_proxyadd(&json!({"ip": "192.168.1.2"}));
+        let res_v4 = d.rpc_proxyadd(&json!({"ip": "192.168.1.2"})).await;
         assert_eq!(res_v4["success"], true);
 
         let blocked = read_json_object_fresh(&state.join("blocked_ips.json"));
@@ -1927,7 +1936,12 @@ mod tests {
         assert!(blocked.contains_key("1.2.3.4"));
         assert!(blocked.contains_key("2001:db8::/32"));
 
-        let res_v6 = d.rpc_proxyadd(&json!({"ip": "2001:db8::1"}));
+        // Verify reconcile_zora_block() rendered updated ruleset without the evicted CIDR
+        let nft_after_v4 = fs::read_to_string(tmp.join("90-zora-block.nft")).unwrap();
+        assert!(!nft_after_v4.contains("192.168.1.0/24"));
+        assert!(nft_after_v4.contains("1.2.3.4"));
+
+        let res_v6 = d.rpc_proxyadd(&json!({"ip": "2001:db8::1"})).await;
         assert_eq!(res_v6["success"], true);
         let blocked_after_v6 = read_json_object_fresh(&state.join("blocked_ips.json"));
         assert!(
@@ -1936,5 +1950,9 @@ mod tests {
         );
         assert!(blocked_after_v6.contains_key("2001:db9::1"));
         assert!(blocked_after_v6.contains_key("1.2.3.4"));
+
+        let nft_after_v6 = fs::read_to_string(tmp.join("90-zora-block.nft")).unwrap();
+        assert!(!nft_after_v6.contains("2001:db8::/32"));
+        assert!(nft_after_v6.contains("2001:db9::1"));
     }
 }

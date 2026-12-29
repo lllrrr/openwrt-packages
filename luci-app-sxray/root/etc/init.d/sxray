@@ -340,6 +340,18 @@ check_xray_version_ge() {
 	return 1
 }
 
+# Xray >= 26.12.22 移除了出站 settings.vnext / settings.servers，改用扁平化 settings
+use_flat_outbound_settings() {
+	[ "x$core_type" = "xsing-box" ] && return 1
+	check_xray_version_ge "26.12.22" "${xray_file:-/usr/bin/xray}"
+}
+
+# Xray >= 26.11.9 移除了出站 proxySettings，改用 streamSettings.sockopt.dialerProxy
+use_dialer_proxy() {
+	[ "x$core_type" = "xsing-box" ] && return 1
+	check_xray_version_ge "26.11.9" "${xray_file:-/usr/bin/xray}"
+}
+
 get_core_specific_vars() {
 	if [ "x$CORE_TYPE" = "xxray" ] ; then
 		CONFIG_FOLDER="$CONFIG_FOLDER_XRAY"
@@ -2701,29 +2713,42 @@ add_outbound_setting() {
 			;;
 		"http")
 			json_add_object "settings"
-			json_add_array "servers"
+			if use_flat_outbound_settings ; then
+				json_add_string "address" "$s_http_server_address"
+				append_server_address "$s_http_server_address"
 
-			json_add_object ""
+				test -n "$s_http_server_port" && \
+					json_add_int "port" "$s_http_server_port"
 
-			json_add_string "address" "$s_http_server_address"
-			append_server_address "$s_http_server_address"
+				if [ -n "$s_http_account_user" ] ; then
+					json_add_string "user" "$s_http_account_user"
+					json_add_string "pass" "$s_http_account_pass"
+				fi
+			else
+				json_add_array "servers"
 
-			test -n "$s_http_server_port" && \
-				json_add_int "port" "$s_http_server_port"
-
-			if [ -n "$s_http_account_user" ] ; then
-				json_add_array "users"
 				json_add_object ""
 
-				json_add_string "user" "$s_http_account_user"
-				json_add_string "pass" "$s_http_account_pass"
+				json_add_string "address" "$s_http_server_address"
+				append_server_address "$s_http_server_address"
 
+				test -n "$s_http_server_port" && \
+					json_add_int "port" "$s_http_server_port"
+
+				if [ -n "$s_http_account_user" ] ; then
+					json_add_array "users"
+					json_add_object ""
+
+					json_add_string "user" "$s_http_account_user"
+					json_add_string "pass" "$s_http_account_pass"
+
+					json_close_object
+					json_close_array # users
+				fi
 				json_close_object
-				json_close_array # users
-			fi
-			json_close_object
 
-			json_close_array # servers
+				json_close_array # servers
+			fi
 			json_close_object # settings
 			;;
 		"mtproto")
@@ -2732,130 +2757,203 @@ add_outbound_setting() {
 			;;
 		"shadowsocks")
 			json_add_object "settings"
-			json_add_array "servers"
+			if use_flat_outbound_settings ; then
+				test -n "$s_shadowsocks_email" && \
+					json_add_string "email" "$s_shadowsocks_email"
+				json_add_string "address" "$s_shadowsocks_address"
+				append_server_address "$s_shadowsocks_address"
 
-			json_add_object ""
-			test -n "$s_shadowsocks_email" && \
-				json_add_string "email" "$s_shadowsocks_email"
-			json_add_string "address" "$s_shadowsocks_address"
-			append_server_address "$s_shadowsocks_address"
+				json_add_int "port" "$s_shadowsocks_port"
+				json_add_string "method" "$s_shadowsocks_method"
+				json_add_string "password" "$s_shadowsocks_password"
 
-			json_add_int "port" "$s_shadowsocks_port"
-			json_add_string "method" "$s_shadowsocks_method"
-			json_add_string "password" "$s_shadowsocks_password"
+				test -n "$s_shadowsocks_level" && \
+					json_add_int "level" "$s_shadowsocks_level"
+			else
+				json_add_array "servers"
 
-			test -n "$s_shadowsocks_level" && \
-				json_add_int "level" "$s_shadowsocks_level"
-			json_add_boolean "ota" "$s_shadowsocks_ota"
-			json_close_object
+				json_add_object ""
+				test -n "$s_shadowsocks_email" && \
+					json_add_string "email" "$s_shadowsocks_email"
+				json_add_string "address" "$s_shadowsocks_address"
+				append_server_address "$s_shadowsocks_address"
 
-			json_close_array # servers
+				json_add_int "port" "$s_shadowsocks_port"
+				json_add_string "method" "$s_shadowsocks_method"
+				json_add_string "password" "$s_shadowsocks_password"
+
+				test -n "$s_shadowsocks_level" && \
+					json_add_int "level" "$s_shadowsocks_level"
+				json_add_boolean "ota" "$s_shadowsocks_ota"
+				json_close_object
+
+				json_close_array # servers
+			fi
 			json_close_object # settings
 			;;
 		"socks")
 			json_add_object "settings"
-			json_add_array "servers"
+			if use_flat_outbound_settings ; then
+				json_add_string "address" "$s_socks_server_address"
+				append_server_address "$s_socks_server_address"
 
-			json_add_object ""
+				json_add_int "port" "$s_socks_server_port"
 
-			json_add_string "address" "$s_socks_server_address"
-			append_server_address "$s_socks_server_address"
-
-			json_add_int "port" "$s_socks_server_port"
-
-			if [ -n "$s_socks_account_user" ] ; then
-				json_add_array "users"
-				json_add_object ""
-
-				json_add_string "user" "$s_socks_account_user"
-				json_add_string "pass" "$s_socks_account_pass"
-
+				if [ -n "$s_socks_account_user" ] ; then
+					json_add_string "user" "$s_socks_account_user"
+					json_add_string "pass" "$s_socks_account_pass"
+				fi
 				test -n "$s_socks_user_level" && \
 					json_add_int "level" "$s_socks_user_level"
+			else
+				json_add_array "servers"
+
+				json_add_object ""
+
+				json_add_string "address" "$s_socks_server_address"
+				append_server_address "$s_socks_server_address"
+
+				json_add_int "port" "$s_socks_server_port"
+
+				if [ -n "$s_socks_account_user" ] ; then
+					json_add_array "users"
+					json_add_object ""
+
+					json_add_string "user" "$s_socks_account_user"
+					json_add_string "pass" "$s_socks_account_pass"
+
+					test -n "$s_socks_user_level" && \
+						json_add_int "level" "$s_socks_user_level"
+
+					json_close_object
+					json_close_array # users
+				fi
 
 				json_close_object
-				json_close_array # users
+
+				json_close_array # servers
 			fi
-
-			json_close_object
-
-			json_close_array # servers
 			json_close_object # settings
 			;;
 		"vmess")
 			json_add_object "settings"
+			if use_flat_outbound_settings ; then
+				json_add_string "address" "$s_vmess_address"
+				append_server_address "$s_vmess_address"
 
-			json_add_array "vnext"
-			json_add_object ""
+				json_add_int "port" "$s_vmess_port"
+				json_add_string "id" "$s_vmess_user_id"
+				test -n "$s_vmess_user_security" && \
+					json_add_string "security" "$s_vmess_user_security"
+				test -n "$s_vmess_user_level" && \
+					json_add_int "level" "$s_vmess_user_level"
 
-			json_add_string "address" "$s_vmess_address"
-			append_server_address "$s_vmess_address"
+				if [ "x$mux_enabled" = "x1" ] ; then
+					json_add_object "multiplex"
+					json_add_int "maxInnerConns" "$mux_concurrency"
+					json_close_object # multiplex
+				fi
+			else
+				json_add_array "vnext"
+				json_add_object ""
 
-			json_add_int "port" "$s_vmess_port"
+				json_add_string "address" "$s_vmess_address"
+				append_server_address "$s_vmess_address"
 
-			json_add_array "users"
-			json_add_object ""
-			json_add_string "id" "$s_vmess_user_id"
-			json_add_int "alterId" "$s_vmess_user_alter_id"
-			test -n "$s_vmess_user_security" && \
-				json_add_string "security" "$s_vmess_user_security"
-			test -n "$s_vmess_user_level" && \
-				json_add_int "level" "$s_vmess_user_level"
-			json_close_object
-			json_close_array # users
+				json_add_int "port" "$s_vmess_port"
 
-			json_close_object
+				json_add_array "users"
+				json_add_object ""
+				json_add_string "id" "$s_vmess_user_id"
+				json_add_int "alterId" "$s_vmess_user_alter_id"
+				test -n "$s_vmess_user_security" && \
+					json_add_string "security" "$s_vmess_user_security"
+				test -n "$s_vmess_user_level" && \
+					json_add_int "level" "$s_vmess_user_level"
+				json_close_object
+				json_close_array # users
 
-			json_close_array # vnext
+				json_close_object
+
+				json_close_array # vnext
+			fi
 			json_close_object # settings
 			;;
 		"vless")
 			json_add_object "settings"
+			if use_flat_outbound_settings ; then
+				json_add_string "address" "$s_vless_address"
+				append_server_address "$s_vless_address"
 
-			json_add_array "vnext"
-			json_add_object ""
+				json_add_int "port" "$s_vless_port"
+				json_add_string "id" "$s_vless_user_id"
+				test -n "$s_vless_flow" && [ "x$s_vless_flow" != "xnone" ] && \
+					json_add_string "flow" "$s_vless_flow"
+				json_add_string "encryption" "${s_vless_encryption:-none}"
 
-			json_add_string "address" "$s_vless_address"
-			append_server_address "$s_vless_address"
+				if [ "x$mux_enabled" = "x1" ] ; then
+					json_add_object "multiplex"
+					json_add_int "maxInnerConns" "$mux_concurrency"
+					json_close_object # multiplex
+				fi
+			else
+				json_add_array "vnext"
+				json_add_object ""
 
-			json_add_int "port" "$s_vless_port"
+				json_add_string "address" "$s_vless_address"
+				append_server_address "$s_vless_address"
 
-			json_add_array "users"
-			json_add_object ""
-			json_add_string "id" "$s_vless_user_id"
-			test -n "$s_vless_flow" && \
-				json_add_string "flow" "$s_vless_flow"
-			test -n "$s_vless_encryption" && \
-				json_add_string "encryption" "$s_vless_encryption"
-			json_close_object
-			json_close_array # users
+				json_add_int "port" "$s_vless_port"
 
-			json_close_object
+				json_add_array "users"
+				json_add_object ""
+				json_add_string "id" "$s_vless_user_id"
+				test -n "$s_vless_flow" && \
+					json_add_string "flow" "$s_vless_flow"
+				test -n "$s_vless_encryption" && \
+					json_add_string "encryption" "$s_vless_encryption"
+				json_close_object
+				json_close_array # users
 
-			json_close_array # vnext
+				json_close_object
+
+				json_close_array # vnext
+			fi
 			json_close_object # settings
 			;;
 		"trojan")
 			json_add_object "settings"
+			if use_flat_outbound_settings ; then
+				json_add_string "address" "$s_trojan_address"
+				append_server_address "$s_trojan_address"
 
-			json_add_array "servers"
-			json_add_object ""
+				json_add_int "port" "$s_trojan_port"
+				json_add_string "password" "$s_trojan_password"
 
-			json_add_string "address" "$s_trojan_address"
-			append_server_address "$s_trojan_address"
+				test -n "$s_trojan_email" && \
+					json_add_string "email" "$s_trojan_email"
+				test -n "$s_trojan_level" && \
+					json_add_int "level" "$s_trojan_level"
+			else
+				json_add_array "servers"
+				json_add_object ""
 
-			json_add_int "port" "$s_trojan_port"
+				json_add_string "address" "$s_trojan_address"
+				append_server_address "$s_trojan_address"
 
-			json_add_string "password" "$s_trojan_password"
+				json_add_int "port" "$s_trojan_port"
 
-			test -n "$s_trojan_email" && \
-				json_add_string "email" "$s_trojan_email"
+				json_add_string "password" "$s_trojan_password"
 
-			test -n "$s_trojan_level" && \
-				json_add_int "level" "$s_trojan_level"
+				test -n "$s_trojan_email" && \
+					json_add_string "email" "$s_trojan_email"
 
-			json_close_object
-			json_close_array # servers
+				test -n "$s_trojan_level" && \
+					json_add_int "level" "$s_trojan_level"
+
+				json_close_object
+				json_close_array # servers
+			fi
 			json_close_object # settings
 			;;
 		"wireguard")
@@ -3231,6 +3329,10 @@ add_outbound_setting() {
 		test -n "$ss_sockopt_tcp_fast_open" && \
 			json_add_boolean "tcpFastOpen" "$ss_sockopt_tcp_fast_open"
 
+		if [ -n "$proxy_settings_tag" ] && use_dialer_proxy ; then
+			json_add_string "dialerProxy" "$proxy_settings_tag"
+		fi
+
 		json_close_object # sockopt
 
 		json_close_object # streamSettings
@@ -3239,17 +3341,25 @@ add_outbound_setting() {
 	test -n "$tag" && \
 		json_add_string "tag" "$tag"
 
-	if [ -n "$proxy_settings_tag" ] ; then
+	if [ -n "$proxy_settings_tag" ] && ! use_dialer_proxy ; then
 		json_add_object "proxySettings"
 		json_add_string "tag" "$proxy_settings_tag"
 		json_close_object # proxySettings
 	fi
 
 	if [ "x$mux_enabled" = "x1" ] ; then
-		json_add_object "mux"
-		json_add_boolean "enabled" "1"
-		json_add_int "concurrency" "$mux_concurrency"
-		json_close_object # mux
+		local legacy_mux="1"
+		if use_flat_outbound_settings ; then
+			case "$protocol" in
+				vless|vmess) legacy_mux="" ;;
+			esac
+		fi
+		if [ -n "$legacy_mux" ] ; then
+			json_add_object "mux"
+			json_add_boolean "enabled" "1"
+			json_add_int "concurrency" "$mux_concurrency"
+			json_close_object # mux
+		fi
 	fi
 
 	# sing-box 新格式：domain_resolver 支持

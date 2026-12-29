@@ -1,5 +1,5 @@
 -- zora/proxy.lua — Multi-engine proxy detector & normalized connection adapter
--- Supports: honk, openclash, singbox (Clash API), none. Pure Lua 5.1, zero flash churn.
+-- Supports: honk, openclash, mihomo (Nikki / standalone), singbox (Clash API), none. Pure Lua 5.1, zero flash churn.
 
 local sys = require "luci.sys"
 local fs = require "nixio.fs"
@@ -17,7 +17,17 @@ local _health_cache, _honk_meta_cache, _req_cache = nil, nil, nil
 local CLASH_SKIP_TYPES = {
 	Selector = true, URLTest = true, Fallback = true, LoadBalance = true,
 	Relay = true, Direct = true, Reject = true, RejectDrop = true,
-	Compatible = true, Pass = true, Block = true,
+	Compatible = true, Pass = true, PassRule = true, Block = true,
+}
+
+local PROXY_BINS = {
+	clash = true, mihomo = true, clash_meta = true, ["clash-meta"] = true,
+}
+
+local P = {
+	GROUP_SKIP = { DIRECT = true, REJECT = true, ["REJECT-DROP"] = true, PASS = true, ["PASS-RULE"] = true, COMPATIBLE = true, GLOBAL = true },
+	CLASH_GROUP_TYPES = { Selector = true, URLTest = true, Fallback = true, LoadBalance = true, Relay = true },
+	cfg_seq = 0,
 }
 
 local function trim(s) if D.trim then return D.trim(s) end return util and util.trim(s) or (tostring(s or ""):match("^%s*(.-)%s*$")) end
@@ -59,8 +69,33 @@ local function auth_headers(secret, extra)
 	return h
 end
 
-local function curl_auth_arg(secret)
-	return (secret and secret ~= "") and ("-H " .. shq("Authorization: Bearer " .. secret) .. " ") or ""
+function P.write_curl_auth_cfg(secret)
+	if type(secret) ~= "string" or secret == "" then return "", nil end
+	P.cfg_seq = (P.cfg_seq or 0) + 1
+	local pid = tostring((nixio and nixio.getpid) and nixio.getpid() or 0)
+	local cfg_path = "/tmp/zora-proxy-auth." .. pid .. "." .. tostring(P.cfg_seq) .. ".cfg"
+	local esc = secret:gsub("[\r\n%z]", ""):gsub("\\", "\\\\"):gsub('"', '\\"')
+	local line = 'header = "Authorization: Bearer ' .. esc .. '"\n'
+	os.remove(cfg_path)
+	local ok_o, fd = pcall(function() return nixio and nixio.open and nixio.open(cfg_path, "w", 384) end)
+	if ok_o and fd then
+		local ok_w = pcall(function()
+			if fd.writeall then fd:writeall(line) else fd:write(line) end
+			fd:close()
+		end)
+		if ok_w then return "-K " .. shq(cfg_path) .. " ", cfg_path end
+		pcall(function() fd:close() end)
+		os.remove(cfg_path)
+	end
+	local f0 = io.open(cfg_path, "wb")
+	if not f0 then return "", nil end
+	f0:close()
+	local ok_c, ch_r = pcall(fs.chmod, cfg_path, "600")
+	if not ok_c or not ch_r then os.execute("chmod 600 " .. shq(cfg_path) .. " >/dev/null 2>&1") end
+	local f = io.open(cfg_path, "wb")
+	if not f then os.remove(cfg_path); return "", nil end
+	f:write(line); f:close()
+	return "-K " .. shq(cfg_path) .. " ", cfg_path
 end
 
 local function local_http(method, url, headers, body, timeout)
@@ -94,13 +129,43 @@ local function proc_running_name(name)
 end
 
 local function proc_running_substr(substr)
+	local sub = tostring(substr or ""):lower()
+	if sub == "" then return false end
+	local function cmd_base(cmd)
+		if type(cmd) ~= "string" or cmd == "" then return "" end
+		local a0 = cmd:find("%z") and (cmd:match("^([^%z]+)") or "") or (cmd:match("^([^%s]+)") or "")
+		return a0:match("([^/]+)$") or a0
+	end
+	local function matches(cmd, comm)
+		if type(cmd) ~= "string" or cmd == "" then return false end
+		if not (PROXY_BINS[comm] or PROXY_BINS[cmd_base(cmd)]) then return false end
+		return cmd:lower():find(sub, 1, true) ~= nil
+	end
 	if util and util.proc_find and is_real_exec() then
-		local ok_p, pids = pcall(util.proc_find, function(_, cmd)
-			return type(cmd) == "string" and cmd:find(substr, 1, true) ~= nil
+		local ok_p, pids = pcall(util.proc_find, function(_, cmd, comm)
+			return matches(cmd, comm)
 		end)
 		if ok_p and type(pids) == "table" then return #pids > 0 end
 	end
-	return trim(exec_cmd("pgrep -f " .. shq(substr) .. " 2>/dev/null") or "") ~= ""
+	if is_real_exec() and fs and type(fs.dir) == "function" then
+		local ok_d, iter = pcall(fs.dir, "/proc")
+		if ok_d and iter then
+			for entry in iter do
+				if entry:match("^%d+$") then
+					local cmd = read_all("/proc/" .. entry .. "/cmdline") or ""
+					local comm = trim(read_all("/proc/" .. entry .. "/comm") or "")
+					if matches(cmd, comm) then return true end
+				end
+			end
+			return false
+		end
+	end
+	local raw = exec_cmd("pgrep -l -f " .. shq(substr) .. " 2>/dev/null") or ""
+	for line in (raw .. "\n"):gmatch("([^\n]*)\n") do
+		local rest = line:match("^%s*%d+%s+(.+)$")
+		if rest and PROXY_BINS[cmd_base(rest)] then return true end
+	end
+	return false
 end
 
 local function info_key(info)
@@ -109,7 +174,7 @@ local function info_key(info)
 end
 
 local function new_req_cache()
-	return { json = {}, health = {}, group_now = {}, conns = {}, latency = {} }
+	return { json = {}, health = {}, group_now = {}, group_names = {}, providers = {}, version = {}, conns = {}, latency = {} }
 end
 
 function M.setup(deps) D = deps or {}; _health_cache, _honk_meta_cache, _req_cache = nil, nil, nil end
@@ -125,9 +190,12 @@ M.url_encode = url_encode
 local function http_code(url, secret, timeout)
 	local resp, code, used = local_http("GET", url, auth_headers(secret), nil, tonumber(timeout) or 1)
 	if used then return (resp == nil) and "000" or status_code_str(code) end
+	local auth_arg, auth_cfg = P.write_curl_auth_cfg(secret)
 	local cmd = string.format("curl -s -m %d %s-o /dev/null -w '%%{http_code}' %s 2>/dev/null",
-		tonumber(timeout) or 1, curl_auth_arg(secret), shq(url))
-	return (trim(exec_cmd(cmd) or "")):match("^(%d%d%d)$") or "000"
+		tonumber(timeout) or 1, auth_arg, shq(url))
+	local out = exec_cmd(cmd) or ""
+	if auth_cfg then os.remove(auth_cfg) end
+	return (trim(out)):match("^(%d%d%d)$") or "000"
 end
 
 local function parse_json_table(raw)
@@ -147,8 +215,10 @@ local function fetch_json(url, secret, timeout)
 			doc = parse_json_table(resp)
 		else
 			local tmp = "/tmp/zora-proxy-fetch." .. tostring(nixio.getpid()) .. ".json"
+			local auth_arg, auth_cfg = P.write_curl_auth_cfg(secret)
 			os.execute(string.format("curl -s -m %d %s%s -o %s 2>/dev/null",
-				tonumber(timeout) or 3, curl_auth_arg(secret), shq(url), shq(tmp)))
+				tonumber(timeout) or 3, auth_arg, shq(url), shq(tmp)))
+			if auth_cfg then os.remove(auth_cfg) end
 			doc = parse_json_table(read_all(tmp) or "")
 			os.remove(tmp)
 		end
@@ -167,8 +237,10 @@ local function put_json(url, secret, body_tbl, timeout)
 	local bf = io.open(body_tmp, "w")
 	if not bf then return "000", "write temp request failed" end
 	bf:write(payload); bf:close()
+	local auth_arg, auth_cfg = P.write_curl_auth_cfg(secret)
 	os.execute(string.format("curl -s -m %d -X PUT -H 'Content-Type: application/json' %s--data-binary @%s %s -o %s -w '%%{http_code}' > %s 2>/dev/null",
-		tonumber(timeout) or 3, curl_auth_arg(secret), shq(body_tmp), shq(url), shq(out_tmp), shq(code_tmp)))
+		tonumber(timeout) or 3, auth_arg, shq(body_tmp), shq(url), shq(out_tmp), shq(code_tmp)))
+	if auth_cfg then os.remove(auth_cfg) end
 	local cstr = trim(read_all(code_tmp) or ""):match("^(%d%d%d)$") or "000"
 	local rstr = trim(read_all(out_tmp) or "")
 	os.remove(body_tmp); os.remove(out_tmp); os.remove(code_tmp)
@@ -246,21 +318,264 @@ local function normalize_ctrl(ctrl)
 	return ctrl:match("^[%w%.%-:%[%]]+$") and ctrl or ""
 end
 
+function P.split_cmdline(raw)
+	local argv = {}
+	if type(raw) ~= "string" or raw == "" then return argv end
+	if raw:find("%z") then
+		for part in raw:gmatch("([^%z]+)") do argv[#argv + 1] = part end
+	else
+		for part in raw:gmatch("%S+") do argv[#argv + 1] = part end
+	end
+	return argv
+end
+
+function P.find_proc_argvs(name)
+	local out = {}
+	local function consider(cmd, comm)
+		local argv = P.split_cmdline(cmd)
+		local a0 = argv[1] or ""
+		local base = a0:match("([^/]+)$") or a0
+		if comm == name or base == name then
+			out[#out + 1] = { cmd = table.concat(argv, " "), argv = argv }
+		end
+	end
+	if util and util.proc_find and is_real_exec() then
+		local ok_p = pcall(util.proc_find, function(_, cmd, comm)
+			consider(cmd or "", comm or "")
+			return false
+		end)
+		if ok_p then return out end
+	end
+	if is_real_exec() and fs and type(fs.dir) == "function" then
+		local ok_d, iter = pcall(fs.dir, "/proc")
+		if ok_d and iter then
+			for entry in iter do
+				if entry:match("^%d+$") then
+					consider(read_all("/proc/" .. entry .. "/cmdline") or "", trim(read_all("/proc/" .. entry .. "/comm") or ""))
+				end
+			end
+		end
+	end
+	return out
+end
+
+function P.extract_flag_arg(argv, flag)
+	if type(argv) ~= "table" then return nil end
+	local eq = flag .. "="
+	for i = 1, #argv do
+		local a = argv[i]
+		if a == flag and argv[i + 1] and argv[i + 1] ~= "" then return argv[i + 1]
+		elseif a:sub(1, #eq) == eq then
+			local v = a:sub(#eq + 1)
+			if v ~= "" then return v end
+		end
+	end
+	return nil
+end
+
+function P.strip_yaml_val(v)
+	v = trim(v or "")
+	if v == "" then return "" end
+	local q = v:sub(1, 1)
+	if q == "'" or q == '"' then
+		local inner = v:match("^" .. q .. "(.-)" .. q)
+		return inner and trim(inner) or ""
+	end
+	return trim(v:gsub("%s+#.*$", ""))
+end
+
+function P.parse_yaml_clash_ctrl(raw)
+	if type(raw) ~= "string" or raw == "" then return "", "" end
+	local ctrl, secret = "", ""
+	for line in (raw .. "\n"):gmatch("([^\n]*)\n") do
+		local clean = line:gsub("\r$", "")
+		if ctrl == "" then
+			local ev = clean:match("^external%-controller%s*:%s*(.*)$")
+			if ev then ctrl = normalize_ctrl(P.strip_yaml_val(ev)) end
+		end
+		if secret == "" then
+			local sv = clean:match("^secret%s*:%s*(.*)$")
+			if sv then secret = P.strip_yaml_val(sv) end
+		end
+		if ctrl ~= "" and secret ~= "" then break end
+	end
+	return ctrl, secret
+end
+
+function P.read_nikki_ctrl()
+	for _, path in ipairs({ "/etc/nikki/run/config.yaml", "/etc/nikki/config.yaml" }) do
+		local raw = read_all(path)
+		if raw and raw ~= "" then
+			local ctrl, sec = P.parse_yaml_clash_ctrl(raw)
+			if ctrl ~= "" then return ctrl, sec, path end
+		end
+	end
+	local listen = trim(uci_get("nikki", "mixin", "api_listen"))
+	local pnum = tonumber(uci_get("nikki", "mixin", "api_port"))
+	local sec = uci_get("nikki", "mixin", "api_secret")
+	local ctrl = ""
+	if listen ~= "" then
+		if listen:find(":", 1, true) then
+			ctrl = normalize_ctrl(listen)
+		elseif pnum and pnum >= 1 and pnum <= 65535 then
+			ctrl = normalize_ctrl(listen .. ":" .. tostring(math.floor(pnum)))
+		else
+			ctrl = normalize_ctrl(listen .. ":9090")
+		end
+	elseif pnum and pnum >= 1 and pnum <= 65535 then
+		ctrl = "127.0.0.1:" .. tostring(math.floor(pnum))
+	end
+	if ctrl == "" then ctrl = "127.0.0.1:9090" end
+	return ctrl, sec, (fs.access("/etc/nikki/run/config.yaml") ~= nil and "/etc/nikki/run/config.yaml" or "")
+end
+
+function P.mihomo_config_candidates(argvs)
+	local paths, seen = {}, {}
+	local function add(p)
+		if type(p) == "string" and p ~= "" and not seen[p] then seen[p] = true; paths[#paths + 1] = p end
+	end
+	local list = argvs
+	if type(list) ~= "table" then
+		list = {}
+		for _, proc in ipairs(P.find_proc_argvs("mihomo")) do
+			local cl = proc.cmd:lower()
+			if not cl:find("openclash", 1, true) and not cl:find("nikki", 1, true) then
+				list[#list + 1] = proc
+			end
+		end
+	end
+	for _, proc in ipairs(list) do
+		local fp = P.extract_flag_arg(proc.argv, "-f")
+		if fp then add(fp) end
+		local dp = P.extract_flag_arg(proc.argv, "-d")
+		if dp then
+			dp = dp:gsub("/+$", "")
+			add(dp .. "/config.yaml")
+			add(dp .. "/config.yml")
+		end
+	end
+	add("/etc/mihomo/config.yaml")
+	add("/etc/mihomo/config.yml")
+	add("/var/run/mihomo/config.yaml")
+	return paths
+end
+
+function P.find_mihomo_config(argvs)
+	for _, p in ipairs(P.mihomo_config_candidates(argvs)) do
+		if fs.access(p) ~= nil then return p end
+	end
+	return nil
+end
+
+function P.read_mihomo_ctrl(argvs)
+	local fallback_path = ""
+	for _, path in ipairs(P.mihomo_config_candidates(argvs)) do
+		local raw = read_all(path)
+		if raw and raw ~= "" then
+			if fallback_path == "" then fallback_path = path end
+			local ctrl, sec = P.parse_yaml_clash_ctrl(raw)
+			if ctrl ~= "" then return ctrl, sec, path end
+		end
+	end
+	return "127.0.0.1:9090", "", fallback_path
+end
+
+function P.extract_flag_args(argv, flags)
+	local out = {}
+	if type(argv) ~= "table" or type(flags) ~= "table" then return out end
+	local i = 1
+	while i <= #argv do
+		local a = argv[i]
+		for _, flag in ipairs(flags) do
+			local eq = flag .. "="
+			if a == flag and argv[i + 1] and argv[i + 1] ~= "" then
+				out[#out + 1] = argv[i + 1]
+				i = i + 1
+				break
+			elseif a:sub(1, #eq) == eq then
+				local v = a:sub(#eq + 1)
+				if v ~= "" then out[#out + 1] = v end
+				break
+			end
+		end
+		i = i + 1
+	end
+	return out
+end
+
+function P.singbox_config_candidates()
+	local paths, seen = {}, {}
+	local function add(p)
+		if type(p) == "string" and p ~= "" and not p:lower():find("wg-home", 1, true) and not seen[p] then
+			seen[p] = true; paths[#paths + 1] = p
+		end
+	end
+	local function add_dir(cd)
+		if type(cd) ~= "string" or cd == "" then return end
+		local dir = cd:gsub("/+$", "")
+		if dir == "" or dir:lower():find("wg-home", 1, true) then return end
+		add(dir .. "/config.json")
+		if fs and type(fs.dir) == "function" then
+			local ok_d, iter = pcall(fs.dir, dir)
+			if ok_d and iter then
+				local jfiles = {}
+				for entry in iter do
+					if type(entry) == "string" and entry ~= "config.json" and entry:match("%.json$") then
+						jfiles[#jfiles + 1] = entry
+					end
+				end
+				table.sort(jfiles)
+				for _, jf in ipairs(jfiles) do add(dir .. "/" .. jf) end
+			end
+		end
+	end
+	for _, proc in ipairs(P.find_proc_argvs("sing-box")) do
+		if not proc.cmd:lower():find("wg-home", 1, true) then
+			for _, cp in ipairs(P.extract_flag_args(proc.argv, { "-c", "--config" })) do
+				add(cp)
+			end
+			for _, cd in ipairs(P.extract_flag_args(proc.argv, { "-C", "--config-directory" })) do
+				add_dir(cd)
+			end
+		end
+	end
+	add("/etc/sing-box/config.json")
+	add("/var/run/homeproxy/sing-box-c.json")
+	add("/var/run/sing-box/config.json")
+	return paths
+end
+
+function P.find_singbox_config()
+	for _, p in ipairs(P.singbox_config_candidates()) do
+		if fs.access(p) ~= nil then return p end
+	end
+	return nil
+end
+
 local function read_singbox_ctrl()
-	for _, path in ipairs({ "/etc/sing-box/config.json", "/var/run/homeproxy/sing-box-c.json" }) do
-		local doc = parse_json_table(read_all(path) or "")
-		if doc and type(doc.experimental) == "table" and type(doc.experimental.clash_api) == "table" then
-			local ca = doc.experimental.clash_api
-			local ctrl = normalize_ctrl(ca.external_controller or "")
-			if ctrl ~= "" then return ctrl, tostring(ca.secret or "") end
+	local fallback_path = ""
+	for _, path in ipairs(P.singbox_config_candidates()) do
+		local raw = read_all(path)
+		if raw and raw ~= "" then
+			if fallback_path == "" then fallback_path = path end
+			local doc = parse_json_table(raw)
+			if doc and type(doc.experimental) == "table" and type(doc.experimental.clash_api) == "table" then
+				local ca = doc.experimental.clash_api
+				local ctrl = normalize_ctrl(ca.external_controller or "")
+				if ctrl ~= "" then return ctrl, tostring(ca.secret or ""), path end
+			end
 		end
 	end
 	local pnum = tonumber(uci_get("homeproxy", "infra", "clash_api_port"))
 	if pnum and pnum >= 1 and pnum <= 65535 then
-		return "127.0.0.1:" .. tostring(math.floor(pnum)), uci_get("homeproxy", "infra", "clash_api_secret")
+		return "127.0.0.1:" .. tostring(math.floor(pnum)), uci_get("homeproxy", "infra", "clash_api_secret"), fallback_path
 	end
-	return "127.0.0.1:9090", ""
+	return "127.0.0.1:9090", "", fallback_path
 end
+
+M.singbox_config_candidates = P.singbox_config_candidates
+M.find_singbox_config = P.find_singbox_config
+M.find_mihomo_config = P.find_mihomo_config
 
 local function split_host_port(addr)
 	addr = tostring(addr or "")
@@ -276,35 +591,116 @@ local function is_alive_http_code(code)
 	return code == "200" or code == "401" or code == "403"
 end
 
+local function probe_clash_status(base, secret, paths)
+	local auth_code = nil
+	for _, p in ipairs(paths) do
+		local code = http_code(base .. p, secret, 1)
+		if code == "200" then return "200" end
+		if is_alive_http_code(code) and not auth_code then auth_code = code end
+	end
+	return auth_code
+end
+
 local function probe_engine()
+	local has_ad = (fs.access("/usr/sbin/zora-autodirect") ~= nil)
 	if is_alive_http_code(http_code("http://127.0.0.1:9527/api/v1/groups", "", 1)) then
 		return {
 			engine = "honk", label = "Honk", api = "http://127.0.0.1:9527",
 			clash_api = port_listening_9090() and "http://127.0.0.1:9090" or "",
-			secret = read_honk_secret(), autodirect = (fs.access("/usr/sbin/zora-autodirect") ~= nil),
+			secret = read_honk_secret(), autodirect = has_ad,
 		}
+	end
+
+	-- Prefer an authenticated HTTP 200 Clash API match over a 401/403 fallback.
+	local auth_fallback = nil
+	local function take_clash(code, cand)
+		if code == "200" then return cand end
+		if is_alive_http_code(code) and not auth_fallback then auth_fallback = cand end
+		return nil
 	end
 
 	local oc_en = uci_get("openclash", "config", "enable")
 	local oc_port_n = tonumber(uci_get("openclash", "config", "cn_port"))
 	local oc_port = (oc_port_n and oc_port_n >= 1 and oc_port_n <= 65535) and tostring(math.floor(oc_port_n)) or "9090"
 	local oc_secret, oc_base = uci_get("openclash", "config", "dashboard_password"), "http://127.0.0.1:" .. oc_port
-	if is_alive_http_code(http_code(oc_base .. "/proxies", oc_secret, 1))
-		and (proc_running_name("clash") or proc_running_substr("openclash") or (oc_en == "1" and fs.access("/etc/init.d/openclash") ~= nil)) then
-		return { engine = "openclash", label = "OpenClash", api = oc_base, clash_api = oc_base, secret = oc_secret, autodirect = false }
+	if proc_running_name("clash") or proc_running_substr("openclash") or (oc_en == "1" and fs.access("/etc/init.d/openclash") ~= nil) then
+		local hit = take_clash(probe_clash_status(oc_base, oc_secret, { "/proxies" }), {
+			engine = "openclash", label = "OpenClash", api = oc_base, clash_api = oc_base, secret = oc_secret, autodirect = has_ad,
+		})
+		if hit then return hit end
 	end
 
+	local mihomo_procs = P.find_proc_argvs("mihomo")
+	local nikki_running, standalone_procs = false, {}
+	for _, proc in ipairs(mihomo_procs) do
+		local cl = proc.cmd:lower()
+		if cl:find("nikki", 1, true) then
+			nikki_running = true
+		elseif not cl:find("openclash", 1, true) then
+			standalone_procs[#standalone_procs + 1] = proc
+		end
+	end
+
+	-- Nikki (OpenWrt LuCI wrapper for Mihomo)
+	local has_nikki_init = (fs.access("/etc/init.d/nikki") ~= nil)
+	if nikki_running or (has_nikki_init and (uci_get("nikki", "config", "enabled") == "1" or proc_running_substr("nikki"))) then
+		local nk_ctrl, nk_sec, nk_cfg = P.read_nikki_ctrl()
+		if nk_ctrl ~= "" then
+			local nk_base = "http://" .. nk_ctrl
+			local hit = take_clash(probe_clash_status(nk_base, nk_sec, { "/version", "/proxies" }), {
+				engine = "mihomo", label = "Nikki", api = nk_base, clash_api = nk_base,
+				secret = nk_sec, config_path = (nk_cfg ~= "" and nk_cfg or nil), autodirect = has_ad,
+			})
+			if hit then return hit end
+		end
+	end
+
+	-- Standalone Mihomo
+	if #standalone_procs > 0 or fs.access("/etc/init.d/mihomo") ~= nil or fs.access("/usr/bin/mihomo") ~= nil then
+		local mh_ctrl, mh_sec, mh_cfg = P.read_mihomo_ctrl(standalone_procs)
+		if mh_ctrl ~= "" then
+			local mh_base = "http://" .. mh_ctrl
+			local hit = take_clash(probe_clash_status(mh_base, mh_sec, { "/version", "/proxies" }), {
+				engine = "mihomo", label = "Mihomo", api = mh_base, clash_api = mh_base,
+				secret = mh_sec, config_path = (mh_cfg ~= "" and mh_cfg or nil), autodirect = has_ad,
+			})
+			if hit then return hit end
+		end
+	end
+
+	-- sing-box / HomeProxy
 	if proc_running_name("sing-box") then
-		local ctrl, sb_secret = read_singbox_ctrl()
+		local ctrl, sb_secret, sb_cfg = read_singbox_ctrl()
 		if ctrl ~= "" then
 			local sb_base = "http://" .. ctrl
-			if is_alive_http_code(http_code(sb_base .. "/proxies", sb_secret, 1))
-				or is_alive_http_code(http_code(sb_base .. "/version", sb_secret, 1)) then
-				return { engine = "singbox", label = "sing-box", api = sb_base, clash_api = sb_base, secret = sb_secret, autodirect = false }
+			local hit = take_clash(probe_clash_status(sb_base, sb_secret, { "/proxies", "/version" }), {
+				engine = "singbox", label = "sing-box", api = sb_base, clash_api = sb_base,
+				secret = sb_secret, config_path = (sb_cfg ~= "" and sb_cfg or nil), autodirect = has_ad,
+			})
+			if hit then return hit end
+		end
+	end
+
+	-- Direct Clash API :9090 fallback (containers, custom init scripts, etc.)
+	if port_listening_9090() or not is_real_exec() or D.fetch_json ~= nil then
+		local fb_base = "http://127.0.0.1:9090"
+		local vdoc = fetch_json(fb_base .. "/version", "", 1)
+		if type(vdoc) == "table" then
+			local vstr = tostring(vdoc.version or ""):lower()
+			if vdoc.meta == true or vstr:find("mihomo", 1, true) or vstr:find("meta", 1, true) then
+				return { engine = "mihomo", label = "Mihomo", api = fb_base, clash_api = fb_base, secret = "", autodirect = has_ad }
+			elseif vstr:find("sing-box", 1, true) or vstr:find("singbox", 1, true) then
+				return { engine = "singbox", label = "sing-box", api = fb_base, clash_api = fb_base, secret = "", autodirect = has_ad }
+			end
+		else
+			local pdoc = fetch_json(fb_base .. "/proxies", "", 1)
+			if type(pdoc) == "table" and type(pdoc.proxies) == "table" then
+				return { engine = "mihomo", label = "Mihomo", api = fb_base, clash_api = fb_base, secret = "", autodirect = has_ad }
 			end
 		end
 	end
 
+	if auth_fallback then return auth_fallback end
 	return { engine = "none", label = "未启用", api = "", clash_api = "", secret = "", autodirect = false }
 end
 
@@ -342,8 +738,8 @@ local function check_is_direct(outbound, node)
 end
 
 local function check_is_final(outbound, rule)
-	local ob, r = tostring(outbound or ""):lower(), tostring(rule or "")
-	return ob:find("final", 1, true) ~= nil or r == "Match" or r == "MATCH" or r == "Final"
+	local ob, rl = tostring(outbound or ""):lower(), tostring(rule or ""):lower()
+	return ob:find("final", 1, true) ~= nil or rl == "match" or rl == "final" or rl == "default"
 end
 
 local function parse_honk_health(n)
@@ -590,8 +986,10 @@ function M.probe_proxy_latency(info)
 		raw = type(lresp) == "string" and lresp or ""
 	else
 		local tmp = "/tmp/zora-proxy-lat." .. tostring(nixio.getpid()) .. ".json"
+		local auth_arg, auth_cfg = P.write_curl_auth_cfg(info.secret)
 		local stat = trim(exec_cmd(string.format("curl -s -m 2 %s%s -o %s -w '%%{http_code} %%{time_total}' 2>/dev/null",
-			curl_auth_arg(info.secret), shq(target), shq(tmp))) or "")
+			auth_arg, shq(target), shq(tmp))) or "")
+		if auth_cfg then os.remove(auth_cfg) end
 		raw = read_all(tmp) or ""; os.remove(tmp)
 		local tstr; code, tstr = stat:match("^(%d%d%d)%s+([%d%.]+)$")
 		if not code or code == "000" then return ret(nil, "代理 API 无响应") end
@@ -628,7 +1026,7 @@ local function collect_clash_nodes(clash_api, secret, add_node)
 	table.sort(pnames)
 	for _, pname in ipairs(pnames) do
 		local p = cdoc.proxies[pname]
-		if type(p) == "table" and pname ~= "" and pname ~= "block" and pname ~= "DIRECT" and pname ~= "REJECT" then
+		if type(p) == "table" and pname ~= "" and pname ~= "block" and pname ~= "DIRECT" and pname ~= "REJECT" and pname:upper() ~= "PASS-RULE" then
 			local ptype = tostring(p.type or "")
 			if not CLASH_SKIP_TYPES[ptype] and not p.all then
 				local lat = nil
@@ -689,7 +1087,7 @@ function M.fetch_nodes_health(info)
 		if info.clash_api ~= "" and (#nodes == 0 or port_listening_9090()) then
 			collect_clash_nodes(info.clash_api, info.secret, add_node)
 		end
-	elseif (info.engine == "openclash" or info.engine == "singbox") and info.clash_api ~= "" then
+	elseif (info.engine == "openclash" or info.engine == "mihomo" or info.engine == "singbox") and info.clash_api ~= "" then
 		collect_clash_nodes(info.clash_api, info.secret, add_node)
 	end
 
@@ -746,6 +1144,65 @@ function M.fetch_group_now(info)
 	end
 	if ck and _req_cache.group_now then _req_cache.group_now[ck] = out end
 	return out
+end
+
+function M.fetch_group_names(info)
+	info = info or M.detect(false)
+	if not info or info.engine == "none" then return {} end
+	local ck = _req_cache and info_key(info) or nil
+	if ck and _req_cache.group_names and _req_cache.group_names[ck] ~= nil then return _req_cache.group_names[ck] end
+
+	local out, seen = {}, {}
+	local function add_group(name)
+		if type(name) ~= "string" then return end
+		local g = trim(name)
+		if g == "" or #g > 128 or g:find("[\r\n%z]") or P.GROUP_SKIP[g:upper()] or seen[g] then return end
+		seen[g] = true
+		out[#out + 1] = g
+	end
+
+	if info.engine == "honk" and info.api and info.api ~= "" then
+		local gdoc = fetch_json(info.api .. "/api/v1/groups", info.secret, 2)
+		if type(gdoc) == "table" then
+			for _, g in ipairs(type(gdoc.groups) == "table" and gdoc.groups or gdoc) do
+				if type(g) == "table" and type(g.name) == "string" then add_group(g.name)
+				elseif type(g) == "string" then add_group(g) end
+			end
+		end
+	elseif info.clash_api and info.clash_api ~= "" then
+		local cdoc = fetch_json(info.clash_api .. "/proxies", info.secret, 2)
+		if type(cdoc) == "table" and type(cdoc.proxies) == "table" then
+			for gname, p in pairs(cdoc.proxies) do
+				if type(p) == "table" and (type(p.all) == "table" or P.CLASH_GROUP_TYPES[tostring(p.type or "")]) then
+					add_group(tostring(gname))
+				end
+			end
+		end
+	end
+	table.sort(out)
+	if ck and _req_cache.group_names then _req_cache.group_names[ck] = out end
+	return out
+end
+
+function M.fetch_clash_rule_providers(info)
+	info = info or M.detect(false)
+	if not info or not info.clash_api or info.clash_api == "" then return nil end
+	local ck = _req_cache and info_key(info) or nil
+	if ck and _req_cache.providers and _req_cache.providers[ck] ~= nil then return _req_cache.providers[ck].val end
+	local doc = fetch_json(info.clash_api .. "/providers/rules", info.secret, 2)
+	local provs = (type(doc) == "table" and type(doc.providers) == "table") and doc.providers or nil
+	if ck and _req_cache.providers then _req_cache.providers[ck] = { val = provs } end
+	return provs
+end
+
+function M.fetch_clash_version(info)
+	info = info or M.detect(false)
+	if not info or not info.clash_api or info.clash_api == "" then return nil end
+	local ck = _req_cache and info_key(info) or nil
+	if ck and _req_cache.version and _req_cache.version[ck] ~= nil then return _req_cache.version[ck].val end
+	local doc = fetch_json(info.clash_api .. "/version", info.secret, 2)
+	if ck and _req_cache.version then _req_cache.version[ck] = { val = doc } end
+	return doc
 end
 
 local function parse_api_error(resp, code)

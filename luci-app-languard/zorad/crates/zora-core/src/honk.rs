@@ -3,18 +3,20 @@
 
 use crate::state::{
     de_id_or_empty, de_id_vec_or_empty, de_opt_f64, de_opt_id, de_opt_string, de_str_vec_or_empty,
-    de_string_or_default, de_u16_lenient, de_u64_lenient, de_vec_or_empty, read_string_bounded,
-    read_trimmed, JsonFileCache, MaybeObj,
+    de_string_or_default, de_u16_lenient, de_u64_lenient, de_vec_or_empty, proc_matches_name,
+    read_string_bounded, read_trimmed, read_uci_option, scan_procs, JsonFileCache, MaybeObj,
+    ProcEntry,
 };
 use serde::de::{self, DeserializeOwned, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -23,6 +25,9 @@ use tokio::time::{timeout, Duration};
 pub const DEFAULT_HONK_ADDR: &str = "127.0.0.1:9527";
 pub const DEFAULT_CLASH_ADDR: &str = "127.0.0.1:9090";
 pub const HTTP_TIMEOUT: Duration = Duration::from_millis(1500);
+const PROBE_HTTP_TIMEOUT: Duration = Duration::from_millis(500);
+const ENGINE_FILE_MAX_AGE: Duration = Duration::from_secs(30);
+const LIVE_PROBE_CACHE_TTL: Duration = Duration::from_secs(5);
 const MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 const MAX_CHUNK_LINE_BYTES: usize = 4096;
@@ -174,11 +179,25 @@ impl HonkPool {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ClashProbeResult {
+    pub status: u16,
+    pub version_json: Option<Value>,
+}
+
+#[derive(Debug, Clone)]
+struct EngineProbeCacheEntry {
+    at: Instant,
+    file_sig: Option<(u64, u32, u64)>,
+    info: ProxyEngineInfo,
+}
+
+#[derive(Debug, Clone)]
 pub struct HonkClient {
     state_dir: PathBuf,
     tmp_dir: PathBuf,
     cache: JsonFileCache,
     pool: Arc<HonkPool>,
+    detect_cache: Arc<Mutex<Option<EngineProbeCacheEntry>>>,
 }
 
 impl HonkClient {
@@ -188,6 +207,7 @@ impl HonkClient {
             tmp_dir,
             cache,
             pool: Arc::new(HonkPool::new()),
+            detect_cache: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -305,67 +325,233 @@ impl HonkClient {
         String::new()
     }
 
-    /// Detect proxy engine strictly read-only from `/tmp/zora-proxy-engine.json` + local Honk probe.
+    /// Probe a loopback Clash-compatible API endpoint (`GET /version`, falling back to
+    /// `GET /proxies`), accepting HTTP 200 / 401 / 403 within a 500ms timeout.
+    pub(crate) async fn probe_clash_api_addr(
+        &self,
+        addr: &str,
+        secret: &str,
+    ) -> Option<ClashProbeResult> {
+        let norm = normalize_host_port(addr);
+        if norm.is_empty() || !is_loopback_addr(&norm) {
+            return None;
+        }
+        match self
+            .http_get_bytes(&norm, "/version", secret, PROBE_HTTP_TIMEOUT)
+            .await
+        {
+            Ok(body) => {
+                let version_json = serde_json::from_slice::<Value>(&body).ok();
+                return Some(ClashProbeResult {
+                    status: 200,
+                    version_json,
+                });
+            }
+            Err(HonkError::HttpStatus(code @ (401 | 403))) => {
+                return Some(ClashProbeResult {
+                    status: code,
+                    version_json: None,
+                });
+            }
+            Err(_) => {}
+        }
+        match self
+            .http_get_bytes(&norm, "/proxies", secret, PROBE_HTTP_TIMEOUT)
+            .await
+        {
+            Ok(_) => Some(ClashProbeResult {
+                status: 200,
+                version_json: None,
+            }),
+            Err(HonkError::HttpStatus(code @ (401 | 403))) => Some(ClashProbeResult {
+                status: code,
+                version_json: None,
+            }),
+            Err(_) => None,
+        }
+    }
+
+    async fn probe_honk_alive(&self, addr: &str, secret: &str) -> bool {
+        matches!(
+            self.http_get_bytes(addr, "/api/v1/groups", secret, PROBE_HTTP_TIMEOUT)
+                .await,
+            Ok(_) | Err(HonkError::HttpStatus(401 | 403))
+        )
+    }
+
+    /// Detect proxy engine strictly read-only from `<tmp_dir>/zora-proxy-engine.json` (when
+    /// fresh <= 30s and `engine != "none"`), otherwise via a cached (5s) multi-core live probe
+    /// covering Honk, OpenClash, Nikki, standalone Mihomo, sing-box/HomeProxy, and direct
+    /// Clash API `:9090` fallback.
     pub async fn detect_engine(&self) -> ProxyEngineInfo {
+        let engine_path = self.tmp_dir.join("zora-proxy-engine.json");
+        let (file_sig, file_fresh) = inspect_engine_file_meta(&engine_path);
         let secret = self.read_secret();
-        if let Some(doc) = self.cache.load(&self.tmp_dir.join("zora-proxy-engine.json")) {
-            let engine = doc
-                .get("engine")
-                .and_then(|v| v.as_str())
-                .unwrap_or("none")
-                .to_string();
-            let label = doc
-                .get("label")
-                .and_then(|v| v.as_str())
-                .unwrap_or(if engine == "none" { "未启用" } else { &engine })
-                .to_string();
-            let api_addr = doc
-                .get("api")
-                .and_then(|v| v.as_str())
-                .map(normalize_host_port)
-                .unwrap_or_default();
-            let clash_addr = doc
-                .get("clash_api")
-                .and_then(|v| v.as_str())
-                .map(normalize_host_port)
-                .unwrap_or_default();
-            let sec = doc
-                .get("secret")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string())
-                .unwrap_or_else(|| secret.clone());
-            if engine != "none" {
-                return ProxyEngineInfo {
-                    engine,
-                    label,
-                    api_addr: if api_addr.is_empty() {
+
+        if file_fresh {
+            if let Some(doc) = self.cache.load(&engine_path) {
+                let obj = doc
+                    .get("info")
+                    .filter(|v| v.is_object() && doc.get("engine").is_none())
+                    .unwrap_or(&*doc);
+                let engine = obj
+                    .get("engine")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("none")
+                    .to_string();
+                let label = obj
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(if engine == "none" { "未启用" } else { &engine })
+                    .to_string();
+                let api_addr = obj
+                    .get("api")
+                    .and_then(|v| v.as_str())
+                    .map(normalize_host_port)
+                    .unwrap_or_default();
+                let clash_addr = obj
+                    .get("clash_api")
+                    .and_then(|v| v.as_str())
+                    .map(normalize_host_port)
+                    .unwrap_or_default();
+                let sec = obj
+                    .get("secret")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_else(|| {
+                        if engine == "honk" {
+                            secret.clone()
+                        } else {
+                            String::new()
+                        }
+                    });
+                if engine != "none" {
+                    let resolved_api = if api_addr.is_empty() && engine == "honk" {
                         DEFAULT_HONK_ADDR.to_string()
                     } else {
                         api_addr
-                    },
-                    clash_addr,
-                    secret: sec,
-                };
+                    };
+                    return ProxyEngineInfo {
+                        engine,
+                        label,
+                        api_addr: resolved_api,
+                        clash_addr,
+                        secret: sec,
+                    };
+                }
             }
         }
 
-        // Fast local TCP/HTTP probe on 127.0.0.1:9527 if cache absent or says "none"
-        if self
-            .http_get_typed::<IgnoredAny>(DEFAULT_HONK_ADDR, "/api/v1/groups", &secret)
-            .await
-            .is_ok()
-        {
+        // Reuse 5s live-probe cache unless zora-proxy-engine.json changed on disk.
+        if let Ok(guard) = self.detect_cache.lock() {
+            if let Some(entry) = guard.as_ref() {
+                if entry.file_sig == file_sig && entry.at.elapsed() < LIVE_PROBE_CACHE_TTL {
+                    return entry.info.clone();
+                }
+            }
+        }
+
+        let probed = self.live_probe_engine(&secret).await;
+        if let Ok(mut guard) = self.detect_cache.lock() {
+            *guard = Some(EngineProbeCacheEntry {
+                at: Instant::now(),
+                file_sig,
+                info: probed.clone(),
+            });
+        }
+        probed
+    }
+
+    async fn live_probe_engine(&self, honk_secret: &str) -> ProxyEngineInfo {
+        // 1. Honk native API on 127.0.0.1:9527 (accept 200 / 401 / 403).
+        if self.probe_honk_alive(DEFAULT_HONK_ADDR, honk_secret).await {
+            let clash_up = match tcp_port_listening_local(9090) {
+                Some(listening) => listening,
+                None => self
+                    .probe_clash_api_addr(DEFAULT_CLASH_ADDR, honk_secret)
+                    .await
+                    .is_some(),
+            };
             return ProxyEngineInfo {
                 engine: "honk".to_string(),
                 label: "Honk".to_string(),
                 api_addr: DEFAULT_HONK_ADDR.to_string(),
-                clash_addr: String::new(),
-                secret,
+                clash_addr: if clash_up {
+                    DEFAULT_CLASH_ADDR.to_string()
+                } else {
+                    String::new()
+                },
+                secret: honk_secret.to_string(),
             };
         }
 
-        ProxyEngineInfo::default()
+        // 2. Non-Honk candidates discovered strictly read-only from /proc + UCI/config files.
+        let procs = scan_procs();
+        let candidates = collect_non_honk_candidates(&procs);
+        self.probe_candidates(candidates).await
+    }
+
+    async fn probe_candidates(&self, candidates: Vec<EngineCandidate>) -> ProxyEngineInfo {
+        let mut fallback_unauth: Option<ProxyEngineInfo> = None;
+        for cand in candidates {
+            if let Some(res) = self.probe_clash_api_addr(&cand.addr, &cand.secret).await {
+                let (engine, label) = if cand.fallback_classify {
+                    classify_clash_version(res.version_json.as_ref())
+                } else {
+                    (cand.engine, cand.label)
+                };
+                let info = ProxyEngineInfo {
+                    engine: engine.to_string(),
+                    label: label.to_string(),
+                    api_addr: cand.addr.clone(),
+                    clash_addr: cand.addr,
+                    secret: cand.secret,
+                };
+                // Prefer an authenticated 2xx match over an earlier 401/403 on the same port.
+                if (200..300).contains(&res.status) {
+                    return info;
+                }
+                if fallback_unauth.is_none() {
+                    fallback_unauth = Some(info);
+                }
+            }
+        }
+
+        fallback_unauth.unwrap_or_default()
+    }
+
+    /// Query Clash-compatible `GET /providers/rules` and return the `.providers` object.
+    pub(crate) async fn fetch_clash_rule_providers(
+        &self,
+        info: &ProxyEngineInfo,
+    ) -> Option<serde_json::Map<String, Value>> {
+        if info.engine == "none" {
+            return None;
+        }
+        let addr = clash_target_addr(info);
+        if addr.is_empty() {
+            return None;
+        }
+        let doc = self
+            .http_get_json(addr, "/providers/rules", &info.secret)
+            .await
+            .ok()?;
+        doc.get("providers").and_then(Value::as_object).cloned()
+    }
+
+    /// Query Clash-compatible `GET /version` JSON payload.
+    pub(crate) async fn fetch_clash_version(&self, info: &ProxyEngineInfo) -> Option<Value> {
+        if info.engine == "none" {
+            return None;
+        }
+        let addr = clash_target_addr(info);
+        if addr.is_empty() {
+            return None;
+        }
+        self.http_get_json(addr, "/version", &info.secret)
+            .await
+            .ok()
     }
 
     async fn fetch_nodes_typed(&self, info: &ProxyEngineInfo) -> Option<HonkNodesResp> {
@@ -386,34 +572,74 @@ impl HonkClient {
             .ok()
     }
 
-    /// Fetch valid Honk group names from `/api/v1/groups` (accepting either
-    /// `{"groups": [...]}` or a top-level `[...]`, with object or bare-string
-    /// elements), deduplicated and sorted lexicographically ascending.
+    /// Fetch proxy group names from Honk `/api/v1/groups` or Clash `/proxies`,
+    /// deduplicated and sorted lexicographically ascending.
     pub async fn fetch_group_names(&self, info: &ProxyEngineInfo) -> Vec<String> {
-        if info.engine != "honk" || info.api_addr.is_empty() {
+        if info.engine == "none" {
             return Vec::new();
         }
-        let Ok(doc) = self
-            .http_get_json(&info.api_addr, "/api/v1/groups", &info.secret)
-            .await
-        else {
+        if info.engine == "honk" {
+            if info.api_addr.is_empty() {
+                return Vec::new();
+            }
+            let Ok(doc) = self
+                .http_get_json(&info.api_addr, "/api/v1/groups", &info.secret)
+                .await
+            else {
+                return Vec::new();
+            };
+            let Some(arr) = doc
+                .get("groups")
+                .and_then(Value::as_array)
+                .or_else(|| doc.as_array())
+            else {
+                return Vec::new();
+            };
+            let mut names = BTreeSet::new();
+            for g in arr {
+                let name = g
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| g.as_str());
+                if let Some(n) = name.filter(|s| crate::rpc_write_proxy_wg::valid_honk_group(s)) {
+                    names.insert(n.to_string());
+                }
+            }
+            return names.into_iter().collect();
+        }
+
+        // Non-Honk (Mihomo / OpenClash / sing-box): Clash API GET /proxies
+        let addr = clash_target_addr(info);
+        if addr.is_empty() {
+            return Vec::new();
+        }
+        let Ok(doc) = self.http_get_json(addr, "/proxies", &info.secret).await else {
             return Vec::new();
         };
-        let Some(arr) = doc
-            .get("groups")
-            .and_then(Value::as_array)
-            .or_else(|| doc.as_array())
-        else {
+        let Some(proxies) = doc.get("proxies").and_then(Value::as_object) else {
             return Vec::new();
         };
         let mut names = BTreeSet::new();
-        for g in arr {
-            let name = g
-                .get("name")
-                .and_then(Value::as_str)
-                .or_else(|| g.as_str());
-            if let Some(n) = name.filter(|s| crate::rpc_write_proxy_wg::valid_honk_group(s)) {
-                names.insert(n.to_string());
+        for (raw_name, val) in proxies {
+            let name = raw_name.trim();
+            if name.is_empty()
+                || name.len() > 128
+                || name.bytes().any(|b| b < 0x20 || b == 0x7f)
+                || is_clash_builtin_name(name)
+                || name.eq_ignore_ascii_case("GLOBAL")
+            {
+                continue;
+            }
+            let Some(obj) = val.as_object() else {
+                continue;
+            };
+            let ptype = obj.get("type").and_then(Value::as_str).unwrap_or("");
+            let has_all = obj
+                .get("all")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty());
+            if is_clash_group_type(ptype) || has_all {
+                names.insert(name.to_string());
             }
         }
         names.into_iter().collect()
@@ -432,7 +658,89 @@ impl HonkClient {
         let mut list = Vec::new();
         let mut group_now = HashMap::new();
 
-        if info.engine != "honk" || info.api_addr.is_empty() {
+        if info.engine == "none" {
+            return (by_name, list, group_now);
+        }
+
+        if info.engine != "honk" {
+            let addr = clash_target_addr(info);
+            if addr.is_empty() {
+                return (by_name, list, group_now);
+            }
+            let Ok(doc) = self.http_get_json(addr, "/proxies", &info.secret).await else {
+                return (by_name, list, group_now);
+            };
+            let Some(proxies) = doc.get("proxies").and_then(Value::as_object) else {
+                return (by_name, list, group_now);
+            };
+
+            for (raw_name, val) in proxies {
+                let name = raw_name.trim();
+                let Some(obj) = val.as_object() else {
+                    continue;
+                };
+                if !is_clash_builtin_name(name) {
+                    let ptype = obj.get("type").and_then(Value::as_str).unwrap_or("");
+                    let has_all = obj
+                        .get("all")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty());
+                    if !is_clash_skip_type(ptype) && !has_all {
+                        let latency_ms = obj
+                            .get("history")
+                            .and_then(Value::as_array)
+                            .and_then(|h| h.last())
+                            .and_then(|last| last.get("delay"))
+                            .and_then(|d| {
+                                d.as_f64()
+                                    .or_else(|| d.as_u64().map(|u| u as f64))
+                                    .or_else(|| d.as_i64().map(|i| i as f64))
+                            })
+                            .filter(|d| d.is_finite() && *d > 0.0)
+                            .map(|d| (d * 10.0).round() / 10.0);
+                        let state = latency_ms.map(|_| "healthy".to_string());
+                        let protocol = (!ptype.is_empty()).then(|| ptype.to_string());
+                        if let std::collections::hash_map::Entry::Vacant(e) =
+                            by_name.entry(name.to_string())
+                        {
+                            let rec = HonkNodeHealth {
+                                id: name.to_string(),
+                                name: name.to_string(),
+                                protocol,
+                                latency_ms,
+                                state,
+                            };
+                            e.insert(rec.clone());
+                            list.push(rec);
+                        }
+                    }
+                }
+
+                if let Some(now_str) = obj
+                    .get("now")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    if !name.is_empty() {
+                        let mut seen = HashSet::new();
+                        seen.insert(name.to_string());
+                        let leaf = resolve_clash_now(proxies, now_str, 0, &mut seen);
+                        let resolved = if leaf.is_empty() {
+                            now_str.to_string()
+                        } else {
+                            leaf
+                        };
+                        group_now.insert(name.to_string(), resolved);
+                    }
+                }
+            }
+
+            list.sort_by(|a, b| a.name.cmp(&b.name));
+            return (by_name, list, group_now);
+        }
+
+        if info.api_addr.is_empty() {
             return (by_name, list, group_now);
         }
 
@@ -674,10 +982,11 @@ impl HonkClient {
             return out;
         }
 
-        // Clash-compatible fallback (OpenClash / sing-box)
-        if !info.clash_addr.is_empty() {
+        // Clash-compatible fallback (Mihomo / OpenClash / sing-box)
+        let clash_target = clash_target_addr(info);
+        if !clash_target.is_empty() {
             if let Ok(doc) = self
-                .http_get_typed::<ClashConnsResp>(&info.clash_addr, "/connections", &info.secret)
+                .http_get_typed::<ClashConnsResp>(clash_target, "/connections", &info.secret)
                 .await
             {
                 let mut out = Vec::with_capacity(doc.connections.len());
@@ -1503,8 +1812,693 @@ fn check_is_direct(outbound: &str, node: &str) -> bool {
         || (obl == "d1rect" && (ndl.is_empty() || ndl == "direct"))
 }
 
-fn check_is_final(outbound: &str, rule: &str) -> bool {
-    outbound.to_ascii_lowercase().contains("final") || rule.eq_ignore_ascii_case("match")
+pub(crate) fn check_is_final(outbound: &str, rule: &str) -> bool {
+    let rl = rule.trim().to_ascii_lowercase();
+    outbound.to_ascii_lowercase().contains("final")
+        || rl == "match"
+        || rl == "final"
+        || rl == "default"
+        || rl.starts_with("final(")
+}
+
+fn clash_target_addr(info: &ProxyEngineInfo) -> &str {
+    if !info.clash_addr.is_empty() {
+        info.clash_addr.as_str()
+    } else {
+        info.api_addr.as_str()
+    }
+}
+
+fn is_clash_skip_type(ptype: &str) -> bool {
+    matches!(
+        ptype.to_ascii_lowercase().as_str(),
+        "selector"
+            | "urltest"
+            | "fallback"
+            | "loadbalance"
+            | "relay"
+            | "direct"
+            | "reject"
+            | "rejectdrop"
+            | "compatible"
+            | "pass"
+            | "passrule"
+            | "block"
+    )
+}
+
+fn is_clash_group_type(ptype: &str) -> bool {
+    matches!(
+        ptype.to_ascii_lowercase().as_str(),
+        "selector" | "urltest" | "fallback" | "loadbalance" | "relay"
+    )
+}
+
+fn is_clash_builtin_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_uppercase().as_str(),
+        "" | "BLOCK" | "DIRECT" | "REJECT" | "REJECT-DROP" | "PASS" | "PASS-RULE" | "COMPATIBLE"
+    )
+}
+
+fn resolve_clash_now(
+    proxies: &serde_json::Map<String, Value>,
+    name: &str,
+    depth: usize,
+    seen: &mut HashSet<String>,
+) -> String {
+    if name.is_empty() || depth > 8 || !seen.insert(name.to_string()) {
+        return String::new();
+    }
+    if let Some(next) = proxies
+        .get(name)
+        .and_then(Value::as_object)
+        .and_then(|p| p.get("now"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let leaf = resolve_clash_now(proxies, next, depth + 1, seen);
+        return if leaf.is_empty() {
+            next.to_string()
+        } else {
+            leaf
+        };
+    }
+    name.to_string()
+}
+
+fn inspect_engine_file_meta(path: &Path) -> (Option<(u64, u32, u64)>, bool) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return (None, false);
+    };
+    let Ok(mtime) = meta.modified() else {
+        return (None, false);
+    };
+    let dur = mtime.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let sig = Some((dur.as_secs(), dur.subsec_nanos(), meta.len()));
+    let fresh = SystemTime::now()
+        .duration_since(mtime)
+        .map(|age| age <= ENGINE_FILE_MAX_AGE)
+        .unwrap_or(true);
+    (sig, fresh)
+}
+
+fn is_loopback_addr(addr: &str) -> bool {
+    let trimmed = addr.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return false;
+    }
+    let host = if let Some(rest) = trimmed.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        trimmed.split(':').next().unwrap_or("")
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn tcp_port_listening_local(port: u16) -> Option<bool> {
+    const LOCAL_HEX: &[&str] = &[
+        "0100007F",
+        "7F000001",
+        "00000000",
+        "0000000000000000FFFF00000100007F",
+        "00000000000000000000000000000000",
+        "00000000000000000000000000000001",
+    ];
+    let want_port = format!("{port:04X}");
+    let mut read_any = false;
+    for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let Some(raw) = read_string_bounded(Path::new(path), 512 * 1024) else {
+            continue;
+        };
+        read_any = true;
+        for line in raw.lines().skip(1) {
+            let mut cols = line.split_whitespace();
+            let _slot = cols.next();
+            let Some(local_addr) = cols.next() else {
+                continue;
+            };
+            let _rem = cols.next();
+            let Some(state) = cols.next() else {
+                continue;
+            };
+            if state != "0A" {
+                continue;
+            }
+            if let Some((hex_ip, hex_port)) = local_addr.split_once(':') {
+                if hex_port.eq_ignore_ascii_case(&want_port)
+                    && LOCAL_HEX.iter().any(|h| hex_ip.eq_ignore_ascii_case(h))
+                {
+                    return Some(true);
+                }
+            }
+        }
+    }
+    if read_any {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn classify_clash_version(version_json: Option<&Value>) -> (&'static str, &'static str) {
+    if let Some(v) = version_json {
+        if v.get("meta").and_then(Value::as_bool) == Some(true) {
+            return ("mihomo", "Mihomo");
+        }
+        if let Some(ver) = v.get("version").and_then(Value::as_str) {
+            let vl = ver.to_ascii_lowercase();
+            if vl.contains("mihomo") || vl.contains("meta") {
+                return ("mihomo", "Mihomo");
+            }
+            if vl.contains("sing-box") {
+                return ("singbox", "sing-box");
+            }
+        }
+    }
+    ("mihomo", "Mihomo")
+}
+
+pub(crate) fn parse_yaml_scalar(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if let Some(rest) = s.strip_prefix('\'') {
+        let mut out = String::new();
+        let mut chars = rest.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    chars.next();
+                    out.push('\'');
+                } else {
+                    break;
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        return out.trim().to_string();
+    }
+    if let Some(rest) = s.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                if let Some(esc) = chars.next() {
+                    out.push(esc);
+                }
+            } else if c == '"' {
+                break;
+            } else {
+                out.push(c);
+            }
+        }
+        return out.trim().to_string();
+    }
+    // Unquoted scalar: strip `#` comment when at start or preceded by whitespace.
+    let bytes = s.as_bytes();
+    let mut end = bytes.len();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'#' && (i == 0 || bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') {
+            end = i;
+            break;
+        }
+    }
+    s[..end].trim().to_string()
+}
+
+/// Extract `(external-controller, secret)` from a top-level Mihomo/Clash YAML config.
+pub(crate) fn extract_yaml_clash_api(raw: &str) -> Option<(String, String)> {
+    let mut ctrl = String::new();
+    let mut secret = String::new();
+    for line in raw.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty()
+            || line.starts_with('#')
+            || line.starts_with(' ')
+            || line.starts_with('\t')
+        {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("external-controller:") {
+            let val = parse_yaml_scalar(rest);
+            let norm = normalize_host_port(&val);
+            if !norm.is_empty() {
+                ctrl = norm;
+            }
+        } else if let Some(rest) = line.strip_prefix("secret:") {
+            secret = parse_yaml_scalar(rest);
+        }
+    }
+    if ctrl.is_empty() {
+        None
+    } else {
+        Some((ctrl, secret))
+    }
+}
+
+/// Extract `(external_controller, secret)` from a sing-box JSON config
+/// (`experimental.clash_api.{external_controller, secret}`).
+pub(crate) fn extract_singbox_clash_api(raw: &str) -> Option<(String, String)> {
+    let doc: Value = serde_json::from_str(raw).ok()?;
+    let ca = doc.get("experimental")?.get("clash_api")?.as_object()?;
+    let ctrl_raw = ca.get("external_controller")?.as_str()?;
+    let ctrl = normalize_host_port(ctrl_raw);
+    if ctrl.is_empty() {
+        return None;
+    }
+    let secret = ca
+        .get("secret")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    Some((ctrl, secret))
+}
+
+/// Extract the path/value argument following a short/long CLI flag such as `-f`, `-d`, `-c`
+/// from a space-separated `/proc/<pid>/cmdline`.
+pub(crate) fn extract_cmdline_flag_value(cmdline: &str, flag: &str) -> Option<String> {
+    let mut tokens = cmdline.split_whitespace();
+    let eq_prefix = format!("{flag}=");
+    while let Some(tok) = tokens.next() {
+        if tok == flag {
+            if let Some(next) = tokens.next() {
+                if !next.is_empty() && !next.starts_with('-') {
+                    return Some(next.to_string());
+                }
+            }
+        } else if let Some(rest) = tok.strip_prefix(&eq_prefix) {
+            if !rest.is_empty() {
+                return Some(rest.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn push_unique_path(out: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>, p: PathBuf) {
+    if !p.as_os_str().is_empty() && seen.insert(p.clone()) {
+        out.push(p);
+    }
+}
+
+fn push_singbox_config_dir(out: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>, dir: &Path) {
+    push_unique_path(out, seen, dir.join("config.json"));
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        let mut extras: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            })
+            .collect();
+        extras.sort();
+        for p in extras {
+            push_unique_path(out, seen, p);
+        }
+    }
+}
+
+pub(crate) fn is_non_wghome_singbox_proc(p: &ProcEntry) -> bool {
+    proc_matches_name(p, "sing-box") && !p.cmdline.to_ascii_lowercase().contains("wg-home")
+}
+
+/// Extract sing-box config file paths from a single process cmdline.
+/// Skips `wg-home` WireGuard sing-box processes (case-insensitive) and parses both
+/// `-c`/`--config` files and `-C`/`--config-directory` directories (`<dir>/config.json`
+/// first, then sorted `*.json` files inside `<dir>`).
+pub(crate) fn extract_singbox_config_paths_from_cmdline(cmdline: &str) -> Vec<PathBuf> {
+    if cmdline.to_ascii_lowercase().contains("wg-home") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut tokens = cmdline.split_whitespace();
+    while let Some(tok) = tokens.next() {
+        if tok == "-c" || tok == "--config" {
+            if let Some(next) = tokens.next() {
+                if !next.is_empty() && !next.starts_with('-') {
+                    push_unique_path(&mut out, &mut seen, PathBuf::from(next));
+                }
+            }
+        } else if let Some(rest) = tok
+            .strip_prefix("-c=")
+            .or_else(|| tok.strip_prefix("--config="))
+        {
+            if !rest.is_empty() {
+                push_unique_path(&mut out, &mut seen, PathBuf::from(rest));
+            }
+        } else if tok == "-C" || tok == "--config-directory" {
+            if let Some(next) = tokens.next() {
+                if !next.is_empty() && !next.starts_with('-') {
+                    push_singbox_config_dir(&mut out, &mut seen, Path::new(next));
+                }
+            }
+        } else if let Some(rest) = tok
+            .strip_prefix("-C=")
+            .or_else(|| tok.strip_prefix("--config-directory="))
+        {
+            if !rest.is_empty() {
+                push_singbox_config_dir(&mut out, &mut seen, Path::new(rest));
+            }
+        }
+    }
+    out
+}
+
+/// Extract sing-box config file paths from running non-`wg-home` `sing-box` processes.
+pub(crate) fn extract_singbox_config_paths_from_procs(procs: &[ProcEntry]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for p in procs {
+        if !is_non_wghome_singbox_proc(p) {
+            continue;
+        }
+        for path in extract_singbox_config_paths_from_cmdline(&p.cmdline) {
+            push_unique_path(&mut out, &mut seen, path);
+        }
+    }
+    out
+}
+
+/// Return ordered sing-box config candidates:
+/// running non-`wg-home` `sing-box` cmdline configs -> `/etc/sing-box/config.json`
+/// -> `/var/run/homeproxy/sing-box-c.json` -> `/var/run/sing-box/config.json`.
+pub(crate) fn singbox_config_candidates(procs: &[ProcEntry]) -> Vec<PathBuf> {
+    let mut out = extract_singbox_config_paths_from_procs(procs);
+    let mut seen: HashSet<PathBuf> = out.iter().cloned().collect();
+    for default_path in [
+        "/etc/sing-box/config.json",
+        "/var/run/homeproxy/sing-box-c.json",
+        "/var/run/sing-box/config.json",
+    ] {
+        push_unique_path(&mut out, &mut seen, PathBuf::from(default_path));
+    }
+    out
+}
+
+fn read_uci_any_option(config_path: &Path, option_name: &str) -> Option<String> {
+    let raw = read_string_bounded(config_path, 128 * 1024)?;
+    for raw_line in raw.lines() {
+        let line = raw_line.trim();
+        if let Some(rest) = line.strip_prefix("option ") {
+            let mut parts = rest.splitn(2, char::is_whitespace);
+            let key = parts
+                .next()
+                .map(|s| s.trim_matches(|c| c == '\'' || c == '"'))
+                .unwrap_or("");
+            if key == option_name {
+                let val = parts
+                    .next()
+                    .map(|v| v.trim().trim_matches(|c| c == '\'' || c == '"'))
+                    .unwrap_or("");
+                return Some(val.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn parse_valid_port(raw: Option<&str>) -> Option<u16> {
+    raw.and_then(|s| s.trim().parse::<u16>().ok())
+        .filter(|&p| p >= 1)
+}
+
+fn scan_dir_yaml_clash_api(dir: &Path) -> Option<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return None;
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+        })
+        .collect();
+    paths.sort();
+    for p in paths.into_iter().take(8) {
+        if let Some(raw) = read_string_bounded(&p, 256 * 1024) {
+            if let Some(found) = extract_yaml_clash_api(&raw) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+struct EngineCandidate {
+    engine: &'static str,
+    label: &'static str,
+    addr: String,
+    secret: String,
+    fallback_classify: bool,
+}
+
+fn push_unique_candidate(
+    out: &mut Vec<EngineCandidate>,
+    seen: &mut HashSet<(String, String, String)>,
+    engine: &'static str,
+    label: &'static str,
+    addr: String,
+    secret: String,
+    fallback_classify: bool,
+) {
+    let norm = normalize_host_port(&addr);
+    if norm.is_empty() || !is_loopback_addr(&norm) {
+        return;
+    }
+    if seen.insert((engine.to_string(), norm.clone(), secret.clone())) {
+        out.push(EngineCandidate {
+            engine,
+            label,
+            addr: norm,
+            secret,
+            fallback_classify,
+        });
+    }
+}
+
+fn is_clash_proxy_binary(p: &ProcEntry) -> bool {
+    const PROXY_BINS: &[&str] = &["clash", "clash-meta", "clash_meta", "mihomo", "openclash"];
+    let comm = p.comm.trim();
+    if !comm.is_empty() && PROXY_BINS.iter().any(|b| comm.eq_ignore_ascii_case(b)) {
+        return true;
+    }
+    if let Some(arg0) = p.cmdline.split_whitespace().next() {
+        let base = arg0.rsplit('/').next().unwrap_or(arg0);
+        if PROXY_BINS.iter().any(|b| base.eq_ignore_ascii_case(b)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_openclash_proc(p: &ProcEntry) -> bool {
+    is_clash_proxy_binary(p)
+        && (p.comm.trim().eq_ignore_ascii_case("openclash")
+            || p.cmdline.to_ascii_lowercase().contains("openclash"))
+}
+
+fn is_nikki_proc(p: &ProcEntry) -> bool {
+    if !is_clash_proxy_binary(p) {
+        return false;
+    }
+    let cl = p.cmdline.to_ascii_lowercase();
+    cl.contains("nikki") || cl.contains("/etc/nikki")
+}
+
+fn collect_non_honk_candidates(procs: &[ProcEntry]) -> Vec<EngineCandidate> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<(String, String, String)> = HashSet::new();
+
+    // 1. OpenClash
+    let oc_uci = Path::new("/etc/config/openclash");
+    let oc_enable = read_uci_option(oc_uci, "config", "enable")
+        .or_else(|| read_uci_any_option(oc_uci, "enable"));
+    let oc_port = parse_valid_port(
+        read_uci_option(oc_uci, "config", "cn_port")
+            .or_else(|| read_uci_any_option(oc_uci, "cn_port"))
+            .as_deref(),
+    );
+    let oc_secret = read_uci_option(oc_uci, "config", "dashboard_password")
+        .or_else(|| read_uci_any_option(oc_uci, "dashboard_password"))
+        .unwrap_or_default();
+    let oc_proc = procs.iter().any(is_openclash_proc);
+    let oc_init = Path::new("/etc/init.d/openclash").exists();
+    if oc_proc || (oc_enable.as_deref() == Some("1") && oc_init) || (oc_init && oc_port.is_some()) {
+        let mut addr = oc_port
+            .map(|p| format!("127.0.0.1:{p}"))
+            .unwrap_or_default();
+        let mut sec = oc_secret;
+        if addr.is_empty() {
+            if let Some((y_addr, y_sec)) = scan_dir_yaml_clash_api(Path::new("/etc/openclash/config"))
+            {
+                addr = y_addr;
+                if sec.is_empty() {
+                    sec = y_sec;
+                }
+            }
+        }
+        if addr.is_empty() {
+            addr = DEFAULT_CLASH_ADDR.to_string();
+        }
+        push_unique_candidate(&mut out, &mut seen, "openclash", "OpenClash", addr, sec, false);
+    }
+
+    // 2. Nikki (Mihomo)
+    let nikki_proc = procs.iter().any(is_nikki_proc);
+    let nikki_init = Path::new("/etc/init.d/nikki").exists();
+    let nikki_cfg_path = Path::new("/etc/nikki/run/config.yaml");
+    let nikki_uci = Path::new("/etc/config/nikki");
+    if nikki_proc || nikki_init || nikki_cfg_path.exists() || nikki_uci.exists() {
+        let mut addr = String::new();
+        let mut sec = String::new();
+        if let Some(raw) = read_string_bounded(nikki_cfg_path, 256 * 1024) {
+            if let Some((y_addr, y_sec)) = extract_yaml_clash_api(&raw) {
+                addr = y_addr;
+                sec = y_sec;
+            }
+        }
+        if addr.is_empty() && nikki_uci.exists() {
+            if let Some(listen) = read_uci_any_option(nikki_uci, "api_listen") {
+                let norm = normalize_host_port(&listen);
+                if !norm.is_empty() {
+                    addr = norm;
+                }
+            }
+            if addr.is_empty() {
+                if let Some(p) = parse_valid_port(
+                    read_uci_any_option(nikki_uci, "api_port").as_deref(),
+                ) {
+                    addr = format!("127.0.0.1:{p}");
+                }
+            }
+            if sec.is_empty() {
+                if let Some(s) = read_uci_any_option(nikki_uci, "api_secret") {
+                    sec = s;
+                }
+            }
+        }
+        if addr.is_empty() {
+            addr = DEFAULT_CLASH_ADDR.to_string();
+        }
+        push_unique_candidate(&mut out, &mut seen, "mihomo", "Nikki", addr, sec, false);
+    }
+
+    // 3. Standalone Mihomo
+    let mihomo_procs: Vec<&ProcEntry> = procs
+        .iter()
+        .filter(|p| {
+            if !proc_matches_name(p, "mihomo") {
+                return false;
+            }
+            let cl = p.cmdline.to_ascii_lowercase();
+            !cl.contains("openclash") && !cl.contains("nikki")
+        })
+        .collect();
+    let mihomo_installed =
+        Path::new("/usr/bin/mihomo").exists() || Path::new("/etc/init.d/mihomo").exists();
+    if !mihomo_procs.is_empty() || mihomo_installed {
+        let mut yaml_paths: Vec<PathBuf> = Vec::new();
+        for p in &mihomo_procs {
+            if let Some(f) = extract_cmdline_flag_value(&p.cmdline, "-f") {
+                yaml_paths.push(PathBuf::from(f));
+            }
+            if let Some(d) = extract_cmdline_flag_value(&p.cmdline, "-d") {
+                yaml_paths.push(PathBuf::from(&d).join("config.yaml"));
+                yaml_paths.push(PathBuf::from(d).join("config.yml"));
+            }
+        }
+        yaml_paths.push(PathBuf::from("/etc/mihomo/config.yaml"));
+        yaml_paths.push(PathBuf::from("/etc/mihomo/config.yml"));
+        yaml_paths.push(PathBuf::from("/var/run/mihomo/config.yaml"));
+
+        let mut found = None;
+        for yp in yaml_paths {
+            if let Some(raw) = read_string_bounded(&yp, 256 * 1024) {
+                if let Some(pair) = extract_yaml_clash_api(&raw) {
+                    found = Some(pair);
+                    break;
+                }
+            }
+        }
+        let (addr, sec) = found.unwrap_or_else(|| (DEFAULT_CLASH_ADDR.to_string(), String::new()));
+        push_unique_candidate(&mut out, &mut seen, "mihomo", "Mihomo", addr, sec, false);
+    }
+
+    // 4. sing-box / HomeProxy (exclude wg-home WireGuard sing-box instance)
+    let sb_procs: Vec<&ProcEntry> = procs
+        .iter()
+        .filter(|p| is_non_wghome_singbox_proc(p))
+        .collect();
+    let hp_uci = Path::new("/etc/config/homeproxy");
+    let hp_port = parse_valid_port(
+        read_uci_option(hp_uci, "infra", "clash_api_port")
+            .or_else(|| read_uci_any_option(hp_uci, "clash_api_port"))
+            .as_deref(),
+    );
+    let hp_secret = read_uci_option(hp_uci, "infra", "clash_api_secret")
+        .or_else(|| read_uci_any_option(hp_uci, "clash_api_secret"))
+        .unwrap_or_default();
+
+    let sb_cfg_paths = singbox_config_candidates(procs);
+
+    let mut sb_found = None;
+    for cp in sb_cfg_paths {
+        if let Some(raw) = read_string_bounded(&cp, 512 * 1024) {
+            if let Some(pair) = extract_singbox_clash_api(&raw) {
+                sb_found = Some(pair);
+                break;
+            }
+        }
+    }
+    if let Some((addr, sec)) = sb_found {
+        push_unique_candidate(&mut out, &mut seen, "singbox", "sing-box", addr, sec, false);
+    } else if let Some(port) = hp_port {
+        push_unique_candidate(
+            &mut out,
+            &mut seen,
+            "singbox",
+            "sing-box",
+            format!("127.0.0.1:{port}"),
+            hp_secret,
+            false,
+        );
+    } else if !sb_procs.is_empty() {
+        push_unique_candidate(
+            &mut out,
+            &mut seen,
+            "singbox",
+            "sing-box",
+            DEFAULT_CLASH_ADDR.to_string(),
+            String::new(),
+            false,
+        );
+    }
+
+    // 5. Direct Clash API fallback on 127.0.0.1:9090 with empty secret (classified via /version).
+    push_unique_candidate(
+        &mut out,
+        &mut seen,
+        "fallback",
+        "Mihomo",
+        DEFAULT_CLASH_ADDR.to_string(),
+        String::new(),
+        true,
+    );
+
+    out
 }
 
 fn split_host_port(hp: &str) -> (String, u16) {
@@ -1526,7 +2520,7 @@ fn split_host_port(hp: &str) -> (String, u16) {
     (s.to_string(), 0)
 }
 
-fn normalize_host_port(url: &str) -> String {
+pub(crate) fn normalize_host_port(url: &str) -> String {
     let mut s = url.trim();
     if let Some(rest) = s.strip_prefix("http://") {
         s = rest;
@@ -1534,7 +2528,7 @@ fn normalize_host_port(url: &str) -> String {
         s = rest;
     }
     s = s.trim_end_matches('/');
-    if s.is_empty() {
+    if s.is_empty() || s.bytes().any(|b| b <= 0x20 || b == 0x7f) {
         return String::new();
     }
     if let Some(rest) = s.strip_prefix(':') {
@@ -1544,6 +2538,9 @@ fn normalize_host_port(url: &str) -> String {
         return format!("127.0.0.1:{rest}");
     }
     if let Some(rest) = s.strip_prefix("[::]:") {
+        return format!("127.0.0.1:{rest}");
+    }
+    if let Some(rest) = s.strip_prefix("localhost:") {
         return format!("127.0.0.1:{rest}");
     }
     s.to_string()
@@ -1938,5 +2935,433 @@ mod tests {
         );
 
         srv.await.unwrap();
+    }
+
+    #[test]
+    fn extract_yaml_and_singbox_clash_api_config_and_check_is_final() {
+        let yaml1 = "\
+# comment
+mixed-port: 7890
+external-controller: 0.0.0.0:9090 # inline comment
+secret: 'tok#123' # trailing comment
+proxies:
+  - name: fake
+    secret: nested-should-be-ignored
+";
+        assert_eq!(
+            extract_yaml_clash_api(yaml1),
+            Some(("127.0.0.1:9090".to_string(), "tok#123".to_string()))
+        );
+
+        let yaml2 = "external-controller: \":9091\"\nsecret: \"abc\"\n";
+        assert_eq!(
+            extract_yaml_clash_api(yaml2),
+            Some(("127.0.0.1:9091".to_string(), "abc".to_string()))
+        );
+
+        let yaml3 = "external-controller: [::]:9092\n";
+        assert_eq!(
+            extract_yaml_clash_api(yaml3),
+            Some(("127.0.0.1:9092".to_string(), String::new()))
+        );
+        assert_eq!(extract_yaml_clash_api("port: 7890\n"), None);
+
+        let sb_json = r#"{
+            "experimental": {
+                "clash_api": {
+                    "external_controller": "0.0.0.0:9095",
+                    "secret": "sb-secret"
+                }
+            }
+        }"#;
+        assert_eq!(
+            extract_singbox_clash_api(sb_json),
+            Some(("127.0.0.1:9095".to_string(), "sb-secret".to_string()))
+        );
+        assert_eq!(extract_singbox_clash_api(r#"{"inbounds":[]}"#), None);
+
+        assert_eq!(
+            extract_cmdline_flag_value("/usr/bin/mihomo -d /etc/mihomo -f /tmp/cfg.yaml", "-f"),
+            Some("/tmp/cfg.yaml".to_string())
+        );
+        assert_eq!(
+            extract_cmdline_flag_value("/usr/bin/sing-box run -c=/var/run/sb.json", "-c"),
+            Some("/var/run/sb.json".to_string())
+        );
+
+        // check_is_final across Honk, Mihomo, and sing-box
+        assert!(check_is_final("Final", ""));
+        assert!(check_is_final("Proxy", "MATCH"));
+        assert!(check_is_final("Proxy", "final"));
+        assert!(check_is_final("Proxy", "DEFAULT"));
+        assert!(check_is_final("Proxy", "final(proxy)"));
+        assert!(!check_is_final("Proxy", "DOMAIN-SUFFIX"));
+
+        // classify_clash_version
+        assert_eq!(
+            classify_clash_version(Some(&serde_json::json!({"meta": true, "version": "v1.18.0"}))),
+            ("mihomo", "Mihomo")
+        );
+        assert_eq!(
+            classify_clash_version(Some(&serde_json::json!({"version": "sing-box 1.11.4"}))),
+            ("singbox", "sing-box")
+        );
+        assert_eq!(classify_clash_version(None), ("mihomo", "Mihomo"));
+    }
+
+    #[tokio::test]
+    async fn clash_proxies_groups_nodes_group_now_cycle_guard_and_providers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+
+        let proxies_body = r#"{"proxies":{
+            "DIRECT":{"type":"Direct"},
+            "REJECT":{"type":"Reject"},
+            "GLOBAL":{"type":"Selector","all":["Proxy","DIRECT"],"now":"Proxy"},
+            "Proxy":{"type":"Selector","all":["Auto","JP-01"],"now":"Auto"},
+            "Auto":{"type":"URLTest","all":["JP-01","HK-01"],"now":"JP-01"},
+            "LoopA":{"type":"Selector","all":["LoopB"],"now":"LoopB"},
+            "LoopB":{"type":"Selector","all":["LoopA"],"now":"LoopA"},
+            "JP-01":{"type":"Vless","history":[{"delay":12},{"delay":42.36}]},
+            "HK-01":{"type":"Shadowsocks","history":[{"delay":0}]},
+            "SG-01":{"type":"Trojan"}
+        }}"#;
+        let providers_body = r#"{"providers":{
+            "zora-autodirect":{"name":"zora-autodirect","vehicleType":"File","behavior":"domain","format":"yaml","ruleCount":12},
+            "remote-cn":{"name":"remote-cn","vehicleType":"HTTP","behavior":"domain"}
+        }}"#;
+        let version_body = r#"{"meta":true,"version":"Mihomo Meta v1.19.1"}"#;
+
+        let srv = tokio::spawn(async move {
+            for _ in 0..5 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let req = read_one_http_request(&mut sock, &mut buf).await.unwrap();
+                assert!(req.contains("Authorization: Bearer clash-sec\r\n"));
+                let body = if req.starts_with("GET /proxies ") {
+                    proxies_body
+                } else if req.starts_with("GET /providers/rules ") {
+                    providers_body
+                } else if req.starts_with("GET /version ") {
+                    version_body
+                } else {
+                    panic!("unexpected clash request: {req}");
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let client = test_client();
+        let info = ProxyEngineInfo {
+            engine: "mihomo".to_string(),
+            label: "Mihomo".to_string(),
+            api_addr: addr.clone(),
+            clash_addr: addr.clone(),
+            secret: "clash-sec".to_string(),
+        };
+
+        // 1. probe_clash_api_addr
+        let probed = client.probe_clash_api_addr(&addr, "clash-sec").await.unwrap();
+        assert_eq!(probed.status, 200);
+        assert_eq!(
+            classify_clash_version(probed.version_json.as_ref()),
+            ("mihomo", "Mihomo")
+        );
+
+        // 2. fetch_group_names skips builtins & GLOBAL, returns sorted selector/group names
+        let groups = client.fetch_group_names(&info).await;
+        assert_eq!(
+            groups,
+            vec![
+                "Auto".to_string(),
+                "LoopA".to_string(),
+                "LoopB".to_string(),
+                "Proxy".to_string()
+            ]
+        );
+
+        // 3. fetch_nodes_and_groups extracts sorted leaf nodes, history delay, recursive group_now & cycle guard
+        let (by_name, list, group_now) = client.fetch_nodes_and_groups(&info).await;
+        let names: Vec<&str> = list.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["HK-01", "JP-01", "SG-01"]);
+        assert_eq!(by_name["JP-01"].protocol.as_deref(), Some("Vless"));
+        assert_eq!(by_name["JP-01"].latency_ms, Some(42.4));
+        assert_eq!(by_name["JP-01"].state.as_deref(), Some("healthy"));
+        assert_eq!(by_name["HK-01"].latency_ms, None);
+        assert_eq!(by_name["HK-01"].state, None);
+        assert_eq!(group_now.get("Proxy").map(String::as_str), Some("JP-01"));
+        assert_eq!(group_now.get("Auto").map(String::as_str), Some("JP-01"));
+        assert_eq!(group_now.get("GLOBAL").map(String::as_str), Some("JP-01"));
+        assert!(group_now.contains_key("LoopA"));
+        assert!(group_now.contains_key("LoopB"));
+
+        // 4. fetch_clash_rule_providers & fetch_clash_version
+        let provs = client.fetch_clash_rule_providers(&info).await.unwrap();
+        assert!(provs.contains_key("zora-autodirect"));
+        assert_eq!(provs["zora-autodirect"]["vehicleType"], "File");
+
+        let ver = client.fetch_clash_version(&info).await.unwrap();
+        assert_eq!(ver["meta"], true);
+
+        srv.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pass_rule_excluded_proc_filters_shells_and_probe_prefers_200_over_401() {
+        // 1. PASS-RULE (type: "PassRule") must never leak into fetch_nodes_and_groups or fetch_group_names
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+
+        let proxies_body = r#"{"proxies":{
+            "DIRECT":{"type":"Direct"},
+            "PASS-RULE":{"type":"PassRule"},
+            "CustomPass":{"type":"PassRule"},
+            "Proxy":{"type":"Selector","all":["JP-01","PASS-RULE"],"now":"JP-01"},
+            "JP-01":{"type":"Vless","history":[{"delay":25}]}
+        }}"#;
+
+        let srv = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let req = read_one_http_request(&mut sock, &mut buf).await.unwrap();
+                assert!(req.starts_with("GET /proxies "), "unexpected: {req}");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{proxies_body}",
+                    proxies_body.len()
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let client = test_client();
+        let info = ProxyEngineInfo {
+            engine: "mihomo".to_string(),
+            label: "Mihomo".to_string(),
+            api_addr: addr.clone(),
+            clash_addr: addr.clone(),
+            secret: String::new(),
+        };
+        let (by_name, list, _group_now) = client.fetch_nodes_and_groups(&info).await;
+        let names: Vec<&str> = list.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["JP-01"]);
+        assert!(!by_name.contains_key("PASS-RULE"));
+        assert!(!by_name.contains_key("CustomPass"));
+
+        let groups = client.fetch_group_names(&info).await;
+        assert_eq!(groups, vec!["Proxy".to_string()]);
+        srv.await.unwrap();
+
+        // 2. oc_proc / nikki_proc helpers must ignore shells/utils mentioning openclash or nikki
+        let mk_proc = |comm: &str, cmdline: &str| ProcEntry {
+            pid: 100,
+            ppid: 1,
+            comm: comm.to_string(),
+            cmdline: cmdline.to_string(),
+        };
+        assert!(!is_openclash_proc(&mk_proc(
+            "ash",
+            "ash -c \"echo openclash test\""
+        )));
+        assert!(!is_openclash_proc(&mk_proc(
+            "sh",
+            "/bin/sh -c \"cat /etc/openclash/config.yaml\""
+        )));
+        assert!(!is_openclash_proc(&mk_proc(
+            "bash",
+            "bash -c \"grep openclash /tmp/log\""
+        )));
+        assert!(!is_openclash_proc(&mk_proc(
+            "ssh",
+            "ssh root@router openclash"
+        )));
+        assert!(!is_openclash_proc(&mk_proc(
+            "grep",
+            "grep -i openclash /tmp/zora.log"
+        )));
+        assert!(!is_nikki_proc(&mk_proc(
+            "ash",
+            "ash -c \"ls /etc/nikki/run\""
+        )));
+        assert!(!is_nikki_proc(&mk_proc("grep", "grep nikki /proc/1/cmdline")));
+
+        // Real proxy binaries match
+        assert!(is_openclash_proc(&mk_proc(
+            "clash_meta",
+            "/etc/openclash/core/clash_meta -d /etc/openclash"
+        )));
+        assert!(is_openclash_proc(&mk_proc(
+            "mihomo",
+            "/etc/openclash/core/mihomo -f /etc/openclash/config/a.yaml"
+        )));
+        assert!(is_openclash_proc(&mk_proc(
+            "clash",
+            "/etc/openclash/core/clash -d /etc/openclash"
+        )));
+        assert!(is_openclash_proc(&mk_proc(
+            "clash-meta",
+            "/etc/openclash/core/clash-meta -d /etc/openclash"
+        )));
+        assert!(is_openclash_proc(&mk_proc("openclash", "openclash")));
+        assert!(is_nikki_proc(&mk_proc(
+            "mihomo",
+            "/usr/bin/mihomo -d /etc/nikki/run"
+        )));
+        assert!(is_nikki_proc(&mk_proc(
+            "",
+            "/usr/bin/mihomo -f /etc/nikki/run/config.yaml"
+        )));
+
+        // 3. probe_candidates: later 200 (valid secret) must beat earlier 401 on the same port
+        let auth_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let auth_addr = auth_listener.local_addr().unwrap().to_string();
+        let auth_srv = tokio::spawn(async move {
+            // Serve 3 requests across 2 test passes:
+            // Pass A: cand1 (wrong secret -> 401), cand2 (valid secret -> 200)
+            // Pass B: cand1 (wrong secret -> 401), no 200 -> returns fallback_unauth
+            for _ in 0..3 {
+                let (mut sock, _) = auth_listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let req = read_one_http_request(&mut sock, &mut buf).await.unwrap();
+                let resp = if req.contains("Authorization: Bearer good-sec\r\n") {
+                    let body = r#"{"meta":true,"version":"v1.19.2"}"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else {
+                    "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                        .to_string()
+                };
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let picked = client
+            .probe_candidates(vec![
+                EngineCandidate {
+                    engine: "openclash",
+                    label: "OpenClash",
+                    addr: auth_addr.clone(),
+                    secret: String::new(),
+                    fallback_classify: false,
+                },
+                EngineCandidate {
+                    engine: "mihomo",
+                    label: "Mihomo",
+                    addr: auth_addr.clone(),
+                    secret: "good-sec".to_string(),
+                    fallback_classify: false,
+                },
+            ])
+            .await;
+        assert_eq!(picked.engine, "mihomo");
+        assert_eq!(picked.label, "Mihomo");
+        assert_eq!(picked.secret, "good-sec");
+
+        let fallback = client
+            .probe_candidates(vec![EngineCandidate {
+                engine: "openclash",
+                label: "OpenClash",
+                addr: auth_addr.clone(),
+                secret: "wrong".to_string(),
+                fallback_classify: false,
+            }])
+            .await;
+        assert_eq!(fallback.engine, "openclash");
+        assert_eq!(fallback.secret, "wrong");
+
+        auth_srv.await.unwrap();
+    }
+
+    #[test]
+    fn singbox_config_path_extraction_skips_wghome_and_parses_all_flags() {
+        let mk_proc = |pid: u32, comm: &str, cmdline: &str| ProcEntry {
+            pid,
+            ppid: 1,
+            comm: comm.to_string(),
+            cmdline: cmdline.to_string(),
+        };
+
+        // wg-home sing-box instances must be skipped (case-insensitive)
+        let wg_proc = mk_proc(10, "sing-box", "/usr/bin/sing-box run -c /etc/wg-home/config.json");
+        let wg_proc_upper = mk_proc(11, "sing-box", "/usr/bin/sing-box run --config=/etc/WG-HOME/cfg.json");
+        assert!(!is_non_wghome_singbox_proc(&wg_proc));
+        assert!(!is_non_wghome_singbox_proc(&wg_proc_upper));
+        assert!(extract_singbox_config_paths_from_cmdline(&wg_proc.cmdline).is_empty());
+        assert!(extract_singbox_config_paths_from_procs(&[wg_proc.clone(), wg_proc_upper.clone()]).is_empty());
+
+        // -c, -c=, --config, --config=
+        assert_eq!(
+            extract_singbox_config_paths_from_cmdline(
+                "/usr/bin/sing-box run -c /etc/sb/one.json --config=/etc/sb/two.json --config /etc/sb/three.json -c=/etc/sb/four.json"
+            ),
+            vec![
+                PathBuf::from("/etc/sb/one.json"),
+                PathBuf::from("/etc/sb/two.json"),
+                PathBuf::from("/etc/sb/three.json"),
+                PathBuf::from("/etc/sb/four.json"),
+            ]
+        );
+
+        // -C / --config-directory / --config-directory=: <dir>/config.json first, then sorted *.json
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "zora-honk-sb-cfgdir-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        std::fs::write(tmp_dir.join("z_last.json"), "{}").unwrap();
+        std::fs::write(tmp_dir.join("a_first.json"), "{}").unwrap();
+        std::fs::write(tmp_dir.join("config.json"), "{}").unwrap();
+        std::fs::write(tmp_dir.join("ignore.txt"), "text").unwrap();
+
+        let dir_str = tmp_dir.to_string_lossy().to_string();
+        let from_short = extract_singbox_config_paths_from_cmdline(&format!(
+            "/usr/bin/sing-box run -C {dir_str}"
+        ));
+        assert_eq!(
+            from_short,
+            vec![
+                tmp_dir.join("config.json"),
+                tmp_dir.join("a_first.json"),
+                tmp_dir.join("z_last.json"),
+            ]
+        );
+
+        let from_long_eq = extract_singbox_config_paths_from_cmdline(&format!(
+            "/usr/bin/sing-box run --config-directory={dir_str}"
+        ));
+        assert_eq!(from_long_eq, from_short);
+
+        let from_long_sp = extract_singbox_config_paths_from_cmdline(&format!(
+            "/usr/bin/sing-box run --config-directory {dir_str}"
+        ));
+        assert_eq!(from_long_sp, from_short);
+
+        // Candidate ordering: running non-wg-home cmdline configs -> /etc/sing-box/config.json
+        // -> /var/run/homeproxy/sing-box-c.json -> /var/run/sing-box/config.json
+        let proxy_proc = mk_proc(
+            20,
+            "sing-box",
+            "/usr/bin/sing-box run -c /custom/sb.json --config-directory /nonexistent/sb.d",
+        );
+        let cands = singbox_config_candidates(&[wg_proc, proxy_proc]);
+        assert_eq!(
+            cands,
+            vec![
+                PathBuf::from("/custom/sb.json"),
+                PathBuf::from("/nonexistent/sb.d/config.json"),
+                PathBuf::from("/etc/sing-box/config.json"),
+                PathBuf::from("/var/run/homeproxy/sing-box-c.json"),
+                PathBuf::from("/var/run/sing-box/config.json"),
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

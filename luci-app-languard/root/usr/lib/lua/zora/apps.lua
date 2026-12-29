@@ -7,7 +7,7 @@ local util = require "zora.util"
 
 local M, D = {}, {}
 local COMMON_TLDS = { com = true, net = true, org = true, cn = true, io = true, edu = true, gov = true, co = true, tv = true, me = true }
-local PREF_KEYS = { bento = true, poll_sec = true, slow_poll_sec = true, dns_poll_sec = true, history_poll_sec = true, site_probe_sec = true, evlog_poll_sec = true, sort = true, trend_mode = true, theme_mode = true, lang = true, wallpaper = true, wallpaper_url = true }
+local PREF_KEYS = { bento = true, poll_sec = true, slow_poll_sec = true, dns_poll_sec = true, history_poll_sec = true, site_probe_sec = true, evlog_poll_sec = true, sort = true, trend_mode = true, theme_mode = true, surface = true, lang = true, wallpaper = true, wallpaper_url = true, site_probes = true, stun_servers = true }
 
 function M.setup(deps) D = deps or {} end
 
@@ -355,6 +355,9 @@ function M.prefsset(payload)
 			elseif k == "bento" then
 				if type(v) ~= "table" or #v > 32 then return D.err("invalid bento") end
 				clean[k] = v
+			elseif k == "surface" then
+				if v ~= "flat" and v ~= "liquid" then return D.err("invalid surface") end
+				clean[k] = v
 			elseif k == "lang" then
 				if v ~= "auto" and v ~= "zh" and v ~= "en" then return D.err("invalid lang") end
 				clean[k] = v
@@ -367,6 +370,91 @@ function M.prefsset(payload)
 					return D.err("invalid wallpaper_url")
 				end
 				clean[k] = v
+			elseif k == "site_probes" then
+				if type(v) ~= "table" then return D.err("invalid site_probes") end
+				local cnt = 0
+				for tk in pairs(v) do
+					if type(tk) ~= "number" or tk < 1 or tk ~= math.floor(tk) then return D.err("invalid site_probes") end
+					cnt = cnt + 1
+				end
+				if cnt ~= #v or #v > 16 then return D.err("invalid site_probes") end
+				local norm, seen = {}, {}
+				for i = 1, #v do
+					local it = v[i]
+					if type(it) ~= "table" or type(it.id) ~= "string" or type(it.name) ~= "string" or type(it.url) ~= "string" then
+						return D.err("invalid site_probes")
+					end
+					local id = util.trim(it.id)
+					if #id < 1 or #id > 32 or not id:match("^[A-Za-z0-9_%-]+$") then return D.err("invalid site_probes") end
+					local name = util.trim(it.name)
+					local _, nch = name:gsub("[^\128-\191]", "")
+					if nch < 1 or nch > 32 or name:find('[<>"\'\r\n]') then return D.err("invalid site_probes") end
+					if it.group ~= "cn" and it.group ~= "intl" then return D.err("invalid site_probes") end
+					local url = util.trim(it.url)
+					local _, uch = url:gsub("[^\128-\191]", "")
+					if uch < 10 or uch > 256 or #url > 256 or not url:match("^https?://") or url:find('[%s%c<>"\'\\]') then
+						return D.err("invalid site_probes")
+					end
+					local en = it.enabled
+					if en == nil then en = true elseif type(en) ~= "boolean" then return D.err("invalid site_probes") end
+					if not seen[id] then
+						seen[id] = true
+						norm[#norm + 1] = { id = id, name = name, group = it.group, url = url, enabled = en }
+					end
+				end
+				clean[k] = norm
+			elseif k == "stun_servers" then
+				if type(v) ~= "table" then return D.err("invalid stun_servers") end
+				local cnt = 0
+				for tk in pairs(v) do
+					if type(tk) ~= "number" or tk < 1 or tk ~= math.floor(tk) then return D.err("invalid stun_servers") end
+					cnt = cnt + 1
+				end
+				if cnt ~= #v then return D.err("invalid stun_servers") end
+				if #v > 12 then return D.err("too many stun_servers (max 12)") end
+				local norm, seen = {}, {}
+				for i = 1, #v do
+					local it = v[i]
+					if type(it) ~= "table" or type(it.host) ~= "string" or type(it.region) ~= "string" then
+						return D.err("invalid stun_servers")
+					end
+					local host = util.trim(it.host)
+					if #host < 1 or #host > 128
+						or not host:match("^[A-Za-z0-9%.%-]+$")
+						or not host:find("[A-Za-z0-9]")
+						or host:sub(1, 1) == "." or host:sub(-1) == "."
+						or host:sub(1, 1) == "-" or host:sub(-1) == "-"
+						or host:find("..", 1, true)
+					then
+						return D.err("invalid stun_servers")
+					end
+					local port
+					if it.port == nil then
+						port = 3478
+					elseif type(it.port) == "number" then
+						if it.port ~= it.port or it.port ~= math.floor(it.port) or it.port < 1 or it.port > 65535 then
+							return D.err("invalid stun_servers")
+						end
+						port = it.port
+					elseif type(it.port) == "string" then
+						local ps = util.trim(it.port)
+						if not ps:match("^%d+$") then return D.err("invalid stun_servers") end
+						port = tonumber(ps)
+						if not port or port < 1 or port > 65535 then return D.err("invalid stun_servers") end
+					else
+						return D.err("invalid stun_servers")
+					end
+					local region = util.trim(it.region):upper()
+					if region ~= "CN" and region ~= "INTL" then return D.err("invalid stun_servers") end
+					local en = it.enabled
+					if en == nil then en = true elseif type(en) ~= "boolean" then return D.err("invalid stun_servers") end
+					local dk = host:lower() .. ":" .. tostring(port)
+					if not seen[dk] then
+						seen[dk] = true
+						norm[#norm + 1] = { host = host, port = port, region = region, enabled = en }
+					end
+				end
+				clean[k] = norm
 			else
 				if type(v) ~= "string" or #v > 32 then return D.err("invalid " .. k) end
 				clean[k] = v
@@ -375,6 +463,12 @@ function M.prefsset(payload)
 	end
 	local prefs = D.load_json_map(D.PREFS_FILE, function() return {} end)
 	for k, v in pairs(clean) do prefs[k] = v end
+	if clean.site_probes == nil and incoming.site_probes == nil and payload:find('"site_probes"%s*:%s*null') then
+		prefs.site_probes = nil
+	end
+	if clean.stun_servers == nil and incoming.stun_servers == nil and payload:find('"stun_servers"%s*:%s*null') then
+		prefs.stun_servers = nil
+	end
 	prefs.updated_at = os.time()
 	if not D.save_json_map(D.PREFS_FILE, prefs) then return D.err("cannot save prefs") end
 	return D.ok({ prefs = prefs })

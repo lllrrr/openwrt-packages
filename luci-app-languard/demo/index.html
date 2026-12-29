@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-luci-lang="zh_cn" data-zora-core="1" data-zora-pref="auto" data-zora-mode="dark" data-darkmode="true" data-zora-lang-pref="auto" data-zora-lang="zh" data-zora-wallpaper="solid" data-zora-palette="default" data-zora-accent="default">
+	<head>
+		<meta charset="utf-8">
+		<title>Zora Demo · Liquid Glass OpenWrt Console</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+		<meta name="darkreader-lock">
+		<script>
+			window.__ZORA_CORE = true;
+			window.__ZORA_DEMO = true;
+			(function () {
+				try {
+					var r = document.documentElement;
+					var pref = localStorage.getItem('zora_theme_pref') || 'dark';
+					if (pref !== 'light' && pref !== 'dark' && pref !== 'auto') pref = 'dark';
+					var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+					var resolved = (pref === 'auto') ? (mq && mq.matches ? 'dark' : 'light') : pref;
+					r.setAttribute('data-zora-pref', pref);
+					r.setAttribute('data-zora-mode', resolved);
+					r.setAttribute('data-darkmode', resolved === 'dark' ? 'true' : 'false');
+					var lp = localStorage.getItem('zora_lang') || 'auto';
+					if (lp !== 'zh' && lp !== 'en' && lp !== 'auto') lp = 'auto';
+					var lang = lp === 'auto' ? (/^zh/i.test(navigator.language || 'zh') ? 'zh' : 'en') : lp;
+					r.setAttribute('data-zora-lang-pref', lp);
+					r.setAttribute('data-zora-lang', lang);
+					r.lang = lang === 'en' ? 'en' : 'zh-CN';
+					if (!localStorage.getItem('zora_demo_v3_layout')) {
+						localStorage.setItem('zora_bento_v5', JSON.stringify([
+							{ id: 'clients', w: 8, h: 3, visible: true },
+							{ id: 'device_timeline', w: 4, h: 3, visible: true },
+							{ id: 'orb', w: 4, h: 2, visible: true },
+							{ id: 'apps', w: 4, h: 2, visible: true },
+							{ id: 'live_chart', w: 6, h: 2, visible: true },
+							{ id: 'autodirect', w: 4, h: 2, visible: true },
+							{ id: 'wan_pulse', w: 6, h: 2, visible: true },
+							{ id: 'dns_radar', w: 6, h: 2, visible: true },
+							{ id: 'live_flows', w: 6, h: 2, visible: true },
+							{ id: 'proxy_map', w: 6, h: 3, visible: true },
+							{ id: 'trend', w: 6, h: 3, visible: true },
+							{ id: 'events', w: 4, h: 2, visible: true },
+							{ id: 'qos', w: 4, h: 2, visible: true },
+							{ id: 'groups_curfew', w: 4, h: 2, visible: true }
+						]));
+						localStorage.setItem('zora_demo_v3_layout', '1');
+					}
+				} catch (_e) {}
+			})();
+		</script>
+		<link rel="stylesheet" href="/luci-static/zora/cascade.css">
+		<link rel="icon" href="/luci-static/zora/logo.svg" sizes="any">
+		<style>
+			.zora-demo-banner {
+				position: fixed; left: 50%; top: 8px; transform: translateX(-50%);
+				z-index: 980; pointer-events: none;
+				padding: 2px 10px; border-radius: 999px;
+				font-size: 11px; line-height: 18px; font-weight: 500;
+				color: var(--ink-muted); background: var(--surface-recessed);
+				border: 1px solid var(--hairline); opacity: 0.92;
+			}
+			@media (max-width: 760px) { .zora-demo-banner { display: none; } }
+		</style>
+	</head>
+	<body class="lang_zh_cn" data-page="admin-zora">
+		<div class="zora-demo-banner" aria-hidden="true">DEMO · 脱敏模拟数据（仅浏览器内存生效）</div>
+		<div class="zora-shell-window">
+			<header class="zora-topbar" role="banner">
+				<div class="zora-topbar-left">
+					<a class="zora-brand" href="#dashboard" title="Zora Demo">
+						<img src="/luci-static/zora/logo.svg" width="24" height="24" alt="Zora" class="zora-brand-logo">
+						<span class="zora-host-pill">Zora-Demo</span>
+					</a>
+					<nav class="zora-nav-pills" id="zora-top-nav" aria-label="主导航">
+						<a class="tactile-pill is-active" href="#dashboard" data-zora-nav="dashboard">总览</a>
+					</nav>
+				</div>
+				<div class="zora-topbar-right">
+					<div id="indicators" class="zora-indicators"></div>
+					<button type="button" class="zora-update-pill" id="zora-btn-update" title="发现新版本" aria-label="发现新版本"></button>
+					<a class="circle-pill-btn" id="zora-btn-github" href="https://github.com/rheatin/Zora" target="_blank" rel="noreferrer" title="GitHub · rheatin/Zora" aria-label="GitHub 仓库">
+						<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.03c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.3.76-1.6-2.67-.3-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.17 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.87.12 3.17.77.84 1.24 1.91 1.24 3.22 0 4.6-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.22.7.83.58A12 12 0 0 0 12 .5Z"/></svg>
+					</a>
+					<button type="button" class="circle-pill-btn" id="zora-btn-cmd" title="Ctrl/Cmd+K" aria-label="搜索">
+						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+					</button>
+					<button type="button" class="tactile-pill zora-lang-btn" id="zora-btn-lang-toggle" title="切换语言 (中文 / English / 自动)" aria-label="切换语言">自动</button>
+					<button type="button" class="tactile-pill zora-theme-cycle-btn" id="zora-btn-mode-toggle" title="切换主题外观 (自动 / 浅色 / 深色)" aria-label="切换主题外观">
+						<span class="zora-theme-ico" id="zora-theme-ico" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></span>
+						<span class="zora-theme-lbl" id="zora-theme-lbl">自动</span>
+					</button>
+				</div>
+			</header>
+
+			<div id="maincontent" class="zora-maincontent container">
+				<div id="tabmenu" style="display:none"></div>
+				<div id="view"></div>
+			</div>
+
+			<footer class="zora-footer" role="contentinfo">
+				<span class="zora-footer-meta">
+					<a id="zora-footer-ver" href="https://github.com/rheatin/Zora" target="_blank" rel="noreferrer">Zora 4.3.0 Demo</a>
+					<span class="zora-footer-sep" aria-hidden="true">·</span>
+					<a href="https://github.com/rheatin/Zora/blob/main/docs/api.md" target="_blank" rel="noreferrer">Core API</a>
+					<span class="zora-footer-sep" aria-hidden="true">·</span>
+					<span>Cloudflare Workers</span>
+				</span>
+				<ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul>
+			</footer>
+		</div>
+
+		<div id="zora-dock-root"></div>
+		<div id="zora-overlays-root"></div>
+
+		<script src="/luci-shim.js"></script>
+		<script src="/mock-data.js"></script>
+		<script>
+			(function () {
+				var mount = document.getElementById('view');
+				Promise.all([
+					L.require('menu-zora'),
+					L.require('view.zora.overview')
+				]).then(function (mods) {
+					var ViewCls = mods[1];
+					var inst = (typeof ViewCls === 'function') ? new ViewCls() : ViewCls;
+					return Promise.resolve(inst.load ? inst.load() : undefined).then(function (data) {
+						return Promise.resolve(inst.render(data));
+					}).then(function (node) {
+						if (mount && node) L.dom.content(mount, node);
+					});
+				}).catch(function (err) {
+					console.error('[Zora Demo] Failed to boot:', err);
+					if (mount) {
+						mount.innerHTML = '<div style="padding:32px;color:var(--danger,#dc2626);font-family:monospace;">Failed to initialize Zora Demo: ' + String(err && err.message || err) + '</div>';
+					}
+				});
+			})();
+		</script>
+	</body>
+</html>

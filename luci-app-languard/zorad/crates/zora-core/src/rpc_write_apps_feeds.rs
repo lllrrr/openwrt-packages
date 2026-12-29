@@ -27,7 +27,8 @@ use crate::write_util::{
     append_evlog, coalesce_v4_ranges, coalesce_v6_ranges, http_download_to_file,
     is_trusted_proxy_target, load_trusted_proxy_cidrs, parse_v4_cidr_range, parse_v6_cidr_range,
     read_json_object_fresh, resolve_safe_child_path, resolve_safe_existing_child_path,
-    run_cmd_bounded, validate_external_url, write_json_atomic, write_text_atomic,
+    run_cmd_bounded, try_read_json_object_fresh, validate_external_url, write_json_atomic,
+    write_text_atomic, MAX_DOMAINS_JSON_RW_BYTES,
 };
 
 const MAX_FEED_BYTES: u64 = 32 * 1024 * 1024;
@@ -3060,32 +3061,6 @@ impl ZoraDispatcher {
         Ok((smacs.len(), raw_v4, v4.len(), raw_v6, v6.len()))
     }
 
-    async fn apply_nft_set_chunks(&self, setname: &str, verb: &str, list: &[String]) {
-        if !self.cfg.run_nft_selfcheck || list.is_empty() {
-            return;
-        }
-        for chunk in list.chunks(1000) {
-            let expr = format!("{{ {} }}", chunk.join(", "));
-            let res = run_cmd_bounded(
-                "nft",
-                &[verb, "element", "inet", "zora_block", setname, &expr],
-                15,
-            )
-            .await;
-            if !matches!(res, Ok((0, _, _))) {
-                for one in chunk {
-                    let single = format!("{{ {one} }}");
-                    let _ = run_cmd_bounded(
-                        "nft",
-                        &[verb, "element", "inet", "zora_block", setname, &single],
-                        5,
-                    )
-                    .await;
-                }
-            }
-        }
-    }
-
     async fn reconcile_nft_table_safe(&self) -> Result<bool, String> {
         if !self.cfg.run_nft_selfcheck {
             return Ok(true);
@@ -3133,8 +3108,9 @@ impl ZoraDispatcher {
         }
         // 1. appstats.json
         let stat_path = self.state_path("appstats.json");
-        if stat_path.exists() {
-            let mut st = read_json_object_fresh(&stat_path);
+        let stat_tmp = self.tmp_path("zora-appstats.json");
+        if stat_path.exists() || stat_tmp.exists() {
+            let mut st = read_json_object_fresh(&self.appstats_read_path());
             let mut ch = migrate_appstats_bucket(&mut st, rename_map);
             if let Some(hist) = st.get_mut("hist").and_then(|v| v.as_object_mut()) {
                 for hb in hist.values_mut() {
@@ -3146,7 +3122,9 @@ impl ZoraDispatcher {
                 }
             }
             if ch && write_json_atomic(&stat_path, &Value::Object(st), 0o644).is_ok() {
+                let _ = fs::remove_file(&stat_tmp);
                 self.invalidate_path(&stat_path);
+                self.invalidate_path(&stat_tmp);
             }
         }
         // 2. app_ips.json
@@ -3194,8 +3172,8 @@ impl ZoraDispatcher {
                 }
             }
         }
-        // 3. qos.json
-        let qos_path = self.state_path("qos.json");
+        // 3. app_qos.json
+        let qos_path = self.state_path("app_qos.json");
         if qos_path.exists() {
             let mut q = read_json_object_fresh(&qos_path);
             let mut qch = false;
@@ -3297,9 +3275,9 @@ impl ZoraDispatcher {
         }
         self.invalidate_path(&apps_path);
 
-        // Cascade delete references in qos.json, app_ips.json, and appstats.json.
+        // Cascade delete references in app_qos.json, app_ips.json, and appstats.json.
         if !del_name.is_empty() {
-            let qos_path = self.state_path("qos.json");
+            let qos_path = self.state_path("app_qos.json");
             if qos_path.exists() {
                 let mut q = read_json_object_fresh(&qos_path);
                 let mut qch = false;
@@ -3324,8 +3302,9 @@ impl ZoraDispatcher {
             }
 
             let stat_path = self.state_path("appstats.json");
-            if stat_path.exists() {
-                let mut st = read_json_object_fresh(&stat_path);
+            let stat_tmp = self.tmp_path("zora-appstats.json");
+            if stat_path.exists() || stat_tmp.exists() {
+                let mut st = read_json_object_fresh(&self.appstats_read_path());
                 let clear_bucket = |b: &mut Map<String, Value>| -> bool {
                     let mut sch = false;
                     for k in ["apps", "apps_up", "apps_dn", "apps_4w", "low"] {
@@ -3359,7 +3338,9 @@ impl ZoraDispatcher {
                     }
                 }
                 if sch && write_json_atomic(&stat_path, &Value::Object(st), 0o644).is_ok() {
+                    let _ = fs::remove_file(&stat_tmp);
                     self.invalidate_path(&stat_path);
+                    self.invalidate_path(&stat_tmp);
                 }
             }
         }
@@ -3799,7 +3780,7 @@ impl ZoraDispatcher {
     // =========================================================================
     // 7. feeddel
     // =========================================================================
-    pub(crate) fn rpc_feeddel(&self, params: &Value) -> Value {
+    pub(crate) async fn rpc_feeddel(&self, params: &Value) -> Value {
         if let Err(e) = self.ensure_writable("feeddel") {
             return json!({"success": false, "error": e});
         }
@@ -3833,7 +3814,10 @@ impl ZoraDispatcher {
         let now = now_unix_secs();
         let dom_path = self.state_path("domains.json");
         if dom_path.exists() {
-            let mut ddoc = read_json_object_fresh(&dom_path);
+            let mut ddoc = match try_read_json_object_fresh(&dom_path, MAX_DOMAINS_JSON_RW_BYTES) {
+                Ok(doc) => doc,
+                Err(e) => return err_resp(e),
+            };
             let mut dch = 0usize;
             if let Some(names) = ddoc.get_mut("names").and_then(|v| v.as_object_mut()) {
                 let to_del: Vec<String> = names
@@ -3903,7 +3887,8 @@ impl ZoraDispatcher {
                 if write_json_atomic(&ip_path, &Value::Object(ips), 0o644).is_ok() {
                     self.invalidate_path(&ip_path);
                 }
-                let _ = self.render_rules_file();
+                // Atomically reconcile standalone `inet zora_block` (NEVER `fw4 reload`!).
+                let _ = self.reconcile_zora_block().await;
             }
         }
 
@@ -4399,7 +4384,14 @@ impl ZoraDispatcher {
         }
 
         let dom_path = self.state_path("domains.json");
-        let mut ddoc = read_json_object_fresh(&dom_path);
+        let mut ddoc = if is_dom_kind || !wanted_doms.is_empty() || !wanted_allow.is_empty() {
+            match try_read_json_object_fresh(&dom_path, MAX_DOMAINS_JSON_RW_BYTES) {
+                Ok(doc) => doc,
+                Err(e) => return record_fail(&mut fdoc, &mut feeds, &e),
+            }
+        } else {
+            Map::new()
+        };
         if is_dom_kind || !wanted_doms.is_empty() {
             let prev_dom = ddoc
                 .get("names")
@@ -4570,17 +4562,9 @@ impl ZoraDispatcher {
                 return err_resp(e);
             }
             self.invalidate_path(&ip_path);
-            let _ = self.render_rules_file();
-
-            // Incrementally reconcile nft sets (NEVER `fw4 reload`!).
-            let (del4, del6): (Vec<String>, Vec<String>) =
-                removed_ips.iter().cloned().partition(|ip| !ip.contains(':'));
-            let (add4, add6): (Vec<String>, Vec<String>) =
-                added_ips.iter().cloned().partition(|ip| !ip.contains(':'));
-            self.apply_nft_set_chunks("blocked_ip4", "delete", &del4).await;
-            self.apply_nft_set_chunks("blocked_ip6", "delete", &del6).await;
-            self.apply_nft_set_chunks("blocked_ip4", "add", &add4).await;
-            self.apply_nft_set_chunks("blocked_ip6", "add", &add6).await;
+            // Atomically reconcile standalone `inet zora_block` with coalesced disjoint intervals
+            // (validates in tmpfs via `nft -c -f` and reloads standalone table; NEVER `fw4 reload`!).
+            let _ = self.reconcile_zora_block().await;
         }
 
         if dch > 0 {
@@ -4647,7 +4631,11 @@ impl ZoraDispatcher {
             }
             "dnsmasq" | "domains_meta" | "domainblock" => {
                 let dom_path = self.state_path("domains.json");
-                let mut ddoc = read_json_object_fresh(&dom_path);
+                let mut ddoc = match try_read_json_object_fresh(&dom_path, MAX_DOMAINS_JSON_RW_BYTES)
+                {
+                    Ok(doc) => doc,
+                    Err(e) => return err_resp(e),
+                };
                 if !ddoc.contains_key("enabled") {
                     ddoc.insert("enabled".to_string(), Value::Bool(true));
                 }
@@ -4921,7 +4909,7 @@ mod tests {
             disp.rpc_sigdel(&json!({"name": "Custom", "idx": 1})),
             disp.rpc_sigrestore(&json!({"name": "Custom"})),
             disp.rpc_feedadd(&json!({"name": "f", "url": "https://example.com/list.txt"})),
-            disp.rpc_feeddel(&json!({"id": 1})),
+            disp.rpc_feeddel(&json!({"id": 1})).await,
             disp.rpc_feedset(&json!({"id": 1, "interval": 3600})),
             disp.rpc_feedrefresh(&json!({"id": 1})).await,
             disp.rpc_fix(&json!({"id": "state"})).await,
@@ -4988,12 +4976,12 @@ mod tests {
         )
         .unwrap();
 
-        let del = disp.rpc_feeddel(&json!({"id": 1}));
+        let del = disp.rpc_feeddel(&json!({"id": 1})).await;
         assert_eq!(del["success"], true);
         let ips = read_json_object_fresh(&env.state.join("blocked_ips.json"));
         assert!(!ips.contains_key("198.51.100.1"));
         assert!(ips.contains_key("198.51.100.2"));
-        assert_eq!(disp.rpc_feeddel(&json!({"id": 1}))["success"], false);
+        assert_eq!(disp.rpc_feeddel(&json!({"id": 1})).await["success"], false);
     }
 
     #[tokio::test]
@@ -5352,9 +5340,9 @@ game.example.gg\tBetaGame\t2
             false
         );
 
-        // Seed qos.json & appstats.json references and verify cascading cleanup on appdel.
+        // Seed app_qos.json & appstats.json references and verify cascading cleanup on appdel.
         write_json_atomic(
-            &env.state.join("qos.json"),
+            &env.state.join("app_qos.json"),
             &json!({"seq": 1, "rules": [{"id": 1, "app": "UserCustomApp", "dscp": "cs1"}]}),
             0o644,
         )
@@ -5369,7 +5357,7 @@ game.example.gg\tBetaGame\t2
         let del = disp.rpc_appdel(&json!({"id": custom_id, "confirm": true}));
         assert_eq!(del["success"], true);
 
-        let q = read_json_object_fresh(&env.state.join("qos.json"));
+        let q = read_json_object_fresh(&env.state.join("app_qos.json"));
         assert_eq!(q["rules"].as_array().unwrap().len(), 0);
         let st = read_json_object_fresh(&env.state.join("appstats.json"));
         assert!(st["apps"].get("UserCustomApp").is_none());
@@ -5550,7 +5538,7 @@ game.example.gg\tBetaGame\t2
             let r_sym = disp.rpc_feedrefresh(&json!({"id": 99})).await;
             assert_eq!(r_sym["success"], false, "symlink upload must fail refresh");
 
-            let r_del = disp.rpc_feeddel(&json!({"id": 99}));
+            let r_del = disp.rpc_feeddel(&json!({"id": 99})).await;
             assert_eq!(r_del["success"], true);
             assert!(outside.exists(), "symlink target must remain intact");
             assert!(
@@ -5558,5 +5546,70 @@ game.example.gg\tBetaGame\t2
                 "symlink itself must not be unlinked by feeddel"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_corrupt_domains_json_fails_closed_and_ip_feed_reconciles_zora_block() {
+        let env = TestEnv::new("fail_closed_and_reconcile");
+        let disp = env.dispatcher(false).await;
+
+        // 1. [A4-01] Corrupt domains.json must fail closed without overwriting the file.
+        let dom_path = env.state.join("domains.json");
+        let corrupt = "{not valid json";
+        fs::write(&dom_path, corrupt).unwrap();
+
+        let uploads = env.state.join("uploads");
+        fs::create_dir_all(&uploads).unwrap();
+        fs::write(uploads.join("dom.txt"), "||ads.example.test^\n").unwrap();
+
+        let dom_fid = disp
+            .rpc_feedadd(&json!({
+                "name": "DomFeed",
+                "url": "upload://dom.txt",
+                "kind": "domain"
+            }))["id"]
+            .as_u64()
+            .unwrap();
+
+        let r_ref = disp.rpc_feedrefresh(&json!({"id": dom_fid})).await;
+        assert_eq!(r_ref["success"], false);
+        assert_eq!(fs::read_to_string(&dom_path).unwrap(), corrupt);
+
+        let r_del = disp.rpc_feeddel(&json!({"id": dom_fid})).await;
+        assert_eq!(r_del["success"], false);
+        assert_eq!(fs::read_to_string(&dom_path).unwrap(), corrupt);
+
+        let r_fix = disp.rpc_fix(&json!({"id": "dnsmasq"})).await;
+        assert_eq!(r_fix["success"], false);
+        assert_eq!(fs::read_to_string(&dom_path).unwrap(), corrupt);
+
+        // Clean up corrupt domains.json before IP feed reconcile check.
+        fs::remove_file(&dom_path).unwrap();
+
+        // 2. [A1-07] IP feed refresh and delete reconcile standalone 90-zora-block.nft atomically.
+        fs::write(uploads.join("ip_reconcile.txt"), "198.51.100.1\n198.51.100.2\n").unwrap();
+        let ip_fid = disp
+            .rpc_feedadd(&json!({
+                "name": "IpFeed",
+                "url": "upload://ip_reconcile.txt",
+                "kind": "ip"
+            }))["id"]
+            .as_u64()
+            .unwrap();
+
+        let rule_file = env.tmp.join("90-zora-block.nft");
+        let r_ip_ref = disp.rpc_feedrefresh(&json!({"id": ip_fid})).await;
+        assert_eq!(r_ip_ref["success"], true, "ip refresh failed: {r_ip_ref}");
+        assert!(rule_file.exists(), "reconcile_zora_block should write 90-zora-block.nft");
+        let nft_txt = fs::read_to_string(&rule_file).unwrap();
+        assert!(nft_txt.contains("table inet zora_block"));
+        assert!(nft_txt.contains("198.51.100.1, 198.51.100.2"));
+
+        let r_ip_del = disp.rpc_feeddel(&json!({"id": ip_fid})).await;
+        assert_eq!(r_ip_del["success"], true, "ip feeddel failed: {r_ip_del}");
+        assert!(
+            !rule_file.exists(),
+            "reconcile_zora_block should remove 90-zora-block.nft when all blocks are cleared"
+        );
     }
 }

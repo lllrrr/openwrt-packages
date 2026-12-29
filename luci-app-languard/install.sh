@@ -41,6 +41,35 @@ THEME="$HERE/luci-theme-zora"
 
 copy_tree() { [ -d "$1" ] || return 0; mkdir -p "$2"; (cd "$1" && tar -cf - .) | (cd "$2" && tar -xof -); }
 
+copy_root_safe() {
+	_src="$1"
+	_dst="$2"
+	[ -d "$_src" ] || return 0
+	(cd "$_src" && find .) | while IFS= read -r _rel; do
+		if [ "$_rel" = "." ]; then continue; fi
+		_rel="${_rel#./}"
+		case "$_rel" in
+			usr/sbin/zorad)
+				# Avoid ETXTBSY if zorad is running; binary is replaced atomically below.
+				continue
+				;;
+			etc/zora/autodirect.json|etc/zora/autodirect-priority.txt)
+				# Preserve existing user configuration on upgrade.
+				if [ -e "${_dst%/}/$_rel" ]; then continue; fi
+				;;
+		esac
+		if [ -d "$_src/$_rel" ] && [ ! -L "$_src/$_rel" ]; then
+			mkdir -p "${_dst%/}/$_rel"
+		elif [ -L "$_src/$_rel" ]; then
+			mkdir -p "$(dirname "${_dst%/}/$_rel")"
+			cp -Pf "$_src/$_rel" "${_dst%/}/$_rel"
+		else
+			mkdir -p "$(dirname "${_dst%/}/$_rel")"
+			cp -pf "$_src/$_rel" "${_dst%/}/$_rel"
+		fi
+	done
+}
+
 detect_arch() {
 	case "$(uname -m 2>/dev/null)" in
 		x86_64|amd64) echo "x86_64" ;;
@@ -197,7 +226,7 @@ if ! command -v nft >/dev/null 2>&1; then
 	add_pkg "nftables"
 fi
 
-if ! command -v curl >/dev/null 2>&1; then
+if [ "$USE_V4" = "0" ] && ! command -v curl >/dev/null 2>&1; then
 	MISSING_ITEMS="${MISSING_ITEMS}  - curl${NL}"
 	add_pkg "curl"
 fi
@@ -206,14 +235,14 @@ if [ -n "$MISSING_ITEMS" ]; then
 	printf '\nerror: required runtime dependencies for zora-core are missing:\n%s\n' "$MISSING_ITEMS" >&2
 	case "$PKG_MGR" in
 		apk)
-			printf 'Install them first with:\n  apk add %s\n\n' "$MISSING_PKGS" >&2
+			printf 'Install them first with:\n  apk update && apk add %s\n\n' "$MISSING_PKGS" >&2
 			;;
 		opkg)
 			printf 'Install them first with:\n  opkg update && opkg install %s\n\n' "$MISSING_PKGS" >&2
 			;;
 		*)
 			printf 'Install the missing packages (%s) using your package manager:\n' "$MISSING_PKGS" >&2
-			printf '  OpenWrt 25.12+ (apk):  apk add %s\n' "$MISSING_PKGS" >&2
+			printf '  OpenWrt 25.12+ (apk):  apk update && apk add %s\n' "$MISSING_PKGS" >&2
 			printf '  OpenWrt <=24.10 (opkg): opkg update && opkg install %s\n\n' "$MISSING_PKGS" >&2
 			;;
 	esac
@@ -257,6 +286,11 @@ zora_daemon_missing_reason() {
 USE_DAEMON=0
 if [ "$USE_V4" = "1" ]; then
 	note_opt 1 "zorad (${ARCH} pure-Rust + CO-RE eBPF)"
+	if command -v curl >/dev/null 2>&1; then
+		note_opt 1 "curl"
+	else
+		note_opt 0 "curl (optional for HTTPS feeds/alerts/updates)"
+	fi
 	if [ "$LUA_READY" = "1" ]; then
 		note_opt 1 "v3 Lua rollback fallback"
 	else
@@ -291,12 +325,7 @@ echo "    optional detected: ${OPT_DETECTED:-none}"
 echo "    optional missing:  ${OPT_MISSING:-none}"
 
 echo "==> installing zora-core files"
-if [ -f "$SRC/usr/sbin/zorad" ] && [ -e /usr/sbin/zorad ]; then
-	# Avoid ETXTBSY if zorad is currently running; binary is replaced atomically below.
-	(cd "$SRC" && tar --exclude='./usr/sbin/zorad' -cf - .) | (cd / && tar -xof -)
-else
-	copy_tree "$SRC" /
-fi
+copy_root_safe "$SRC" /
 if [ "$USE_V4" = "1" ] && [ -n "$ZORAD_SRC" ] && [ "$ZORAD_SRC" != "/usr/sbin/zorad" ]; then
 	echo "==> installing zorad binary ($ARCH)"
 	mkdir -p /usr/sbin
@@ -310,7 +339,7 @@ if [ "$USE_V4" = "1" ] && [ -n "$ZORAD_SRC" ] && [ "$ZORAD_SRC" != "/usr/sbin/zo
 	mv -f /usr/sbin/zorad.new /usr/sbin/zorad
 fi
 if [ -d "$THEME" ]; then
-	install_theme
+	install_theme activate
 fi
 
 echo "==> fixing permissions"
@@ -356,7 +385,51 @@ if [ "$USE_V4" = "1" ]; then
 		echo "==> skipping service start (--no-start)"
 		exit 0
 	fi
-	echo "==> enabling zorad service (v4 mode)"
+	ZORAD_MODE="primary"
+	if [ -r /etc/zora/zorad.conf ]; then
+		. /etc/zora/zorad.conf
+	fi
+	: "${ZORAD_MODE:=primary}"
+
+	if [ "$ZORAD_MODE" = "shadow" ]; then
+		echo "==> enabling zorad service (v4 shadow mode; keeping v3 primary on zora.core)"
+		if zora_daemon_ready /usr/sbin/zora-daemon && [ -x /etc/init.d/zora-daemon ]; then
+			[ -f /usr/libexec/rpcd/zora.core ] && chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+			/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+			/etc/init.d/zora-daemon enable >/dev/null 2>&1 || true
+			/etc/init.d/zora-daemon restart >/dev/null 2>&1 || true
+		else
+			[ -f /usr/libexec/rpcd/zora.core ] && chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
+			/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+			ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+		fi
+		if [ -x /etc/init.d/zora-watch ]; then
+			/etc/init.d/zora-watch enable >/dev/null 2>&1 || true
+			/etc/init.d/zora-watch restart >/dev/null 2>&1 || true
+		fi
+		/etc/init.d/zorad enable >/dev/null 2>&1 || true
+		/etc/init.d/zorad restart >/dev/null 2>&1 || true
+
+		_i=0
+		_ok=0
+		while [ "$_i" -lt 5 ]; do
+			if ubus -S call zora.v4 status >/dev/null 2>&1; then
+				_ok=1
+				break
+			fi
+			sleep 1
+			_i=$((_i + 1))
+		done
+		if [ "$_ok" = "1" ]; then
+			echo "==> OK: zora.v4 is answering on ubus (zorad v4 shadow)"
+		else
+			echo "==> WARN: zora.v4 did not answer yet, check /etc/init.d/zorad status_detail"
+		fi
+		printf '\nInstalled Zora (v4 zorad shadow on zora.v4; v3 Lua remains primary on zora.core).\n'
+		exit 0
+	fi
+
+	echo "==> enabling zorad service (v4 primary mode)"
 	if [ -x /etc/init.d/zora-daemon ]; then
 		/etc/init.d/zora-daemon stop >/dev/null 2>&1 || true
 		/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true

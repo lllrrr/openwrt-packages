@@ -16,7 +16,7 @@ use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqA
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::params::param_str;
+use crate::params::{param_bool, param_str};
 use crate::rpc::{DeviceRow, ZoraDispatcher};
 use crate::state::{
     clean_geo_ip, de_bool_or_false, de_dev_4way_map, de_id_or_empty, de_opt_map, de_opt_string,
@@ -329,36 +329,242 @@ struct AppStatsBucket {
     dev_4w: HashMap<String, HashMap<String, [u64; 4]>>,
 }
 
-#[derive(Default, Deserialize)]
-struct AppStatsDoc {
-    #[serde(default, deserialize_with = "de_string_or_default")]
+struct LenientString(String);
+impl<'de> Deserialize<'de> for LenientString {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        de_string_or_default(de).map(Self)
+    }
+}
+
+struct LenientNestedU64Map(HashMap<String, HashMap<String, u64>>);
+impl<'de> Deserialize<'de> for LenientNestedU64Map {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        de_nested_u64_map(de).map(Self)
+    }
+}
+
+struct LenientNested4WayMap(DevApp4WayMap);
+impl<'de> Deserialize<'de> for LenientNested4WayMap {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        de_nested_4way_map(de).map(Self)
+    }
+}
+
+struct LenientPhMap(Option<HashMap<String, MaybeObj<PhEntryRaw>>>);
+impl<'de> Deserialize<'de> for LenientPhMap {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        de_opt_map(de).map(Self)
+    }
+}
+
+/// Range-aware filter for `appstats.json`'s `hist` map so unused historical day
+/// buckets are skipped via `IgnoredAny` while still collecting valid `avail_days`.
+#[derive(Clone, Copy)]
+enum HistFilter<'a> {
+    KeysOnly,
+    SingleDay(&'a str),
+    DateRange {
+        start: &'a str,
+        end: &'a str,
+        skip_today: &'a str,
+    },
+    All,
+}
+
+impl HistFilter<'_> {
+    fn want_bucket(self, dk: &str) -> bool {
+        match self {
+            Self::KeysOnly => false,
+            Self::SingleDay(target) => dk == target,
+            Self::DateRange {
+                start,
+                end,
+                skip_today,
+            } => dk >= start && dk <= end && dk != skip_today,
+            Self::All => true,
+        }
+    }
+}
+
+#[derive(Default)]
+struct AppStatsParsed {
     day: String,
-    #[serde(default, deserialize_with = "de_u64_map_or_empty")]
-    apps: HashMap<String, u64>,
-    #[serde(default, deserialize_with = "de_u64_map_or_empty")]
-    apps_up: HashMap<String, u64>,
-    #[serde(default, deserialize_with = "de_u64_map_or_empty")]
-    apps_dn: HashMap<String, u64>,
-    #[serde(default, deserialize_with = "de_dev_4way_map")]
-    apps_4w: HashMap<String, [u64; 4]>,
-    #[serde(default, deserialize_with = "de_u64_map_or_empty")]
-    low: HashMap<String, u64>,
-    #[serde(default, deserialize_with = "de_nested_u64_map")]
-    dev: HashMap<String, HashMap<String, u64>>,
-    #[serde(default, deserialize_with = "de_nested_u64_map")]
-    dev_up: HashMap<String, HashMap<String, u64>>,
-    #[serde(default, deserialize_with = "de_nested_u64_map")]
-    dev_dn: HashMap<String, HashMap<String, u64>>,
-    #[serde(default, deserialize_with = "de_nested_4way_map")]
-    dev_4w: HashMap<String, HashMap<String, [u64; 4]>>,
-    #[serde(default, deserialize_with = "de_opt_map")]
-    hist: Option<HashMap<String, MaybeObj<AppStatsBucket>>>,
-    #[serde(default, deserialize_with = "de_u64_map_or_empty")]
+    current: AppStatsBucket,
+    hist_days: Vec<String>,
+    hist_buckets: HashMap<String, AppStatsBucket>,
     proxy: HashMap<String, u64>,
-    #[serde(default, deserialize_with = "de_u64_map_or_empty")]
     node: HashMap<String, u64>,
-    #[serde(default, deserialize_with = "de_opt_map")]
     ph: Option<HashMap<String, MaybeObj<PhEntryRaw>>>,
+}
+
+struct HistMapSeed<'a> {
+    filter: HistFilter<'a>,
+}
+
+impl<'de> DeserializeSeed<'de> for HistMapSeed<'_> {
+    type Value = (Vec<String>, HashMap<String, AppStatsBucket>);
+
+    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
+        struct HistMapVisitor<'a> {
+            filter: HistFilter<'a>,
+        }
+        impl<'de> Visitor<'de> for HistMapVisitor<'_> {
+            type Value = (Vec<String>, HashMap<String, AppStatsBucket>);
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("hist map of day to stats bucket")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut days = Vec::new();
+                let mut buckets = HashMap::new();
+                while let Some(dk) = map.next_key::<String>()? {
+                    if let Some(valid) = valid_ymd(&dk) {
+                        days.push(valid);
+                    }
+                    if self.filter.want_bucket(&dk) {
+                        let hb = map.next_value::<MaybeObj<AppStatsBucket>>()?;
+                        if let Some(b) = hb.0 {
+                            buckets.insert(dk, b);
+                        }
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok((days, buckets))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok((Vec::new(), HashMap::new()))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok((Vec::new(), HashMap::new()))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok((Vec::new(), HashMap::new()))
+            }
+            fn visit_some<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
+                de.deserialize_any(self)
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok((Vec::new(), HashMap::new()))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok((Vec::new(), HashMap::new()))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok((Vec::new(), HashMap::new()))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok((Vec::new(), HashMap::new()))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok((Vec::new(), HashMap::new()))
+            }
+        }
+        de.deserialize_any(HistMapVisitor {
+            filter: self.filter,
+        })
+    }
+}
+
+/// Stream-scan `appstats.json`, skipping `ph`, `node`, `low`, and unneeded `hist`
+/// buckets via `IgnoredAny` unless `detail` or `hist_filter` requires them.
+struct AppStatsFileSeed<'a> {
+    hist_filter: HistFilter<'a>,
+    detail: bool,
+}
+
+impl<'de> DeserializeSeed<'de> for AppStatsFileSeed<'_> {
+    type Value = AppStatsParsed;
+
+    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
+        struct RootVisitor<'a> {
+            hist_filter: HistFilter<'a>,
+            detail: bool,
+        }
+        impl<'de> Visitor<'de> for RootVisitor<'_> {
+            type Value = AppStatsParsed;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("appstats.json root object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = AppStatsParsed::default();
+                while let Some(k) = map.next_key::<String>()? {
+                    match k.as_str() {
+                        "day" => out.day = map.next_value::<LenientString>()?.0,
+                        "apps" => out.current.apps = map.next_value::<LenientU64Map>()?.0,
+                        "apps_up" => out.current.apps_up = map.next_value::<LenientU64Map>()?.0,
+                        "apps_dn" => out.current.apps_dn = map.next_value::<LenientU64Map>()?.0,
+                        "apps_4w" => out.current.apps_4w = map.next_value::<Lenient4WayMap>()?.0,
+                        "low" if self.detail => {
+                            out.current.low = map.next_value::<LenientU64Map>()?.0;
+                        }
+                        "dev" => out.current.dev = map.next_value::<LenientNestedU64Map>()?.0,
+                        "dev_up" => out.current.dev_up = map.next_value::<LenientNestedU64Map>()?.0,
+                        "dev_dn" => out.current.dev_dn = map.next_value::<LenientNestedU64Map>()?.0,
+                        "dev_4w" => {
+                            out.current.dev_4w = map.next_value::<LenientNested4WayMap>()?.0;
+                        }
+                        "hist" => {
+                            let (days, buckets) = map.next_value_seed(HistMapSeed {
+                                filter: self.hist_filter,
+                            })?;
+                            out.hist_days = days;
+                            out.hist_buckets = buckets;
+                        }
+                        "proxy" => out.proxy = map.next_value::<LenientU64Map>()?.0,
+                        "node" if self.detail => {
+                            out.node = map.next_value::<LenientU64Map>()?.0;
+                        }
+                        "ph" if self.detail => {
+                            out.ph = map.next_value::<LenientPhMap>()?.0;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(AppStatsParsed::default())
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(AppStatsParsed::default())
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(AppStatsParsed::default())
+            }
+            fn visit_some<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
+                de.deserialize_any(self)
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(AppStatsParsed::default())
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(AppStatsParsed::default())
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(AppStatsParsed::default())
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(AppStatsParsed::default())
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(AppStatsParsed::default())
+            }
+        }
+        de.deserialize_any(RootVisitor {
+            hist_filter: self.hist_filter,
+            detail: self.detail,
+        })
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -963,10 +1169,92 @@ fn feed_is_present(v: &Option<Value>) -> bool {
 }
 
 fn add_4w(map: &mut HashMap<String, [u64; 4]>, key: &str, q: [u64; 4]) {
-    let e = map.entry(key.to_string()).or_insert([0; 4]);
-    for i in 0..4 {
-        e[i] = e[i].saturating_add(q[i]);
+    if let Some(e) = map.get_mut(key) {
+        for i in 0..4 {
+            e[i] = e[i].saturating_add(q[i]);
+        }
+    } else {
+        map.insert(key.to_string(), q);
     }
+}
+
+fn add_4w_owned(map: &mut HashMap<String, [u64; 4]>, key: String, q: [u64; 4]) {
+    if let Some(e) = map.get_mut(&key) {
+        for i in 0..4 {
+            e[i] = e[i].saturating_add(q[i]);
+        }
+    } else {
+        map.insert(key, q);
+    }
+}
+
+fn fold_u64_map_owned(src: HashMap<String, u64>, dst: &mut HashMap<String, u64>) {
+    if dst.is_empty() {
+        *dst = src;
+        return;
+    }
+    for (k, v) in src {
+        if let Some(cur) = dst.get_mut(&k) {
+            *cur = cur.saturating_add(v);
+        } else {
+            dst.insert(k, v);
+        }
+    }
+}
+
+fn fold_4w_map_owned(src: HashMap<String, [u64; 4]>, dst: &mut HashMap<String, [u64; 4]>) {
+    if dst.is_empty() {
+        *dst = src;
+        return;
+    }
+    for (k, q) in src {
+        add_4w_owned(dst, k, q);
+    }
+}
+
+fn fold_nested_u64_map_owned(
+    src: HashMap<String, HashMap<String, u64>>,
+    dst: &mut HashMap<String, HashMap<String, u64>>,
+) {
+    if dst.is_empty() {
+        *dst = src;
+        return;
+    }
+    for (ip, m) in src {
+        if let Some(d) = dst.get_mut(&ip) {
+            fold_u64_map_owned(m, d);
+        } else {
+            dst.insert(ip, m);
+        }
+    }
+}
+
+fn fold_nested_4w_map_owned(src: DevApp4WayMap, dst: &mut DevApp4WayMap) {
+    if dst.is_empty() {
+        *dst = src;
+        return;
+    }
+    for (ip, m) in src {
+        if let Some(d) = dst.get_mut(&ip) {
+            fold_4w_map_owned(m, d);
+        } else {
+            dst.insert(ip, m);
+        }
+    }
+}
+
+fn fold_bucket_owned(src: AppStatsBucket, dst: &mut AppStatsBucket, include_low: bool) {
+    fold_u64_map_owned(src.apps, &mut dst.apps);
+    fold_u64_map_owned(src.apps_up, &mut dst.apps_up);
+    fold_u64_map_owned(src.apps_dn, &mut dst.apps_dn);
+    fold_4w_map_owned(src.apps_4w, &mut dst.apps_4w);
+    if include_low {
+        fold_u64_map_owned(src.low, &mut dst.low);
+    }
+    fold_nested_u64_map_owned(src.dev, &mut dst.dev);
+    fold_nested_u64_map_owned(src.dev_up, &mut dst.dev_up);
+    fold_nested_u64_map_owned(src.dev_dn, &mut dst.dev_dn);
+    fold_nested_4w_map_owned(src.dev_4w, &mut dst.dev_4w);
 }
 
 fn ip_matches_cidr(ip_str: &str, cidr: &str) -> bool {
@@ -1331,6 +1619,66 @@ fn ranked_counts(map: &HashMap<String, u64>, label_key: &str) -> (Vec<Value>, u6
     (out, total)
 }
 
+fn ranked_count_or_str(
+    src: CountMapOrStr,
+    fallback_bytes: u64,
+    label_key: &str,
+) -> (Vec<Value>, Option<String>) {
+    match src {
+        CountMapOrStr::Map(m) => {
+            let (list, _) = ranked_counts(&m, label_key);
+            let top = list
+                .first()
+                .and_then(|v| v.get(label_key))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            (list, top)
+        }
+        CountMapOrStr::Str(s) => {
+            let mut obj = Map::new();
+            obj.insert(label_key.to_string(), Value::String(s.clone()));
+            obj.insert("bytes".to_string(), Value::from(fallback_bytes));
+            (vec![Value::Object(obj)], Some(s))
+        }
+        CountMapOrStr::Empty => (Vec::new(), None),
+    }
+}
+
+fn build_hosts_detail(
+    ph: Option<HashMap<String, MaybeObj<PhEntryRaw>>>,
+) -> (Vec<Value>, usize, bool) {
+    let Some(ph_map) = ph else {
+        return (Vec::new(), 0, false);
+    };
+    let mut entries: Vec<(u64, String, PhEntryRaw)> = Vec::with_capacity(ph_map.len());
+    for (host, maybe_e) in ph_map {
+        if let Some(e0) = maybe_e.0 {
+            entries.push((e0.b, host, e0));
+        }
+    }
+    entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let hosts_total = entries.len();
+    let hosts_truncated = hosts_total > MAX_HOSTS_CAP;
+    entries.truncate(MAX_HOSTS_CAP);
+
+    let hosts_out = entries
+        .into_iter()
+        .map(|(bytes, host, e0)| {
+            let (nl, top_node) = ranked_count_or_str(e0.n, bytes, "node");
+            let (gl, top_group) = ranked_count_or_str(e0.g, bytes, "group");
+            json!({
+                "host": host,
+                "bytes": bytes,
+                "nodes": nl,
+                "groups": gl,
+                "node": top_node,
+                "group": top_group,
+            })
+        })
+        .collect();
+    (hosts_out, hosts_total, hosts_truncated)
+}
+
 // ---------- ZoraDispatcher M2 AppID Read-Only RPCs ----------
 
 impl ZoraDispatcher {
@@ -1339,7 +1687,7 @@ impl ZoraDispatcher {
         let apps_file: AppsMetaFile =
             read_json_typed(&self.state_path("apps.json")).unwrap_or_default();
         let st: AppStatsListSlim =
-            read_json_typed(&self.state_path("appstats.json")).unwrap_or_default();
+            read_json_typed(&self.appstats_read_path()).unwrap_or_default();
 
         let mut rows: Vec<(u64, String, Value)> = Vec::with_capacity(apps_file.apps.len());
         for item in apps_file.apps {
@@ -1392,7 +1740,12 @@ impl ZoraDispatcher {
     }
 
     /// M2 Read-Only RPC: `appstats`
+    ///
+    /// Default mode returns a slim dashboard payload (omitting the multi-hundred-KB
+    /// `hosts`/`nodes` ledger and redundant per-app/device subfields unused by
+    /// `overview.js`). Pass `detail: true` / `"1"` to include full diagnostic fields.
     pub(crate) fn rpc_appstats(&self, params: &Value) -> Value {
+        let detail = param_bool(params, "detail", false);
         let range_raw = param_str(params, "range", "today");
         let start_raw = param_str(params, "start", "");
         let end_raw = param_str(params, "end", "");
@@ -1425,16 +1778,31 @@ impl ZoraDispatcher {
         let today = format_local_day(now);
         let yday = format_local_day(now - 86_400);
 
-        let st: AppStatsDoc =
-            read_json_typed(&self.state_path("appstats.json")).unwrap_or_default();
+        let hist_filter = match range {
+            "custom" => match custom_range.as_ref() {
+                Some((cs, ce)) => HistFilter::DateRange {
+                    start: cs.as_str(),
+                    end: ce.as_str(),
+                    skip_today: today.as_str(),
+                },
+                None => HistFilter::KeysOnly,
+            },
+            "week" => HistFilter::All,
+            "yesterday" => HistFilter::SingleDay(yday.as_str()),
+            _ => HistFilter::KeysOnly,
+        };
+        let mut st = stream_read_seed(
+            &self.appstats_read_path(),
+            AppStatsFileSeed {
+                hist_filter,
+                detail,
+            },
+        )
+        .unwrap_or_default();
 
         let mut avail_set: BTreeSet<String> = BTreeSet::new();
-        if let Some(ref hist) = st.hist {
-            for dk in hist.keys() {
-                if let Some(valid) = valid_ymd(dk) {
-                    avail_set.insert(valid);
-                }
-            }
+        for valid in st.hist_days {
+            avail_set.insert(valid);
         }
         if let Some(valid) = valid_ymd(&st.day) {
             avail_set.insert(valid);
@@ -1444,295 +1812,181 @@ impl ZoraDispatcher {
         }
         let avail_days: Vec<String> = avail_set.into_iter().collect();
 
-        let mut apps: HashMap<String, u64> = HashMap::new();
-        let mut apps_up: HashMap<String, u64> = HashMap::new();
-        let mut apps_dn: HashMap<String, u64> = HashMap::new();
-        let mut apps_4w: HashMap<String, [u64; 4]> = HashMap::new();
-        let mut low: HashMap<String, u64> = HashMap::new();
-        let mut dev: HashMap<String, HashMap<String, u64>> = HashMap::new();
-        let mut dev_up: HashMap<String, HashMap<String, u64>> = HashMap::new();
-        let mut dev_dn: HashMap<String, HashMap<String, u64>> = HashMap::new();
-        let mut dev_4w: HashMap<String, HashMap<String, [u64; 4]>> = HashMap::new();
-
-        #[allow(clippy::too_many_arguments)]
-        fn fold_maps(
-            b_apps: &HashMap<String, u64>,
-            b_apps_up: &HashMap<String, u64>,
-            b_apps_dn: &HashMap<String, u64>,
-            b_apps_4w: &HashMap<String, [u64; 4]>,
-            b_low: &HashMap<String, u64>,
-            b_dev: &HashMap<String, HashMap<String, u64>>,
-            b_dev_up: &HashMap<String, HashMap<String, u64>>,
-            b_dev_dn: &HashMap<String, HashMap<String, u64>>,
-            b_dev_4w: &HashMap<String, HashMap<String, [u64; 4]>>,
-            apps: &mut HashMap<String, u64>,
-            apps_up: &mut HashMap<String, u64>,
-            apps_dn: &mut HashMap<String, u64>,
-            apps_4w: &mut HashMap<String, [u64; 4]>,
-            low: &mut HashMap<String, u64>,
-            dev: &mut HashMap<String, HashMap<String, u64>>,
-            dev_up: &mut HashMap<String, HashMap<String, u64>>,
-            dev_dn: &mut HashMap<String, HashMap<String, u64>>,
-            dev_4w: &mut HashMap<String, HashMap<String, [u64; 4]>>,
-        ) {
-            for (k, &v) in b_apps {
-                *apps.entry(k.clone()).or_insert(0) += v;
-            }
-            for (k, &v) in b_apps_up {
-                *apps_up.entry(k.clone()).or_insert(0) += v;
-            }
-            for (k, &v) in b_apps_dn {
-                *apps_dn.entry(k.clone()).or_insert(0) += v;
-            }
-            for (k, &q) in b_apps_4w {
-                add_4w(apps_4w, k, q);
-            }
-            for (k, &v) in b_low {
-                *low.entry(k.clone()).or_insert(0) += v;
-            }
-            for (ip, m) in b_dev {
-                let d = dev.entry(ip.clone()).or_default();
-                for (k, &v) in m {
-                    *d.entry(k.clone()).or_insert(0) += v;
-                }
-            }
-            for (ip, m) in b_dev_up {
-                let d = dev_up.entry(ip.clone()).or_default();
-                for (k, &v) in m {
-                    *d.entry(k.clone()).or_insert(0) += v;
-                }
-            }
-            for (ip, m) in b_dev_dn {
-                let d = dev_dn.entry(ip.clone()).or_default();
-                for (k, &v) in m {
-                    *d.entry(k.clone()).or_insert(0) += v;
-                }
-            }
-            for (ip, m) in b_dev_4w {
-                let d = dev_4w.entry(ip.clone()).or_default();
-                for (k, &q) in m {
-                    add_4w(d, k, q);
-                }
-            }
-        }
-
-        let fold_current = |apps: &mut HashMap<String, u64>,
-                            apps_up: &mut HashMap<String, u64>,
-                            apps_dn: &mut HashMap<String, u64>,
-                            apps_4w: &mut HashMap<String, [u64; 4]>,
-                            low: &mut HashMap<String, u64>,
-                            dev: &mut HashMap<String, HashMap<String, u64>>,
-                            dev_up: &mut HashMap<String, HashMap<String, u64>>,
-                            dev_dn: &mut HashMap<String, HashMap<String, u64>>,
-                            dev_4w: &mut HashMap<String, HashMap<String, [u64; 4]>>| {
-            fold_maps(
-                &st.apps,
-                &st.apps_up,
-                &st.apps_dn,
-                &st.apps_4w,
-                &st.low,
-                &st.dev,
-                &st.dev_up,
-                &st.dev_dn,
-                &st.dev_4w,
-                apps,
-                apps_up,
-                apps_dn,
-                apps_4w,
-                low,
-                dev,
-                dev_up,
-                dev_dn,
-                dev_4w,
-            );
-        };
-
-        let fold_hist_bucket = |b: &AppStatsBucket,
-                                apps: &mut HashMap<String, u64>,
-                                apps_up: &mut HashMap<String, u64>,
-                                apps_dn: &mut HashMap<String, u64>,
-                                apps_4w: &mut HashMap<String, [u64; 4]>,
-                                low: &mut HashMap<String, u64>,
-                                dev: &mut HashMap<String, HashMap<String, u64>>,
-                                dev_up: &mut HashMap<String, HashMap<String, u64>>,
-                                dev_dn: &mut HashMap<String, HashMap<String, u64>>,
-                                dev_4w: &mut HashMap<String, HashMap<String, [u64; 4]>>| {
-            fold_maps(
-                &b.apps, &b.apps_up, &b.apps_dn, &b.apps_4w, &b.low, &b.dev, &b.dev_up, &b.dev_dn,
-                &b.dev_4w, apps, apps_up, apps_dn, apps_4w, low, dev, dev_up, dev_dn, dev_4w,
-            );
-        };
-
+        let mut acc = AppStatsBucket::default();
         match range {
             "custom" => {
                 if let Some((ref cs, ref ce)) = custom_range {
-                    let folded_current =
-                        !st.day.is_empty() && st.day.as_str() >= cs.as_str() && st.day.as_str() <= ce.as_str();
+                    let folded_current = !st.day.is_empty()
+                        && st.day.as_str() >= cs.as_str()
+                        && st.day.as_str() <= ce.as_str();
                     if folded_current {
-                        fold_current(
-                            &mut apps,
-                            &mut apps_up,
-                            &mut apps_dn,
-                            &mut apps_4w,
-                            &mut low,
-                            &mut dev,
-                            &mut dev_up,
-                            &mut dev_dn,
-                            &mut dev_4w,
-                        );
+                        fold_bucket_owned(st.current, &mut acc, detail);
                     }
-                    if let Some(ref hist) = st.hist {
-                        for (dk, hb) in hist {
-                            if dk.as_str() < cs.as_str()
-                                || dk.as_str() > ce.as_str()
-                                || dk == &today
-                                || (folded_current && dk == &st.day)
-                            {
-                                continue;
-                            }
-                            if let Some(ref b) = hb.0 {
-                                fold_hist_bucket(
-                                    b,
-                                    &mut apps,
-                                    &mut apps_up,
-                                    &mut apps_dn,
-                                    &mut apps_4w,
-                                    &mut low,
-                                    &mut dev,
-                                    &mut dev_up,
-                                    &mut dev_dn,
-                                    &mut dev_4w,
-                                );
-                            }
+                    for (dk, b) in st.hist_buckets {
+                        if folded_current && dk == st.day {
+                            continue;
                         }
+                        fold_bucket_owned(b, &mut acc, detail);
                     }
                 }
             }
             "week" => {
                 if !st.day.is_empty() {
-                    fold_current(
-                        &mut apps,
-                        &mut apps_up,
-                        &mut apps_dn,
-                        &mut apps_4w,
-                        &mut low,
-                        &mut dev,
-                        &mut dev_up,
-                        &mut dev_dn,
-                        &mut dev_4w,
-                    );
+                    fold_bucket_owned(st.current, &mut acc, detail);
                 }
-                if let Some(ref hist) = st.hist {
-                    for (dk, hb) in hist {
-                        if dk != &st.day {
-                            if let Some(ref b) = hb.0 {
-                                fold_hist_bucket(
-                                    b,
-                                    &mut apps,
-                                    &mut apps_up,
-                                    &mut apps_dn,
-                                    &mut apps_4w,
-                                    &mut low,
-                                    &mut dev,
-                                    &mut dev_up,
-                                    &mut dev_dn,
-                                    &mut dev_4w,
-                                );
-                            }
-                        }
+                for (dk, b) in st.hist_buckets {
+                    if dk != st.day {
+                        fold_bucket_owned(b, &mut acc, detail);
                     }
                 }
             }
             "yesterday" => {
-                let hist_y = st
-                    .hist
-                    .as_ref()
-                    .and_then(|h| h.get(&yday))
-                    .and_then(|b| b.0.as_ref());
-                if let Some(b) = hist_y {
-                    fold_hist_bucket(
-                        b,
-                        &mut apps,
-                        &mut apps_up,
-                        &mut apps_dn,
-                        &mut apps_4w,
-                        &mut low,
-                        &mut dev,
-                        &mut dev_up,
-                        &mut dev_dn,
-                        &mut dev_4w,
-                    );
+                if let Some(b) = st.hist_buckets.remove(&yday) {
+                    fold_bucket_owned(b, &mut acc, detail);
                 } else if st.day == yday {
-                    fold_current(
-                        &mut apps,
-                        &mut apps_up,
-                        &mut apps_dn,
-                        &mut apps_4w,
-                        &mut low,
-                        &mut dev,
-                        &mut dev_up,
-                        &mut dev_dn,
-                        &mut dev_4w,
-                    );
+                    fold_bucket_owned(st.current, &mut acc, detail);
                 }
             }
             _ => {
                 if st.day == today {
-                    fold_current(
-                        &mut apps,
-                        &mut apps_up,
-                        &mut apps_dn,
-                        &mut apps_4w,
-                        &mut low,
-                        &mut dev,
-                        &mut dev_up,
-                        &mut dev_dn,
-                        &mut dev_4w,
-                    );
+                    fold_bucket_owned(st.current, &mut acc, detail);
                 }
             }
         }
 
-        // Apps summary array sorted desc by bytes.
-        let mut apps_rows: Vec<(u64, String, Value)> = Vec::with_capacity(apps.len());
-        for (name, bytes) in apps {
-            let q = apps_4w.get(&name).copied().unwrap_or([0; 4]);
-            let ub = apps_up.get(&name).copied().unwrap_or(0);
-            let db = apps_dn.get(&name).copied().unwrap_or(0);
-            let lw = low.get(&name).copied().unwrap_or(0);
-            let sort_name = name.clone();
-            apps_rows.push((
-                bytes,
-                sort_name,
-                json!({
-                    "name": name,
-                    "bytes": bytes,
-                    "up_bytes": ub,
-                    "dn_bytes": db,
-                    "dd_bytes": q[0],
-                    "du_bytes": q[1],
-                    "pd_bytes": q[2],
-                    "pu_bytes": q[3],
-                    "low": lw,
-                }),
-            ));
+        // Apps summary array sorted desc by bytes (pruning zero-byte rows).
+        struct AppSummaryRow {
+            name: String,
+            bytes: u64,
+            up_bytes: u64,
+            dn_bytes: u64,
+            q: [u64; 4],
+            low: u64,
         }
-        apps_rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let apps_out: Vec<Value> = apps_rows.into_iter().map(|(_, _, v)| v).collect();
+        let mut apps_rows: Vec<AppSummaryRow> = Vec::with_capacity(acc.apps.len());
+        for (name, bytes) in acc.apps {
+            let q = acc.apps_4w.get(&name).copied().unwrap_or([0; 4]);
+            let ub = acc.apps_up.get(&name).copied().unwrap_or(0);
+            let db = acc.apps_dn.get(&name).copied().unwrap_or(0);
+            if bytes == 0 && ub == 0 && db == 0 && q == [0; 4] {
+                continue;
+            }
+            let lw = if detail {
+                acc.low.get(&name).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            apps_rows.push(AppSummaryRow {
+                name,
+                bytes,
+                up_bytes: ub,
+                dn_bytes: db,
+                q,
+                low: lw,
+            });
+        }
+        apps_rows.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+        let apps_out: Vec<Value> = apps_rows
+            .into_iter()
+            .map(|r| {
+                let mut obj = Map::new();
+                obj.insert("name".to_string(), Value::String(r.name));
+                obj.insert("bytes".to_string(), Value::from(r.bytes));
+                obj.insert("up_bytes".to_string(), Value::from(r.up_bytes));
+                obj.insert("dn_bytes".to_string(), Value::from(r.dn_bytes));
+                obj.insert("dd_bytes".to_string(), Value::from(r.q[0]));
+                obj.insert("du_bytes".to_string(), Value::from(r.q[1]));
+                obj.insert("pd_bytes".to_string(), Value::from(r.q[2]));
+                obj.insert("pu_bytes".to_string(), Value::from(r.q[3]));
+                if detail {
+                    obj.insert("low".to_string(), Value::from(r.low));
+                }
+                Value::Object(obj)
+            })
+            .collect();
 
         // Device enrichment + per_app breakdown.
-        let lookup = DeviceLookup::build(self);
-        let mut devs_rows: Vec<(u64, String, Value)> = Vec::with_capacity(dev.len());
-        let mut per_app_raw: HashMap<String, Vec<(u64, String, Value)>> = HashMap::new();
+        struct DevInnerApp {
+            name: String,
+            bytes: u64,
+            up_bytes: u64,
+            dn_bytes: u64,
+            q: [u64; 4],
+        }
+        enum PerAppItem {
+            Slim {
+                ip: String,
+                bytes: u64,
+            },
+            Detail {
+                ip: String,
+                bytes: u64,
+                up_bytes: u64,
+                dn_bytes: u64,
+                q: [u64; 4],
+                name: Option<String>,
+                mac: Option<String>,
+            },
+        }
+        impl PerAppItem {
+            fn bytes(&self) -> u64 {
+                match self {
+                    Self::Slim { bytes, .. } | Self::Detail { bytes, .. } => *bytes,
+                }
+            }
+            fn ip(&self) -> &str {
+                match self {
+                    Self::Slim { ip, .. } | Self::Detail { ip, .. } => ip.as_str(),
+                }
+            }
+            fn into_value(self) -> Value {
+                match self {
+                    Self::Slim { ip, bytes } => {
+                        let mut obj = Map::new();
+                        obj.insert("ip".to_string(), Value::String(ip));
+                        obj.insert("bytes".to_string(), Value::from(bytes));
+                        Value::Object(obj)
+                    }
+                    Self::Detail {
+                        ip,
+                        bytes,
+                        up_bytes,
+                        dn_bytes,
+                        q,
+                        name,
+                        mac,
+                    } => json!({
+                        "ip": ip,
+                        "bytes": bytes,
+                        "up_bytes": up_bytes,
+                        "dn_bytes": dn_bytes,
+                        "dd_bytes": q[0],
+                        "du_bytes": q[1],
+                        "pd_bytes": q[2],
+                        "pu_bytes": q[3],
+                        "name": name,
+                        "mac": mac,
+                        "ingress": "",
+                        "ingress_tag": "",
+                    }),
+                }
+            }
+        }
 
-        for (ip, amap) in dev {
-            let d = lookup.dev_by_ip(&ip);
+        let lookup = (!acc.dev.is_empty()).then(|| DeviceLookup::build(self));
+        let app_matcher = (!acc.dev.is_empty())
+            .then(|| self.summaries.apps_matcher(&self.state_path("apps.json")));
+        let mut devs_rows: Vec<(u64, String, Value)> = Vec::with_capacity(acc.dev.len());
+        let mut per_app_raw: HashMap<String, Vec<PerAppItem>> = HashMap::new();
+
+        for (ip, amap) in acc.dev {
+            let d = lookup.as_ref().and_then(|l| l.dev_by_ip(&ip));
             let d_mac = d
                 .and_then(|x| normalize_mac(&x.mac))
-                .or_else(|| lookup.ip_to_mac.get(&ip).cloned());
+                .or_else(|| lookup.as_ref().and_then(|l| l.ip_to_mac.get(&ip).cloned()));
             let custom = d_mac
                 .as_deref()
-                .and_then(|m| lookup.custom_names.get(m))
+                .and_then(|m| lookup.as_ref().and_then(|l| l.custom_names.get(m)))
                 .filter(|s| !s.is_empty())
                 .cloned();
             let d_host = d.map(|x| x.host.as_str()).filter(|s| !s.is_empty());
@@ -1742,18 +1996,21 @@ impl ZoraDispatcher {
                 .or_else(|| d_vendor.map(str::to_string))
                 .or_else(|| d_mac.clone());
 
-            let du = dev_up.get(&ip);
-            let dd = dev_dn.get(&ip);
-            let d4 = dev_4w.get(&ip);
+            let du = acc.dev_up.get(&ip);
+            let dd = acc.dev_dn.get(&ip);
+            let d4 = acc.dev_4w.get(&ip);
 
             let (mut rb, mut rub, mut rdb) = (0u64, 0u64, 0u64);
             let (mut rdd, mut rdu, mut rpd, mut rpu) = (0u64, 0u64, 0u64, 0u64);
-            let mut inner_apps: Vec<(u64, String, Value)> = Vec::with_capacity(amap.len());
+            let mut inner_apps: Vec<DevInnerApp> = Vec::with_capacity(amap.len());
 
             for (name, bytes) in amap {
                 let ub = du.and_then(|m| m.get(&name)).copied().unwrap_or(0);
                 let db = dd.and_then(|m| m.get(&name)).copied().unwrap_or(0);
                 let q = d4.and_then(|m| m.get(&name)).copied().unwrap_or([0; 4]);
+                if bytes == 0 && ub == 0 && db == 0 && q == [0; 4] {
+                    continue;
+                }
                 rb = rb.saturating_add(bytes);
                 rub = rub.saturating_add(ub);
                 rdb = rdb.saturating_add(db);
@@ -1762,64 +2019,91 @@ impl ZoraDispatcher {
                 rpd = rpd.saturating_add(q[2]);
                 rpu = rpu.saturating_add(q[3]);
 
-                inner_apps.push((
+                inner_apps.push(DevInnerApp {
+                    name: name.clone(),
                     bytes,
-                    name.clone(),
-                    json!({
-                        "name": name,
-                        "bytes": bytes,
-                        "up_bytes": ub,
-                        "dn_bytes": db,
-                        "dd_bytes": q[0],
-                        "du_bytes": q[1],
-                        "pd_bytes": q[2],
-                        "pu_bytes": q[3],
-                    }),
-                ));
+                    up_bytes: ub,
+                    dn_bytes: db,
+                    q,
+                });
 
-                per_app_raw.entry(name).or_default().push((
-                    bytes,
-                    ip.clone(),
-                    json!({
-                        "ip": ip,
-                        "bytes": bytes,
-                        "up_bytes": ub,
-                        "dn_bytes": db,
-                        "dd_bytes": q[0],
-                        "du_bytes": q[1],
-                        "pd_bytes": q[2],
-                        "pu_bytes": q[3],
-                        "name": d_name,
-                        "mac": d_mac,
-                        "ingress": "",
-                        "ingress_tag": "",
-                    }),
-                ));
+                let pa_item = if detail {
+                    PerAppItem::Detail {
+                        ip: ip.clone(),
+                        bytes,
+                        up_bytes: ub,
+                        dn_bytes: db,
+                        q,
+                        name: d_name.clone(),
+                        mac: d_mac.clone(),
+                    }
+                } else {
+                    PerAppItem::Slim {
+                        ip: ip.clone(),
+                        bytes,
+                    }
+                };
+                per_app_raw.entry(name).or_default().push(pa_item);
             }
 
-            inner_apps.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-            let inner_vals: Vec<Value> = inner_apps.into_iter().map(|(_, _, v)| v).collect();
+            if inner_apps.is_empty() {
+                continue;
+            }
+
+            inner_apps.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+            let inner_vals: Vec<Value> = inner_apps
+                .into_iter()
+                .map(|a| {
+                    let cls = app_matcher
+                        .as_deref()
+                        .map(|m| m.app_class(&a.name))
+                        .unwrap_or("");
+                    let mut obj = Map::new();
+                    obj.insert("name".to_string(), Value::String(a.name));
+                    obj.insert("class".to_string(), Value::String(cls.to_string()));
+                    obj.insert("bytes".to_string(), Value::from(a.bytes));
+                    if detail {
+                        obj.insert("up_bytes".to_string(), Value::from(a.up_bytes));
+                        obj.insert("dn_bytes".to_string(), Value::from(a.dn_bytes));
+                        obj.insert("dd_bytes".to_string(), Value::from(a.q[0]));
+                        obj.insert("du_bytes".to_string(), Value::from(a.q[1]));
+                        obj.insert("pd_bytes".to_string(), Value::from(a.q[2]));
+                        obj.insert("pu_bytes".to_string(), Value::from(a.q[3]));
+                    }
+                    Value::Object(obj)
+                })
+                .collect();
+
             let sort_ip = ip.clone();
-            devs_rows.push((
-                rb,
-                sort_ip,
-                json!({
-                    "ip": ip,
-                    "bytes": rb,
-                    "up_bytes": rub,
-                    "dn_bytes": rdb,
-                    "dd_bytes": rdd,
-                    "du_bytes": rdu,
-                    "pd_bytes": rpd,
-                    "pu_bytes": rpu,
-                    "apps": inner_vals,
-                    "mac": d_mac,
-                    "name": d_name,
-                    "vendor": d_vendor,
-                    "ingress": "",
-                    "ingress_tag": "",
-                }),
-            ));
+            let mut dev_obj = Map::new();
+            dev_obj.insert("ip".to_string(), Value::String(ip));
+            dev_obj.insert("bytes".to_string(), Value::from(rb));
+            dev_obj.insert("up_bytes".to_string(), Value::from(rub));
+            dev_obj.insert("dn_bytes".to_string(), Value::from(rdb));
+            dev_obj.insert("dd_bytes".to_string(), Value::from(rdd));
+            dev_obj.insert("du_bytes".to_string(), Value::from(rdu));
+            dev_obj.insert("pd_bytes".to_string(), Value::from(rpd));
+            dev_obj.insert("pu_bytes".to_string(), Value::from(rpu));
+            dev_obj.insert("apps".to_string(), Value::Array(inner_vals));
+            dev_obj.insert(
+                "mac".to_string(),
+                d_mac.map(Value::String).unwrap_or(Value::Null),
+            );
+            dev_obj.insert(
+                "name".to_string(),
+                d_name.map(Value::String).unwrap_or(Value::Null),
+            );
+            dev_obj.insert(
+                "vendor".to_string(),
+                d_vendor
+                    .map(|s| Value::String(s.to_string()))
+                    .unwrap_or(Value::Null),
+            );
+            if detail {
+                dev_obj.insert("ingress".to_string(), Value::String(String::new()));
+                dev_obj.insert("ingress_tag".to_string(), Value::String(String::new()));
+            }
+            devs_rows.push((rb, sort_ip, Value::Object(dev_obj)));
         }
 
         devs_rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -1827,101 +2111,45 @@ impl ZoraDispatcher {
 
         let mut per_app_obj = Map::new();
         for (app_name, mut list) in per_app_raw {
-            list.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            list.sort_by(|a, b| b.bytes().cmp(&a.bytes()).then_with(|| a.ip().cmp(b.ip())));
             per_app_obj.insert(
                 app_name,
-                Value::Array(list.into_iter().map(|(_, _, v)| v).collect()),
+                Value::Array(list.into_iter().map(PerAppItem::into_value).collect()),
             );
         }
 
-        // Top-level proxy, nodes, hosts (always from top-level st.proxy / st.node / st.ph).
+        // Top-level proxy groups; verbose `nodes` and `hosts` only emitted when `detail=true`.
         let (proxy_list, proxy_total) = ranked_counts(&st.proxy, "group");
-        let (nodes_list, _) = ranked_counts(&st.node, "node");
 
-        let mut host_rows: Vec<(u64, String, Value)> = Vec::new();
-        if let Some(ph_map) = st.ph {
-            for (host, maybe_e) in ph_map {
-                let Some(e0) = maybe_e.0 else { continue };
-                let mut nmap: HashMap<String, u64> = HashMap::new();
-                let mut gmap: HashMap<String, u64> = HashMap::new();
-                match e0.n {
-                    CountMapOrStr::Map(m) => {
-                        for (k, v) in m {
-                            *nmap.entry(k).or_insert(0) += v;
-                        }
-                    }
-                    CountMapOrStr::Str(s) => {
-                        *nmap.entry(s).or_insert(0) += e0.b;
-                    }
-                    CountMapOrStr::Empty => {}
-                }
-                match e0.g {
-                    CountMapOrStr::Map(m) => {
-                        for (k, v) in m {
-                            *gmap.entry(k).or_insert(0) += v;
-                        }
-                    }
-                    CountMapOrStr::Str(s) => {
-                        *gmap.entry(s).or_insert(0) += e0.b;
-                    }
-                    CountMapOrStr::Empty => {}
-                }
-                let (nl, _) = ranked_counts(&nmap, "node");
-                let (gl, _) = ranked_counts(&gmap, "group");
-                let top_node = nl
-                    .first()
-                    .and_then(|v| v.get("node"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                let top_group = gl
-                    .first()
-                    .and_then(|v| v.get("group"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                let sort_host = host.clone();
-                host_rows.push((
-                    e0.b,
-                    sort_host,
-                    json!({
-                        "host": host,
-                        "bytes": e0.b,
-                        "nodes": nl,
-                        "groups": gl,
-                        "node": top_node,
-                        "group": top_group,
-                    }),
-                ));
-            }
+        let mut out = Map::new();
+        out.insert("success".to_string(), Value::Bool(true));
+        out.insert("running".to_string(), Value::Bool(true));
+        out.insert("day".to_string(), Value::String(today));
+        out.insert("range".to_string(), Value::String(range.to_string()));
+        out.insert(
+            "avail_days".to_string(),
+            Value::Array(avail_days.into_iter().map(Value::String).collect()),
+        );
+        out.insert("apps".to_string(), Value::Array(apps_out));
+        out.insert("dev".to_string(), Value::Array(dev_out));
+        out.insert("per_app".to_string(), Value::Object(per_app_obj));
+        out.insert("proxy".to_string(), Value::Array(proxy_list));
+        out.insert("proxy_total".to_string(), Value::from(proxy_total));
+        if detail {
+            let (nodes_list, _) = ranked_counts(&st.node, "node");
+            let (hosts_out, hosts_total, hosts_truncated) = build_hosts_detail(st.ph);
+            out.insert("nodes".to_string(), Value::Array(nodes_list));
+            out.insert("hosts".to_string(), Value::Array(hosts_out));
+            out.insert("hosts_total".to_string(), Value::from(hosts_total));
+            out.insert("hosts_truncated".to_string(), Value::Bool(hosts_truncated));
         }
-        host_rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let hosts_total = host_rows.len();
-        let hosts_truncated = hosts_total > MAX_HOSTS_CAP;
-        host_rows.truncate(MAX_HOSTS_CAP);
-        let hosts_out: Vec<Value> = host_rows.into_iter().map(|(_, _, v)| v).collect();
-
-        let mut out = json!({
-            "success": true,
-            "running": true,
-            "day": today,
-            "range": range,
-            "avail_days": avail_days,
-            "apps": apps_out,
-            "dev": dev_out,
-            "per_app": Value::Object(per_app_obj),
-            "proxy": proxy_list,
-            "proxy_total": proxy_total,
-            "nodes": nodes_list,
-            "hosts": hosts_out,
-            "hosts_total": hosts_total,
-            "hosts_truncated": hosts_truncated,
-        });
         if range == "custom" {
-            if let Some((ref cs, ref ce)) = custom_range {
-                out["start"] = json!(cs);
-                out["end"] = json!(ce);
+            if let Some((cs, ce)) = custom_range {
+                out.insert("start".to_string(), Value::String(cs));
+                out.insert("end".to_string(), Value::String(ce));
             }
         }
-        out
+        Value::Object(out)
     }
 
     /// M2 Read-Only RPC: `appendpoints`
@@ -2624,9 +2852,9 @@ impl ZoraDispatcher {
             }
         }
 
-        // Merge state/appstats.json (take max(devapps, appstats) for resolved_ip).
+        // Merge appstats (tmpfs hot file if present else flash; take max(devapps, appstats) for resolved_ip).
         if !resolved_ip.is_empty() {
-            if let Some(st) = read_json_typed::<AppStatsDevDoc>(&self.state_path("appstats.json")) {
+            if let Some(st) = read_json_typed::<AppStatsDevDoc>(&self.appstats_read_path()) {
                 let mut st_b: HashMap<String, u64> = HashMap::new();
                 let mut st_u: HashMap<String, u64> = HashMap::new();
                 let mut st_d: HashMap<String, u64> = HashMap::new();
@@ -3186,23 +3414,42 @@ mod tests {
 
         let disp = make_dispatcher(&state, &tmp).await;
 
+        // Default slim mode preserves all dashboard fields and omits verbose hosts/nodes bloat.
         let r_today = disp.rpc_appstats(&json!({"range": "today"}));
         assert_eq!(r_today["success"], true);
         assert_eq!(r_today["range"], "today");
         assert_eq!(r_today["apps"][0]["name"], "YouTube");
         assert_eq!(r_today["apps"][0]["bytes"], 3000);
+        assert!(r_today["apps"][0].get("low").is_none());
         assert_eq!(r_today["dev"][0]["name"], "LivingRoom-TV");
         assert_eq!(r_today["dev"][0]["mac"], "aa:bb:cc:dd:ee:01");
+        assert_eq!(r_today["dev"][0]["apps"][0]["name"], "YouTube");
+        assert_eq!(r_today["dev"][0]["apps"][0]["bytes"], 3000);
+        assert!(r_today["dev"][0]["apps"][0].get("up_bytes").is_none());
         assert_eq!(r_today["per_app"]["YouTube"][0]["ip"], "192.168.1.50");
+        assert_eq!(r_today["per_app"]["YouTube"][0]["bytes"], 3000);
+        assert!(r_today["per_app"]["YouTube"][0].get("name").is_none());
         assert_eq!(r_today["proxy_total"], 7000);
-        assert_eq!(r_today["hosts_total"], 1005);
-        assert_eq!(r_today["hosts_truncated"], true);
-        assert_eq!(r_today["hosts"].as_array().unwrap().len(), 1000);
-        assert_eq!(r_today["hosts"][0]["host"], "map.example");
-        assert_eq!(r_today["hosts"][0]["node"], "HK-01");
-        assert_eq!(r_today["hosts"][1]["host"], "str.example");
-        assert_eq!(r_today["hosts"][1]["node"], "SG-01");
-        assert_eq!(r_today["hosts"][1]["group"], "Stream");
+        assert!(r_today.get("hosts").is_none());
+        assert!(r_today.get("hosts_total").is_none());
+        assert!(r_today.get("hosts_truncated").is_none());
+        assert!(r_today.get("nodes").is_none());
+
+        // Explicit `detail: true` preserves full diagnostic hosts/nodes/per_app/low fields.
+        let r_detail = disp.rpc_appstats(&json!({"range": "today", "detail": true}));
+        assert_eq!(r_detail["success"], true);
+        assert_eq!(r_detail["apps"][1]["low"], 100);
+        assert_eq!(r_detail["dev"][0]["apps"][0]["up_bytes"], 500);
+        assert_eq!(r_detail["per_app"]["YouTube"][0]["name"], "LivingRoom-TV");
+        assert_eq!(r_detail["nodes"][0]["node"], "HK-01");
+        assert_eq!(r_detail["hosts_total"], 1005);
+        assert_eq!(r_detail["hosts_truncated"], true);
+        assert_eq!(r_detail["hosts"].as_array().unwrap().len(), 1000);
+        assert_eq!(r_detail["hosts"][0]["host"], "map.example");
+        assert_eq!(r_detail["hosts"][0]["node"], "HK-01");
+        assert_eq!(r_detail["hosts"][1]["host"], "str.example");
+        assert_eq!(r_detail["hosts"][1]["node"], "SG-01");
+        assert_eq!(r_detail["hosts"][1]["group"], "Stream");
 
         let r_yday = disp.rpc_appstats(&json!({"range": "yesterday"}));
         assert_eq!(r_yday["apps"][0]["bytes"], 7000);
@@ -3222,6 +3469,193 @@ mod tests {
             .filter_map(Value::as_str)
             .collect();
         assert_eq!(avail, vec![yday.as_str(), today.as_str()]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn test_rpc_appstats_default_slim_payload_compact_and_schema_complete() {
+        let (root, state, tmp) = temp_dirs("appstats-slim");
+        let now = now_unix_secs() as i64;
+        let today = format_local_day(now);
+        let hist_days: Vec<String> = (1..=5)
+            .rev()
+            .map(|d| format_local_day(now - d * 86_400))
+            .collect();
+
+        let mut names = Map::new();
+        let mut known = Map::new();
+        let mut apps_map = Map::new();
+        let mut apps_up = Map::new();
+        let mut apps_dn = Map::new();
+        let mut apps_4w = Map::new();
+        let mut dev_map = Map::new();
+        let mut dev_up = Map::new();
+        let mut dev_dn = Map::new();
+        let mut dev_4w = Map::new();
+
+        // 12 active apps + 1 zero-byte stale entry across 10 devices.
+        let app_names: Vec<String> = (0..12).map(|i| format!("App{i:02}")).collect();
+        for (ai, aname) in app_names.iter().enumerate() {
+            let per_dev = (ai as u64 + 1) * 10_000;
+            apps_map.insert(aname.clone(), json!(per_dev * 10));
+            apps_up.insert(aname.clone(), json!(per_dev * 2));
+            apps_dn.insert(aname.clone(), json!(per_dev * 8));
+            apps_4w.insert(
+                aname.clone(),
+                json!([per_dev * 3, per_dev, per_dev * 5, per_dev]),
+            );
+        }
+        apps_map.insert("ZeroStaleApp".to_string(), json!(0));
+
+        for di in 0..10usize {
+            let mac = format!("aa:bb:cc:dd:00:{di:02x}");
+            let ip = format!("192.168.1.{}", 20 + di);
+            names.insert(mac.clone(), json!(format!("Device-{di}")));
+            known.insert(mac, json!({"last_ip": ip}));
+
+            let mut dm = Map::new();
+            let mut du = Map::new();
+            let mut dd = Map::new();
+            let mut d4 = Map::new();
+            for (ai, aname) in app_names.iter().enumerate() {
+                let b = (ai as u64 + 1) * 10_000 + di as u64 * 100;
+                dm.insert(aname.clone(), json!(b));
+                du.insert(aname.clone(), json!(b / 5));
+                dd.insert(aname.clone(), json!(b - b / 5));
+                d4.insert(aname.clone(), json!([b / 4, b / 10, b / 2, b / 10]));
+            }
+            dm.insert("ZeroStaleApp".to_string(), json!(0));
+            dev_map.insert(ip.clone(), Value::Object(dm));
+            dev_up.insert(ip.clone(), Value::Object(du));
+            dev_dn.insert(ip.clone(), Value::Object(dd));
+            dev_4w.insert(ip, Value::Object(d4));
+        }
+
+        // Large `ph` host ledger (1,050 hosts with multi-node/group maps) + 5 `hist` days.
+        let mut ph = Map::new();
+        for hi in 0..1050usize {
+            ph.insert(
+                format!("cdn-edge-{hi:04}.example.com"),
+                json!({
+                    "b": (hi as u64 + 1) * 4096,
+                    "n": {"HK-IEPL-01": 2048, "JP-IEPL-02": 1024, "SG-IEPL-03": 1024},
+                    "g": {"Proxy": 3072, "Stream": 1024}
+                }),
+            );
+        }
+        let mut hist = Map::new();
+        for dk in &hist_days {
+            hist.insert(
+                dk.clone(),
+                json!({"apps": {"App00": 5000}, "dev": {"192.168.1.20": {"App00": 5000}}}),
+            );
+        }
+
+        fs::write(state.join("names.json"), Value::Object(names).to_string()).unwrap();
+        fs::write(
+            state.join("known_devices.json"),
+            Value::Object(known).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            state.join("apps.json"),
+            json!({
+                "apps": [{
+                    "id": 1,
+                    "name": "App11",
+                    "class": "video",
+                    "sigs": [{"host": "app11.example.com"}],
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let doc = json!({
+            "day": today,
+            "apps": apps_map,
+            "apps_up": apps_up,
+            "apps_dn": apps_dn,
+            "apps_4w": apps_4w,
+            "low": {"App00": 42},
+            "dev": dev_map,
+            "dev_up": dev_up,
+            "dev_dn": dev_dn,
+            "dev_4w": dev_4w,
+            "hist": hist,
+            "proxy": {"Proxy": 800_000, "Stream": 200_000},
+            "node": {"HK-IEPL-01": 600_000, "JP-IEPL-02": 400_000},
+            "ph": ph,
+        });
+        fs::write(state.join("appstats.json"), doc.to_string()).unwrap();
+
+        let disp = make_dispatcher(&state, &tmp).await;
+        let r_slim = disp.rpc_appstats(&json!({"range": "today"}));
+        let r_detail = disp.rpc_appstats(&json!({"range": "today", "detail": "1"}));
+
+        let slim_bytes = serde_json::to_vec(&r_slim).unwrap().len();
+        let detail_bytes = serde_json::to_vec(&r_detail).unwrap().len();
+        assert!(
+            slim_bytes < 30_000,
+            "slim appstats payload too large: {slim_bytes} bytes"
+        );
+        assert!(
+            detail_bytes > slim_bytes * 5,
+            "expected >5x slim reduction (slim={slim_bytes}, detail={detail_bytes})"
+        );
+
+        // Verify all fields consumed by overview.js are intact in default slim mode.
+        let mut expected_days = hist_days;
+        expected_days.push(today);
+        let got_days: Vec<String> = r_slim["avail_days"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        assert_eq!(got_days, expected_days);
+
+        let apps_arr = r_slim["apps"].as_array().unwrap();
+        assert_eq!(apps_arr.len(), 12); // ZeroStaleApp pruned
+        assert_eq!(apps_arr[0]["name"], "App11");
+        assert!(apps_arr[0]["dd_bytes"].as_u64().unwrap() > 0);
+        assert!(apps_arr[0]["du_bytes"].as_u64().unwrap() > 0);
+        assert!(apps_arr[0]["pd_bytes"].as_u64().unwrap() > 0);
+        assert!(apps_arr[0]["pu_bytes"].as_u64().unwrap() > 0);
+        assert!(apps_arr[0]["up_bytes"].as_u64().unwrap() > 0);
+        assert!(apps_arr[0]["dn_bytes"].as_u64().unwrap() > 0);
+        assert!(apps_arr[0].get("low").is_none());
+
+        let dev_arr = r_slim["dev"].as_array().unwrap();
+        assert_eq!(dev_arr.len(), 10);
+        assert_eq!(dev_arr[0]["apps"].as_array().unwrap().len(), 12);
+        assert!(dev_arr[0]["dd_bytes"].as_u64().unwrap() > 0);
+        assert!(dev_arr[0]["pd_bytes"].as_u64().unwrap() > 0);
+        assert!(dev_arr[0].get("ingress").is_none());
+        assert_eq!(dev_arr[0]["apps"][0]["name"], "App11");
+        assert_eq!(dev_arr[0]["apps"][0]["class"], "video");
+        assert!(dev_arr[0]["apps"][0].get("bytes").is_some());
+        assert!(dev_arr[0]["apps"][0].get("dd_bytes").is_none());
+        assert_eq!(dev_arr[0]["apps"][1]["class"], "");
+
+        assert_eq!(r_slim["proxy"].as_array().unwrap().len(), 2);
+        assert_eq!(r_slim["proxy_total"], 1_000_000);
+
+        // per_app preserves exact device count per app with compact entries.
+        let pa = r_slim["per_app"]["App11"].as_array().unwrap();
+        assert_eq!(pa.len(), 10);
+        assert_eq!(pa[0]["ip"], "192.168.1.29");
+        assert!(pa[0]["bytes"].as_u64().unwrap() > 0);
+        assert!(pa[0].get("up_bytes").is_none());
+        assert!(pa[0].get("mac").is_none());
+
+        // Verbose diagnostic fields omitted in default mode, present with detail="1".
+        assert!(r_slim.get("hosts").is_none());
+        assert!(r_slim.get("nodes").is_none());
+        assert_eq!(r_detail["hosts_total"], 1050);
+        assert_eq!(r_detail["hosts_truncated"], true);
+        assert_eq!(r_detail["hosts"].as_array().unwrap().len(), 1000);
+        assert_eq!(r_detail["nodes"].as_array().unwrap().len(), 2);
 
         let _ = fs::remove_dir_all(&root);
     }

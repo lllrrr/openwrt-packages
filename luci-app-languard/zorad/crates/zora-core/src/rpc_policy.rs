@@ -8,20 +8,23 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use tokio::process::Command;
 use tokio::time::{timeout, Duration};
 
+use crate::honk::{
+    extract_cmdline_flag_value, parse_yaml_scalar, singbox_config_candidates, ProxyEngineInfo,
+};
 use crate::rpc::{val_u64, ZoraDispatcher};
 use crate::schedule::{insert_sched_mode_fields, rule_days, rule_mode, sched_rule_active};
 use crate::state::{
     clean_geo_ip, de_opt_bool, de_opt_u64_lenient, de_string_or_default, detect_wan_dev,
-    normalize_mac, now_unix_secs, pid_alive, proc_find_pid_by_cmdline, read_dhcp_leases,
-    read_json_typed, read_string_bounded, read_trimmed, read_uci_static_hosts, scan_procs,
-    DhcpLease, MaybeObj, StaticHostEntry,
+    normalize_mac, now_unix_secs, pid_alive, proc_find_pid_by_cmdline, proc_matches_name,
+    read_dhcp_leases, read_json_typed, read_string_bounded, read_trimmed, read_uci_static_hosts,
+    scan_procs, DhcpLease, MaybeObj, StaticHostEntry,
 };
 
 const CMD_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -688,7 +691,7 @@ impl ZoraDispatcher {
     // =========================================================================
     pub(crate) async fn rpc_autodirectview(&self) -> Value {
         let engine = self.honk.detect_engine().await;
-        let caps = self.build_capabilities(&engine).await;
+        let ad_info = self.probe_autodirect_adapter(&engine).await;
 
         let empty_map = Map::new();
         let raw_ad_cfg = self
@@ -714,19 +717,22 @@ impl ZoraDispatcher {
             "log": tail_lines(&dry_path, 20),
         });
 
-        if !caps
-            .get("proxy_active")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
+        if engine.engine == "none" {
             return json!({
                 "success": true,
                 "running": true,
                 "available": false,
                 "writable": false,
+                "mounted": false,
+                "adapter": "none",
+                "provider_name": "",
+                "provider_path": "",
+                "provider_format": "",
+                "mount_hint": "",
+                "singbox_version": "",
                 "engine": "none",
                 "engine_label": engine.label,
-                "reason": "未检测到 Honk / OpenClash / sing-box 代理内核，暂无兜底分流数据",
+                "reason": "未检测到 Honk / Mihomo / OpenClash / sing-box 代理内核，暂无兜底分流数据",
                 "enabled": enabled,
                 "run_hour": run_hour,
                 "config": ad_cfg,
@@ -743,12 +749,12 @@ impl ZoraDispatcher {
         let (pri_list, pri_set) = read_priority_lines(&self.state_path("autodirect-priority.txt"));
         let fw = self
             .cache
-            .load_object_or_empty(&self.state_path("final_seen.json"));
+            .load_object_or_empty(&self.final_seen_read_path());
         let fw_seen = fw.get("seen").and_then(Value::as_object);
         let fw_pending = fw.get("pending").and_then(Value::as_object);
         let st = self
             .cache
-            .load_object_or_empty(&self.state_path("appstats.json"));
+            .load_object_or_empty(&self.appstats_read_path());
         let ad_st = self
             .cache
             .load_object_or_empty(&self.state_path("autodirect_state.json"));
@@ -985,10 +991,17 @@ impl ZoraDispatcher {
             "success": true,
             "running": true,
             "available": true,
-            "writable": caps.get("autodirect").and_then(Value::as_bool).unwrap_or(false),
+            "writable": ad_info.writable,
+            "mounted": ad_info.mounted,
+            "adapter": ad_info.adapter,
+            "provider_name": ad_info.provider_name,
+            "provider_path": ad_info.provider_path,
+            "provider_format": ad_info.provider_format,
+            "mount_hint": ad_info.mount_hint,
+            "singbox_version": ad_info.singbox_version,
             "engine": engine.engine,
             "engine_label": engine.label,
-            "reason": caps.get("autodirect_reason").and_then(Value::as_str).unwrap_or(""),
+            "reason": ad_info.reason,
             "enabled": enabled,
             "run_hour": run_hour,
             "config": ad_cfg,
@@ -1014,6 +1027,158 @@ impl ZoraDispatcher {
     }
 
     // =========================================================================
+    // 13. autodirectstatus + zero-restart adapter inspection
+    // =========================================================================
+    pub(crate) async fn rpc_autodirectstatus(&self) -> Value {
+        let engine = self.honk.detect_engine().await;
+        let info = self.probe_autodirect_adapter(&engine).await;
+        json!({
+            "success": true,
+            "running": true,
+            "engine": info.engine,
+            "engine_label": info.engine_label,
+            "adapter": info.adapter,
+            "writable": info.writable,
+            "mounted": info.mounted,
+            "provider_name": info.provider_name,
+            "provider_path": info.provider_path,
+            "provider_format": info.provider_format,
+            "mount_hint": info.mount_hint,
+            "reason": info.reason,
+            "singbox_version": info.singbox_version,
+            "script_installed": info.script_installed,
+            "jq_installed": info.jq_installed,
+        })
+    }
+
+    pub(crate) async fn probe_autodirect_adapter(
+        &self,
+        engine_info: &ProxyEngineInfo,
+    ) -> AutoDirectAdapterInfo {
+        let empty_map = Map::new();
+        let raw_ad_cfg = self
+            .cache
+            .load_object_or_empty(&self.state_path("autodirect.json"));
+        let raw_ad_map = raw_ad_cfg.as_object().unwrap_or(&empty_map);
+        let ad_cfg = crate::rpc_write_proxy_wg::normalize_autodirect_cfg(raw_ad_map);
+        let target_group = ad_cfg
+            .get("target_group")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("AutoDirect");
+        let cfg_provider_name = ad_cfg
+            .get("provider_name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let cfg_provider_path = raw_ad_map
+            .get("provider_path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let script_installed = Path::new("/usr/sbin/zora-autodirect").exists();
+        let jq_installed = Path::new("/usr/bin/jq").exists() || Path::new("/bin/jq").exists();
+
+        match engine_info.engine.as_str() {
+            "honk" => {
+                let writable = script_installed && jq_installed;
+                let reason = if !script_installed {
+                    "未安装 /usr/sbin/zora-autodirect".to_string()
+                } else if !jq_installed {
+                    "未安装 jq，AutoDirect 无法自动写入规则".to_string()
+                } else {
+                    String::new()
+                };
+                AutoDirectAdapterInfo {
+                    engine: engine_info.engine.clone(),
+                    engine_label: engine_info.label.clone(),
+                    adapter: "honk_api".to_string(),
+                    writable,
+                    mounted: true,
+                    provider_name: target_group.to_string(),
+                    provider_path: "/api/v1/config/sources/main".to_string(),
+                    provider_format: "dae".to_string(),
+                    mount_hint: String::new(),
+                    reason,
+                    singbox_version: String::new(),
+                    script_installed,
+                    jq_installed,
+                }
+            }
+            "mihomo" | "openclash" => {
+                let preferred_name = cfg_provider_name.unwrap_or("zora-autodirect");
+                let providers = self.honk.fetch_clash_rule_providers(engine_info).await;
+                let matched_name = providers
+                    .as_ref()
+                    .and_then(|m| match_mihomo_rule_provider(m, preferred_name))
+                    .map(|m| m.name);
+                let lookup_name = matched_name.as_deref().unwrap_or(preferred_name);
+                let yaml_hint = find_active_mihomo_provider_info(lookup_name);
+                build_mihomo_adapter_info(
+                    &engine_info.engine,
+                    &engine_info.label,
+                    providers.as_ref(),
+                    yaml_hint,
+                    preferred_name,
+                    cfg_provider_path,
+                    script_installed,
+                    jq_installed,
+                )
+            }
+            "singbox" => {
+                let preferred_name = cfg_provider_name.unwrap_or("zora-autodirect");
+                let mut sb_ver = self
+                    .honk
+                    .fetch_clash_version(engine_info)
+                    .await
+                    .and_then(|v| {
+                        v.get("version")
+                            .and_then(Value::as_str)
+                            .map(|s| s.trim().to_string())
+                    })
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_default();
+                let singbox_bin = Path::new("/usr/bin/sing-box").exists()
+                    || Path::new("/usr/local/bin/sing-box").exists();
+                if sb_ver.is_empty() && singbox_bin {
+                    let raw = run_cmd_bounded("sing-box", &["version"], CMD_TIMEOUT).await;
+                    if let Some(first) = raw.lines().find(|l| !l.trim().is_empty()) {
+                        sb_ver = first.trim().to_string();
+                    }
+                }
+                let matched_rs = find_active_singbox_ruleset(preferred_name);
+                build_singbox_adapter_info(
+                    &engine_info.engine,
+                    &engine_info.label,
+                    &sb_ver,
+                    matched_rs,
+                    preferred_name,
+                    cfg_provider_path,
+                    script_installed,
+                    jq_installed,
+                    singbox_bin,
+                )
+            }
+            _ => AutoDirectAdapterInfo {
+                engine: engine_info.engine.clone(),
+                engine_label: engine_info.label.clone(),
+                adapter: "none".to_string(),
+                writable: false,
+                mounted: false,
+                provider_name: String::new(),
+                provider_path: String::new(),
+                provider_format: String::new(),
+                mount_hint: String::new(),
+                reason: "未检测到 Honk / Mihomo / OpenClash / sing-box 代理内核".to_string(),
+                singbox_version: String::new(),
+                script_installed,
+                jq_installed,
+            },
+        }
+    }
+
+    // =========================================================================
     // Shared Read-Only Lookup Helpers
     // =========================================================================
     fn load_lease_map(&self) -> HashMap<String, DhcpLease> {
@@ -1033,6 +1198,884 @@ impl ZoraDispatcher {
             statics.insert(entry.mac.clone(), entry);
         }
         (leases, statics)
+    }
+}
+
+// =============================================================================
+// Zero-Restart AutoDirect Adapter Inspection Helpers
+// =============================================================================
+
+#[derive(Debug, Clone)]
+pub(crate) struct AutoDirectAdapterInfo {
+    pub engine: String,
+    pub engine_label: String,
+    pub adapter: String,
+    pub writable: bool,
+    pub mounted: bool,
+    pub provider_name: String,
+    pub provider_path: String,
+    pub provider_format: String,
+    pub mount_hint: String,
+    pub reason: String,
+    pub singbox_version: String,
+    pub script_installed: bool,
+    pub jq_installed: bool,
+}
+
+pub(crate) const ALLOWED_PROVIDER_ROOT: &str = "/etc/zora/providers";
+const DEFAULT_MIHOMO_PROVIDER_PATH: &str = "/etc/zora/providers/autodirect.yaml";
+const DEFAULT_SINGBOX_PROVIDER_PATH: &str = "/etc/zora/providers/autodirect.json";
+
+fn validate_provider_path_syntax(path: &str, allowed_root: &Path) -> Result<Vec<String>, String> {
+    let root_raw = allowed_root.to_string_lossy();
+    let root_trimmed = root_raw.trim_end_matches('/');
+    if root_trimmed.is_empty() || !root_trimmed.starts_with('/') {
+        return Err("allowed provider root must be an absolute path".to_string());
+    }
+    let confinement_msg = || {
+        format!("provider path must be a regular non-symlink file strictly under {root_trimmed}/")
+    };
+    if path.is_empty() || path.len() > 256 {
+        return Err(confinement_msg());
+    }
+    if path.bytes().any(|b| {
+        b <= 0x20
+            || b == 0x7f
+            || matches!(b, b'"' | b'\'' | b'\\' | b';' | b'|' | b'$' | b'`')
+    }) || path.chars().any(char::is_whitespace)
+    {
+        return Err(format!(
+            "{} (disallowed characters)",
+            confinement_msg()
+        ));
+    }
+    let prefix = format!("{root_trimmed}/");
+    let Some(rel) = path.strip_prefix(&prefix) else {
+        return Err(confinement_msg());
+    };
+    if rel.is_empty() || path.ends_with('/') {
+        return Err(confinement_msg());
+    }
+    let mut segs = Vec::new();
+    for seg in rel.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(format!(
+                "{} (invalid path component)",
+                confinement_msg()
+            ));
+        }
+        segs.push(seg.to_string());
+    }
+    Ok(segs)
+}
+
+/// Strictly validate that a provider path is syntactically confined under `/etc/zora/providers/`
+/// with no traversal, quotes, backslashes, whitespace, control, or shell meta-characters.
+pub(crate) fn valid_provider_path(path: &str) -> bool {
+    validate_provider_path_syntax(path, Path::new(ALLOWED_PROVIDER_ROOT)).is_ok()
+}
+
+/// Validate a provider path syntactically AND against the filesystem under `allowed_root`,
+/// rejecting symlinks (at root, any existing ancestor, or target), non-regular targets,
+/// and canonical path escapes outside `allowed_root`.
+pub(crate) fn validate_provider_path_in_root(
+    path: &str,
+    allowed_root: &Path,
+) -> Result<PathBuf, String> {
+    let segs = validate_provider_path_syntax(path, allowed_root)?;
+    let root_trimmed = allowed_root
+        .to_string_lossy()
+        .trim_end_matches('/')
+        .to_string();
+    let confinement_msg = || {
+        format!("provider path must be a regular non-symlink file strictly under {root_trimmed}/")
+    };
+    let root_path = PathBuf::from(&root_trimmed);
+
+    match fs::symlink_metadata(&root_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(format!(
+                    "{} (provider root is a symlink or not a directory)",
+                    confinement_msg()
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(PathBuf::from(path));
+        }
+        Err(e) => {
+            return Err(format!("{} ({e})", confinement_msg()));
+        }
+    }
+
+    let canon_root =
+        fs::canonicalize(&root_path).map_err(|e| format!("{} ({e})", confinement_msg()))?;
+
+    let mut cur = root_path;
+    let last_idx = segs.len() - 1;
+    for (idx, seg) in segs.iter().enumerate() {
+        cur.push(seg);
+        let is_target = idx == last_idx;
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(format!("{} (symlink rejected)", confinement_msg()));
+                }
+                if is_target {
+                    if !meta.file_type().is_file() {
+                        return Err(format!("{} (not a regular file)", confinement_msg()));
+                    }
+                    let canon_target = fs::canonicalize(&cur)
+                        .map_err(|e| format!("{} ({e})", confinement_msg()))?;
+                    if !canon_target.starts_with(&canon_root) || canon_target == canon_root {
+                        return Err(format!(
+                            "{} (canonical path escapes allowed root)",
+                            confinement_msg()
+                        ));
+                    }
+                } else {
+                    if !meta.file_type().is_dir() {
+                        return Err(format!(
+                            "{} (ancestor is not a directory)",
+                            confinement_msg()
+                        ));
+                    }
+                    let canon_dir = fs::canonicalize(&cur)
+                        .map_err(|e| format!("{} ({e})", confinement_msg()))?;
+                    if !canon_dir.starts_with(&canon_root) {
+                        return Err(format!(
+                            "{} (ancestor escapes allowed root)",
+                            confinement_msg()
+                        ));
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // Target or intermediate directory does not exist yet;
+                // every existing ancestor up to allowed_root has been verified.
+                break;
+            }
+            Err(e) => {
+                return Err(format!("{} ({e})", confinement_msg()));
+            }
+        }
+    }
+
+    Ok(PathBuf::from(path))
+}
+
+/// Validate a provider path on disk strictly under `/etc/zora/providers/`.
+pub(crate) fn validate_provider_path_on_disk(path: &str) -> Result<String, String> {
+    validate_provider_path_in_root(path, Path::new(ALLOWED_PROVIDER_ROOT))
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MihomoRuleProviderMatch {
+    pub name: String,
+    pub behavior: Option<String>,
+    pub format: Option<String>,
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MihomoYamlProviderHint {
+    pub path: Option<String>,
+    pub behavior: Option<String>,
+    pub format: Option<String>,
+}
+
+fn normalize_mihomo_behavior(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "domain" => Some("domain"),
+        "classical" => Some("classical"),
+        _ => None,
+    }
+}
+
+fn normalize_mihomo_format(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "yaml" | "yml" | "yamlrule" => Some("yaml"),
+        "text" | "textrule" => Some("text"),
+        _ => None,
+    }
+}
+
+fn normalize_mihomo_ext_format(ext: &str) -> Option<&'static str> {
+    match ext.trim().to_ascii_lowercase().as_str() {
+        "yaml" | "yml" => Some("yaml"),
+        "text" | "txt" => Some("text"),
+        _ => None,
+    }
+}
+
+fn is_autodirect_alias(name: &str, preferred: &str) -> bool {
+    let n = name.trim();
+    n.eq_ignore_ascii_case(preferred)
+        || n.eq_ignore_ascii_case("zora-autodirect")
+        || n.eq_ignore_ascii_case("zora_autodirect")
+        || n.eq_ignore_ascii_case("autodirect")
+}
+
+/// Match a `vehicleType == "File"` rule provider from Clash `/providers/rules`,
+/// preserving raw `behavior`, `format`, and `path` for strict validation.
+pub(crate) fn match_mihomo_rule_provider(
+    providers: &Map<String, Value>,
+    preferred_name: &str,
+) -> Option<MihomoRuleProviderMatch> {
+    let mut fallback: Option<MihomoRuleProviderMatch> = None;
+    for (name, val) in providers {
+        let Some(obj) = val.as_object() else {
+            continue;
+        };
+        let vtype = obj
+            .get("vehicleType")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !vtype.eq_ignore_ascii_case("file") {
+            continue;
+        }
+        let behavior = obj
+            .get("behavior")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let format = obj
+            .get("format")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let path = obj
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let matched = MihomoRuleProviderMatch {
+            name: name.clone(),
+            behavior,
+            format,
+            path,
+        };
+        if name.eq_ignore_ascii_case(preferred_name) {
+            return Some(matched);
+        }
+        if fallback.is_none() && is_autodirect_alias(name, preferred_name) {
+            fallback = Some(matched);
+        }
+    }
+    fallback
+}
+
+/// Extract `(path, behavior, format)` for `rule-providers.<provider_name>` from a Mihomo/Clash YAML.
+pub(crate) fn extract_yaml_rule_provider_info(
+    raw_yaml: &str,
+    provider_name: &str,
+) -> Option<MihomoYamlProviderHint> {
+    let mut in_rp = false;
+    let mut rp_indent: Option<usize> = None;
+    let mut in_target = false;
+    let mut found_target = false;
+    let mut found_path: Option<String> = None;
+    let mut found_fmt: Option<String> = None;
+    let mut found_behavior: Option<String> = None;
+
+    for raw_line in raw_yaml.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.bytes().take_while(|&b| b == b' ' || b == b'\t').count();
+        if !in_rp {
+            if indent == 0 {
+                if let Some(rest) = trimmed.strip_prefix("rule-providers:") {
+                    let after = parse_yaml_scalar(rest);
+                    if after.is_empty() {
+                        in_rp = true;
+                    }
+                }
+            }
+            continue;
+        }
+
+        if indent == 0 {
+            break;
+        }
+
+        let prov_indent = match rp_indent {
+            Some(i) => i,
+            None => {
+                rp_indent = Some(indent);
+                indent
+            }
+        };
+
+        if indent == prov_indent {
+            if found_target {
+                break;
+            }
+            if let Some((k_raw, _)) = trimmed.split_once(':') {
+                let k = parse_yaml_scalar(k_raw);
+                in_target = is_autodirect_alias(&k, provider_name);
+                if in_target {
+                    found_target = true;
+                }
+            } else {
+                in_target = false;
+            }
+        } else if in_target && indent > prov_indent {
+            if let Some((k_raw, v_raw)) = trimmed.split_once(':') {
+                let k = k_raw.trim();
+                let v = parse_yaml_scalar(v_raw);
+                if k == "path" && !v.is_empty() {
+                    found_path = Some(v);
+                } else if k == "format" && !v.is_empty() {
+                    found_fmt = Some(v);
+                } else if k == "behavior" && !v.is_empty() {
+                    found_behavior = Some(v);
+                }
+            }
+        }
+    }
+
+    if found_target && (found_path.is_some() || found_fmt.is_some() || found_behavior.is_some()) {
+        Some(MihomoYamlProviderHint {
+            path: found_path,
+            behavior: found_behavior,
+            format: found_fmt,
+        })
+    } else {
+        None
+    }
+}
+
+fn find_active_mihomo_provider_info(provider_name: &str) -> Option<MihomoYamlProviderHint> {
+    let procs = scan_procs();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for p in &procs {
+        let cl = p.cmdline.to_ascii_lowercase();
+        if proc_matches_name(p, "mihomo") || cl.contains("openclash") || cl.contains("nikki") {
+            if let Some(f) = extract_cmdline_flag_value(&p.cmdline, "-f") {
+                paths.push(PathBuf::from(f));
+            }
+            if let Some(d) = extract_cmdline_flag_value(&p.cmdline, "-d") {
+                paths.push(PathBuf::from(&d).join("config.yaml"));
+                paths.push(PathBuf::from(d).join("config.yml"));
+            }
+        }
+    }
+    paths.push(PathBuf::from("/etc/nikki/run/config.yaml"));
+    paths.push(PathBuf::from("/etc/mihomo/config.yaml"));
+    paths.push(PathBuf::from("/etc/mihomo/config.yml"));
+    paths.push(PathBuf::from("/var/run/mihomo/config.yaml"));
+    if let Ok(entries) = fs::read_dir("/etc/openclash/config") {
+        let mut oc_files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
+                })
+            })
+            .collect();
+        oc_files.sort();
+        paths.extend(oc_files.into_iter().take(8));
+    }
+
+    for path in paths {
+        if let Some(raw) = read_string_bounded(&path, 512 * 1024) {
+            if let Some(found) = extract_yaml_rule_provider_info(&raw, provider_name) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn build_mihomo_mount_hint(provider_name: &str, provider_path: &str) -> String {
+    format!(
+        "# Mihomo v1.19+: set SAFE_PATHS=/etc/zora/providers\nrule-providers:\n  {provider_name}:\n    type: file\n    behavior: domain\n    format: yaml\n    path: {provider_path}\nrules:\n  - RULE-SET,{provider_name},DIRECT"
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_mihomo_adapter_info(
+    engine: &str,
+    engine_label: &str,
+    providers: Option<&Map<String, Value>>,
+    yaml_hint: Option<MihomoYamlProviderHint>,
+    preferred_name: &str,
+    cfg_provider_path: Option<&str>,
+    script_installed: bool,
+    jq_installed: bool,
+) -> AutoDirectAdapterInfo {
+    build_mihomo_adapter_info_in_root(
+        engine,
+        engine_label,
+        providers,
+        yaml_hint,
+        preferred_name,
+        cfg_provider_path,
+        script_installed,
+        jq_installed,
+        Path::new(ALLOWED_PROVIDER_ROOT),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_mihomo_adapter_info_in_root(
+    engine: &str,
+    engine_label: &str,
+    providers: Option<&Map<String, Value>>,
+    yaml_hint: Option<MihomoYamlProviderHint>,
+    preferred_name: &str,
+    cfg_provider_path: Option<&str>,
+    script_installed: bool,
+    jq_installed: bool,
+    allowed_root: &Path,
+) -> AutoDirectAdapterInfo {
+    let matched = providers.and_then(|m| match_mihomo_rule_provider(m, preferred_name));
+    let (mounted, provider_name, api_beh, api_fmt, api_path) = match matched {
+        Some(m) => (true, m.name, m.behavior, m.format, m.path),
+        None => (false, preferred_name.to_string(), None, None, None),
+    };
+    let (yaml_path, yaml_beh, yaml_fmt) = match yaml_hint {
+        Some(h) => (h.path, h.behavior, h.format),
+        None => (None, None, None),
+    };
+    let provider_path = cfg_provider_path
+        .map(str::to_string)
+        .or(api_path)
+        .or(yaml_path)
+        .unwrap_or_else(|| DEFAULT_MIHOMO_PROVIDER_PATH.to_string());
+
+    if mounted {
+        let raw_behavior = api_beh.or(yaml_beh);
+        let norm_behavior = raw_behavior.as_deref().and_then(normalize_mihomo_behavior);
+
+        let raw_format = api_fmt.or(yaml_fmt);
+        let path_ext = Path::new(&provider_path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase());
+        let is_mrs_ext = path_ext.as_deref() == Some("mrs");
+        let norm_format = if is_mrs_ext {
+            None
+        } else {
+            match raw_format.as_deref() {
+                Some(rf) => normalize_mihomo_format(rf),
+                None => path_ext.as_deref().and_then(normalize_mihomo_ext_format),
+            }
+        };
+
+        let Some(valid_format) = norm_format.filter(|_| norm_behavior.is_some()) else {
+            let beh_disp = raw_behavior.as_deref().unwrap_or("unknown");
+            let fmt_disp = if is_mrs_ext && raw_format.is_none() {
+                ".mrs"
+            } else {
+                raw_format
+                    .as_deref()
+                    .or(path_ext.as_deref())
+                    .unwrap_or("unknown")
+            };
+            let reason = format!(
+                "Unsupported Mihomo rule-provider behavior/format (behavior={beh_disp}, format={fmt_disp}); only behavior=domain|classical and format=yaml|text are supported"
+            );
+            let provider_format = norm_format
+                .map(str::to_string)
+                .unwrap_or_else(|| raw_format.or(path_ext).unwrap_or_default());
+            return AutoDirectAdapterInfo {
+                engine: engine.to_string(),
+                engine_label: engine_label.to_string(),
+                adapter: "mihomo_rule_provider".to_string(),
+                writable: false,
+                mounted: true,
+                provider_name,
+                provider_path,
+                provider_format,
+                mount_hint: String::new(),
+                reason,
+                singbox_version: String::new(),
+                script_installed,
+                jq_installed,
+            };
+        };
+
+        let provider_format = valid_format.to_string();
+
+        if let Err(path_err) = validate_provider_path_in_root(&provider_path, allowed_root) {
+            return AutoDirectAdapterInfo {
+                engine: engine.to_string(),
+                engine_label: engine_label.to_string(),
+                adapter: "mihomo_rule_provider".to_string(),
+                writable: false,
+                mounted: true,
+                provider_name,
+                provider_path,
+                provider_format,
+                mount_hint: String::new(),
+                reason: path_err,
+                singbox_version: String::new(),
+                script_installed,
+                jq_installed,
+            };
+        }
+
+        let writable = script_installed && jq_installed;
+        let reason = if !script_installed {
+            "未安装 /usr/sbin/zora-autodirect".to_string()
+        } else if !jq_installed {
+            "未安装 jq，AutoDirect 无法自动写入规则".to_string()
+        } else {
+            String::new()
+        };
+        AutoDirectAdapterInfo {
+            engine: engine.to_string(),
+            engine_label: engine_label.to_string(),
+            adapter: "mihomo_rule_provider".to_string(),
+            writable,
+            mounted: true,
+            provider_name,
+            provider_path,
+            provider_format,
+            mount_hint: String::new(),
+            reason,
+            singbox_version: String::new(),
+            script_installed,
+            jq_installed,
+        }
+    } else {
+        let hint_path = if validate_provider_path_syntax(&provider_path, allowed_root).is_ok() {
+            provider_path.as_str()
+        } else {
+            DEFAULT_MIHOMO_PROVIDER_PATH
+        };
+        let provider_format = yaml_fmt
+            .as_deref()
+            .and_then(normalize_mihomo_format)
+            .unwrap_or("yaml")
+            .to_string();
+        let mount_hint = build_mihomo_mount_hint(&provider_name, hint_path);
+        let reason = format!(
+            "{engine_label} 未挂载本地 file rule-provider '{provider_name}'（请在配置中挂载后即可零重启自动分流）"
+        );
+        AutoDirectAdapterInfo {
+            engine: engine.to_string(),
+            engine_label: engine_label.to_string(),
+            adapter: "mihomo_rule_provider".to_string(),
+            writable: false,
+            mounted: false,
+            provider_name,
+            provider_path,
+            provider_format,
+            mount_hint,
+            reason,
+            singbox_version: String::new(),
+            script_installed,
+            jq_installed,
+        }
+    }
+}
+
+/// Parse first `MAJOR.MINOR` semver pair from a sing-box version string (e.g.
+/// `"1.11.4"`, `"sing-box version 1.10.0-beta.1"`, `"v1.9.7"`).
+pub(crate) fn parse_singbox_semver(raw: &str) -> Option<(u32, u32)> {
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'.' {
+                let major_str = &raw[start..i];
+                i += 1;
+                let min_start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i > min_start {
+                    if let (Ok(maj), Ok(min)) =
+                        (major_str.parse::<u32>(), raw[min_start..i].parse::<u32>())
+                    {
+                        return Some((maj, min));
+                    }
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+pub(crate) fn singbox_supports_fsnotify(ver: (u32, u32)) -> bool {
+    ver.0 > 1 || (ver.0 == 1 && ver.1 >= 10)
+}
+
+/// Scan sing-box JSON `route.rule_set[]` for a `type == "local"` AutoDirect rule_set.
+/// Returns `(tag, path, format)`.
+pub(crate) fn find_singbox_autodirect_ruleset(
+    doc: &Value,
+    preferred_name: &str,
+) -> Option<(String, String, String)> {
+    let arr = doc.get("route")?.get("rule_set")?.as_array()?;
+    let mut fallback: Option<(String, String, String)> = None;
+    for item in arr {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        if obj.get("type").and_then(Value::as_str) != Some("local") {
+            continue;
+        }
+        let tag = obj
+            .get("tag")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let path = obj
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let fmt = obj
+            .get("format")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| s == "source" || s == "binary")
+            .unwrap_or_else(|| "source".to_string());
+        let resolved_tag = if tag.is_empty() {
+            preferred_name.to_string()
+        } else {
+            tag.to_string()
+        };
+        let resolved_path = path.to_string();
+        if !tag.is_empty() && tag.eq_ignore_ascii_case(preferred_name) {
+            return Some((resolved_tag, resolved_path, fmt));
+        }
+        if fallback.is_none()
+            && (is_autodirect_alias(tag, preferred_name)
+                || path.starts_with("/etc/zora/providers/"))
+        {
+            fallback = Some((resolved_tag, resolved_path, fmt));
+        }
+    }
+    fallback
+}
+
+fn find_active_singbox_ruleset(preferred_name: &str) -> Option<(String, String, String)> {
+    let procs = scan_procs();
+    let paths = singbox_config_candidates(&procs);
+
+    for path in paths {
+        if let Some(raw) = read_string_bounded(&path, 1024 * 1024) {
+            if let Ok(doc) = serde_json::from_str::<Value>(&raw) {
+                if let Some(found) = find_singbox_autodirect_ruleset(&doc, preferred_name) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn build_singbox_mount_hint(provider_name: &str, provider_path: &str) -> String {
+    serde_json::to_string_pretty(&json!({
+        "route": {
+            "rule_set": [{
+                "tag": provider_name,
+                "type": "local",
+                "format": "source",
+                "path": provider_path,
+            }],
+            "rules": [{
+                "rule_set": [provider_name],
+                "outbound": "direct",
+            }],
+        }
+    }))
+    .unwrap_or_default()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_singbox_adapter_info(
+    engine: &str,
+    engine_label: &str,
+    singbox_version: &str,
+    matched_ruleset: Option<(String, String, String)>,
+    preferred_name: &str,
+    cfg_provider_path: Option<&str>,
+    script_installed: bool,
+    jq_installed: bool,
+    singbox_bin_installed: bool,
+) -> AutoDirectAdapterInfo {
+    build_singbox_adapter_info_in_root(
+        engine,
+        engine_label,
+        singbox_version,
+        matched_ruleset,
+        preferred_name,
+        cfg_provider_path,
+        script_installed,
+        jq_installed,
+        singbox_bin_installed,
+        Path::new(ALLOWED_PROVIDER_ROOT),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_singbox_adapter_info_in_root(
+    engine: &str,
+    engine_label: &str,
+    singbox_version: &str,
+    matched_ruleset: Option<(String, String, String)>,
+    preferred_name: &str,
+    cfg_provider_path: Option<&str>,
+    script_installed: bool,
+    jq_installed: bool,
+    singbox_bin_installed: bool,
+    allowed_root: &Path,
+) -> AutoDirectAdapterInfo {
+    let parsed_ver = parse_singbox_semver(singbox_version);
+    let (mounted, provider_name, rs_path, provider_format) = match matched_ruleset {
+        Some((tag, path, fmt)) => (true, tag, Some(path), fmt),
+        None => (false, preferred_name.to_string(), None, "source".to_string()),
+    };
+    let provider_path = cfg_provider_path
+        .map(str::to_string)
+        .or(rs_path)
+        .unwrap_or_else(|| DEFAULT_SINGBOX_PROVIDER_PATH.to_string());
+    let hint_path = if validate_provider_path_syntax(&provider_path, allowed_root).is_ok() {
+        provider_path.as_str()
+    } else {
+        DEFAULT_SINGBOX_PROVIDER_PATH
+    };
+
+    match parsed_ver {
+        None => {
+            let mount_hint = if mounted {
+                String::new()
+            } else {
+                build_singbox_mount_hint(&provider_name, hint_path)
+            };
+            return AutoDirectAdapterInfo {
+                engine: engine.to_string(),
+                engine_label: engine_label.to_string(),
+                adapter: "singbox_rule_set".to_string(),
+                writable: false,
+                mounted,
+                provider_name,
+                provider_path,
+                provider_format,
+                mount_hint,
+                reason: "Unable to determine sing-box version; sing-box >= 1.10 is required for fsnotify auto-reload of local rule_set".to_string(),
+                singbox_version: singbox_version.to_string(),
+                script_installed,
+                jq_installed,
+            };
+        }
+        Some(v) if !singbox_supports_fsnotify(v) => {
+            let mount_hint = if mounted {
+                String::new()
+            } else {
+                build_singbox_mount_hint(&provider_name, hint_path)
+            };
+            let ver_trimmed = singbox_version.trim();
+            let ver_display = ver_trimmed
+                .strip_prefix("sing-box")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(ver_trimmed);
+            return AutoDirectAdapterInfo {
+                engine: engine.to_string(),
+                engine_label: engine_label.to_string(),
+                adapter: "singbox_rule_set".to_string(),
+                writable: false,
+                mounted,
+                provider_name,
+                provider_path,
+                provider_format,
+                mount_hint,
+                reason: format!(
+                    "sing-box {ver_display} < 1.10 does not support fsnotify auto-reload for local rule_set; upgrade to >= 1.10"
+                ),
+                singbox_version: singbox_version.to_string(),
+                script_installed,
+                jq_installed,
+            };
+        }
+        Some(_) => {}
+    }
+
+    if mounted {
+        if let Err(path_err) = validate_provider_path_in_root(&provider_path, allowed_root) {
+            return AutoDirectAdapterInfo {
+                engine: engine.to_string(),
+                engine_label: engine_label.to_string(),
+                adapter: "singbox_rule_set".to_string(),
+                writable: false,
+                mounted: true,
+                provider_name,
+                provider_path,
+                provider_format,
+                mount_hint: String::new(),
+                reason: path_err,
+                singbox_version: singbox_version.to_string(),
+                script_installed,
+                jq_installed,
+            };
+        }
+        let needs_sb_bin = provider_format == "binary" && !singbox_bin_installed;
+        let writable = script_installed && jq_installed && !needs_sb_bin;
+        let reason = if needs_sb_bin {
+            "sing-box 二进制未安装，无法编译 binary 格式 rule_set".to_string()
+        } else if !script_installed {
+            "未安装 /usr/sbin/zora-autodirect".to_string()
+        } else if !jq_installed {
+            "未安装 jq，AutoDirect 无法自动写入规则".to_string()
+        } else {
+            String::new()
+        };
+        AutoDirectAdapterInfo {
+            engine: engine.to_string(),
+            engine_label: engine_label.to_string(),
+            adapter: "singbox_rule_set".to_string(),
+            writable,
+            mounted: true,
+            provider_name,
+            provider_path,
+            provider_format,
+            mount_hint: String::new(),
+            reason,
+            singbox_version: singbox_version.to_string(),
+            script_installed,
+            jq_installed,
+        }
+    } else {
+        let mount_hint = build_singbox_mount_hint(&provider_name, hint_path);
+        let reason = format!(
+            "sing-box 未挂载本地 rule_set '{provider_name}'（请在 route.rule_set 中挂载 type=local 指向 {hint_path}）"
+        );
+        AutoDirectAdapterInfo {
+            engine: engine.to_string(),
+            engine_label: engine_label.to_string(),
+            adapter: "singbox_rule_set".to_string(),
+            writable: false,
+            mounted: false,
+            provider_name,
+            provider_path,
+            provider_format,
+            mount_hint,
+            reason,
+            singbox_version: singbox_version.to_string(),
+            script_installed,
+            jq_installed,
+        }
     }
 }
 
@@ -2912,6 +3955,673 @@ mod tests {
         assert!(!filtered_doms.contains(&"sub.skip-me.test"));
         assert!(!filtered_doms.contains(&"routed-by-hand.test"));
         assert!(filtered_doms.contains(&"still-found.test"));
+
+        srv.await.unwrap();
+    }
+
+    #[test]
+    fn test_mihomo_and_singbox_autodirect_adapter_helpers() {
+        // 1. Mihomo provider matching & YAML path extraction
+        let provs = json!({
+            "remote-cn": { "vehicleType": "HTTP", "behavior": "domain", "format": "yaml" },
+            "zora_autodirect": { "vehicleType": "File", "behavior": "domain", "format": "text" }
+        });
+        assert_eq!(
+            match_mihomo_rule_provider(provs.as_object().unwrap(), "zora-autodirect"),
+            Some(MihomoRuleProviderMatch {
+                name: "zora_autodirect".to_string(),
+                behavior: Some("domain".to_string()),
+                format: Some("text".to_string()),
+                path: None,
+            })
+        );
+
+        let provs_http_only = json!({
+            "zora-autodirect": { "vehicleType": "HTTP", "behavior": "domain", "format": "yaml" }
+        });
+        assert_eq!(
+            match_mihomo_rule_provider(provs_http_only.as_object().unwrap(), "zora-autodirect"),
+            None
+        );
+
+        let yaml = "\
+rule-providers:
+  other:
+    type: http
+    path: ./other.yaml
+  zora-autodirect:
+    type: file
+    behavior: domain
+    format: yaml
+    path: /etc/zora/providers/custom-ad.yaml # comment
+rules:
+  - RULE-SET,zora-autodirect,DIRECT
+";
+        assert_eq!(
+            extract_yaml_rule_provider_info(yaml, "zora-autodirect"),
+            Some(MihomoYamlProviderHint {
+                path: Some("/etc/zora/providers/custom-ad.yaml".to_string()),
+                behavior: Some("domain".to_string()),
+                format: Some("yaml".to_string()),
+            })
+        );
+
+        let mounted = build_mihomo_adapter_info(
+            "mihomo",
+            "Mihomo",
+            provs.as_object(),
+            Some(MihomoYamlProviderHint {
+                path: Some("/etc/zora/providers/custom-ad.yaml".to_string()),
+                behavior: Some("domain".to_string()),
+                format: Some("yaml".to_string()),
+            }),
+            "zora-autodirect",
+            None,
+            true,
+            true,
+        );
+        assert_eq!(mounted.adapter, "mihomo_rule_provider");
+        assert!(mounted.mounted);
+        assert!(mounted.writable);
+        assert_eq!(mounted.provider_name, "zora_autodirect");
+        assert_eq!(mounted.provider_path, "/etc/zora/providers/custom-ad.yaml");
+        assert_eq!(mounted.provider_format, "text");
+        assert!(mounted.mount_hint.is_empty());
+
+        let unmounted = build_mihomo_adapter_info(
+            "mihomo",
+            "Nikki",
+            provs_http_only.as_object(),
+            None,
+            "zora-autodirect",
+            None,
+            true,
+            true,
+        );
+        assert!(!unmounted.mounted);
+        assert!(!unmounted.writable);
+        assert!(unmounted.mount_hint.contains("RULE-SET,zora-autodirect,DIRECT"));
+        assert!(unmounted
+            .mount_hint
+            .contains("SAFE_PATHS=/etc/zora/providers"));
+        assert!(!unmounted
+            .mount_hint
+            .contains("or place file under Mihomo home dir"));
+        assert!(unmounted
+            .mount_hint
+            .contains("path: /etc/zora/providers/autodirect.yaml"));
+        assert!(!unmounted.reason.is_empty());
+
+        // 2. sing-box semver & fsnotify >= 1.10
+        assert_eq!(parse_singbox_semver("1.9.7"), Some((1, 9)));
+        assert!(!singbox_supports_fsnotify((1, 9)));
+        assert_eq!(
+            parse_singbox_semver("sing-box version 1.10.0-beta.1"),
+            Some((1, 10))
+        );
+        assert!(singbox_supports_fsnotify((1, 10)));
+        assert_eq!(parse_singbox_semver("v1.11.4"), Some((1, 11)));
+        assert!(singbox_supports_fsnotify((1, 11)));
+        assert!(singbox_supports_fsnotify((2, 0)));
+
+        // 3. sing-box rule_set matching + mounted / unmounted / version < 1.10
+        let sb_doc = json!({
+            "route": {
+                "rule_set": [
+                    { "tag": "geosite-cn", "type": "remote", "format": "binary", "url": "https://example.invalid/cn.srs" },
+                    { "tag": "zora-autodirect", "type": "local", "format": "source", "path": "/etc/zora/providers/autodirect.json" }
+                ]
+            }
+        });
+        let found_rs = find_singbox_autodirect_ruleset(&sb_doc, "zora-autodirect");
+        assert_eq!(
+            found_rs,
+            Some((
+                "zora-autodirect".to_string(),
+                "/etc/zora/providers/autodirect.json".to_string(),
+                "source".to_string()
+            ))
+        );
+
+        let sb_ok = build_singbox_adapter_info(
+            "singbox",
+            "sing-box",
+            "1.11.4",
+            found_rs.clone(),
+            "zora-autodirect",
+            None,
+            true,
+            true,
+            false,
+        );
+        assert_eq!(sb_ok.adapter, "singbox_rule_set");
+        assert!(sb_ok.mounted);
+        assert!(sb_ok.writable);
+        assert_eq!(sb_ok.singbox_version, "1.11.4");
+
+        // Binary format requires sing-box binary
+        let sb_bin_missing = build_singbox_adapter_info(
+            "singbox",
+            "sing-box",
+            "1.11.4",
+            Some((
+                "zora-autodirect".to_string(),
+                "/etc/zora/providers/autodirect.srs".to_string(),
+                "binary".to_string(),
+            )),
+            "zora-autodirect",
+            None,
+            true,
+            true,
+            false,
+        );
+        assert!(sb_bin_missing.mounted);
+        assert!(!sb_bin_missing.writable);
+
+        // sing-box < 1.10 rejects writable even when mounted
+        let sb_old = build_singbox_adapter_info(
+            "singbox",
+            "sing-box",
+            "1.9.8",
+            found_rs,
+            "zora-autodirect",
+            None,
+            true,
+            true,
+            true,
+        );
+        assert!(sb_old.mounted);
+        assert!(!sb_old.writable);
+        assert!(sb_old.reason.contains("1.9.8"));
+        assert!(sb_old.reason.contains("< 1.10"));
+
+        // Unmounted sing-box provides JSON mount_hint
+        let sb_unmounted = build_singbox_adapter_info(
+            "singbox",
+            "sing-box",
+            "1.11.4",
+            None,
+            "zora-autodirect",
+            None,
+            true,
+            true,
+            true,
+        );
+        assert!(!sb_unmounted.mounted);
+        assert!(!sb_unmounted.writable);
+        assert!(sb_unmounted.mount_hint.contains("\"rule_set\""));
+        assert!(sb_unmounted.mount_hint.contains("zora-autodirect"));
+    }
+
+    #[test]
+    fn test_provider_path_validation_confinement_and_symlinks() {
+        // Syntactic rejections
+        for bad in [
+            "",
+            "/etc/zora/providers",
+            "/etc/zora/providers/",
+            "/etc/zora/providers-evil/a.yaml",
+            "autodirect.yaml",
+            "./autodirect.yaml",
+            "providers/autodirect.yaml",
+            "/etc/passwd",
+            "/etc/mihomo/providers/autodirect.yaml",
+            "/etc/zora/providers/../passwd",
+            "/etc/zora/providers/sub/../../passwd",
+            "/etc/zora/providers/./autodirect.yaml",
+            "/etc/zora/providers//autodirect.yaml",
+            "/etc/zora/providers/sub/",
+            "/etc/zora/providers/a\"b.yaml",
+            "/etc/zora/providers/a'b.yaml",
+            "/etc/zora/providers/a\\b.yaml",
+            "/etc/zora/providers/a b.yaml",
+            "/etc/zora/providers/a\tb.yaml",
+            "/etc/zora/providers/a\nb.yaml",
+            "/etc/zora/providers/a\rb.yaml",
+            "/etc/zora/providers/a\x07b.yaml",
+            "/etc/zora/providers/a\x7fb.yaml",
+            "/etc/zora/providers/a;id.yaml",
+            "/etc/zora/providers/a|id.yaml",
+            "/etc/zora/providers/a$HOME.yaml",
+            "/etc/zora/providers/a`id`.yaml",
+        ] {
+            assert!(
+                !valid_provider_path(bad),
+                "valid_provider_path must reject {bad:?}"
+            );
+        }
+
+        // > 256 bytes rejected
+        let too_long = format!("/etc/zora/providers/{}.yaml", "a".repeat(250));
+        assert!(!valid_provider_path(&too_long));
+
+        // Valid paths under /etc/zora/providers/
+        assert!(valid_provider_path("/etc/zora/providers/autodirect.yaml"));
+        assert!(valid_provider_path("/etc/zora/providers/sub/autodirect.json"));
+
+        // Filesystem / symlink / regular-file validation in isolated TestDir
+        let dir = TestDir::new("provider-confinement");
+        let root = dir.path().join("providers");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        let regular = root.join("autodirect.yaml");
+        fs::write(&regular, "payload:\n").unwrap();
+        assert!(
+            validate_provider_path_in_root(&regular.to_string_lossy(), &root).is_ok(),
+            "existing regular file under root must pass"
+        );
+
+        // New (not-yet-existing) filename under root and nested subdir must pass
+        let new_file = root.join("fresh.json");
+        assert!(validate_provider_path_in_root(&new_file.to_string_lossy(), &root).is_ok());
+        let nested_new = root.join("sub").join("fresh.yaml");
+        assert!(validate_provider_path_in_root(&nested_new.to_string_lossy(), &root).is_ok());
+
+        // Directory target must be rejected
+        let sub_dir = root.join("adir");
+        fs::create_dir_all(&sub_dir).unwrap();
+        assert!(validate_provider_path_in_root(&sub_dir.to_string_lossy(), &root).is_err());
+
+        // Outside file rejected
+        let ext_file = outside.join("secret.yaml");
+        fs::write(&ext_file, "secret").unwrap();
+        assert!(validate_provider_path_in_root(&ext_file.to_string_lossy(), &root).is_err());
+
+        #[cfg(unix)]
+        {
+            // Symlink target pointing outside root -> rejected
+            let sym_out = root.join("sym-out.yaml");
+            std::os::unix::fs::symlink(&ext_file, &sym_out).unwrap();
+            assert!(validate_provider_path_in_root(&sym_out.to_string_lossy(), &root).is_err());
+
+            // Symlink target pointing inside root -> rejected
+            let sym_in = root.join("sym-in.yaml");
+            std::os::unix::fs::symlink(&regular, &sym_in).unwrap();
+            assert!(validate_provider_path_in_root(&sym_in.to_string_lossy(), &root).is_err());
+
+            // Dangling symlink target -> rejected
+            let sym_dangling = root.join("sym-dangling.yaml");
+            std::os::unix::fs::symlink(outside.join("nonexistent.yaml"), &sym_dangling).unwrap();
+            assert!(
+                validate_provider_path_in_root(&sym_dangling.to_string_lossy(), &root).is_err()
+            );
+
+            // Symlink parent directory -> rejected (even for non-existent child)
+            let sym_parent = root.join("sym-parent");
+            std::os::unix::fs::symlink(&outside, &sym_parent).unwrap();
+            let under_sym_parent = sym_parent.join("new.yaml");
+            assert!(
+                validate_provider_path_in_root(&under_sym_parent.to_string_lossy(), &root).is_err()
+            );
+
+            // Symlinked allowed_root -> rejected
+            let sym_root = dir.path().join("sym-providers");
+            std::os::unix::fs::symlink(&outside, &sym_root).unwrap();
+            let under_sym_root = sym_root.join("autodirect.yaml");
+            assert!(
+                validate_provider_path_in_root(&under_sym_root.to_string_lossy(), &sym_root)
+                    .is_err()
+            );
+
+            // Mounted Mihomo & sing-box adapters reject symlink target -> mounted=true, writable=false
+            let provs = json!({
+                "zora-autodirect": {
+                    "vehicleType": "File",
+                    "behavior": "domain",
+                    "format": "YamlRule",
+                    "path": sym_out.to_string_lossy().to_string(),
+                }
+            });
+            let m_sym = build_mihomo_adapter_info_in_root(
+                "mihomo",
+                "Mihomo",
+                provs.as_object(),
+                None,
+                "zora-autodirect",
+                None,
+                true,
+                true,
+                &root,
+            );
+            assert!(m_sym.mounted);
+            assert!(!m_sym.writable);
+            assert!(m_sym.reason.contains("symlink"));
+
+            let sb_sym = build_singbox_adapter_info_in_root(
+                "singbox",
+                "sing-box",
+                "1.14.12",
+                Some((
+                    "zora-autodirect".to_string(),
+                    sym_out.to_string_lossy().to_string(),
+                    "source".to_string(),
+                )),
+                "zora-autodirect",
+                None,
+                true,
+                true,
+                true,
+                &root,
+            );
+            assert!(sb_sym.mounted);
+            assert!(!sb_sym.writable);
+            assert!(sb_sym.reason.contains("symlink"));
+        }
+    }
+
+    #[test]
+    fn test_mihomo_strict_behavior_format_and_path_validation() {
+        let mk_provs = |beh: Option<&str>, fmt: Option<&str>, path: Option<&str>| {
+            let mut obj = Map::new();
+            obj.insert("vehicleType".to_string(), json!("File"));
+            if let Some(b) = beh {
+                obj.insert("behavior".to_string(), json!(b));
+            }
+            if let Some(f) = fmt {
+                obj.insert("format".to_string(), json!(f));
+            }
+            if let Some(p) = path {
+                obj.insert("path".to_string(), json!(p));
+            }
+            let mut m = Map::new();
+            m.insert("zora-autodirect".to_string(), Value::Object(obj));
+            m
+        };
+
+        // behavior="ipcidr" -> mounted=true, writable=false
+        let p_ipcidr = mk_provs(
+            Some("ipcidr"),
+            Some("yaml"),
+            Some("/etc/zora/providers/autodirect.yaml"),
+        );
+        let r_ipcidr = build_mihomo_adapter_info(
+            "mihomo",
+            "Mihomo",
+            Some(&p_ipcidr),
+            None,
+            "zora-autodirect",
+            None,
+            true,
+            true,
+        );
+        assert!(r_ipcidr.mounted);
+        assert!(!r_ipcidr.writable);
+        assert!(r_ipcidr.reason.contains("ipcidr"));
+
+        // missing/unknown behavior -> mounted=true, writable=false
+        let p_nobeh = mk_provs(None, Some("yaml"), Some("/etc/zora/providers/autodirect.yaml"));
+        let r_nobeh = build_mihomo_adapter_info(
+            "mihomo",
+            "Mihomo",
+            Some(&p_nobeh),
+            None,
+            "zora-autodirect",
+            None,
+            true,
+            true,
+        );
+        assert!(r_nobeh.mounted);
+        assert!(!r_nobeh.writable);
+
+        // format="mrs" and format="MrsRule" -> mounted=true, writable=false, NEVER coerced to yaml
+        for bad_fmt in ["mrs", "MrsRule", "mrsrule", "json"] {
+            let p = mk_provs(
+                Some("domain"),
+                Some(bad_fmt),
+                Some("/etc/zora/providers/autodirect.mrs"),
+            );
+            let r = build_mihomo_adapter_info(
+                "mihomo",
+                "Mihomo",
+                Some(&p),
+                None,
+                "zora-autodirect",
+                None,
+                true,
+                true,
+            );
+            assert!(r.mounted, "format={bad_fmt} should be mounted");
+            assert!(!r.writable, "format={bad_fmt} must not be writable");
+            assert_ne!(
+                r.provider_format, "yaml",
+                "format={bad_fmt} must never be coerced to yaml"
+            );
+            assert!(r.reason.contains("Unsupported Mihomo rule-provider"));
+        }
+
+        // .mrs path extension with absent format -> mounted=true, writable=false
+        let p_mrs_ext = mk_provs(Some("domain"), None, Some("/etc/zora/providers/autodirect.mrs"));
+        let r_mrs_ext = build_mihomo_adapter_info(
+            "mihomo",
+            "Mihomo",
+            Some(&p_mrs_ext),
+            None,
+            "zora-autodirect",
+            None,
+            true,
+            true,
+        );
+        assert!(r_mrs_ext.mounted);
+        assert!(!r_mrs_ext.writable);
+        assert_ne!(r_mrs_ext.provider_format, "yaml");
+
+        // Supported combinations: domain/classical x YamlRule/TextRule/yaml/yml/text -> writable=true
+        for (beh, fmt, expected_norm) in [
+            ("domain", "YamlRule", "yaml"),
+            ("Domain", "yaml", "yaml"),
+            ("domain", "yml", "yaml"),
+            ("domain", "TextRule", "text"),
+            ("Classical", "text", "text"),
+            ("classical", "TextRule", "text"),
+        ] {
+            let p = mk_provs(
+                Some(beh),
+                Some(fmt),
+                Some("/etc/zora/providers/autodirect.yaml"),
+            );
+            let r = build_mihomo_adapter_info(
+                "mihomo",
+                "Mihomo",
+                Some(&p),
+                None,
+                "zora-autodirect",
+                None,
+                true,
+                true,
+            );
+            assert!(r.mounted, "beh={beh} fmt={fmt} should be mounted");
+            assert!(r.writable, "beh={beh} fmt={fmt} should be writable: {}", r.reason);
+            assert_eq!(r.provider_format, expected_norm);
+        }
+
+        // Mounted provider with path outside /etc/zora/providers/ -> mounted=true, writable=false
+        let p_outside = mk_provs(
+            Some("domain"),
+            Some("YamlRule"),
+            Some("/etc/mihomo/providers/autodirect.yaml"),
+        );
+        let r_outside = build_mihomo_adapter_info(
+            "mihomo",
+            "Mihomo",
+            Some(&p_outside),
+            None,
+            "zora-autodirect",
+            None,
+            true,
+            true,
+        );
+        assert!(r_outside.mounted);
+        assert!(!r_outside.writable);
+        assert!(r_outside.reason.contains("/etc/zora/providers/"));
+    }
+
+    #[test]
+    fn test_singbox_version_fail_closed_and_mount_hint_escaping() {
+        let valid_rs = Some((
+            "zora-autodirect".to_string(),
+            "/etc/zora/providers/autodirect.json".to_string(),
+            "source".to_string(),
+        ));
+
+        // Unknown version -> writable=false, reason distinguishes unknown version (no "< 1.10")
+        for unk_ver in ["", "   ", "dev-snapshot"] {
+            let r = build_singbox_adapter_info(
+                "singbox",
+                "sing-box",
+                unk_ver,
+                valid_rs.clone(),
+                "zora-autodirect",
+                None,
+                true,
+                true,
+                true,
+            );
+            assert!(r.mounted);
+            assert!(!r.writable);
+            assert!(
+                r.reason.contains("Unable to determine sing-box version"),
+                "unexpected unknown-version reason: {}",
+                r.reason
+            );
+            assert!(
+                !r.reason.contains("< 1.10"),
+                "unknown-version reason must not contain '< 1.10': {}",
+                r.reason
+            );
+        }
+
+        // Known < 1.10 -> writable=false with version + "< 1.10"
+        let r_old = build_singbox_adapter_info(
+            "singbox",
+            "sing-box",
+            "1.9.7",
+            valid_rs.clone(),
+            "zora-autodirect",
+            None,
+            true,
+            true,
+            true,
+        );
+        assert!(r_old.mounted);
+        assert!(!r_old.writable);
+        assert!(r_old.reason.contains("1.9.7"));
+        assert!(r_old.reason.contains("< 1.10"));
+
+        // >= 1.10 (1.14.12) -> writable=true
+        let r_ok = build_singbox_adapter_info(
+            "singbox",
+            "sing-box",
+            "1.14.12",
+            valid_rs,
+            "zora-autodirect",
+            None,
+            true,
+            true,
+            true,
+        );
+        assert!(r_ok.mounted);
+        assert!(r_ok.writable);
+        assert!(r_ok.reason.is_empty());
+
+        // Mounted sing-box with path outside /etc/zora/providers/ -> mounted=true, writable=false
+        let r_outside = build_singbox_adapter_info(
+            "singbox",
+            "sing-box",
+            "1.14.12",
+            Some((
+                "zora-autodirect".to_string(),
+                "/etc/sing-box/autodirect.json".to_string(),
+                "source".to_string(),
+            )),
+            "zora-autodirect",
+            None,
+            true,
+            true,
+            true,
+        );
+        assert!(r_outside.mounted);
+        assert!(!r_outside.writable);
+        assert!(r_outside.reason.contains("/etc/zora/providers/"));
+
+        // build_singbox_mount_hint properly JSON-escapes quotes, backslashes, and newlines
+        let tricky_name = "bad\"name\\with\nline";
+        let tricky_path = "/etc/zora/providers/a\"b\\c\nd.json";
+        let hint = build_singbox_mount_hint(tricky_name, tricky_path);
+        let parsed: Value = serde_json::from_str(&hint).expect("mount_hint must be valid JSON");
+        assert_eq!(parsed["route"]["rule_set"][0]["tag"], tricky_name);
+        assert_eq!(parsed["route"]["rule_set"][0]["path"], tricky_path);
+        assert_eq!(parsed["route"]["rules"][0]["rule_set"][0], tricky_name);
+        assert_eq!(parsed["route"]["rules"][0]["outbound"], "direct");
+    }
+
+    #[tokio::test]
+    async fn test_rpc_autodirectstatus_mihomo_mounted_vs_unmounted() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let dir = TestDir::new("ad-status-mihomo");
+        let state = dir.path().join("state");
+        let tmp = dir.path().join("tmp");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+
+        let mounted_body = r#"{"providers":{"zora-autodirect":{"vehicleType":"File","behavior":"domain","format":"yaml"}}}"#;
+        let unmounted_body = r#"{"providers":{"other":{"vehicleType":"HTTP","behavior":"domain"}}}"#;
+
+        let srv = tokio::spawn(async move {
+            for body in [mounted_body, unmounted_body] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        fs::write(
+            tmp.join("zora-proxy-engine.json"),
+            json!({
+                "engine": "mihomo",
+                "label": "Mihomo",
+                "api": format!("http://{addr}"),
+                "clash_api": format!("http://{addr}")
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let disp = build_policy_dispatcher(&state, &tmp).await;
+
+        let s1 = disp.rpc_autodirectstatus().await;
+        assert_eq!(s1["success"], true);
+        assert_eq!(s1["running"], true);
+        assert_eq!(s1["engine"], "mihomo");
+        assert_eq!(s1["engine_label"], "Mihomo");
+        assert_eq!(s1["adapter"], "mihomo_rule_provider");
+        assert_eq!(s1["mounted"], true);
+        assert_eq!(s1["provider_name"], "zora-autodirect");
+        assert_eq!(s1["provider_format"], "yaml");
+        assert_eq!(s1["mount_hint"], "");
+        assert!(s1["script_installed"].is_boolean());
+        assert!(s1["jq_installed"].is_boolean());
+
+        let s2 = disp.rpc_autodirectstatus().await;
+        assert_eq!(s2["success"], true);
+        assert_eq!(s2["adapter"], "mihomo_rule_provider");
+        assert_eq!(s2["mounted"], false);
+        assert_eq!(s2["writable"], false);
+        assert!(s2["mount_hint"]
+            .as_str()
+            .unwrap()
+            .contains("RULE-SET,zora-autodirect,DIRECT"));
 
         srv.await.unwrap();
     }

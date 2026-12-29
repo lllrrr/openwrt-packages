@@ -441,7 +441,7 @@ impl ZoraDispatcher {
         let mut hourly_buckets = [(0u64, 0u64); 24];
         let mut daily_buckets: HashMap<String, (u64, u64)> = HashMap::new();
 
-        if let Ok(file) = File::open(self.state_path("login.log")) {
+        if let Some(file) = self.open_login_log() {
             let mut reader = BufReader::with_capacity(TELEMETRY_STREAM_BUF, file);
             let mut line = String::new();
             let mut bytes_read = 0u64;
@@ -1300,7 +1300,7 @@ impl ZoraDispatcher {
                 "engine": "none",
                 "range": rng,
                 "show_stale": show_stale,
-                "reason": "未检测到 Honk / OpenClash / sing-box 代理内核，无法采集代理节点与出口组消耗",
+                "reason": "未检测到 Honk / Mihomo / OpenClash / sing-box 代理内核，无法采集代理节点与出口组消耗",
                 "stale_groups": 0,
                 "stale_nodes": 0,
                 "stale_count": 0,
@@ -1312,7 +1312,7 @@ impl ZoraDispatcher {
         }
 
         let st: AppStatsLedgerSlim =
-            read_json_typed(&self.state_path("appstats.json")).unwrap_or_default();
+            read_json_typed(&self.appstats_read_path()).unwrap_or_default();
         let raw_budgets = self
             .cache
             .load_object_or_empty(&self.state_path("proxy_budget.json"));
@@ -3326,6 +3326,48 @@ mod tests {
         let sum_fail: u64 = daily.iter().map(|d| d["fail"].as_u64().unwrap()).sum();
         assert_eq!(sum_ok, 2);
         assert_eq!(sum_fail, 2);
+    }
+
+    #[tokio::test]
+    async fn test_rpc_trend_prefers_hot_tmpfs_login_log() {
+        let dir = TestDir::new("trend-hot");
+        let state = dir.path().join("state");
+        let tmp = dir.path().join("tmp");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+
+        let now = now_unix_secs() as i64;
+        fs::write(
+            state.join("login.log"),
+            format!("{}|ssh|failure|192.168.1.20\n", now - 100),
+        )
+        .unwrap();
+
+        let disp = build_telemetry_dispatcher(&state, &tmp).await;
+
+        // Empty tmpfs file (len == 0) must fall back to checkpointed state login.log.
+        fs::write(tmp.join("zora-login.log"), "").unwrap();
+        let fallback = disp.rpc_trend();
+        assert_eq!(fallback["success"], true);
+        let fb_hourly = fallback["hourly"].as_array().unwrap();
+        assert_eq!(fb_hourly[23]["ok"], 0);
+        assert_eq!(fb_hourly[23]["fail"], 1);
+
+        // Non-empty tmpfs zora-login.log takes precedence over checkpointed state login.log.
+        fs::write(
+            tmp.join("zora-login.log"),
+            format!(
+                "{}|luci|success|192.168.1.10\n{}|luci|success|192.168.1.11\n",
+                now - 50,
+                now - 40,
+            ),
+        )
+        .unwrap();
+        let hot = disp.rpc_trend();
+        assert_eq!(hot["success"], true);
+        let hot_hourly = hot["hourly"].as_array().unwrap();
+        assert_eq!(hot_hourly[23]["ok"], 2);
+        assert_eq!(hot_hourly[23]["fail"], 0);
     }
 
     #[tokio::test]

@@ -32,7 +32,7 @@ use crate::params::{param_csv, param_json_obj, param_str};
 use crate::rpc::{is_non_proxy_ob, ZoraDispatcher};
 use crate::state::{
     now_unix_secs, pid_alive, proc_find_pid_by_cmdline, read_arp_entries, read_dhcp_leases,
-    read_string_bounded, scan_procs, udp_port_listening,
+    read_string_bounded, read_uci_option, read_uci_section_exists, scan_procs, udp_port_listening,
 };
 use crate::write_util::{
     append_evlog, http_download_to_file, is_trusted_proxy_target, load_trusted_proxy_cidrs,
@@ -45,7 +45,48 @@ const GEOIP_DL_TIMEOUT_SECS: u64 = 180;
 const LOOPBACK_HTTP_TIMEOUT: Duration = Duration::from_secs(3);
 const UAPI_TIMEOUT: Duration = Duration::from_secs(2);
 const WG_INIT_SCRIPT: &str = "/etc/init.d/wg-home";
+const WG_GO_INIT_SCRIPT: &str = "/etc/init.d/wg-go";
 const AUTODIRECT_BIN: &str = "/usr/sbin/zora-autodirect";
+
+fn rc_d_has_start_link(rc_dir: &Path, service_name: &str) -> bool {
+    let Ok(entries) = fs::read_dir(rc_dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(s) = name.to_str() else {
+            continue;
+        };
+        if s.starts_with('S') && s.ends_with(service_name) && s.len() > 1 + service_name.len() {
+            let mid = &s[1..s.len() - service_name.len()];
+            if mid.bytes().all(|b| b.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Fast, zero-fork WireGuard boot-autostart probe.
+pub(crate) fn probe_wg_autostart_enabled(uci_dir: &Path) -> bool {
+    let rc_dir = Path::new("/etc/rc.d");
+    if Path::new(WG_INIT_SCRIPT).exists() {
+        return rc_d_has_start_link(rc_dir, "wg-home");
+    }
+    if Path::new(WG_GO_INIT_SCRIPT).exists() {
+        return rc_d_has_start_link(rc_dir, "wg-go");
+    }
+    if Path::new("/sys/class/net/wg0").exists() {
+        let net_uci = uci_dir.join("network");
+        if read_uci_section_exists(&net_uci, "wg0") {
+            return read_uci_option(&net_uci, "wg0", "disabled")
+                .as_deref()
+                .map(str::trim)
+                != Some("1");
+        }
+    }
+    false
+}
 
 static GEOIP_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -91,7 +132,7 @@ impl ZoraDispatcher {
 
         let info = self.honk.detect_engine().await;
         if info.engine == "none" {
-            return err_running("未检测到 Honk / OpenClash / sing-box 代理内核");
+            return err_running("未检测到 Honk / Mihomo / OpenClash / sing-box 代理内核");
         }
 
         let has_clash = !info.clash_addr.is_empty();
@@ -364,7 +405,8 @@ impl ZoraDispatcher {
         }
 
         let appstat_path = self.state_path("appstats.json");
-        let mut st = read_json_object_fresh(&appstat_path);
+        let appstat_tmp = self.tmp_path("zora-appstats.json");
+        let mut st = read_json_object_fresh(&self.appstats_read_path());
 
         if mode == "all" {
             let rg = obj_len(st.get("proxy"));
@@ -378,7 +420,9 @@ impl ZoraDispatcher {
             if let Err(e) = write_json_atomic(&appstat_path, &Value::Object(st), 0o644) {
                 return err_running(format!("cannot save appstats: {e}"));
             }
+            let _ = fs::remove_file(&appstat_tmp);
             self.invalidate_path(&appstat_path);
+            self.invalidate_path(&appstat_tmp);
             append_evlog(
                 &self.cfg.tmp_dir,
                 "info",
@@ -415,7 +459,9 @@ impl ZoraDispatcher {
         if let Err(e) = write_json_atomic(&appstat_path, &Value::Object(st), 0o644) {
             return err_running(format!("cannot save appstats: {e}"));
         }
+        let _ = fs::remove_file(&appstat_tmp);
         self.invalidate_path(&appstat_path);
+        self.invalidate_path(&appstat_tmp);
 
         let bpath = self.state_path("proxy_budget.json");
         let mut removed_budgets = 0usize;
@@ -534,6 +580,40 @@ impl ZoraDispatcher {
                     }
                 }
 
+                if let Some(pv) = target_obj.get("provider_name") {
+                    let Some(ps) = pv.as_str() else {
+                        return err_running("invalid provider_name");
+                    };
+                    let trimmed = ps.trim();
+                    if trimmed.is_empty() {
+                        raw.remove("provider_name");
+                    } else if valid_provider_name(trimmed) {
+                        raw.insert(
+                            "provider_name".to_string(),
+                            Value::String(trimmed.to_string()),
+                        );
+                    } else {
+                        return err_running("invalid provider_name");
+                    }
+                }
+
+                if let Some(ppv) = target_obj.get("provider_path") {
+                    let Some(pps) = ppv.as_str() else {
+                        return err_running("invalid provider_path");
+                    };
+                    let trimmed = pps.trim();
+                    if trimmed.is_empty() {
+                        raw.remove("provider_path");
+                    } else {
+                        match crate::rpc_policy::validate_provider_path_on_disk(trimmed) {
+                            Ok(valid) => {
+                                raw.insert("provider_path".to_string(), Value::String(valid));
+                            }
+                            Err(msg) => return err_running(format!("invalid provider_path: {msg}")),
+                        }
+                    }
+                }
+
                 let normalized = normalize_autodirect_cfg(&raw);
                 if let Err(e) = write_json_atomic(&cpath, &normalized, 0o644) {
                     return err_running(format!("cannot save autodirect config: {e}"));
@@ -628,7 +708,8 @@ impl ZoraDispatcher {
                 }
                 let lower = target.to_ascii_lowercase();
                 let fpath = self.state_path("final_seen.json");
-                let mut fw = read_json_object_fresh(&fpath);
+                let ftmp = self.tmp_path("zora-final-seen.json");
+                let mut fw = read_json_object_fresh(&self.final_seen_read_path());
                 ensure_object_field(&mut fw, "seen");
                 ensure_object_field(&mut fw, "pending");
                 fw.entry("hour".to_string()).or_insert_with(|| json!(0));
@@ -643,7 +724,9 @@ impl ZoraDispatcher {
                 if let Err(e) = write_json_atomic(&fpath, &Value::Object(fw), 0o644) {
                     return err_running(format!("cannot save final_seen: {e}"));
                 }
+                let _ = fs::remove_file(&ftmp);
                 self.invalidate_path(&fpath);
+                self.invalidate_path(&ftmp);
 
                 // Also remove from priority queue (no-op if file missing).
                 let dequeued = match self.remove_autodirect_priority_entry(&lower) {
@@ -698,10 +781,7 @@ impl ZoraDispatcher {
                     Some(v) => v,
                     None => {
                         let engine = self.honk.detect_engine().await;
-                        let caps = self.build_capabilities(&engine).await;
-                        caps.get("autodirect")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false)
+                        self.probe_autodirect_adapter(&engine).await.writable
                     }
                 };
                 if !autodirect_ok {
@@ -850,20 +930,28 @@ impl ZoraDispatcher {
                     return err_running("invalid domain target");
                 }
                 let group = param_str(params, "group", "").trim().to_string();
-                if !valid_honk_group(&group) {
+                if group.is_empty()
+                    || group.len() > 128
+                    || group.bytes().any(|b| b < 0x20 || b == 0x7f)
+                {
                     return err_running("invalid group");
                 }
+                let engine = self.honk.detect_engine().await;
                 let raw_cfg = read_json_object_fresh(&cpath);
                 let ad_cfg = normalize_autodirect_cfg(&raw_cfg);
                 let target_group = ad_cfg
                     .get("target_group")
                     .and_then(Value::as_str)
                     .unwrap_or("AutoDirect");
-                if group == target_group {
+                if group == target_group
+                    || (engine.engine != "honk"
+                        && engine.engine != "none"
+                        && group.eq_ignore_ascii_case("direct"))
+                {
                     let mut res = self.add_autodirect_member(&target).await;
                     if res.get("success").and_then(Value::as_bool) == Some(true) {
                         res["action"] = json!("route_to");
-                        res["group"] = json!(target_group);
+                        res["group"] = json!(group);
                         // Clear any prior manual route override so state stays consistent.
                         let mpath = self.state_path("manual_routes.json");
                         if mpath.exists() {
@@ -875,6 +963,21 @@ impl ZoraDispatcher {
                         }
                     }
                     return res;
+                }
+
+                if engine.engine != "honk" && engine.engine != "none" {
+                    return err_running(format!(
+                        "{} 暂仅支持分流至直连（AutoDirect / DIRECT），不支持自定义规则组 '{group}'",
+                        engine.label
+                    ));
+                }
+
+                if !valid_honk_group(&group) {
+                    return err_running("invalid group");
+                }
+
+                if engine.engine == "none" {
+                    return err_running("未检测到代理内核");
                 }
 
                 let rule = format!("domain(full: {target}) -> {group}");
@@ -1358,7 +1461,7 @@ impl ZoraDispatcher {
             "mtu": backend.mtu(),
             "listening": listening,
             "service_running": service_running,
-            "enabled": true,
+            "enabled": probe_wg_autostart_enabled(&self.cfg.uci_dir),
         })
     }
 
@@ -1374,7 +1477,10 @@ impl ZoraDispatcher {
         }
 
         let action = param_str(params, "action", "").trim().to_ascii_lowercase();
-        if !matches!(action.as_str(), "start" | "stop" | "restart" | "reload") {
+        if !matches!(
+            action.as_str(),
+            "start" | "stop" | "restart" | "reload" | "enable" | "disable"
+        ) {
             return err_running(format!("unknown service action: {action}"));
         }
 
@@ -1395,12 +1501,13 @@ impl ZoraDispatcher {
                     || Path::new("/sys/class/net/wg0").exists()
                     || proc_find_pid_by_cmdline(&procs, "wireguard-go").is_some()
                     || proc_find_pid_by_cmdline(&procs, "wg-home/config.json").is_some();
+                let enabled = probe_wg_autostart_enabled(&self.cfg.uci_dir);
 
                 append_evlog(
                     &self.cfg.tmp_dir,
                     "info",
                     "wgservice",
-                    &format!("action={action} listening={listening}"),
+                    &format!("action={action} listening={listening} enabled={enabled}"),
                 );
                 json!({
                     "success": true,
@@ -1408,6 +1515,7 @@ impl ZoraDispatcher {
                     "action": action,
                     "listening": listening,
                     "service_running": service_running,
+                    "enabled": enabled,
                 })
             }
             Ok((code, _out, err)) => {
@@ -1508,25 +1616,26 @@ impl ZoraDispatcher {
         }
         let custom_url = param_str(params, "url", "").trim().to_string();
 
-        let (dl_id, url, expected_family, preset_filename) = if !preset_id.is_empty() {
-            let Some(pr) = GEOIP_PRESETS.iter().find(|p| p.id == preset_id) else {
-                return err_running(format!("unknown preset: {preset_id}"));
+        let (dl_id, url, expected_family, preset_filename) =
+            if !preset_id.is_empty() && !preset_id.eq_ignore_ascii_case("custom") {
+                let Some(pr) = GEOIP_PRESETS.iter().find(|p| p.id == preset_id) else {
+                    return err_running(format!("unknown preset: {preset_id}"));
+                };
+                (
+                    pr.id.to_string(),
+                    pr.url.to_string(),
+                    Some(pr.family),
+                    pr.filename.to_string(),
+                )
+            } else if !custom_url.is_empty() {
+                let safe = match validate_external_url(&custom_url) {
+                    Ok(u) => u,
+                    Err(e) => return err_running(e),
+                };
+                ("custom".to_string(), safe, None, String::new())
+            } else {
+                return err_running("preset_id or custom_url required");
             };
-            (
-                pr.id.to_string(),
-                pr.url.to_string(),
-                Some(pr.family),
-                pr.filename.to_string(),
-            )
-        } else if !custom_url.is_empty() {
-            let safe = match validate_external_url(&custom_url) {
-                Ok(u) => u,
-                Err(e) => return err_running(e),
-            };
-            ("custom".to_string(), safe, None, String::new())
-        } else {
-            return err_running("preset_id or custom_url required");
-        };
 
         // Always enforce SSRF guard even on preset URLs.
         let safe_url = match validate_external_url(&url) {
@@ -2807,8 +2916,9 @@ impl ZoraDispatcher {
             .remove_autodirect_priority_entry(target)
             .unwrap_or(false);
         let fpath = self.state_path("final_seen.json");
-        if fpath.exists() {
-            let mut fw = read_json_object_fresh(&fpath);
+        let ftmp = self.tmp_path("zora-final-seen.json");
+        if fpath.exists() || ftmp.exists() {
+            let mut fw = read_json_object_fresh(&self.final_seen_read_path());
             let mut changed = false;
             if let Some(pend) = fw.get_mut("pending").and_then(Value::as_object_mut) {
                 changed |= pend.remove(target).is_some();
@@ -2818,7 +2928,9 @@ impl ZoraDispatcher {
             }
             if changed {
                 let _ = write_json_atomic(&fpath, &Value::Object(fw), 0o644);
+                let _ = fs::remove_file(&ftmp);
                 self.invalidate_path(&fpath);
+                self.invalidate_path(&ftmp);
             }
         }
         dequeued
@@ -3136,6 +3248,15 @@ impl ZoraDispatcher {
     }
 }
 
+fn valid_provider_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 pub(crate) fn normalize_autodirect_cfg(raw: &Map<String, Value>) -> Value {
     let enabled = raw.get("enabled").and_then(Value::as_bool).unwrap_or(false);
     let source_group = raw
@@ -3168,18 +3289,37 @@ pub(crate) fn normalize_autodirect_cfg(raw: &Map<String, Value>) -> Value {
         .map(|f| (f.clamp(0.5, 30.0) * 100.0).round() / 100.0)
         .unwrap_or(5.0);
 
-    json!({
-        "enabled": enabled,
-        "source_group": source_group,
-        "target_group": target_group,
-        "exclude": exclude,
-        "run_hour": clamp_i64("run_hour", 0, 23, 2),
-        "max_new": clamp_i64("max_new", 1, 200, 40),
-        "retest_max": clamp_i64("retest_max", 0, 100, 10),
-        "retry_days": clamp_i64("retry_days", 1, 90, 7),
-        "tls_max": tls_max,
-        "probe_timeout": clamp_i64("probe_timeout", 3, 60, 12),
-    })
+    let mut obj = Map::new();
+    obj.insert("enabled".to_string(), json!(enabled));
+    obj.insert("source_group".to_string(), json!(source_group));
+    obj.insert("target_group".to_string(), json!(target_group));
+    obj.insert("exclude".to_string(), json!(exclude));
+    obj.insert("run_hour".to_string(), json!(clamp_i64("run_hour", 0, 23, 2)));
+    obj.insert("max_new".to_string(), json!(clamp_i64("max_new", 1, 200, 40)));
+    obj.insert("retest_max".to_string(), json!(clamp_i64("retest_max", 0, 100, 10)));
+    obj.insert("retry_days".to_string(), json!(clamp_i64("retry_days", 1, 90, 7)));
+    obj.insert("tls_max".to_string(), json!(tls_max));
+    obj.insert(
+        "probe_timeout".to_string(),
+        json!(clamp_i64("probe_timeout", 3, 60, 12)),
+    );
+    if let Some(pn) = raw
+        .get("provider_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| valid_provider_name(s))
+    {
+        obj.insert("provider_name".to_string(), Value::String(pn.to_string()));
+    }
+    if let Some(pp) = raw
+        .get("provider_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| crate::rpc_policy::valid_provider_path(s))
+    {
+        obj.insert("provider_path".to_string(), Value::String(pp.to_string()));
+    }
+    Value::Object(obj)
 }
 
 fn is_autodirect_running() -> bool {
@@ -4391,6 +4531,113 @@ mod tests {
             .await;
         assert_eq!(hr["success"], true);
         assert_eq!(hr["run_hour"], 5);
+
+        // Non-Honk route_to custom non-direct group returns a clean error without hitting Honk :9527
+        let rt_bad = disp
+            .rpc_autodirectact(&json!({
+                "action": "route_to",
+                "target": "cdn.example.com",
+                "group": "Streaming"
+            }))
+            .await;
+        assert_eq!(rt_bad["success"], false);
+        assert!(rt_bad["error"].as_str().unwrap_or("").contains("OpenClash"));
+    }
+
+    #[tokio::test]
+    async fn test_proxyselect_mihomo_singbox_utf8_emoji_group_and_provider_cfg() {
+        let sd = TestDir::new("psel-utf8-state");
+        let td = TestDir::new("psel-utf8-tmp");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server_task = tokio::spawn(async move {
+            let mut reqs = Vec::new();
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).await.unwrap();
+                reqs.push(String::from_utf8_lossy(&buf[..n]).to_string());
+                sock.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+            }
+            reqs
+        });
+
+        let disp = make_dispatcher(sd.path(), td.path(), false).await;
+
+        for (engine, label) in [("mihomo", "Mihomo"), ("singbox", "sing-box")] {
+            fs::write(
+                td.path().join("zora-proxy-engine.json"),
+                json!({
+                    "engine": engine,
+                    "label": label,
+                    "api": format!("http://{addr}"),
+                    "clash_api": format!("http://{addr}"),
+                    "secret": "sec-utf8",
+                })
+                .to_string(),
+            )
+            .unwrap();
+            disp.invalidate_path(&td.path().join("zora-proxy-engine.json"));
+
+            let res = disp
+                .rpc_proxyselect(&json!({"group": "🚀 节点选择", "node": "🇯🇵 JP-01"}))
+                .await;
+            assert_eq!(res["success"], true);
+            assert_eq!(res["engine"], engine);
+        }
+
+        let reqs = server_task.await.unwrap();
+        for captured in reqs {
+            assert!(
+                captured.starts_with(
+                    "PUT /proxies/%F0%9F%9A%80%20%E8%8A%82%E7%82%B9%E9%80%89%E6%8B%A9 HTTP/1.1"
+                ),
+                "unexpected request line: {captured}"
+            );
+            assert!(captured.contains("Authorization: Bearer sec-utf8"));
+            assert!(captured.contains(r#"{"name":"🇯🇵 JP-01"}"#));
+        }
+
+        // Optional provider_name & provider_path in set_config (and clearing restores 10-field shape)
+        let sc1 = disp
+            .rpc_autodirectact(&json!({
+                "action": "set_config",
+                "target": {
+                    "provider_name": "zora-autodirect",
+                    "provider_path": "/etc/zora/providers/autodirect.yaml"
+                }
+            }))
+            .await;
+        assert_eq!(sc1["success"], true);
+        assert_eq!(sc1["config"]["provider_name"], "zora-autodirect");
+        assert_eq!(
+            sc1["config"]["provider_path"],
+            "/etc/zora/providers/autodirect.yaml"
+        );
+        assert_eq!(sc1["config"].as_object().unwrap().len(), 12);
+
+        // Reject path traversal
+        let sc_bad = disp
+            .rpc_autodirectact(&json!({
+                "action": "set_config",
+                "target": { "provider_path": "/etc/../tmp/evil.yaml" }
+            }))
+            .await;
+        assert_eq!(sc_bad["success"], false);
+
+        // Empty strings clear optional fields back to 10-field canonical object
+        let sc2 = disp
+            .rpc_autodirectact(&json!({
+                "action": "set_config",
+                "target": { "provider_name": "", "provider_path": "" }
+            }))
+            .await;
+        assert_eq!(sc2["success"], true);
+        assert_eq!(sc2["config"].as_object().unwrap().len(), 10);
     }
 
     #[tokio::test]
@@ -4550,7 +4797,7 @@ mod tests {
         let td = TestDir::new("wgsvc-tmp");
         let disp = make_dispatcher(sd.path(), td.path(), false).await;
 
-        for bad in ["", "enable", "disable", "status", "start;id", "../bin/sh"] {
+        for bad in ["", "status", "start;id", "../bin/sh"] {
             let r = disp.rpc_wgservice(&json!({"action": bad})).await;
             assert_eq!(r["success"], false, "must reject wgservice action '{bad}'");
             assert!(
@@ -4561,6 +4808,27 @@ mod tests {
                 "unexpected error for '{bad}': {r}"
             );
         }
+
+        for allowed in ["enable", "disable"] {
+            let r = disp.rpc_wgservice(&json!({"action": allowed})).await;
+            assert!(
+                !r["error"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("unknown service action"),
+                "wgservice allowlist must accept '{allowed}': {r}"
+            );
+        }
+
+        // Verify zero-fork rc.d start-link scanner directly
+        let rc_dir = td.path().join("rc.d");
+        fs::create_dir_all(&rc_dir).unwrap();
+        assert!(!rc_d_has_start_link(&rc_dir, "wg-home"));
+        fs::write(rc_dir.join("K10wg-home"), "").unwrap();
+        assert!(!rc_d_has_start_link(&rc_dir, "wg-home"));
+        fs::write(rc_dir.join("S99wg-home"), "").unwrap();
+        assert!(rc_d_has_start_link(&rc_dir, "wg-home"));
+        assert!(!rc_d_has_start_link(&rc_dir, "wg-go"));
     }
 
     #[tokio::test]
@@ -4656,6 +4924,19 @@ mod tests {
             .rpc_geoipdownload(&json!({"id": "unknown_preset"}))
             .await;
         assert_eq!(bad_preset["success"], false);
+
+        // id="custom" must fall through to custom URL SSRF validation (not "unknown preset: custom")
+        let custom_ssrf = disp
+            .rpc_geoipdownload(&json!({"id": "custom", "url": "http://127.0.0.1/ip.xdb"}))
+            .await;
+        assert_eq!(custom_ssrf["success"], false);
+        assert!(
+            !custom_ssrf["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("unknown preset"),
+            "id='custom' must reach SSRF validation, got: {custom_ssrf}"
+        );
     }
 
     #[tokio::test]
@@ -4717,5 +4998,146 @@ mod tests {
         install_binary_atomic(&src, &dst, 0o644).unwrap();
         assert!(!src.exists());
         assert!(dst.exists());
+    }
+
+    #[tokio::test]
+    async fn test_autodirect_provider_config_hardening_and_route_to_parity() {
+        let sd = TestDir::new("ad-hardening-state");
+        let td = TestDir::new("ad-hardening-tmp");
+        let disp = make_dispatcher(sd.path(), td.path(), false).await;
+
+        // 1. set_config rejects provider_path outside /etc/zora/providers/ or with bad chars
+        for bad_path in [
+            "/etc/passwd",
+            "/etc/mihomo/providers/autodirect.yaml",
+            "/etc/zora/providers/../passwd",
+            "/etc/zora/providers/./autodirect.yaml",
+            "/etc/zora/providers/",
+            "autodirect.yaml",
+            "/etc/zora/providers/a\"b.yaml",
+            "/etc/zora/providers/a\\b.yaml",
+            "/etc/zora/providers/a;id.yaml",
+            "/etc/zora/providers/a$x.yaml",
+            "/etc/zora/providers/a b.yaml",
+        ] {
+            let res = disp
+                .rpc_autodirectact(&json!({
+                    "action": "set_config",
+                    "target": { "provider_path": bad_path }
+                }))
+                .await;
+            assert_eq!(
+                res["success"], false,
+                "set_config must reject provider_path={bad_path:?}"
+            );
+        }
+
+        // 2. set_config rejects invalid provider_name
+        let long_name = "a".repeat(65);
+        for bad_name in ["bad name", "a/b", "..", ".", "a;id", "a\"b", long_name.as_str()] {
+            let res = disp
+                .rpc_autodirectact(&json!({
+                    "action": "set_config",
+                    "target": { "provider_name": bad_name }
+                }))
+                .await;
+            assert_eq!(
+                res["success"], false,
+                "set_config must reject provider_name={bad_name:?}"
+            );
+        }
+
+        // 3. normalize_autodirect_cfg strips invalid provider_path & provider_name
+        let mut raw_bad = Map::new();
+        raw_bad.insert("provider_path".to_string(), json!("/etc/passwd"));
+        raw_bad.insert("provider_name".to_string(), json!("bad/name"));
+        let norm_bad = normalize_autodirect_cfg(&raw_bad);
+        assert!(norm_bad.get("provider_path").is_none());
+        assert!(norm_bad.get("provider_name").is_none());
+
+        let mut raw_ok = Map::new();
+        raw_ok.insert(
+            "provider_path".to_string(),
+            json!("/etc/zora/providers/custom.yaml"),
+        );
+        raw_ok.insert("provider_name".to_string(), json!("zora_custom.1"));
+        let norm_ok = normalize_autodirect_cfg(&raw_ok);
+        assert_eq!(
+            norm_ok["provider_path"],
+            "/etc/zora/providers/custom.yaml"
+        );
+        assert_eq!(norm_ok["provider_name"], "zora_custom.1");
+
+        // 4. route_to parity when engine == "none"
+        let long_grp = "g".repeat(129);
+        for bad_grp in ["", "Dev\x07", "Dev\t1", "Dev\x7f", "Proxy Group", long_grp.as_str()] {
+            let res = disp
+                .rpc_autodirectact(&json!({
+                    "action": "route_to",
+                    "target": "ok.example.com",
+                    "group": bad_grp
+                }))
+                .await;
+            assert_eq!(res["success"], false, "group={bad_grp:?} must fail");
+            assert_eq!(res["error"], "invalid group", "group={bad_grp:?}");
+        }
+
+        // engine == "none" with group == "DIRECT" must NOT delegate to add_autodirect_member
+        let none_direct = disp
+            .rpc_autodirectact(&json!({
+                "action": "route_to",
+                "target": "ok.example.com",
+                "group": "DIRECT"
+            }))
+            .await;
+        assert_eq!(none_direct["success"], false);
+        assert_eq!(none_direct["error"], "未检测到代理内核");
+
+        // 5. route_to parity for Mihomo and sing-box
+        for (engine, label) in [("mihomo", "Mihomo"), ("singbox", "sing-box")] {
+            fs::write(
+                td.path().join("zora-proxy-engine.json"),
+                json!({
+                    "engine": engine,
+                    "label": label,
+                    "api": "http://127.0.0.1:9",
+                    "clash_api": "http://127.0.0.1:9"
+                })
+                .to_string(),
+            )
+            .unwrap();
+            disp.invalidate_path(&td.path().join("zora-proxy-engine.json"));
+
+            // Space/UTF-8 custom groups return friendly non-Honk error (not "invalid group")
+            for custom_grp in ["Proxy Group", "🚀 节点选择", "Streaming"] {
+                let res = disp
+                    .rpc_autodirectact(&json!({
+                        "action": "route_to",
+                        "target": "ok.example.com",
+                        "group": custom_grp
+                    }))
+                    .await;
+                assert_eq!(res["success"], false);
+                let err = res["error"].as_str().unwrap_or("");
+                assert!(
+                    err.contains(label) && err.contains(custom_grp),
+                    "expected friendly {label} error for {custom_grp:?}, got: {err}"
+                );
+            }
+
+            // group == "DIRECT" / "direct" delegates to add_autodirect_member (not custom-group error)
+            let direct_res = disp
+                .rpc_autodirectact(&json!({
+                    "action": "route_to",
+                    "target": "ok.example.com",
+                    "group": "direct"
+                }))
+                .await;
+            let direct_err = direct_res["error"].as_str().unwrap_or("");
+            assert!(
+                !direct_err.contains("不支持自定义规则组"),
+                "{engine} direct must delegate to add_autodirect_member, got: {direct_res}"
+            );
+        }
     }
 }

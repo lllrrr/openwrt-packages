@@ -2196,11 +2196,11 @@ check('P6.21 Batch 1 UX acceptance: mobile icon targets, confirms, Topology sect
 	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 
-	// #1 Mobile/coarse icon tap targets + visible boundaries + >=6px row gap.
-	const touchRe = /@media \(hover: none\), \(pointer: coarse\)\s*\{[\s\S]*?\.zora-act-ico\s*\{[^}]*width:\s*36px[^}]*height:\s*36px[^}]*min-width:\s*36px[^}]*min-height:\s*36px[^}]*background:\s*var\(--surface-recessed\)[^}]*border-color:\s*var\(--hairline\)/;
-	const mobRe = /@media \(max-width: 760px\)\s*\{[\s\S]*?\.zora-act-ico\s*\{[^}]*width:\s*36px[^}]*height:\s*36px[^}]*min-width:\s*36px[^}]*min-height:\s*36px[^}]*background:\s*var\(--surface-recessed\)[^}]*border-color:\s*var\(--hairline\)/;
-	assert.ok(touchRe.test(css), 'coarse-pointer icon buttons must be >=36x36 with recessed bg + hairline border');
-	assert.ok(mobRe.test(css), 'narrow-mobile icon buttons must be >=36x36 with recessed bg + hairline border');
+	// #1 Mobile/coarse icon tap targets: sleek borderless 24x24 visual + invisible 36x36 ::after touch hit area + >=6px row gap.
+	const touchRe = /@media \(hover: none\), \(pointer: coarse\)\s*\{[\s\S]*?\.zora-act-ico\s*\{[^}]*border-radius:\s*999px[^}]*background:\s*transparent[^}]*border:\s*0[\s\S]*?\.zora-act-ico::after\s*\{[^}]*inset:\s*-6px/;
+	const mobRe = /@media \(max-width: 760px\)\s*\{[\s\S]*?\.zora-act-ico\s*\{[^}]*border-radius:\s*999px[^}]*background:\s*transparent[^}]*border:\s*0[\s\S]*?\.zora-act-ico::after\s*\{[^}]*inset:\s*-6px/;
+	assert.ok(touchRe.test(css), 'coarse-pointer icon buttons must be borderless transparent circle with -6px invisible touch target');
+	assert.ok(mobRe.test(css), 'narrow-mobile icon buttons must be borderless transparent circle with -6px invisible touch target');
 	assert.ok(/\.zora-lf-acts\s*\{\s*gap:\s*6px\s*!important/.test(css) && /\.zora-lf-line2\s*\{\s*gap:\s*6px\s*!important/.test(css), 'icon action row gap must be >=6px on touch/mobile');
 	assert.ok(widgetsSrc.includes('class="zora-lf-acts" style="flex-shrink:0;"') && !widgetsSrc.includes('class="zora-lf-acts" style="gap:2px'), 'Flows icon row must not force 2px inline gap');
 
@@ -2384,10 +2384,14 @@ check('P6.17 Time-Slice drill-down: snapshotslice RPC, click-vs-drag dispatch, d
 	assert.ok(/\.zora-ts-route-pill\.is-direct\s*\{[^}]*var\(--direct-down\)/.test(css) && /\.zora-ts-route-pill\.is-proxy\s*\{[^}]*var\(--proxy-down\)/.test(css) && /\.zora-ts-route-pill\.is-mixed\s*\{/.test(css), 'route pill semantic CSS missing');
 	assert.ok(/@media \(max-width: 560px\)\s*\{[\s\S]*?\.zora-ts-dev-head[\s\S]*?\.zora-ts-app-flows/.test(css), '<=560px mobile wrapping CSS missing');
 	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-ts-dev-card\s*\{/.test(css), 'hierarchical cards need dark theme styling');
-	// Backend hierarchical schema + history nesting assertions.
+	// Backend hierarchical schema + history nesting + 1m ring / disk archive assertions.
 	const timesliceSrc = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/timeslice.rs'), 'utf8');
 	const schedulerSrc = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/scheduler.rs'), 'utf8');
-	assert.ok(timesliceSrc.includes('pub const TOP_CLIENT_APPS: usize = 5;') && timesliceSrc.includes('pub const TOP_FLOWS: usize = 25;'), 'TOP_CLIENT_APPS=5 / TOP_FLOWS=25 missing');
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	assert.ok(timesliceSrc.includes('pub const TOP_CLIENT_APPS: usize = 8;') && timesliceSrc.includes('pub const TOP_FLOWS: usize = 50;'), 'TOP_CLIENT_APPS=8 / TOP_FLOWS=50 missing');
+	assert.ok(timesliceSrc.includes('pub struct MinuteSliceRing'), 'MinuteSliceRing missing in timeslice.rs');
+	assert.ok(settingsSrc.includes('timeslice_archive_days') && settingsSrc.includes('zora-sp-ts-archive') && settingsSrc.includes('timeslice_archive'), 'timeslice_archive_days UI/storage wiring missing in settings.js');
+	assert.ok(overviewSrc.includes("source === 'archive_1m'") && overviewSrc.includes('ret.archive_oldest_ts') && overviewSrc.includes('ret.archive_days') && /\.zora-ts-badge\.is-archive\s*\{/.test(css), 'archive_1m drawer badge/retention support missing');
 	assert.ok(timesliceSrc.includes('pub struct SliceClientApp') && timesliceSrc.includes('pub apps: Vec<SliceClientApp>') && timesliceSrc.includes('pub dn_bps: u64') && timesliceSrc.includes('pub up_bps: u64') && timesliceSrc.includes('pub bytes: u64'), 'SliceClientApp / SliceClient nested fields missing');
 	assert.ok(timesliceSrc.includes('test_record_tick_snapshot_sorts_and_caps_client_apps') && timesliceSrc.includes('test_history_window_builds_nested_client_apps_with_routes'), 'Rust nested timeslice tests missing');
 	assert.ok(schedulerSrc.includes('SliceClientApp') && schedulerSrc.includes('TOP_CLIENT_APPS') && schedulerSrc.includes('client_apps'), 'scheduler per-device app aggregation missing');
@@ -2706,8 +2710,8 @@ check('P6.19 Semantic traffic palettes + multi-WAN/LAN/VLAN colors: CSS light/da
 	assert.equal(cm.hexToHsv('bad').v, 0, 'invalid hex must safely return zero HSV');
 
 	// 6) Rust PREF_KEYS + strict validators + tests.
-	assert.ok(rpcRust.includes('"palette",') && rpcRust.includes('"palette_custom",') && rpcRust.includes('"iface_colors",'), 'PREF_KEYS must export palette keys');
-	assert.ok(rpcRust.includes('const PREF_KEYS: [&str; 16]'), 'PREF_KEYS length must be 16');
+	assert.ok(rpcRust.includes('"palette",') && rpcRust.includes('"palette_custom",') && rpcRust.includes('"iface_colors",') && rpcRust.includes('"site_probes",') && rpcRust.includes('"stun_servers",'), 'PREF_KEYS must export palette keys, site_probes, and stun_servers');
+	assert.ok(rpcRust.includes('const PREF_KEYS: [&str; 19]'), 'PREF_KEYS length must be 19');
 	assert.ok(rpcRust.includes('fn is_hex_rgb(s: &str) -> bool') && rpcRust.includes('obj.len() > 32') && rpcRust.includes('"invalid palette_custom"') && rpcRust.includes('"invalid iface_colors"'), 'Rust validation for palette_custom/iface_colors missing');
 	assert.ok(rpcRust.includes('test_prefsset_palette_custom_and_iface_colors_validation'), 'Rust palette validation test missing');
 });
@@ -2839,6 +2843,334 @@ check('P6.25 Apps custom date calendar + AutoDirect manual policy group route_to
 	assert.ok(overviewSrc.includes("zrpc.callAppStats('custom', res.startDate, res.endDate)"), 'Apps calendar Apply must query custom start/end');
 	assert.ok(widgetsSrc.includes("callAutoDirectAct('route_to', domName, grp)") && widgetsSrc.includes('zora-ad-route-pop') && widgetsSrc.includes("Array.isArray(d.groups)"), 'AutoDirect row must open dynamic policy group routing menu');
 	assert.ok(css.includes('.zora-ad-route-pop') && /zora-ad-route-item\s*\{[^}]*flex-shrink:\s*0[^}]*min-height:\s*32px/.test(css) && css.includes('.zora-apps-cal-btn'), 'CSS styles for route menu (non-shrinking 32px items) and apps calendar missing');
+});
+
+check('P6.26 Optional Liquid Glass surface: SSR seed, pre-paint hydration, Light/Dark & reduced-transparency CSS', () => {
+	const headerSrc = fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/ucode/template/themes/zora/header.ut'), 'utf8');
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	const rules = parseCssRules(css);
+
+	// 1) header.ut SSR reads pj.surface from ui_prefs.json and seeds data-zora-surface on <html>.
+	assert.ok(/let\s+srv_surface\s*=\s*'flat'/.test(headerSrc), 'header.ut must initialize srv_surface to flat');
+	assert.ok(/pj\.surface\s*==\s*'flat'\s*\|\|\s*pj\.surface\s*==\s*'liquid'/.test(headerSrc), 'header.ut must validate pj.surface against flat|liquid');
+	assert.ok(/<html\b[^>]*data-zora-surface="\{\{\s*srv_surface\s*\}\}"/.test(headerSrc), 'header.ut <html> root must seed data-zora-surface from srv_surface');
+
+	// 2) Pre-paint script hydrates zora_surface from localStorage BEFORE cascade.css loads (zero FOUC).
+	const headEnd = headerSrc.indexOf('</head>');
+	const surfPrepaintIdx = headerSrc.indexOf("localStorage.getItem('zora_surface')");
+	const cssLinkIdx = headerSrc.indexOf('rel="stylesheet" href="{{ media }}/cascade.css');
+	assert.ok(surfPrepaintIdx > 0 && cssLinkIdx > surfPrepaintIdx && surfPrepaintIdx < headEnd, 'zora_surface pre-paint must run inside <head> before cascade.css');
+	assert.ok(/r\.setAttribute\('data-zora-surface',\s*lsSurf\)/.test(headerSrc), 'pre-paint must apply validated localStorage zora_surface');
+
+	// 3) cascade.css defines html[data-zora-surface="liquid"] Light, Dark, ambient mesh, and prefers-reduced-transparency overrides.
+	const liquidLight = rules.find((r) => !r.media && r.selectors.includes('html[data-zora-surface="liquid"]'));
+	assert.ok(liquidLight, 'cascade.css missing Light html[data-zora-surface="liquid"] token block');
+	assert.ok(liquidLight.decls['--card-backdrop'] && liquidLight.decls['--rail-backdrop'] && liquidLight.decls['--card-fill'], 'Light liquid block must define backdrop and fill tokens');
+
+	const liquidDark = rules.find((r) => !r.media && r.selectors.includes('html[data-zora-mode="dark"][data-zora-surface="liquid"]'));
+	assert.ok(liquidDark, 'cascade.css missing Dark html[data-zora-mode="dark"][data-zora-surface="liquid"] token block');
+	assert.ok(liquidDark.decls['--card-backdrop'] && liquidDark.decls['--card-fill'] && liquidDark.decls['--rim-top'], 'Dark liquid block must define backdrop, fill, and rim tokens');
+
+	const hasMeshLight = rules.some((r) => !r.media && r.selectors.some((s) => s.includes('html[data-zora-surface="liquid"][data-zora-wallpaper="solid"] body::before')) && /radial-gradient/i.test(r.decls['background-image'] || r.decls['background'] || ''));
+	const hasMeshDark = rules.some((r) => !r.media && r.selectors.some((s) => s.includes('html[data-zora-mode="dark"][data-zora-surface="liquid"][data-zora-wallpaper="solid"] body::before')) && /radial-gradient/i.test(r.decls['background-image'] || r.decls['background'] || ''));
+	assert.ok(hasMeshLight && hasMeshDark, 'cascade.css must define Light and Dark ambient radial mesh canvases on body::before for liquid + solid');
+
+	const rtLight = rules.find((r) => /prefers-reduced-transparency:\s*reduce/i.test(r.media) && r.selectors.includes('html[data-zora-surface="liquid"]'));
+	const rtDark = rules.find((r) => /prefers-reduced-transparency:\s*reduce/i.test(r.media) && r.selectors.includes('html[data-zora-mode="dark"][data-zora-surface="liquid"]'));
+	assert.ok(rtLight && rtLight.decls['--card-backdrop'] === 'none' && rtLight.decls['--rail-backdrop'] === 'none', 'prefers-reduced-transparency must override Light liquid tokens');
+	assert.ok(rtDark && rtDark.decls['--card-backdrop'] === 'none' && rtDark.decls['--rail-backdrop'] === 'none', 'prefers-reduced-transparency must override Dark liquid tokens');
+	const rtBlurOff = rules.some((r) => /prefers-reduced-transparency:\s*reduce/i.test(r.media) && r.selectors.some((s) => s.includes('html[data-zora-surface="liquid"]')) && /none/i.test(r.decls['backdrop-filter'] || ''));
+	assert.ok(rtBlurOff, 'prefers-reduced-transparency must explicitly disable backdrop-filter on liquid surfaces');
+
+	// 4) Backend PREF_KEYS (Rust + Lua) and UI controls (menu-zora.js + settings.js) wire "surface".
+	const rpcRust = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/rpc_write_config.rs'), 'utf8');
+	const appsLua = fs.readFileSync(path.join(REPO_ROOT, 'root/usr/lib/lua/zora/apps.lua'), 'utf8');
+	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const rustPrefKeysMatch = rpcRust.match(/const\s+PREF_KEYS:\s*\[&str;\s*\d+\]\s*=\s*\[[\s\S]*?\];/);
+	assert.ok(rustPrefKeysMatch && rustPrefKeysMatch[0].includes('"surface"'), 'rpc_write_config.rs PREF_KEYS must include "surface"');
+	const luaPrefKeysMatch = appsLua.match(/local\s+PREF_KEYS\s*=\s*\{[^}]*\}/);
+	assert.ok(luaPrefKeysMatch && /\bsurface\s*=\s*true\b/.test(luaPrefKeysMatch[0]), 'apps.lua PREF_KEYS must include surface = true');
+	assert.ok(menuSrc.includes('data-zora-set-surface'), 'menu-zora.js must wire data-zora-set-surface');
+	assert.ok(settingsSrc.includes('data-set-surface'), 'settings.js must wire data-set-surface');
+});
+
+check('P6.27 Multi-core Auto-Direct UI: callAutoDirectStatus, Mihomo/sing-box i18n, dynamic mode badge & mount guides', () => {
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const proxySrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/proxy_map.js'), 'utf8');
+	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+
+	// 1) rpc.js declares callAutoDirectStatus
+	assert.ok(rpcSrc.includes("callAutoDirectStatus: ['autodirectstatus', '', 1]"), 'rpc.js must declare callAutoDirectStatus');
+	assert.equal(typeof zrpc.callAutoDirectStatus, 'function', 'zrpc.callAutoDirectStatus must be exported');
+
+	// 2) i18n.js includes Mihomo in proxy dep copy and has zh/en keys for multi-core Auto-Direct
+	assert.ok(zi18n.DICT.zh['dep.proxy.desc'].includes('Mihomo') && zi18n.DICT.en['dep.proxy.desc'].includes('Mihomo'), 'dep.proxy.desc must include Mihomo in zh & en');
+	assert.ok(zi18n.DICT.zh['dep.proxy.stopped'].includes('Mihomo') && zi18n.DICT.en['dep.proxy.stopped'].includes('Mihomo'), 'dep.proxy.stopped must include Mihomo in zh & en');
+	for (const key of [
+		'dep.autodirect.unmounted_mihomo',
+		'dep.autodirect.unmounted_singbox',
+		'dep.autodirect.singbox_old',
+		'dep.autodirect.mode_writable',
+		'dep.autodirect.mode_unmounted',
+		'dep.autodirect.mode_readonly'
+	]) {
+		assert.ok(typeof zi18n.DICT.zh[key] === 'string' && zi18n.DICT.zh[key].length > 0, `missing DICT.zh[${key}]`);
+		assert.ok(typeof zi18n.DICT.en[key] === 'string' && zi18n.DICT.en[key].length > 0, `missing DICT.en[${key}]`);
+	}
+	assert.ok(i18nSrc.includes("dep.autodirect.mode_writable': ['{engine} · 可写', '{engine} · Writable']"), 'mode_writable copy mismatch');
+	assert.ok(i18nSrc.includes("dep.autodirect.mode_unmounted': ['{engine} · 待挂载规则集', '{engine} · Mount rule-set']"), 'mode_unmounted copy mismatch');
+	assert.ok(i18nSrc.includes("dep.autodirect.mode_readonly': ['{engine} · 只读', '{engine} · Read-only']"), 'mode_readonly copy mismatch');
+
+	// 3) widgets.js runtime tests: getDepStatus + renderDepGuideHtml for Mihomo/sing-box/old sing-box
+	const sb = createLuciSandbox();
+	const sbI18n = sb.load('zora.i18n');
+	const sbWidgets = sb.load('zora.widgets');
+
+	const mihomoHint = 'rule-providers:\n  zora-autodirect:\n    type: file\n    path: /etc/zora/autodirect.yaml';
+	const mihomoCaps = {
+		proxy_active: true,
+		proxy_engine: 'mihomo',
+		proxy_label: 'Mihomo',
+		deps: {
+			autodirect: {
+				status: 'readonly',
+				writable: false,
+				mounted: false,
+				adapter: 'mihomo_rule_provider',
+				provider_name: 'zora-autodirect',
+				provider_path: '/etc/zora/autodirect.yaml',
+				mount_hint: mihomoHint,
+				proxy_engine: 'mihomo',
+				engine_label: 'Mihomo'
+			}
+		}
+	};
+	const mSt = sbWidgets.getDepStatus('autodirect', mihomoCaps);
+	assert.equal(mSt.status, 'readonly');
+	assert.equal(mSt.adapter, 'mihomo_rule_provider');
+	assert.equal(mSt.writable, false);
+	assert.equal(mSt.mounted, false);
+	assert.equal(mSt.provider_name, 'zora-autodirect');
+	assert.equal(mSt.provider_path, '/etc/zora/autodirect.yaml');
+	assert.equal(mSt.mount_hint, mihomoHint);
+	sbI18n.setLang('zh', true);
+	const mHtmlZh = sbWidgets.renderDepGuideHtml('autodirect', mihomoCaps);
+	assert.ok(mHtmlZh.includes('zora-dep-guide') && mHtmlZh.includes('<pre class="zora-dep-cmd') && mHtmlZh.includes('zora-autodirect') && mHtmlZh.includes('/etc/zora/autodirect.yaml') && mHtmlZh.includes('data-dep-copy='), 'Mihomo unmounted guide must render mount_hint and copy button (zh)');
+	sbI18n.setLang('en', true);
+	const mHtmlEn = sbWidgets.renderDepGuideHtml('autodirect', mihomoCaps, { compact: true });
+	assert.ok(mHtmlEn.includes('Mount rule-set') && mHtmlEn.includes('rule-provider') && mHtmlEn.includes('<pre class="zora-dep-cmd') && mHtmlEn.includes('data-dep-copy='), 'Mihomo unmounted compact guide must render mount_hint and copy button (en)');
+
+	const sbHint = '{"type":"local","tag":"zora-autodirect","path":"/etc/zora/autodirect.srs"}';
+	const singboxCaps = {
+		proxy_active: true,
+		proxy_engine: 'singbox',
+		proxy_label: 'sing-box',
+		deps: {
+			autodirect: {
+				writable: false,
+				mounted: false,
+				adapter: 'singbox_rule_set',
+				provider_name: 'zora-autodirect',
+				provider_path: '/etc/zora/autodirect.srs',
+				mount_hint: sbHint,
+				singbox_version: '1.11.4',
+				proxy_engine: 'singbox',
+				engine_label: 'sing-box'
+			}
+		}
+	};
+	const sSt = sbWidgets.getDepStatus('autodirect', singboxCaps);
+	assert.equal(sSt.status, 'readonly');
+	assert.equal(sSt.adapter, 'singbox_rule_set');
+	assert.equal(sSt.singbox_version, '1.11.4');
+	sbI18n.setLang('zh', true);
+	const sHtml = sbWidgets.renderDepGuideHtml('autodirect', singboxCaps);
+	assert.ok(sHtml.includes('fsnotify') && sHtml.includes('/etc/zora/autodirect.srs') && sHtml.includes('<pre class="zora-dep-cmd') && sHtml.includes('data-dep-copy='), 'sing-box unmounted guide must render mount_hint and fsnotify copy');
+
+	const oldSingboxCaps = {
+		proxy_active: true,
+		proxy_engine: 'singbox',
+		proxy_label: 'sing-box',
+		deps: {
+			autodirect: {
+				status: 'readonly',
+				writable: false,
+				mounted: false,
+				adapter: 'singbox_rule_set',
+				singbox_version: '1.9.7',
+				reason: 'sing-box < 1.10 lacks fsnotify',
+				proxy_engine: 'singbox',
+				engine_label: 'sing-box'
+			}
+		}
+	};
+	const oldSt = sbWidgets.getDepStatus('autodirect', oldSingboxCaps);
+	assert.equal(oldSt.status, 'readonly');
+	assert.equal(oldSt.singbox_version, '1.9.7');
+	sbI18n.setLang('zh', true);
+	const oldHtmlZh = sbWidgets.renderDepGuideHtml('autodirect', oldSingboxCaps);
+	assert.ok(oldHtmlZh.includes('1.9.7') && oldHtmlZh.includes('1.10') && !oldHtmlZh.includes('<pre class="zora-dep-cmd'), 'old sing-box must render < 1.10 caveat without mount snippet (zh)');
+	sbI18n.setLang('en', true);
+	const oldHtmlEn = sbWidgets.renderDepGuideHtml('autodirect', oldSingboxCaps);
+	assert.ok(oldHtmlEn.includes('1.9.7') && oldHtmlEn.includes('&lt; 1.10'), 'old sing-box must render escaped < 1.10 caveat (en)');
+
+	// 4) No hardcoded OpenClash/sing-box readonly badge in widgets.js; Mihomo included in settings/proxy_map/overview
+	assert.ok(!widgetsSrc.includes('只读 · OpenClash/sing-box') && !widgetsSrc.includes('Read-only · OpenClash/sing-box'), 'widgets.js must not hardcode OpenClash/sing-box readonly badge');
+	assert.ok(widgetsSrc.includes("zi18n.t('dep.autodirect.mode_writable'") && widgetsSrc.includes("zi18n.t('dep.autodirect.mode_unmounted'") && widgetsSrc.includes("zi18n.t('dep.autodirect.mode_readonly'"), 'widgets.js #zora-ad-mode must use dynamic mode_* i18n keys');
+	assert.ok(settingsSrc.includes('Honk / Mihomo / OpenClash / sing-box'), 'settings.js proxyengine label must include Mihomo');
+	assert.ok(settingsSrc.includes('id="zora-ad-set-adapter"') && settingsSrc.includes('mihomo_rule_provider') && settingsSrc.includes('singbox_rule_set'), 'settings.js must display active rule adapter status line');
+	assert.ok(proxySrc.includes('Honk / Mihomo / OpenClash / sing-box'), 'proxy_map.js fallback copy must include Mihomo');
+	assert.ok(overviewSrc.includes('Honk / Mihomo / OpenClash / sing-box'), 'overview.js fallback copy must include Mihomo');
+});
+
+check('P6.28 Multi-core Auto-Direct P2 hardening: numeric sing-box version check, badge precedence, mounted-rejected guide & callAutoDirectStatus wiring', () => {
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const sb = createLuciSandbox();
+	const sbI18n = sb.load('zora.i18n');
+	const sbWidgets = sb.load('zora.widgets');
+
+	// 1) isSingboxOldVersion numeric parsing & strict reason fallback
+	assert.equal(typeof sbWidgets.isSingboxOldVersion, 'function', 'widgets.js must export isSingboxOldVersion');
+	const unknownVerReason = 'Unable to determine sing-box version; sing-box >= 1.10 is required';
+	assert.equal(sbWidgets.isSingboxOldVersion({ adapter: 'singbox_rule_set', singbox_version: '', reason: unknownVerReason }), false, 'unknown sing-box version with ">= 1.10" reason must NOT be treated as < 1.10');
+	assert.equal(sbWidgets.isSingboxOldVersion({ adapter: 'singbox_rule_set', singbox_version: 'unknown', reason: unknownVerReason }), false, 'unparseable sing-box version string must NOT be treated as < 1.10');
+	assert.equal(sbWidgets.isSingboxOldVersion({ adapter: 'singbox_rule_set', singbox_version: '1.9.7', reason: '' }), true, 'sing-box 1.9.7 must be treated as old (< 1.10)');
+	assert.equal(sbWidgets.isSingboxOldVersion({ adapter: 'singbox_rule_set', singbox_version: '0.9.1', reason: '' }), true, 'sing-box 0.9.1 must be treated as old (< 1.10)');
+	assert.equal(sbWidgets.isSingboxOldVersion({ adapter: 'singbox_rule_set', singbox_version: '1.10.0', reason: '' }), false, 'sing-box 1.10.0 is NOT old');
+	assert.equal(sbWidgets.isSingboxOldVersion({ adapter: 'singbox_rule_set', singbox_version: '1.14.12', reason: '' }), false, 'sing-box 1.14.12 is NOT old');
+	assert.equal(sbWidgets.isSingboxOldVersion({ adapter: 'singbox_rule_set', singbox_version: '', reason: 'sing-box < 1.10 lacks fsnotify' }), true, 'explicit "< 1.10" reason fallback returns true');
+	assert.equal(sbWidgets.isSingboxOldVersion({ adapter: 'singbox_rule_set', singbox_version: '', reason: 'sing-box below 1.10 unsupported' }), true, 'explicit "below 1.10" reason fallback returns true');
+	assert.equal(sbWidgets.isSingboxOldVersion({ adapter: 'mihomo_rule_provider', singbox_version: '', reason: '< 1.10' }), false, 'non-singbox adapter must return false');
+
+	// 2) renderDepGuideHtml: unknown sing-box version does NOT render singbox_old and renders readonly reason cleanly
+	const unknownSbCaps = {
+		proxy_active: true,
+		proxy_engine: 'singbox',
+		proxy_label: 'sing-box',
+		deps: {
+			autodirect: {
+				status: 'readonly',
+				writable: false,
+				mounted: true,
+				adapter: 'singbox_rule_set',
+				singbox_version: '',
+				reason: unknownVerReason,
+				mount_hint: '{"type":"local","tag":"zora-autodirect"}',
+				proxy_engine: 'singbox',
+				engine_label: 'sing-box'
+			}
+		}
+	};
+	sbI18n.setLang('en', true);
+	const unkHtmlEn = sbWidgets.renderDepGuideHtml('autodirect', unknownSbCaps);
+	assert.ok(unkHtmlEn.includes('sing-box · Read-only'), 'unknown sing-box version must show Read-only title');
+	assert.ok(unkHtmlEn.includes('Unable to determine sing-box version'), 'unknown sing-box version must show backend reason');
+	assert.ok(!unkHtmlEn.includes('lacks built-in fsnotify'), 'unknown sing-box version must NOT render singbox_old copy');
+	assert.ok(!unkHtmlEn.includes('<pre class="zora-dep-cmd'), 'mounted unknown sing-box version must NOT render unmounted mount_hint');
+	assert.ok(!unkHtmlEn.includes('Mount rule-set'), 'mounted unknown sing-box version must NOT claim unmounted');
+
+	// 3) renderDepGuideHtml: explicit 1.9.7 beats non-empty mount_hint when mounted === false
+	const oldSbWithHintCaps = {
+		proxy_active: true,
+		proxy_engine: 'singbox',
+		proxy_label: 'sing-box',
+		deps: {
+			autodirect: {
+				status: 'readonly',
+				writable: false,
+				mounted: false,
+				adapter: 'singbox_rule_set',
+				singbox_version: '1.9.7',
+				mount_hint: '{"type":"local","tag":"zora-autodirect","path":"/etc/zora/providers/autodirect.json"}',
+				reason: 'sing-box < 1.10 does not support fsnotify auto-reload',
+				proxy_engine: 'singbox',
+				engine_label: 'sing-box'
+			}
+		}
+	};
+	sbI18n.setLang('en', true);
+	const oldHintHtml = sbWidgets.renderDepGuideHtml('autodirect', oldSbWithHintCaps);
+	assert.ok(oldHintHtml.includes('sing-box · Read-only') && oldHintHtml.includes('1.9.7') && oldHintHtml.includes('&lt; 1.10'), 'sing-box 1.9.7 with mount_hint must render singbox_old');
+	assert.ok(!oldHintHtml.includes('<pre class="zora-dep-cmd') && !oldHintHtml.includes('Mount rule-set'), 'sing-box 1.9.7 must beat unmounted mount_hint');
+
+	// 4) renderDepGuideHtml: sing-box 1.14.12 unmounted renders unmounted guide cleanly
+	const newSbUnmountedCaps = {
+		proxy_active: true,
+		proxy_engine: 'singbox',
+		proxy_label: 'sing-box',
+		deps: {
+			autodirect: {
+				status: 'readonly',
+				writable: false,
+				mounted: false,
+				adapter: 'singbox_rule_set',
+				singbox_version: '1.14.12',
+				provider_name: 'zora-autodirect',
+				provider_path: '/etc/zora/providers/autodirect.json',
+				mount_hint: '{"type":"local","tag":"zora-autodirect","path":"/etc/zora/providers/autodirect.json"}',
+				proxy_engine: 'singbox',
+				engine_label: 'sing-box'
+			}
+		}
+	};
+	sbI18n.setLang('en', true);
+	const newSbHtml = sbWidgets.renderDepGuideHtml('autodirect', newSbUnmountedCaps);
+	assert.ok(newSbHtml.includes('sing-box · Mount rule-set') && newSbHtml.includes('<pre class="zora-dep-cmd') && !newSbHtml.includes('lacks built-in fsnotify'), 'sing-box 1.14.12 unmounted must render mount guide, not old-version warning');
+
+	// 5) renderDepGuideHtml: mounted-but-rejected provider renders readonly reason without claiming unmounted
+	for (const rejReason of [
+		'Unsupported Mihomo rule-provider behavior/format: ipcidr/mrs',
+		'Provider path must be inside /etc/zora/providers/'
+	]) {
+		const rejCaps = {
+			proxy_active: true,
+			proxy_engine: 'mihomo',
+			proxy_label: 'Mihomo',
+			deps: {
+				autodirect: {
+					status: 'readonly',
+					writable: false,
+					mounted: true,
+					adapter: 'mihomo_rule_provider',
+					provider_name: 'zora-autodirect',
+					provider_path: '/etc/other/autodirect.mrs',
+					mount_hint: 'rule-providers:\n  zora-autodirect:\n    type: file',
+					reason: rejReason,
+					proxy_engine: 'mihomo',
+					engine_label: 'Mihomo'
+				}
+			}
+		};
+		sbI18n.setLang('en', true);
+		const rejHtml = sbWidgets.renderDepGuideHtml('autodirect', rejCaps);
+		assert.ok(rejHtml.includes('zora-dep-guide') && rejHtml.includes('Mihomo · Read-only'), `mounted-rejected must show Read-only title for: ${rejReason}`);
+		assert.ok(rejHtml.includes(rejReason), `mounted-rejected must render exact backend reason: ${rejReason}`);
+		assert.ok(!rejHtml.includes('Mount rule-set') && !rejHtml.includes('<pre class="zora-dep-cmd'), `mounted-rejected must NOT claim unmounted or show mount_hint: ${rejReason}`);
+	}
+
+	// 6) #zora-ad-mode & #zora-ad-set-badge precedence checks
+	assert.equal(typeof sbWidgets.resolveAutoDirectModeKey, 'function', 'widgets.js must export resolveAutoDirectModeKey');
+	assert.equal(typeof sbWidgets.resolveAutoDirectModeText, 'function', 'widgets.js must export resolveAutoDirectModeText');
+	sbI18n.setLang('en', true);
+	assert.equal(sbWidgets.resolveAutoDirectModeText({ writable: true, mounted: true, engine_label: 'Mihomo' }), 'Mihomo · Writable');
+	assert.equal(sbWidgets.resolveAutoDirectModeText({ writable: false, mounted: false, adapter: 'singbox_rule_set', singbox_version: '1.9.7', mount_hint: '{"type":"local"}', engine_label: 'sing-box' }), 'sing-box · Read-only', 'old sing-box must beat unmounted mount_hint');
+	assert.equal(sbWidgets.resolveAutoDirectModeText({ writable: false, mounted: true, adapter: 'mihomo_rule_provider', mount_hint: 'rule-providers:', reason: 'Unsupported format', engine_label: 'Mihomo' }), 'Mihomo · Read-only', 'mounted-rejected must beat non-empty mount_hint');
+	assert.equal(sbWidgets.resolveAutoDirectModeText({ writable: false, mounted: true, adapter: 'singbox_rule_set', singbox_version: '', reason: unknownVerReason, engine_label: 'sing-box' }), 'sing-box · Read-only', 'mounted unknown sing-box version must show Read-only');
+	assert.equal(sbWidgets.resolveAutoDirectModeText({ writable: false, mounted: false, adapter: 'singbox_rule_set', singbox_version: '1.14.12', mount_hint: '{"type":"local"}', engine_label: 'sing-box' }), 'sing-box · Mount rule-set', 'unmounted sing-box 1.14.12 must show Mount rule-set');
+	assert.equal(sbWidgets.resolveAutoDirectModeText({ writable: false, engine_label: 'Honk' }), 'Honk · Read-only', 'fallback must show Read-only');
+	assert.ok(!widgetsSrc.includes('(d.mount_hint || d.mounted === false)'), 'widgets.js must not use legacy mount_hint-first check');
+	assert.ok(!settingsSrc.includes('(ad.mount_hint || ad.mounted === false)'), 'settings.js must not use legacy mount_hint-first check');
+	assert.ok(widgetsSrc.includes('resolveAutoDirectModeText(adDep, engLabel)'), 'widgets.js #zora-ad-mode must use resolveAutoDirectModeText');
+	assert.ok(settingsSrc.includes('zwidgets.resolveAutoDirectModeText(mergedDep, engLabel)'), 'settings.js #zora-ad-set-badge must use resolveAutoDirectModeText');
+
+	// 7) callAutoDirectStatus is actively wired in settings.js (no dead export)
+	assert.ok(settingsSrc.includes('zrpc.callAutoDirectStatus()'), 'settings.js must actively call zrpc.callAutoDirectStatus()');
+	assert.ok(settingsSrc.includes('id="zora-ad-set-status"') && settingsSrc.includes('applyAutoDirectStatusUi'), 'settings.js must wire status refresh button and UI updater for callAutoDirectStatus');
 });
 
 // ============================================================================

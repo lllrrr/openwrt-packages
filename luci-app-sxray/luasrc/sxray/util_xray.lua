@@ -8,6 +8,30 @@ local fs = api.fs
 
 local xray_version = api.get_app_version("xray")
 
+-- Xray >= 26.12.22 移除了出站 settings.vnext / settings.servers，改用扁平化 settings
+local function use_flat_outbound_settings()
+	return xray_version and xray_version ~= "" and api.compare_versions(xray_version, ">=", "26.12.22")
+end
+
+-- Xray >= 26.11.9 移除了出站 proxySettings，改用 streamSettings.sockopt.dialerProxy
+local function use_dialer_proxy_settings()
+	return xray_version and xray_version ~= "" and api.compare_versions(xray_version, ">=", "26.11.9")
+end
+
+local function set_outbound_proxy(outbound, tag, transport_layer)
+	if not outbound or not tag then return end
+	if use_dialer_proxy_settings() then
+		outbound.streamSettings = outbound.streamSettings or {}
+		outbound.streamSettings.sockopt = outbound.streamSettings.sockopt or {}
+		outbound.streamSettings.sockopt.dialerProxy = tag
+	else
+		outbound.proxySettings = {
+			tag = tag,
+			transportLayer = transport_layer
+		}
+	end
+end
+
 local function get_noise_packets()
 	local noises = {}
 	uci:foreach(appname, "xray_noise_packets", function(n)
@@ -51,6 +75,9 @@ function gen_outbound(flag, node, tag, proxy_table)
 		local fragment = nil
 		local noise = nil
 		local run_socks_instance = true
+		local use_flat = use_flat_outbound_settings()
+		local use_dialer = use_dialer_proxy_settings()
+		local dialer_proxy_tag = nil
 		if proxy_table ~= nil and type(proxy_table) == "table" then
 			proxy_tag = proxy_table.tag or nil
 			fragment = proxy_table.fragment or nil
@@ -92,10 +119,14 @@ function gen_outbound(flag, node, tag, proxy_table)
 			proxy_tag = "socks <- " .. node_id
 		else
 			if proxy_tag then
-				node.proxySettings = {
-					tag = proxy_tag,
-					transportLayer = true
-				}
+				if use_dialer then
+					dialer_proxy_tag = proxy_tag
+				else
+					node.proxySettings = {
+						tag = proxy_tag,
+						transportLayer = true
+					}
+				end
 			end
 		end
 
@@ -151,7 +182,7 @@ function gen_outbound(flag, node, tag, proxy_table)
 					mark = 255,
 					tcpFastOpen = (node.tcp_fast_open == "1") and true or nil,
 					tcpMptcp = (node.tcpMptcp == "1") and true or nil,
-					dialerProxy = (fragment or noise) and "dialerproxy" or nil
+					dialerProxy = dialer_proxy_tag or ((fragment or noise) and "dialerproxy" or nil)
 				},
 				network = node.transport,
 				security = node.stream_security,
@@ -406,6 +437,56 @@ function gen_outbound(flag, node, tag, proxy_table)
 				version = node.protocol == "hysteria" and 2 or nil
 			}
 		}
+
+		if use_flat then
+			local method = (node.method == "chacha20-ietf-poly1305" and "chacha20-poly1305") or
+				(node.method == "xchacha20-ietf-poly1305" and "xchacha20-poly1305") or
+				((node.method and node.method ~= "") and node.method) or nil
+			local flat_settings = nil
+			if node.protocol == "vmess" then
+				flat_settings = {
+					address = node.address,
+					port = tonumber(node.port),
+					level = 0,
+					id = node.uuid,
+					security = node.security
+				}
+			elseif node.protocol == "vless" then
+				flat_settings = {
+					address = node.address,
+					port = tonumber(node.port),
+					level = 0,
+					id = node.uuid,
+					testpre = tonumber(node.preconns),
+					encryption = (node.encryption and node.encryption ~= "") and node.encryption or "none",
+					flow = ((node.tls == "1" or (node.encryption and node.encryption ~= "" and node.encryption ~= "none"))
+						and node.flow and node.flow ~= "" and node.flow ~= "none") and node.flow or nil
+				}
+			elseif node.protocol == "socks" or node.protocol == "http" then
+				flat_settings = {
+					address = node.address,
+					port = tonumber(node.port),
+					user = (node.username and node.username ~= "") and node.username or nil,
+					pass = node.password or ""
+				}
+			elseif node.protocol == "shadowsocks" then
+				flat_settings = {
+					address = node.address,
+					port = tonumber(node.port),
+					method = method,
+					password = node.password or ""
+				}
+			elseif node.protocol == "trojan" then
+				flat_settings = {
+					address = node.address,
+					port = tonumber(node.port),
+					password = node.password or ""
+				}
+			end
+			if flat_settings then
+				result.settings = flat_settings
+			end
+		end
 
 		if node.protocol == "wireguard" then
 			result.settings.kernelMode = false
@@ -1024,10 +1105,7 @@ function gen_config(var)
 						local preproxy_outbound = gen_outbound(node[".name"], preproxy_node)
 						if preproxy_outbound then
 							outbound.tag = preproxy_outbound.tag .. " -> " .. outbound.tag
-							outbound.proxySettings = {
-								tag = preproxy_outbound.tag,
-								transportLayer = true
-							}
+							set_outbound_proxy(outbound, preproxy_outbound.tag, true)
 							last_insert_outbound = preproxy_outbound
 							default_outTag = outbound.tag
 						end
@@ -1073,10 +1151,7 @@ function gen_config(var)
 					if to_outbound then
 						to_outbound.tag = outbound.tag .. " -> " .. to_outbound.tag
 						if to_node.type == "Xray" then
-							to_outbound.proxySettings = {
-								tag = outbound.tag,
-								transportLayer = true
-							}
+							set_outbound_proxy(to_outbound, outbound.tag, true)
 						end
 						table.insert(outbounds_table, to_outbound)
 						default_outTag = to_outbound.tag
@@ -1501,6 +1576,22 @@ function gen_config(var)
 		local dns_outbound_tag = "direct"
 		if dns_socks_address and dns_socks_port then
 			dns_outbound_tag = "out"
+			local dns_socks_settings
+			if use_flat_outbound_settings() then
+				dns_socks_settings = {
+					address = dns_socks_address,
+					port = tonumber(dns_socks_port)
+				}
+			else
+				dns_socks_settings = {
+					servers = {
+						{
+							address = dns_socks_address,
+							port = tonumber(dns_socks_port)
+						}
+					}
+				}
+			end
 			table.insert(outbounds, 1, {
 				tag = dns_outbound_tag,
 				protocol = "socks",
@@ -1511,14 +1602,7 @@ function gen_config(var)
 						mark = 255
 					}
 				},
-				settings = {
-					servers = {
-						{
-							address = dns_socks_address,
-							port = tonumber(dns_socks_port)
-						}
-					}
-				}
+				settings = dns_socks_settings
 			})
 		else
 			if COMMON.default_balancer_tag then
@@ -1542,19 +1626,18 @@ function gen_config(var)
 				}
 			})
 
-			table.insert(outbounds, {
+			local dns_outbound = {
 				tag = "dns-out",
 				protocol = "dns",
-				proxySettings = dns_outbound_tag and {
-					tag = dns_outbound_tag
-				} or nil,
 				settings = {
 					address = remote_dns_udp_server or remote_dns_tcp_server,
 					port = tonumber(remote_dns_udp_port) or tonumber(remote_dns_tcp_port),
 					network = remote_dns_udp_server and "udp" or "tcp",
 					nonIPQuery = "reject"
 				}
-			})
+			}
+			set_outbound_proxy(dns_outbound, dns_outbound_tag)
+			table.insert(outbounds, dns_outbound)
 
 			table.insert(routing.rules, 1, {
 				inboundTag = {
@@ -1826,13 +1909,16 @@ function gen_proto_config(var)
 	end
 
 	if server_proto ~= "nil" and server_address ~= "nil" and server_port ~= "nil" then
-		local outbound = {
-			protocol = server_proto,
-			streamSettings = {
-				network = "tcp",
-				security = "none"
-			},
-			settings = {
+		local server_settings
+		if use_flat_outbound_settings() then
+			server_settings = {
+				address = server_address,
+				port = tonumber(server_port),
+				user = (server_username and server_username ~= "") and server_username or nil,
+				pass = (server_password and server_password ~= "") and server_password or nil
+			}
+		else
+			server_settings = {
 				servers = {
 					{
 						address = server_address,
@@ -1846,6 +1932,14 @@ function gen_proto_config(var)
 					}
 				}
 			}
+		end
+		local outbound = {
+			protocol = server_proto,
+			streamSettings = {
+				network = "tcp",
+				security = "none"
+			},
+			settings = server_settings
 		}
 		if outbound then table.insert(outbounds, outbound) end
 	end

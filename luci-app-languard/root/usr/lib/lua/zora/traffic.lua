@@ -2905,7 +2905,10 @@ function M.syshealth()
 	local p_active = (p_info.engine ~= nil and p_info.engine ~= "none")
 	local proxy_installed = p_active
 		or (fs.access("/etc/init.d/honk") ~= nil) or (fs.access("/usr/bin/honk-core") ~= nil) or (fs.access("/etc/honk/config.dae") ~= nil)
-		or (fs.access("/etc/init.d/openclash") ~= nil) or (fs.access("/etc/init.d/homeproxy") ~= nil) or (fs.access("/etc/init.d/sing-box") ~= nil)
+		or (fs.access("/etc/init.d/openclash") ~= nil)
+		or (fs.access("/etc/init.d/mihomo") ~= nil) or (fs.access("/etc/init.d/nikki") ~= nil)
+		or (fs.access("/usr/bin/mihomo") ~= nil) or (fs.access("/etc/mihomo/config.yaml") ~= nil) or (fs.access("/etc/nikki/run/config.yaml") ~= nil)
+		or (fs.access("/etc/init.d/homeproxy") ~= nil) or (fs.access("/etc/init.d/sing-box") ~= nil)
 	local honk_svc
 	if not proxy_installed then
 		honk_svc = { id = "honk", name = "honk", label = "代理内核", engine = "none", ok = true, running = false, installed = false, optional = true, state = "not_installed", detail = "未安装（可选）" }

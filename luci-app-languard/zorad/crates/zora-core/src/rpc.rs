@@ -32,24 +32,23 @@ use crate::params::{param_bool, param_csv, param_i64, param_str, param_usize};
 use crate::ringlog::{DnsLogEntry, FlowLogEntry, PersistentRingLog};
 use crate::snapshot::SnapshotHub;
 use crate::state::{
-    de_bool_map_or_empty, de_bool_or_false, de_dev_4way_map, de_map_or_empty, de_opt_bool,
-    de_opt_map, de_opt_number, de_opt_string, de_opt_u64_lenient, de_string_or_default,
-    de_u64_lenient, de_u64_map_or_empty, de_vec_or_empty, collect_lan_devs, detect_wan_dev,
-    detect_wan_devs, extract_ep_ip,
-    format_local_day, format_local_hour, is_excluded_lan_dev, is_private_or_special_ip,
-    is_private_or_special_ipv6, list_sys_net_dev_states, list_sys_net_devs, local_day_start_ts,
-    local_tm,
-    memory_pressure_label, normalize_mac, now_unix_secs, parse_day_ts, parse_wg_ini, pid_alive,
-    proc_find_pid_by_cmdline, proc_find_pid_by_name, read_arp_entries, read_conntrack_entries,
-    read_conntrack_stat, read_dhcp_leases, read_gateway_static, read_global_ipv6,
-    read_ifindex_name_map, read_json_typed, read_loadavg, read_meminfo, read_proc_self_memory_kb,
-    read_storage_policy, read_string_bounded, read_sys_br_ports, read_sys_net_attr, read_temp_c,
-    read_trimmed, read_u64_file, read_uci_option, read_uci_section_exists, read_uci_static_hosts,
-    read_uptime_secs, read_wg_uapi_socket, scan_procs, statvfs_storage, udp_port_listening,
-    JsonFileCache, MaybeObj, MemoryCredibility, ProcEntry, SummaryCache, TelemetryTruncation,
-    HARD_MEMORY_LIMIT_KB, SOFT_MEMORY_LIMIT_KB,
+    adaptive_memory_limits_kb, de_bool_map_or_empty, de_bool_or_false, de_dev_4way_map,
+    de_map_or_empty, de_opt_bool, de_opt_map, de_opt_number, de_opt_string, de_opt_u64_lenient,
+    de_string_or_default, de_u64_lenient, de_u64_map_or_empty, de_vec_or_empty, collect_lan_devs,
+    detect_wan_dev, detect_wan_devs, extract_ep_ip, format_local_day, format_local_hour,
+    is_excluded_lan_dev, is_private_or_special_ip, is_private_or_special_ipv6,
+    list_sys_net_dev_states, list_sys_net_devs, local_day_start_ts, local_tm,
+    memory_pressure_label_for_limits, normalize_mac, now_unix_secs, parse_day_ts, parse_wg_ini,
+    pid_alive, proc_find_pid_by_cmdline, proc_find_pid_by_name, read_arp_entries,
+    read_conntrack_entries, read_conntrack_stat, read_dhcp_leases, read_gateway_static,
+    read_global_ipv6, read_ifindex_name_map, read_json_typed, read_loadavg, read_meminfo,
+    read_proc_self_memory_kb, read_storage_policy_for_mem, read_string_bounded, read_sys_br_ports,
+    read_sys_net_attr, read_temp_c, read_trimmed, read_u64_file, read_uci_option,
+    read_uci_section_exists, read_uci_static_hosts, read_uptime_secs, read_wg_uapi_socket,
+    scan_procs, statvfs_storage, udp_port_listening, JsonFileCache, MaybeObj, MemoryCredibility,
+    ProcEntry, SummaryCache, TelemetryTruncation,
 };
-use crate::write_util::read_json_object_fresh;
+use crate::write_util::{append_evlog, read_json_object_fresh};
 use crate::wal::{
     WalConfig, WalDnsSample, WalIpSample, WalStatus, WalStore, WAL_COMPACT_BYTES,
 };
@@ -124,14 +123,16 @@ pub struct ZoraDispatcher {
     pub(crate) logread_alive: Arc<AtomicBool>,
     pub(crate) autodirect_inflight: Arc<AtomicBool>,
     pub(crate) final_watch_mem: Mutex<FinalWatchMem>,
-    pub(crate) dns_log: Mutex<PersistentRingLog<DnsLogEntry>>,
-    pub(crate) flow_log: Mutex<PersistentRingLog<FlowLogEntry>>,
+    pub(crate) dns_log: Arc<Mutex<PersistentRingLog<DnsLogEntry>>>,
+    pub(crate) flow_log: Arc<Mutex<PersistentRingLog<FlowLogEntry>>>,
     pub(crate) active_flows_meta: Mutex<HashMap<String, ActiveFlowMeta>>,
-    pub snapshot_ring: Mutex<VecDeque<crate::timeslice::TickSnapshot>>,
+    pub snapshot_ring: Arc<Mutex<VecDeque<crate::timeslice::TickSnapshot>>>,
+    pub(crate) minute_slice_ring: Arc<Mutex<crate::timeslice::MinuteSliceRing>>,
     pub(crate) blocked_domains_cache: Mutex<BlockedDomainsCache>,
     pub(crate) dnshits_mem: Mutex<DnsHitsMem>,
     pub(crate) honk_pending_mem: Mutex<HashMap<String, HonkPendingFlow>>,
     pub(crate) last_watermark_evict_ts: AtomicU64,
+    pub(crate) last_timeslice_archive_ts: AtomicU64,
     pub(crate) honk_pending_legacy_cleaned: AtomicBool,
 }
 
@@ -164,16 +165,27 @@ impl ZoraDispatcher {
                 "replayed crash-safe Delta WAL on startup"
             );
         }
-        let sp = read_storage_policy(&cfg.state_dir);
-        let dns_log = Mutex::new(PersistentRingLog::open(
+        let mem_mb = read_meminfo().total_mb;
+        let sp = read_storage_policy_for_mem(&cfg.state_dir, mem_mb);
+        let dns_log = Arc::new(Mutex::new(PersistentRingLog::open(
             cfg.tmp_dir.join("zora-dns-log.jsonl"),
             cfg.state_dir.join("dns-log.jsonl"),
             sp.dns_log_max_rows as usize,
-        ));
-        let flow_log = Mutex::new(PersistentRingLog::open(
+        )));
+        let flow_log = Arc::new(Mutex::new(PersistentRingLog::open(
             cfg.tmp_dir.join("zora-flow-log.jsonl"),
             cfg.state_dir.join("flow-log.jsonl"),
             sp.flow_log_max_rows as usize,
+        )));
+        let minute_slice_ring = Arc::new(Mutex::new(
+            crate::timeslice::MinuteSliceRing::load_tmpfs(
+                &cfg.tmp_dir.join("zora-timeslice-1m.json"),
+                crate::timeslice::effective_minute_ring_cap(
+                    sp.timeslice_1m_hours,
+                    sp.timeslice_archive_days,
+                ),
+                sp.timeslice_1m_max_flows as usize,
+            ),
         ));
         Self {
             cfg,
@@ -196,11 +208,15 @@ impl ZoraDispatcher {
             dns_log,
             flow_log,
             active_flows_meta: Mutex::new(HashMap::new()),
-            snapshot_ring: Mutex::new(VecDeque::with_capacity(crate::timeslice::SNAPSHOT_RING_CAP)),
+            snapshot_ring: Arc::new(Mutex::new(VecDeque::with_capacity(
+                crate::timeslice::SNAPSHOT_RING_CAP,
+            ))),
+            minute_slice_ring,
             blocked_domains_cache: Mutex::new(BlockedDomainsCache::default()),
             dnshits_mem: Mutex::new(DnsHitsMem::default()),
             honk_pending_mem: Mutex::new(HashMap::new()),
             last_watermark_evict_ts: AtomicU64::new(0),
+            last_timeslice_archive_ts: AtomicU64::new(0),
             honk_pending_legacy_cleaned: AtomicBool::new(false),
         }
     }
@@ -238,11 +254,12 @@ impl ZoraDispatcher {
         self.wal_status_with_stats(&stats)
     }
 
-    /// Evaluate daemon memory watermarks. When VmRSS exceeds the 24 MiB soft watermark,
+    /// Evaluate adaptive daemon memory watermarks (`state::adaptive_memory_limits_kb()`).
+    /// When VmRSS exceeds the adaptive soft watermark (160 MiB on 2 GB RAM, 96 MiB on 256–1024 MB),
     /// flushes dirty WAL deltas and evicts non-essential read caches with cooldown protection
-    /// (preserving the hot compact `blocked_domains_cache` until the 48 MiB hard watermark
-    /// to prevent evict->reload->evict thrashing) without ever dropping live eBPF telemetry
-    /// or WAL state.
+    /// (120s soft / 60s hard, preserving the hot compact `blocked_domains_cache` until the
+    /// adaptive hard watermark to prevent evict->reload->evict thrashing) without ever dropping
+    /// live eBPF telemetry or WAL state. Emits `evlog` only when actual eviction runs.
     pub fn enforce_memory_watermark(&self) -> MemoryCredibility {
         let (rss_kb, _) = read_proc_self_memory_kb();
         let _ = self.enforce_memory_watermark_for_rss(rss_kb, now_unix_secs());
@@ -251,16 +268,31 @@ impl ZoraDispatcher {
         self.build_memory_credibility(&stats, &wal_st)
     }
 
-    /// Core watermark enforcement logic parameterized by `(rss_kb, now_sec)` for deterministic
-    /// testing. Returns `true` when eviction ran, `false` when below soft limit or in cooldown.
+    /// Adaptive watermark enforcement parameterized by `(rss_kb, now_sec)` using host
+    /// MemTotal-scaled limits from [`adaptive_memory_limits_kb`]. Returns `true` only when
+    /// eviction ran, `false` when below soft limit or in cooldown.
     pub(crate) fn enforce_memory_watermark_for_rss(&self, rss_kb: u64, now_sec: u64) -> bool {
-        const SOFT_WATERMARK_COOLDOWN_SECS: u64 = 120;
-        const HARD_WATERMARK_COOLDOWN_SECS: u64 = 15;
+        let (soft_limit_kb, hard_limit_kb) = adaptive_memory_limits_kb();
+        self.enforce_memory_watermark_for_limits(rss_kb, soft_limit_kb, hard_limit_kb, now_sec)
+    }
 
-        if rss_kb <= SOFT_MEMORY_LIMIT_KB {
+    /// Deterministic core watermark enforcement logic parameterized by
+    /// `(rss_kb, soft_limit_kb, hard_limit_kb, now_sec)`. Returns `true` when eviction ran,
+    /// `false` when below `soft_limit_kb` or within cooldown.
+    pub(crate) fn enforce_memory_watermark_for_limits(
+        &self,
+        rss_kb: u64,
+        soft_limit_kb: u64,
+        hard_limit_kb: u64,
+        now_sec: u64,
+    ) -> bool {
+        const SOFT_WATERMARK_COOLDOWN_SECS: u64 = 120;
+        const HARD_WATERMARK_COOLDOWN_SECS: u64 = 60;
+
+        if rss_kb <= soft_limit_kb {
             return false;
         }
-        let hard = rss_kb > HARD_MEMORY_LIMIT_KB;
+        let hard = rss_kb > hard_limit_kb;
         let cooldown = if hard {
             HARD_WATERMARK_COOLDOWN_SECS
         } else {
@@ -270,9 +302,11 @@ impl ZoraDispatcher {
         if prev_ts > 0 && now_sec.saturating_sub(prev_ts) < cooldown {
             debug!(
                 rss_kb,
+                soft_limit_kb,
+                hard_limit_kb,
                 hard,
                 cooldown_secs = cooldown,
-                "memory watermark eviction skipped within cooldown"
+                "adaptive memory watermark eviction skipped within cooldown"
             );
             return false;
         }
@@ -295,7 +329,7 @@ impl ZoraDispatcher {
             let mut g = self.update_cache.lock().unwrap_or_else(|e| e.into_inner());
             *g = None;
         }
-        // Only evict the hot compact blocked-domains cache under hard memory pressure (>48 MiB);
+        // Only evict the hot compact blocked-domains cache under hard memory pressure;
         // evicting it at the soft watermark causes immediate 2s reload thrashing on `honkpoll`.
         if hard {
             let mut g = self
@@ -305,13 +339,25 @@ impl ZoraDispatcher {
             g.stat_key = None;
             g.snapshot = Arc::new(BlockedDomainsSnapshot::default());
         }
+        let pressure = memory_pressure_label_for_limits(rss_kb, soft_limit_kb, hard_limit_kb);
+        if !self.cfg.read_only {
+            append_evlog(
+                &self.cfg.tmp_dir,
+                "warn",
+                "watermark",
+                &format!(
+                    "zorad rss={}KB exceeded soft limit {}KB (hard={}KB, pressure={})",
+                    rss_kb, soft_limit_kb, hard_limit_kb, pressure
+                ),
+            );
+        }
         warn!(
             rss_kb,
-            soft_limit_kb = SOFT_MEMORY_LIMIT_KB,
-            hard_limit_kb = HARD_MEMORY_LIMIT_KB,
+            soft_limit_kb,
+            hard_limit_kb,
             hard,
             flushed,
-            "memory watermark exceeded; flushed WAL and cleared read caches"
+            "adaptive memory watermark exceeded; flushed WAL and cleared read caches"
         );
         true
     }
@@ -359,12 +405,14 @@ impl ZoraDispatcher {
         wal_st: &WalStatus,
     ) -> MemoryCredibility {
         let (rss_kb, hwm_kb) = read_proc_self_memory_kb();
+        let (soft_limit_kb, hard_limit_kb) = adaptive_memory_limits_kb();
         MemoryCredibility {
             rss_kb,
             hwm_kb,
-            soft_limit_kb: SOFT_MEMORY_LIMIT_KB,
-            hard_limit_kb: HARD_MEMORY_LIMIT_KB,
-            pressure: memory_pressure_label(rss_kb).to_string(),
+            soft_limit_kb,
+            hard_limit_kb,
+            pressure: memory_pressure_label_for_limits(rss_kb, soft_limit_kb, hard_limit_kb)
+                .to_string(),
             ip_map_entries: stats.ip_map_entries,
             ip_map_capacity: stats.ip_map_capacity,
             dns_events_dropped: stats.dns_events_dropped,
@@ -388,6 +436,39 @@ impl ZoraDispatcher {
 
     pub(crate) fn tmp_path(&self, name: &str) -> PathBuf {
         self.cfg.tmp_dir.join(name)
+    }
+
+    /// Returns hot tmpfs `zora-appstats.json` when present, falling back to flash `appstats.json`.
+    pub(crate) fn appstats_read_path(&self) -> PathBuf {
+        let tmp = self.tmp_path("zora-appstats.json");
+        if tmp.exists() {
+            tmp
+        } else {
+            self.state_path("appstats.json")
+        }
+    }
+
+    /// Returns hot tmpfs `zora-login.log` when present and non-empty, falling back to flash `login.log`.
+    pub(crate) fn login_log_read_path(&self) -> PathBuf {
+        let tmp = self.tmp_path("zora-login.log");
+        if fs::metadata(&tmp)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false)
+        {
+            tmp
+        } else {
+            self.state_path("login.log")
+        }
+    }
+
+    /// Returns hot tmpfs `zora-final-seen.json` when present, falling back to flash `final_seen.json`.
+    pub(crate) fn final_seen_read_path(&self) -> PathBuf {
+        let tmp = self.tmp_path("zora-final-seen.json");
+        if tmp.exists() {
+            tmp
+        } else {
+            self.state_path("final_seen.json")
+        }
     }
 
     pub(crate) fn invalidate_path(&self, path: &Path) {
@@ -431,7 +512,7 @@ impl ZoraDispatcher {
         feat.get(key).and_then(|v| v.as_bool()).unwrap_or(true)
     }
 
-    /// Core dispatch switch for all 67 strictly read-only RPCs (18 M1 + 49 M2).
+    /// Core dispatch switch for all 68 strictly read-only RPCs (18 M1 + 50 M2).
     pub async fn dispatch_read_only(&self, method: &str, params: Value) -> Result<Value, String> {
         debug!(method, "dispatching read-only M1/M2 RPC");
         match method {
@@ -463,7 +544,7 @@ impl ZoraDispatcher {
             "proxyledger" => Ok(self.rpc_proxyledger(&params).await),
             "flows" => Ok(self.rpc_flows().await),
             "flowlog" => Ok(self.rpc_flowlog(&params)),
-            "snapshotslice" => Ok(self.rpc_snapshotslice(&params)),
+            "snapshotslice" => Ok(self.rpc_snapshotslice(&params).await),
             // M2 AppID (5) — rpc_appid.rs
             "applist" => Ok(self.rpc_applist()),
             "appstats" => Ok(self.rpc_appstats(&params)),
@@ -479,7 +560,7 @@ impl ZoraDispatcher {
             "iplist" => Ok(self.rpc_iplist(&params)),
             "blockaudit" => Ok(self.rpc_blockaudit(&params)),
             "loglist" => Ok(self.rpc_loglist(&params)),
-            // M2 Policy / QoS / Access (12) — rpc_policy.rs
+            // M2 Policy / QoS / Access (13) — rpc_policy.rs
             "grouplist" => Ok(self.rpc_grouplist()),
             "schedlist" => Ok(self.rpc_schedlist()),
             "portlist" => Ok(self.rpc_portlist()),
@@ -492,6 +573,7 @@ impl ZoraDispatcher {
             "proxylist" => Ok(self.rpc_proxylist()),
             "autoget" => Ok(self.rpc_autoget()),
             "autodirectview" => Ok(self.rpc_autodirectview().await),
+            "autodirectstatus" => Ok(self.rpc_autodirectstatus().await),
             // M2 System / Storage / STUN / Update (15) — rpc_system.rs
             "storagestatus" => Ok(self.rpc_storagestatus()),
             "evloglist" => Ok(self.rpc_evloglist(&params)),
@@ -534,25 +616,280 @@ impl ZoraDispatcher {
         crate::ringlog::query_flow_log(&guard, &q, &client, &mode, &app, offset, limit)
     }
 
-    /// Read-only time-slice query: exact in-RAM 2s snapshot when within ±4s, otherwise
-    /// bounded flow/DNS history window (clearly marked as historical approximation).
-    pub(crate) fn rpc_snapshotslice(&self, params: &Value) -> Value {
+    /// Non-blocking read of the latest cached WAN pulse latency sample for 1m time-slice tagging.
+    pub(crate) fn latest_wan_pulse_latency(&self) -> Option<crate::timeslice::SliceLatency> {
+        let doc = self.cache.load(&self.tmp_path("zora-wan-pulse.json"))?;
+        let latest = doc.get("latest")?;
+        let sample_ts = val_u64(latest.get("ts"));
+        let now = now_unix_secs();
+        if sample_ts > 0 && now.abs_diff(sample_ts) > 120 {
+            return None;
+        }
+        let pos = |v: Option<&Value>| {
+            v.and_then(Value::as_f64)
+                .filter(|x| x.is_finite() && *x > 0.0)
+        };
+        let loss_pct = doc
+            .get("loss_pct")
+            .and_then(Value::as_f64)
+            .filter(|x| x.is_finite() && *x >= 0.0)
+            .or_else(|| {
+                latest
+                    .get("cn_loss")
+                    .and_then(Value::as_u64)
+                    .map(|c| if c > 0 { 100.0 } else { 0.0 })
+            });
+        let lat = crate::timeslice::SliceLatency {
+            wan_ms: pos(latest.get("cn_ms")),
+            dns_ms: pos(latest.get("dns_ms")),
+            proxy_ms: pos(latest.get("proxy_ms")),
+            loss_pct,
+        };
+        if lat.is_empty() { None } else { Some(lat) }
+    }
+
+    /// Look up nearest WAN/DNS/Proxy latency sample around `ts` from tmpfs/flash WAN pulse
+    /// files (`zora-wan-pulse.json`, `zora-wan-pulse-mincur.json`, `zora-wan-pulse-mins.json`).
+    pub(crate) fn lookup_wan_pulse_latency_near(
+        &self,
+        ts: u64,
+        window_sec: u64,
+    ) -> Option<crate::timeslice::SliceLatency> {
+        let pos = |v: Option<&Value>| {
+            v.and_then(Value::as_f64)
+                .filter(|x| x.is_finite() && *x > 0.0)
+        };
+        let r1 = |v: f64| (v * 10.0).round() / 10.0;
+
+        let pulse_doc = self
+            .cache
+            .load(&self.tmp_path("zora-wan-pulse.json"))
+            .or_else(|| self.cache.load(&self.state_path("wan_pulse.json")));
+
+        // 1. High-resolution 15s samples
+        if let Some(doc) = pulse_doc.as_ref() {
+            if let Some(samples) = doc.get("samples").and_then(Value::as_array) {
+                let radius = window_sec.max(30);
+                let mut best: Option<(u64, crate::timeslice::SliceLatency)> = None;
+                for s in samples {
+                    let s_ts = val_u64(s.get("ts"));
+                    if s_ts == 0 {
+                        continue;
+                    }
+                    let diff = s_ts.abs_diff(ts);
+                    if diff > radius {
+                        continue;
+                    }
+                    let loss_pct = s
+                        .get("cn_loss")
+                        .and_then(Value::as_u64)
+                        .map(|c| if c > 0 { 100.0 } else { 0.0 });
+                    let lat = crate::timeslice::SliceLatency {
+                        wan_ms: pos(s.get("cn_ms")),
+                        dns_ms: pos(s.get("dns_ms")),
+                        proxy_ms: pos(s.get("proxy_ms")),
+                        loss_pct,
+                    };
+                    if !lat.is_empty() && best.as_ref().is_none_or(|(bd, _)| diff < *bd) {
+                        best = Some((diff, lat));
+                    }
+                }
+                if let Some((_, lat)) = best {
+                    return Some(lat);
+                }
+            }
+        }
+
+        // 2. 1-minute RRD (`zora-wan-pulse-mins.json` + in-progress `zora-wan-pulse-mincur.json`)
+        let min_radius = window_sec.max(60);
+        let min_start = ts.saturating_sub(min_radius);
+        let min_end = ts.saturating_add(min_radius);
+        let mut best_min: Option<(u64, crate::timeslice::SliceLatency)> = None;
+
+        if let Some(mc) = self.cache.load(&self.tmp_path("zora-wan-pulse-mincur.json")) {
+            let raw_t = val_u64(mc.get("t"));
+            let n = val_u64(mc.get("n"));
+            if raw_t > 0 && n > 0 {
+                let m_ts = raw_t - (raw_t % 60);
+                if m_ts <= min_end && m_ts.saturating_add(59) >= min_start {
+                    let cn_n = val_u64(mc.get("cn_n"));
+                    let dns_n = val_u64(mc.get("dns_n"));
+                    let proxy_n = val_u64(mc.get("proxy_n"));
+                    let loss = val_u64(mc.get("loss"));
+                    let lat = crate::timeslice::SliceLatency {
+                        wan_ms: if cn_n > 0 {
+                            pos(mc.get("cn_sum")).map(|s| r1(s / cn_n as f64))
+                        } else {
+                            None
+                        },
+                        dns_ms: if dns_n > 0 {
+                            pos(mc.get("dns_sum")).map(|s| r1(s / dns_n as f64))
+                        } else {
+                            None
+                        },
+                        proxy_ms: if proxy_n > 0 {
+                            pos(mc.get("proxy_sum")).map(|s| r1(s / proxy_n as f64))
+                        } else {
+                            None
+                        },
+                        loss_pct: Some(r1((loss as f64 * 100.0 / n as f64).min(100.0))),
+                    };
+                    if !lat.is_empty() {
+                        best_min = Some((m_ts.saturating_add(30).abs_diff(ts), lat));
+                    }
+                }
+            }
+        }
+
+        let mins_doc = self
+            .cache
+            .load(&self.tmp_path("zora-wan-pulse-mins.json"))
+            .or_else(|| self.cache.load(&self.state_path("wan_pulse_mins.json")));
+        if let Some(mdoc) = mins_doc.as_ref() {
+            if let Some(pts) = mdoc.get("pts").and_then(Value::as_array) {
+                for pt in pts {
+                    let Some(arr) = pt.as_array() else {
+                        continue;
+                    };
+                    let raw_t = val_u64(arr.first());
+                    if raw_t == 0 {
+                        continue;
+                    }
+                    let m_ts = raw_t - (raw_t % 60);
+                    if m_ts > min_end || m_ts.saturating_add(59) < min_start {
+                        continue;
+                    }
+                    let loss_pct = arr
+                        .get(5)
+                        .and_then(Value::as_u64)
+                        .map(|c| r1(((c as f64) * 25.0).min(100.0)));
+                    let lat = crate::timeslice::SliceLatency {
+                        wan_ms: pos(arr.get(1)),
+                        dns_ms: pos(arr.get(3)),
+                        proxy_ms: pos(arr.get(4)),
+                        loss_pct,
+                    };
+                    let dist = m_ts.saturating_add(30).abs_diff(ts);
+                    if !lat.is_empty() && best_min.as_ref().is_none_or(|(bd, _)| dist < *bd) {
+                        best_min = Some((dist, lat));
+                    }
+                }
+            }
+        }
+        if let Some((_, lat)) = best_min {
+            return Some(lat);
+        }
+
+        // 3. Hourly buckets for long-range Latency chart clicks
+        if window_sec >= 600 {
+            if let Some(doc) = pulse_doc.as_ref() {
+                if let Some(hourly) = doc.get("hourly").and_then(Value::as_array) {
+                    let h_radius = window_sec.max(1800);
+                    let mut best_h: Option<(u64, crate::timeslice::SliceLatency)> = None;
+                    for b in hourly {
+                        let b_ts = val_u64(b.get("ts"));
+                        if b_ts == 0 {
+                            continue;
+                        }
+                        let dist = b_ts.saturating_add(1800).abs_diff(ts);
+                        if dist > h_radius {
+                            continue;
+                        }
+                        let n = val_u64(b.get("n"));
+                        let cn_n = val_u64(b.get("cn_n"));
+                        let dns_n = val_u64(b.get("dns_n"));
+                        let proxy_n = val_u64(b.get("proxy_n"));
+                        let loss = val_u64(b.get("loss"));
+                        let wan_ms = pos(b.get("cn_ms")).or_else(|| {
+                            if cn_n > 0 {
+                                pos(b.get("cn_sum")).map(|s| r1(s / cn_n as f64))
+                            } else {
+                                None
+                            }
+                        });
+                        let dns_ms = pos(b.get("dns_ms")).or_else(|| {
+                            if dns_n > 0 {
+                                pos(b.get("dns_sum")).map(|s| r1(s / dns_n as f64))
+                            } else {
+                                None
+                            }
+                        });
+                        let proxy_ms = pos(b.get("proxy_ms")).or_else(|| {
+                            if proxy_n > 0 {
+                                pos(b.get("proxy_sum")).map(|s| r1(s / proxy_n as f64))
+                            } else {
+                                None
+                            }
+                        });
+                        let loss_pct = (n > 0)
+                            .then(|| r1((loss as f64 * 100.0 / n as f64).min(100.0)));
+                        let lat = crate::timeslice::SliceLatency {
+                            wan_ms,
+                            dns_ms,
+                            proxy_ms,
+                            loss_pct,
+                        };
+                        if !lat.is_empty() && best_h.as_ref().is_none_or(|(bd, _)| dist < *bd) {
+                            best_h = Some((dist, lat));
+                        }
+                    }
+                    if let Some((_, lat)) = best_h {
+                        return Some(lat);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Read-only time-slice query: exact in-RAM 2s snapshot when within ±4s, then 1m
+    /// RAM/tmpfs rollup ring, otherwise bounded flow/DNS history window fallback.
+    /// Offloaded onto `spawn_blocking` so gzip archive decompression never stalls Tokio workers.
+    pub(crate) async fn rpc_snapshotslice(&self, params: &Value) -> Value {
         let now = now_unix_secs();
         let ts = param_i64(params, "ts")
             .filter(|&v| v > 0)
             .map(|v| v as u64)
             .unwrap_or(now);
-        let window_sec = (param_usize(params, "window_sec", 30).clamp(1, 3600)) as u64;
-        let ring = self
-            .snapshot_ring
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let flow_log = self.flow_log.lock().unwrap_or_else(|e| e.into_inner());
-        let dns_log = self.dns_log.lock().unwrap_or_else(|e| e.into_inner());
-        crate::timeslice::query_snapshot_slice(&ring, &flow_log, &dns_log, ts, window_sec)
+        let window_sec = (param_usize(params, "window_sec", 30).clamp(5, 3600)) as u64;
+        let fallback_latency = self.lookup_wan_pulse_latency_near(ts, window_sec);
+        let archive_days =
+            read_storage_policy_for_mem(&self.cfg.state_dir, read_meminfo().total_mb)
+                .timeslice_archive_days;
+        let archive_dir = crate::timeslice::archive_dir_for(&self.cfg.state_dir);
+        let snapshot_ring = Arc::clone(&self.snapshot_ring);
+        let minute_slice_ring = Arc::clone(&self.minute_slice_ring);
+        let flow_log = Arc::clone(&self.flow_log);
+        let dns_log = Arc::clone(&self.dns_log);
+
+        match tokio::task::spawn_blocking(move || {
+            crate::timeslice::query_snapshot_slice_phased(
+                &snapshot_ring,
+                &minute_slice_ring,
+                Some(archive_dir.as_path()),
+                archive_days,
+                &flow_log,
+                &dns_log,
+                ts,
+                window_sec,
+                fallback_latency,
+            )
+        })
+        .await
+        {
+            Ok(val) => val,
+            Err(err) => {
+                warn!(error = %err, "snapshotslice blocking task failed");
+                json!({
+                    "success": false,
+                    "running": true,
+                    "error": "snapshotslice query failed",
+                })
+            }
+        }
     }
 
-    /// Full M3 dispatch switch covering all 165 RPCs (67 read-only + 88 write + 10 internal).
+    /// Full M3 dispatch switch covering all 166 RPCs (68 read-only + 88 write + 10 internal).
     pub async fn dispatch_rpc(&self, method: &str, params: Value) -> Result<Value, String> {
         if crate::is_read_only_rpc(method) {
             return self.dispatch_read_only(method, params).await;
@@ -568,7 +905,6 @@ impl ZoraDispatcher {
         match method {
             // M3A Config / Storage / Logs / Wallpaper / Update (sync)
             "prefsset" => Ok(self.rpc_prefsset(&params)),
-            "featuresset" => Ok(self.rpc_featuresset(&params)),
             "customiconset" => Ok(self.rpc_customiconset(&params)),
             "deviceiconset" => Ok(self.rpc_deviceiconset(&params)),
             "rename" => Ok(self.rpc_rename(&params)),
@@ -589,7 +925,6 @@ impl ZoraDispatcher {
             "notifychannelset" => Ok(self.rpc_notifychannelset(&params)),
             "alertcfgset" => Ok(self.rpc_alertcfgset(&params)),
             "autoset" => Ok(self.rpc_autoset(&params)),
-            "proxyadd" => Ok(self.rpc_proxyadd(&params)),
             "proxydel" => Ok(self.rpc_proxydel(&params)),
             // M3A Proxy / WireGuard / GeoIP (sync)
             "proxybudgetset" => Ok(self.rpc_proxybudgetset(&params)),
@@ -604,7 +939,6 @@ impl ZoraDispatcher {
             "sigdel" => Ok(self.rpc_sigdel(&params)),
             "sigrestore" => Ok(self.rpc_sigrestore(&params)),
             "feedadd" => Ok(self.rpc_feedadd(&params)),
-            "feeddel" => Ok(self.rpc_feeddel(&params)),
             "feedset" => Ok(self.rpc_feedset(&params)),
             // Internal-Only (sync)
             "logevent" => Ok(self.rpc_logevent(&params)),
@@ -622,10 +956,12 @@ impl ZoraDispatcher {
     {
         match method {
             // M3A async
+            "featuresset" => Box::pin(async move { Ok(self.rpc_featuresset(&params).await) }),
             "wallpaperrefresh" => Box::pin(async move { Ok(self.rpc_wallpaperrefresh(&params).await) }),
             "updateapply" => Box::pin(async move { Ok(self.rpc_updateapply(&params).await) }),
             "notifytest" => Box::pin(async move { Ok(self.rpc_notifytest(&params).await) }),
             "dailyreporttest" => Box::pin(async move { Ok(self.rpc_dailyreporttest().await) }),
+            "proxyadd" => Box::pin(async move { Ok(self.rpc_proxyadd(&params).await) }),
             "proxyselect" => Box::pin(async move { Ok(self.rpc_proxyselect(&params).await) }),
             "autodirectact" => Box::pin(async move { Ok(self.rpc_autodirectact(&params).await) }),
             "wgadd" => Box::pin(async move { Ok(self.rpc_wgadd(&params).await) }),
@@ -635,6 +971,7 @@ impl ZoraDispatcher {
             "wgservice" => Box::pin(async move { Ok(self.rpc_wgservice(&params).await) }),
             "geoipdownload" => Box::pin(async move { Ok(self.rpc_geoipdownload(&params).await) }),
             "scan" => Box::pin(async move { Ok(self.rpc_scan().await) }),
+            "feeddel" => Box::pin(async move { Ok(self.rpc_feeddel(&params).await) }),
             "feedrefresh" => Box::pin(async move { Ok(self.rpc_feedrefresh(&params).await) }),
             "fix" => Box::pin(async move { Ok(self.rpc_fix(&params).await) }),
             // M3B Firewall / Block / Groups / Curfew / Schedules / Ports / Sync (24)
@@ -758,27 +1095,18 @@ impl ZoraDispatcher {
 
         let feat = self.load_features();
         let proxy_active = p.engine != "none";
-        let autodirect = p.engine == "honk" && Path::new("/usr/sbin/zora-autodirect").exists();
-        let autodirect_reason = if !proxy_active {
-            "未检测到 Honk / OpenClash / sing-box 代理内核".to_string()
-        } else if p.engine != "honk" {
-            format!(
-                "AutoDirect 自动写入仅支持 Honk 规则源，当前为 {}（仅提供兜底观测）",
-                p.label
-            )
-        } else if !autodirect {
-            "未安装 /usr/sbin/zora-autodirect".to_string()
-        } else {
-            String::new()
-        };
+        let ad_info = self.probe_autodirect_adapter(p).await;
+        let autodirect = ad_info.writable;
+        let autodirect_reason = ad_info.reason.clone();
 
+        let has_dnslearn_script = Path::new("/usr/sbin/zora-dnslearn").exists();
         let (dns_learn, dns_learn_reason) = if !self.feature_enabled(&feat, "dns_learn") {
             (false, "被动 DNS 学习已在功能模块中关闭".to_string())
         } else if self.ebpf.is_active() {
             (true, String::new())
         } else if !has_tcpdump {
             (false, "tcpdump 未安装，被动 DNS 学习未启用".to_string())
-        } else if !Path::new("/usr/sbin/zora-dnslearn").exists() {
+        } else if !has_dnslearn_script {
             (
                 false,
                 "zora-dnslearn 未安装，被动 DNS 学习未启用".to_string(),
@@ -819,6 +1147,122 @@ impl ZoraDispatcher {
         let recommend_full =
             feat.get("profile").and_then(|v| v.as_str()) == Some("light") && mem_mb >= 512;
 
+        // Structured 3-state external plugin dependencies ("running" | "stopped" | "missing",
+        // plus "readonly" for autodirect when a non-honk proxy engine is active).
+        let proxy_installed = [
+            "/etc/init.d/honk",
+            "/usr/bin/honk",
+            "/etc/init.d/openclash",
+            "/etc/init.d/mihomo",
+            "/usr/bin/mihomo",
+            "/etc/init.d/nikki",
+            "/etc/config/nikki",
+            "/usr/bin/sing-box",
+            "/etc/init.d/homeproxy",
+        ]
+        .iter()
+        .any(|path| Path::new(path).exists());
+        let proxy_dep_status = if proxy_active {
+            "running"
+        } else if proxy_installed {
+            "stopped"
+        } else {
+            "missing"
+        };
+
+        let qosmate_installed = Path::new("/etc/init.d/qosmate").exists()
+            || Path::new("/etc/config/qosmate").exists();
+        let qosmate_dep_status = if qosmate {
+            "running"
+        } else if qosmate_installed {
+            "stopped"
+        } else {
+            "missing"
+        };
+
+        let wg_prov = tunnels_doc
+            .get("providers")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|pr| pr.get("id").and_then(|v| v.as_str()) == Some("wireguard"))
+            });
+        let wg_running = wg_prov
+            .and_then(|pr| pr.get("running"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let wg_installed = wg_prov
+            .and_then(|pr| pr.get("installed"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            || wg_home;
+        let wg_engine = wg_prov
+            .and_then(|pr| pr.get("engine"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let wg_dep_status = if wg_running {
+            "running"
+        } else if wg_installed {
+            "stopped"
+        } else {
+            "missing"
+        };
+
+        let dns_learn_backend = if self.ebpf.is_active() {
+            "ebpf"
+        } else if has_tcpdump && has_dnslearn_script {
+            "tcpdump"
+        } else {
+            "none"
+        };
+        let dns_learn_dep_status = if dns_learn {
+            "running"
+        } else if self.ebpf.is_active() || (has_tcpdump && has_dnslearn_script) {
+            "stopped"
+        } else {
+            "missing"
+        };
+
+        let autodirect_dep_status = if ad_info.writable {
+            "running"
+        } else if proxy_active
+            && (p.engine != "honk" || (ad_info.script_installed && ad_info.jq_installed))
+        {
+            "readonly"
+        } else {
+            "missing"
+        };
+
+        let geoip_st = self.geoip.status();
+        let geoip_v4 = geoip_st.v4.active;
+        let geoip_v6 = geoip_st.v6.active;
+        let geoip_dep_status = if geoip_v4 || geoip_v6 {
+            "running"
+        } else {
+            "missing"
+        };
+
+        let lucky_installed =
+            Path::new("/etc/init.d/lucky").exists() || Path::new("/usr/bin/lucky").exists();
+        let lucky_dep_status = if lucky {
+            "running"
+        } else if lucky_installed {
+            "stopped"
+        } else {
+            "missing"
+        };
+
+        let dnsmasq_running = proc_find_pid_by_name(&procs, "dnsmasq").is_some();
+        let dnsmasq_installed = Path::new("/etc/init.d/dnsmasq").exists()
+            || Path::new("/usr/sbin/dnsmasq").exists();
+        let dnsmasq_dep_status = if dnsmasq_running {
+            "running"
+        } else if dnsmasq_installed {
+            "stopped"
+        } else {
+            "missing"
+        };
+
         json!({
             "success": true,
             "running": true,
@@ -843,6 +1287,52 @@ impl ZoraDispatcher {
                 "degraded_reason": ebpf_st.degraded_reason,
                 "attached": ebpf_st.attached,
                 "dns_cache_entries": ebpf_st.dns_cache_entries,
+            },
+            "deps": {
+                "proxy": {
+                    "status": proxy_dep_status,
+                    "engine": &p.engine,
+                    "label": &p.label,
+                },
+                "qosmate": {
+                    "status": qosmate_dep_status,
+                },
+                "wg": {
+                    "status": wg_dep_status,
+                    "engine": wg_engine,
+                },
+                "dns_learn": {
+                    "status": dns_learn_dep_status,
+                    "backend": dns_learn_backend,
+                    "tcpdump_installed": has_tcpdump,
+                },
+                "autodirect": {
+                    "status": autodirect_dep_status,
+                    "script_installed": ad_info.script_installed,
+                    "jq_installed": ad_info.jq_installed,
+                    "proxy_engine": &p.engine,
+                    "writable": ad_info.writable,
+                    "mounted": ad_info.mounted,
+                    "adapter": &ad_info.adapter,
+                    "provider_name": &ad_info.provider_name,
+                    "provider_path": &ad_info.provider_path,
+                    "provider_format": &ad_info.provider_format,
+                    "mount_hint": &ad_info.mount_hint,
+                    "reason": &ad_info.reason,
+                    "singbox_version": &ad_info.singbox_version,
+                },
+                "geoip": {
+                    "status": geoip_dep_status,
+                    "v4": geoip_v4,
+                    "v6": geoip_v6,
+                },
+                "lucky": {
+                    "status": lucky_dep_status,
+                },
+                "dnsmasq": {
+                    "status": dnsmasq_dep_status,
+                    "logqueries": domain_log,
+                },
             }
         })
     }
@@ -993,6 +1483,10 @@ impl ZoraDispatcher {
             || Path::new("/usr/bin/honk-core").exists()
             || Path::new("/etc/honk/config.dae").exists()
             || Path::new("/etc/init.d/openclash").exists()
+            || Path::new("/etc/init.d/nikki").exists()
+            || Path::new("/etc/config/nikki").exists()
+            || Path::new("/etc/init.d/mihomo").exists()
+            || Path::new("/usr/bin/mihomo").exists()
             || Path::new("/etc/init.d/homeproxy").exists()
             || Path::new("/etc/init.d/sing-box").exists();
 
@@ -1518,12 +2012,19 @@ impl ZoraDispatcher {
         if !is_hist {
             all_ips.extend(live.bps.keys().cloned());
             all_ips.extend(live.conns.keys().cloned());
+            if let Some(m) = &live.direct_conns {
+                all_ips.extend(m.keys().cloned());
+            }
+            if let Some(m) = &live.proxy_conns {
+                all_ips.extend(m.keys().cloned());
+            }
         }
         all_ips.extend(rule_by_ip.keys().cloned());
 
         let mut rows: Vec<(u64, u64, Value)> = Vec::new();
         let (mut tot_du, mut tot_dd, mut tot_pu, mut tot_pd) = (0u64, 0u64, 0u64, 0u64);
         let (mut tot_du_bps, mut tot_dd_bps, mut tot_pu_bps, mut tot_pd_bps) = (0u64, 0u64, 0u64, 0u64);
+        let (mut tot_direct_conns, mut tot_proxy_conns) = (0u64, 0u64);
         let mut active_hosts = 0usize;
 
         for ip in all_ips {
@@ -1556,6 +2057,21 @@ impl ZoraDispatcher {
             } else {
                 0
             };
+            let (direct_conns, proxy_conns) = if !is_hist {
+                let d = match &live.direct_conns {
+                    Some(m) => m.get(&ip).map(|v| v.0).unwrap_or(0),
+                    None => conns,
+                };
+                let p = match &live.proxy_conns {
+                    Some(m) => m.get(&ip).map(|v| v.0).unwrap_or(0),
+                    None => 0,
+                };
+                (d, p)
+            } else {
+                (0, 0)
+            };
+            tot_direct_conns = tot_direct_conns.saturating_add(direct_conns);
+            tot_proxy_conns = tot_proxy_conns.saturating_add(proxy_conns);
 
             let raw_mac = dev
                 .map(|d| d.mac.as_str())
@@ -1607,6 +2123,8 @@ impl ZoraDispatcher {
                 "direct_up_bps": du_b, "direct_dn_bps": dd_b,
                 "proxy_up_bps": pu_b, "proxy_dn_bps": pd_b,
                 "conns": conns,
+                "direct_conns": direct_conns,
+                "proxy_conns": proxy_conns,
                 "ct_limit": val_u64(rule.and_then(|r| r.get("ct_limit"))),
                 "ct_capped": live.capped.get(&ip).copied().unwrap_or(false),
                 "days": dev_days_map.remove(&ip).unwrap_or_default(),
@@ -1619,6 +2137,14 @@ impl ZoraDispatcher {
         let devices: Vec<Value> = rows.into_iter().map(|(_, _, v)| v).collect();
 
         let lan_info = self.read_lan_info();
+        let ct_count =
+            read_u64_file(Path::new("/proc/sys/net/netfilter/nf_conntrack_count")).unwrap_or(0);
+        let direct_ct_count = if (!is_hist && live.direct_conns.is_some()) || tot_direct_conns > 0 {
+            tot_direct_conns
+        } else {
+            ct_count
+        };
+        let proxy_ct_count = tot_proxy_conns;
         let totals = json!({
             "up_bps": tot_du_bps + tot_pu_bps,
             "dn_bps": tot_dd_bps + tot_pd_bps,
@@ -1638,7 +2164,9 @@ impl ZoraDispatcher {
             "wan_rx": sum_wrx,
             "wan_tx": sum_wtx,
             "active_hosts": active_hosts,
-            "ct_count": read_u64_file(Path::new("/proc/sys/net/netfilter/nf_conntrack_count")).unwrap_or(0),
+            "ct_count": ct_count,
+            "direct_ct_count": direct_ct_count,
+            "proxy_ct_count": proxy_ct_count,
             "ct_max": read_u64_file(Path::new("/proc/sys/net/netfilter/nf_conntrack_max")).unwrap_or(262144),
         });
 
@@ -2150,7 +2678,7 @@ impl ZoraDispatcher {
             }
         }
 
-        let is_honk_engine = engine_info.engine == "honk";
+        let has_health_catalog = !health_nodes.is_empty();
         let mut egress_nodes: Vec<Value> = Vec::new();
         let mut total_proxy_bytes = 0u64;
         for name in cand_names {
@@ -2163,7 +2691,7 @@ impl ZoraDispatcher {
                         || h.state.as_deref().map(|s| !s.is_empty()).unwrap_or(false)
                 })
                 .unwrap_or(false);
-            let include = lv.is_some() || pn.is_some() || has_health || (hm.is_some() && is_honk_engine);
+            let include = lv.is_some() || pn.is_some() || has_health || (hm.is_some() && has_health_catalog);
             let tot_b = pn.and_then(|v| v.get("bytes")).and_then(|v| v.as_u64()).unwrap_or(0);
             let act_f = lv.map(|x| x.0).unwrap_or(0);
             if !include || (is_info_pseudo_node(&name) && tot_b == 0 && act_f == 0) {
@@ -2340,9 +2868,9 @@ impl ZoraDispatcher {
     async fn rpc_modules_snapshot(&self, params: &Value) -> Value {
         let wants = param_csv(params, "wants");
         let mut dedup_key = Vec::with_capacity(wants.len());
-        for k in &wants {
-            if !dedup_key.contains(k) {
-                dedup_key.push(k.clone());
+        for k in wants {
+            if !dedup_key.contains(&k) {
+                dedup_key.push(k);
             }
         }
         let cache_key = dedup_key.join(",");
@@ -2352,32 +2880,160 @@ impl ZoraDispatcher {
             .get_or_refresh(&cache_key, || async move {
                 let engine_info = self.honk.detect_engine().await;
                 let caps = self.build_capabilities(&engine_info).await;
-                let mut modules = Map::new();
 
-                for key in wants {
-                    if modules.contains_key(&key) {
-                        continue;
-                    }
-                    let val = match key.as_str() {
-                        "live_flows" | "liveflows" => Some(
-                            Box::pin(self.build_liveflows(
-                                &engine_info,
-                                &json!({ "limit": 30, "mode": "all" }),
-                            ))
-                            .await,
-                        ),
+                // Deduplicate canonical module builders while preserving exact requested alias keys.
+                let mut need_live_flows = false;
+                let mut need_proxy_map = false;
+                let mut need_device_timeline = false;
+                let mut need_wan_pulse = false;
+                let mut need_dns_radar = false;
+                let mut need_proxy_ledger = false;
+                let mut need_ingress_radar = false;
+                let mut need_autodirect = false;
+                let mut need_groups_curfew = false;
+                let mut live_flows_left = 0usize;
+                let mut proxy_map_left = 0usize;
+                let mut device_timeline_left = 0usize;
+
+                for key in &dedup_key {
+                    match key.as_str() {
+                        "live_flows" | "liveflows" => {
+                            need_live_flows = true;
+                            live_flows_left += 1;
+                        }
                         "proxy_map" | "proxymap" => {
+                            need_proxy_map = true;
+                            proxy_map_left += 1;
+                        }
+                        "device_timeline" | "devicetimeline" => {
+                            need_device_timeline = true;
+                            device_timeline_left += 1;
+                        }
+                        "wan_pulse" => need_wan_pulse = true,
+                        "dns_radar" => need_dns_radar = true,
+                        "proxy_ledger" => need_proxy_ledger = true,
+                        "ingress_radar" => need_ingress_radar = true,
+                        "autodirect" => need_autodirect = true,
+                        "groups_curfew" => need_groups_curfew = true,
+                        _ => {}
+                    }
+                }
+
+                let live_flows_params = json!({ "limit": 30, "mode": "all" });
+                let (
+                    mut live_flows_val,
+                    mut proxy_map_val,
+                    mut proxy_ledger_val,
+                    mut autodirect_val,
+                    (
+                        mut device_timeline_val,
+                        mut wan_pulse_val,
+                        mut dns_radar_val,
+                        mut ingress_radar_val,
+                        mut groups_curfew_val,
+                    ),
+                ) = tokio::join!(
+                    async {
+                        if need_live_flows {
+                            Some(
+                                Box::pin(self.build_liveflows(&engine_info, &live_flows_params))
+                                    .await,
+                            )
+                        } else {
+                            None
+                        }
+                    },
+                    async {
+                        if need_proxy_map {
                             Some(Box::pin(self.build_proxymap(&engine_info, &caps)).await)
+                        } else {
+                            None
                         }
-                        "device_timeline" | "devicetimeline" => Some(self.rpc_devicetimeline()),
-                        "wan_pulse" => Some(self.build_wanpulse(&caps)),
-                        "dns_radar" => Some(self.build_dnsradar(&caps)),
-                        "proxy_ledger" => {
+                    },
+                    async {
+                        if need_proxy_ledger {
                             Some(Box::pin(self.build_proxyledger_live(&engine_info, &caps)).await)
+                        } else {
+                            None
                         }
-                        "ingress_radar" => Some(self.build_ingressradar()),
-                        "autodirect" => Some(Box::pin(self.rpc_autodirectview()).await),
-                        "groups_curfew" => Some(self.build_groups_curfew()),
+                    },
+                    async {
+                        if need_autodirect {
+                            Some(Box::pin(self.rpc_autodirectview()).await)
+                        } else {
+                            None
+                        }
+                    },
+                    async {
+                        // Yield before each synchronous local builder so all async I/O branches
+                        // above initiate network/subcommand waits first and progress promptly.
+                        let dt = if need_device_timeline {
+                            tokio::task::yield_now().await;
+                            Some(self.rpc_devicetimeline())
+                        } else {
+                            None
+                        };
+                        let wp = if need_wan_pulse {
+                            tokio::task::yield_now().await;
+                            Some(self.build_wanpulse(&caps))
+                        } else {
+                            None
+                        };
+                        let dr = if need_dns_radar {
+                            tokio::task::yield_now().await;
+                            Some(self.build_dnsradar(&caps))
+                        } else {
+                            None
+                        };
+                        let ir = if need_ingress_radar {
+                            tokio::task::yield_now().await;
+                            Some(self.build_ingressradar())
+                        } else {
+                            None
+                        };
+                        let gc = if need_groups_curfew {
+                            tokio::task::yield_now().await;
+                            Some(self.build_groups_curfew())
+                        } else {
+                            None
+                        };
+                        (dt, wp, dr, ir, gc)
+                    },
+                );
+
+                let mut modules = Map::new();
+                for key in dedup_key {
+                    let val = match key.as_str() {
+                        "live_flows" | "liveflows" => {
+                            live_flows_left = live_flows_left.saturating_sub(1);
+                            if live_flows_left > 0 {
+                                live_flows_val.clone()
+                            } else {
+                                live_flows_val.take()
+                            }
+                        }
+                        "proxy_map" | "proxymap" => {
+                            proxy_map_left = proxy_map_left.saturating_sub(1);
+                            if proxy_map_left > 0 {
+                                proxy_map_val.clone()
+                            } else {
+                                proxy_map_val.take()
+                            }
+                        }
+                        "device_timeline" | "devicetimeline" => {
+                            device_timeline_left = device_timeline_left.saturating_sub(1);
+                            if device_timeline_left > 0 {
+                                device_timeline_val.clone()
+                            } else {
+                                device_timeline_val.take()
+                            }
+                        }
+                        "wan_pulse" => wan_pulse_val.take(),
+                        "dns_radar" => dns_radar_val.take(),
+                        "proxy_ledger" => proxy_ledger_val.take(),
+                        "ingress_radar" => ingress_radar_val.take(),
+                        "autodirect" => autodirect_val.take(),
+                        "groups_curfew" => groups_curfew_val.take(),
                         _ => None,
                     };
                     if let Some(v) = val {
@@ -2756,7 +3412,7 @@ impl ZoraDispatcher {
 
         let (mut ok_today, mut fail_today, mut fail_24h) = (0usize, 0usize, 0usize);
         let mut recent_ring: VecDeque<Value> = VecDeque::with_capacity(6);
-        if let Ok(file) = fs::File::open(self.state_path("login.log")) {
+        if let Ok(file) = fs::File::open(self.login_log_read_path()) {
             let mut reader = BufReader::with_capacity(16 * 1024, file);
             let mut buf = Vec::with_capacity(256);
             loop {
@@ -2936,11 +3592,22 @@ impl ZoraDispatcher {
         let primary_sched = !self.cfg.read_only && self.scheduler_running();
         let watch_pid = read_u64_file(&self.cfg.watch_pid_file).and_then(|p| u32::try_from(p).ok());
         let watch_alive = primary_sched || watch_pid.map(pid_alive).unwrap_or(false);
+        let ebpf_st = primary_sched.then(|| self.ebpf.stats());
         add(
             "watcher",
             watch_alive,
-            if primary_sched {
-                format!("zorad scheduler (pid {})", std::process::id())
+            if let Some(st) = ebpf_st {
+                let ebpf_summary = if st.active {
+                    let n = st.attached.len();
+                    let unit = if n == 1 { "iface" } else { "ifaces" };
+                    format!("eBPF active ({n} {unit})")
+                } else {
+                    "eBPF fallback".to_string()
+                };
+                format!(
+                    "zorad scheduler (pid {}) · {ebpf_summary}",
+                    std::process::id()
+                )
             } else if let Some(p) = watch_pid.filter(|&p| pid_alive(p)) {
                 format!("running (pid {p})")
             } else {
@@ -3221,13 +3888,13 @@ impl ZoraDispatcher {
         });
         let ts_err = ts_doc.get("error").and_then(|v| v.as_str()).unwrap_or("");
         if !self.feature_enabled(&feat, "appid") {
-            add("appstats", true, "轻装模式（AppID 已关闭）".to_string(), "", None);
+            add("appstats", true, "轻量模式（AppID 已关闭）".to_string(), "", None);
         } else if ok_at.is_none() && ts_err.is_empty() {
             add("appstats", true, "等待首次采样".to_string(), "", None);
         } else {
             let age = ok_at.map(|t| now.saturating_sub(t));
             let tick_fresh = age.map(|a| a <= 300).unwrap_or(false);
-            let appstat_path = self.state_path("appstats.json");
+            let appstat_path = self.appstats_read_path();
             let appstat_age = std::fs::metadata(&appstat_path)
                 .ok()
                 .and_then(|m| m.modified().ok())
@@ -3293,6 +3960,14 @@ impl ZoraDispatcher {
                 Some("honk")
             } else if Path::new("/etc/init.d/openclash").exists() {
                 Some("openclash")
+            } else if Path::new("/etc/init.d/nikki").exists()
+                || Path::new("/etc/config/nikki").exists()
+            {
+                Some("nikki")
+            } else if Path::new("/etc/init.d/mihomo").exists()
+                || Path::new("/usr/bin/mihomo").exists()
+            {
+                Some("mihomo")
             } else if Path::new("/etc/init.d/homeproxy").exists()
                 || Path::new("/etc/init.d/sing-box").exists()
             {
@@ -3811,7 +4486,7 @@ impl ZoraDispatcher {
             "endpoint_host": "",
             "listening": listening,
             "service_running": service_running,
-            "enabled": true,
+            "enabled": crate::rpc_write_proxy_wg::probe_wg_autostart_enabled(&self.cfg.uci_dir),
             "version": version,
             "online_peers": online_cnt,
             "peers": peers_out,
@@ -4603,7 +5278,7 @@ impl ZoraDispatcher {
 
         let mut fail_24h = 0usize;
         let mut cc_counts: HashMap<String, usize> = HashMap::new();
-        if let Ok(file) = fs::File::open(self.state_path("login.log")) {
+        if let Ok(file) = fs::File::open(self.login_log_read_path()) {
             let mut reader = BufReader::with_capacity(16 * 1024, file);
             let mut buf = Vec::with_capacity(256);
             loop {
@@ -5065,6 +5740,15 @@ struct TrafficRingSampleSlim {
     bpu: Option<u64>,
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+struct LenientU64(u64);
+
+impl<'de> Deserialize<'de> for LenientU64 {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        de_u64_lenient(de).map(Self)
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 struct TrafficLiveSlim {
     #[serde(default, deserialize_with = "de_u64_lenient")]
@@ -5073,6 +5757,10 @@ struct TrafficLiveSlim {
     bps: HashMap<String, MaybeObj<TrafficBpsSlim>>,
     #[serde(default, deserialize_with = "de_u64_map_or_empty")]
     conns: HashMap<String, u64>,
+    #[serde(default, deserialize_with = "de_opt_map")]
+    direct_conns: Option<HashMap<String, LenientU64>>,
+    #[serde(default, deserialize_with = "de_opt_map")]
+    proxy_conns: Option<HashMap<String, LenientU64>>,
     #[serde(default, deserialize_with = "de_bool_map_or_empty")]
     capped: HashMap<String, bool>,
     #[serde(default, deserialize_with = "de_vec_or_empty")]
@@ -5217,13 +5905,15 @@ pub(crate) struct DeviceRow {
     pub(crate) aliases: Vec<String>,
 }
 
-/// In-memory flash-wear throttle buffer for `final_watch` (`final_seen.json`).
+/// In-memory flash-wear throttle buffer for `final_watch` (`zora-final-seen.json` + `final_seen.json`).
 #[derive(Debug, Default)]
 pub(crate) struct FinalWatchMem {
     pub(crate) buf: HashMap<String, (u64, u64)>,
     pub(crate) buf_hour: u64,
     pub(crate) last_hour: u64,
     pub(crate) last_flush_ts: u64,
+    pub(crate) last_ckpt_ts: u64,
+    pub(crate) ckpt_dirty: bool,
 }
 
 /// Active flow metadata tracked across 2s `honkpoll` ticks until reaped into `flow_log`.
@@ -6660,7 +7350,7 @@ mod tests {
         }
 
         assert_eq!(M1_READ_ONLY_RPCS.len(), 18);
-        assert_eq!(M2_READ_ONLY_RPCS.len(), 49);
+        assert_eq!(M2_READ_ONLY_RPCS.len(), 50);
         for &ro in M1_READ_ONLY_RPCS.iter().chain(M2_READ_ONLY_RPCS.iter()) {
             assert!(
                 is_allowed_external(ro),
@@ -6686,7 +7376,7 @@ mod tests {
                 "M3 write RPC '{w}' must be classified as write"
             );
         }
-        assert_eq!(ubus_method_specs().len(), 165);
+        assert_eq!(ubus_method_specs().len(), 166);
     }
 
     #[test]
@@ -7313,6 +8003,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_rpc_trafficlive_direct_and_proxy_conns() {
+        let state_td = TestDir::new("tl-conns-state");
+        let tmp_td = TestDir::new("tl-conns-tmp");
+        let sd = state_td.path();
+        let td = tmp_td.path();
+
+        // Case 1: direct_conns & proxy_conns present (including proxy-only and mixed devices).
+        fs::write(
+            td.join("zora-traffic-live.json"),
+            r#"{"ts":1700000100,"dt":2,"bps":{},"conns":{"192.168.1.10":5,"192.168.1.20":4},"direct_conns":{"192.168.1.10":2},"proxy_conns":{"192.168.1.10":3,"192.168.1.20":4},"capped":{},"ring":[]}"#,
+        )
+        .unwrap();
+
+        let disp = build_test_dispatcher(sd, td).await;
+        let tl = RpcDispatcher::dispatch(&disp, "trafficlive", json!({ "range": "today" }))
+            .await
+            .unwrap();
+        let devs = tl["devices"].as_array().unwrap();
+        let d10 = devs.iter().find(|d| d["ip"] == "192.168.1.10").unwrap();
+        assert_eq!(d10["conns"], 5);
+        assert_eq!(d10["direct_conns"], 2);
+        assert_eq!(d10["proxy_conns"], 3);
+
+        let d20 = devs.iter().find(|d| d["ip"] == "192.168.1.20").unwrap();
+        assert_eq!(d20["conns"], 4);
+        assert_eq!(d20["direct_conns"], 0);
+        assert_eq!(d20["proxy_conns"], 4);
+
+        assert_eq!(tl["totals"]["direct_ct_count"], 2);
+        assert_eq!(tl["totals"]["proxy_ct_count"], 7);
+        assert_eq!(tl["summary"]["direct_ct_count"], 2);
+        assert_eq!(tl["summary"]["proxy_ct_count"], 7);
+
+        // Case 2: legacy live_doc omitting direct_conns / proxy_conns falls back to direct=conns, proxy=0.
+        let state_td2 = TestDir::new("tl-conns-legacy-state");
+        let tmp_td2 = TestDir::new("tl-conns-legacy-tmp");
+        fs::write(
+            tmp_td2.path().join("zora-traffic-live.json"),
+            r#"{"ts":1700000100,"dt":2,"bps":{},"conns":{"192.168.1.30":6},"capped":{},"ring":[]}"#,
+        )
+        .unwrap();
+
+        let disp2 = build_test_dispatcher(state_td2.path(), tmp_td2.path()).await;
+        let tl2 = RpcDispatcher::dispatch(&disp2, "trafficlive", json!({ "range": "today" }))
+            .await
+            .unwrap();
+        let devs2 = tl2["devices"].as_array().unwrap();
+        let d30 = devs2.iter().find(|d| d["ip"] == "192.168.1.30").unwrap();
+        assert_eq!(d30["conns"], 6);
+        assert_eq!(d30["direct_conns"], 6);
+        assert_eq!(d30["proxy_conns"], 0);
+        assert_eq!(tl2["totals"]["direct_ct_count"], 6);
+        assert_eq!(tl2["totals"]["proxy_ct_count"], 0);
+        assert_eq!(tl2["summary"]["direct_ct_count"], 6);
+        assert_eq!(tl2["summary"]["proxy_ct_count"], 0);
+    }
+
+    #[tokio::test]
     async fn test_rpc_wgget_mtu_priority_and_1280_fallback() {
         let state_td = TestDir::new("wg-state");
         let tmp_td = TestDir::new("wg-tmp");
@@ -7391,13 +8139,15 @@ mod tests {
             .unwrap();
         assert_eq!(sh["success"], true);
 
+        let (expected_soft_kb, expected_hard_kb) = adaptive_memory_limits_kb();
+        assert!((96 * 1024..=160 * 1024).contains(&expected_soft_kb));
+        assert!((128 * 1024..=256 * 1024).contains(&expected_hard_kb));
+
         for (label, doc) in [("ebpfstats", &es), ("syshealth", &sh)] {
             let cred = &doc["credibility"];
             assert!(cred.is_object(), "{label} must include credibility object");
-            assert_eq!(cred["soft_limit_kb"], SOFT_MEMORY_LIMIT_KB);
-            assert_eq!(cred["hard_limit_kb"], HARD_MEMORY_LIMIT_KB);
-            assert_eq!(cred["soft_limit_kb"], 24_576);
-            assert_eq!(cred["hard_limit_kb"], 49_152);
+            assert_eq!(cred["soft_limit_kb"], expected_soft_kb);
+            assert_eq!(cred["hard_limit_kb"], expected_hard_kb);
             assert_eq!(cred["ip_map_capacity"], 4096);
             assert!(cred["wal_pending_deltas"].is_u64());
             assert!(cred["wal_last_flush_ts"].is_u64());
@@ -7407,20 +8157,113 @@ mod tests {
             let mem = &doc["memory"];
             assert!(mem["rss_kb"].is_u64(), "{label}.memory.rss_kb missing");
             assert!(mem["hwm_kb"].is_u64(), "{label}.memory.hwm_kb missing");
-            assert_eq!(mem["soft_limit_kb"], 24_576);
-            assert_eq!(mem["hard_limit_kb"], 49_152);
-            assert!(
-                matches!(mem["pressure"].as_str(), Some("normal" | "soft" | "hard")),
-                "{label}.memory.pressure invalid"
+            assert_eq!(mem["soft_limit_kb"], expected_soft_kb);
+            assert_eq!(mem["hard_limit_kb"], expected_hard_kb);
+            let rss_kb = mem["rss_kb"].as_u64().unwrap();
+            assert_eq!(
+                mem["pressure"],
+                memory_pressure_label_for_limits(rss_kb, expected_soft_kb, expected_hard_kb),
+                "{label}.memory.pressure must match adaptive limits"
             );
         }
     }
 
     #[tokio::test]
+    async fn test_enforce_memory_watermark_adaptive_limits_cooldown_and_evlog_gating() {
+        let state_td = TestDir::new("wm-adapt-state");
+        let tmp_td = TestDir::new("wm-adapt-tmp");
+        let sd = state_td.path();
+        let td = tmp_td.path();
+        fs::write(
+            sd.join("domains.json"),
+            r#"{"enabled":true,"names":{"ads.example.test":1}}"#,
+        )
+        .unwrap();
+
+        let disp = build_test_dispatcher(sd, td).await;
+        let snap = disp.load_blocked_domains_snapshot();
+        assert_eq!(snap.blocked.len(), 1);
+
+        let evlog_path = td.join("zora-events.log");
+        let evlog_lines = || -> usize {
+            fs::read_to_string(&evlog_path)
+                .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+                .unwrap_or(0)
+        };
+
+        // 2 GB router tier: soft = 160 MiB (163_840 KiB), hard = 245 MiB (250_880 KiB).
+        let (soft_2g, hard_2g) = crate::state::adaptive_memory_limits_for_mem_mb(2048);
+        assert_eq!(soft_2g, 160 * 1024);
+        assert_eq!(hard_2g, 245 * 1024);
+
+        // Normal 61-90 MiB RSS (and exact soft boundary) must produce 0 evictions & 0 evlog hits.
+        assert!(!disp.enforce_memory_watermark_for_limits(61 * 1024, soft_2g, hard_2g, 1000));
+        assert!(!disp.enforce_memory_watermark_for_limits(90 * 1024, soft_2g, hard_2g, 1055));
+        assert!(!disp.enforce_memory_watermark_for_limits(soft_2g, soft_2g, hard_2g, 1110));
+        assert!(!disp.enforce_memory_watermark_for_rss(61 * 1024, 1120));
+        assert_eq!(evlog_lines(), 0);
+
+        // Exceeding soft watermark (>160 MiB) triggers once, preserves blocked_domains_cache,
+        // and emits exactly 1 evlog entry.
+        assert!(disp.enforce_memory_watermark_for_limits(soft_2g + 512, soft_2g, hard_2g, 2000));
+        assert_eq!(evlog_lines(), 1);
+        {
+            let guard = disp.blocked_domains_cache.lock().unwrap();
+            assert!(guard.stat_key.is_some());
+            assert_eq!(guard.snapshot.blocked.len(), 1);
+        }
+
+        // Within 120s soft cooldown -> skipped, no additional evlog spam.
+        assert!(!disp.enforce_memory_watermark_for_limits(soft_2g + 4096, soft_2g, hard_2g, 2055));
+        assert!(!disp.enforce_memory_watermark_for_limits(soft_2g + 4096, soft_2g, hard_2g, 2119));
+        assert_eq!(evlog_lines(), 1);
+
+        // At +120s -> allowed again, still preserves blocked_domains_cache, evlog increments to 2.
+        assert!(disp.enforce_memory_watermark_for_limits(soft_2g + 4096, soft_2g, hard_2g, 2120));
+        assert_eq!(evlog_lines(), 2);
+        {
+            let guard = disp.blocked_domains_cache.lock().unwrap();
+            assert!(guard.stat_key.is_some());
+        }
+
+        // Crossing hard watermark (>245 MiB) enforces 60s hard cooldown, then evicts blocked cache.
+        assert!(!disp.enforce_memory_watermark_for_limits(hard_2g + 512, soft_2g, hard_2g, 2179));
+        assert_eq!(evlog_lines(), 2);
+        assert!(disp.enforce_memory_watermark_for_limits(hard_2g + 512, soft_2g, hard_2g, 2180));
+        assert_eq!(evlog_lines(), 3);
+        {
+            let guard = disp.blocked_domains_cache.lock().unwrap();
+            assert!(guard.stat_key.is_none());
+            assert!(guard.snapshot.blocked.is_empty());
+        }
+
+        // 256/512 MB router tier: soft = 96 MiB, hard = 128 MiB.
+        let (soft_low, hard_low) = crate::state::adaptive_memory_limits_for_mem_mb(512);
+        assert_eq!((soft_low, hard_low), (96 * 1024, 128 * 1024));
+        assert_eq!(
+            crate::state::adaptive_memory_limits_for_mem_mb(256),
+            (96 * 1024, 128 * 1024)
+        );
+        assert!(!disp.enforce_memory_watermark_for_limits(61 * 1024, soft_low, hard_low, 3000));
+        assert!(disp.enforce_memory_watermark_for_limits(97 * 1024, soft_low, hard_low, 3000));
+        assert_eq!(evlog_lines(), 4);
+
+        // Public enforce_memory_watermark() returns adaptive MemoryCredibility matching host limits.
+        let (host_soft, host_hard) = adaptive_memory_limits_kb();
+        let cred = disp.enforce_memory_watermark();
+        assert_eq!(cred.soft_limit_kb, host_soft);
+        assert_eq!(cred.hard_limit_kb, host_hard);
+        assert_eq!(
+            cred.pressure,
+            memory_pressure_label_for_limits(cred.rss_kb, host_soft, host_hard)
+        );
+    }
+
+    #[tokio::test]
     async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
-        // 1. Exact counts and uniqueness: 18 M1 + 49 M2 = 67 unique read-only RPCs.
+        // 1. Exact counts and uniqueness: 18 M1 + 50 M2 = 68 unique read-only RPCs.
         assert_eq!(M1_READ_ONLY_RPCS.len(), 18);
-        assert_eq!(M2_READ_ONLY_RPCS.len(), 49);
+        assert_eq!(M2_READ_ONLY_RPCS.len(), 50);
         let mut unique_ro: HashSet<&str> = HashSet::new();
         for &m in M1_READ_ONLY_RPCS.iter().chain(M2_READ_ONLY_RPCS.iter()) {
             assert!(
@@ -7431,13 +8274,13 @@ mod tests {
             assert!(is_allowed_external(m));
             assert!(!is_write_method(m));
         }
-        assert_eq!(unique_ro.len(), 67);
+        assert_eq!(unique_ro.len(), 68);
 
-        // 2. ubus_method_specs() covers all 165 RPCs; rpc_schema_json() exposes 155 external RPCs.
+        // 2. ubus_method_specs() covers all 166 RPCs; rpc_schema_json() exposes 156 external RPCs.
         let specs = ubus_method_specs();
-        assert_eq!(specs.len(), 165);
+        assert_eq!(specs.len(), 166);
         let spec_names: HashSet<&str> = specs.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(spec_names.len(), 165);
+        assert_eq!(spec_names.len(), 166);
         for &m in &unique_ro {
             assert!(spec_names.contains(m), "ubus_method_specs missing '{m}'");
         }
@@ -7447,11 +8290,11 @@ mod tests {
         assert_eq!(schema["engine"], "zorad-v4");
         assert_eq!(schema["milestone"], "M3");
         assert_eq!(schema["read_only"], false);
-        assert_eq!(schema["read_only_count"], 67);
+        assert_eq!(schema["read_only_count"], 68);
         assert_eq!(schema["write_count"], 88);
         assert_eq!(schema["internal_count"], 10);
         let methods = schema["methods"].as_object().unwrap();
-        assert_eq!(methods.len(), 155);
+        assert_eq!(methods.len(), 156);
         for &m in &unique_ro {
             let meta = methods
                 .get(m)
@@ -7597,12 +8440,10 @@ mod tests {
 
         let watcher = find_chk("watcher");
         assert_eq!(watcher["ok"], true);
+        let watcher_detail = watcher["detail"].as_str().unwrap_or("");
         assert!(
-            watcher["detail"]
-                .as_str()
-                .unwrap_or("")
-                .contains("zorad scheduler"),
-            "watcher detail should identify zorad scheduler: {watcher}"
+            watcher_detail.contains("zorad scheduler") && watcher_detail.contains("eBPF"),
+            "watcher detail should identify zorad scheduler and eBPF state: {watcher}"
         );
         assert_eq!(watcher["hint"], "");
 
@@ -8556,5 +9397,147 @@ class hfsc 1:11 parent 1:1 leaf 8001: sc m1 0bit d 0us m2 50Mbit
         assert_eq!(res["summary"]["online_now"], json!(1));
         assert_eq!(res["summary"]["offline_now"], json!(1));
         assert_eq!(res["summary"]["events_24h"], json!(2));
+    }
+
+    #[tokio::test]
+    async fn test_build_capabilities_includes_structured_deps_and_wan_pulse_latency_lookup() {
+        let dir = TestDir::new("caps-deps");
+        let state = dir.path().join("state");
+        let tmp = dir.path().join("tmp");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+
+        let disp = build_test_dispatcher(&state, &tmp).await;
+
+        // Non-honk proxy active -> autodirect.status must be "readonly" and proxy.status "running"
+        let oc_info = ProxyEngineInfo {
+            engine: "openclash".to_string(),
+            label: "OpenClash".to_string(),
+            ..ProxyEngineInfo::default()
+        };
+        let caps = disp.build_capabilities(&oc_info).await;
+        assert_eq!(caps["success"], true);
+        assert_eq!(caps["proxy_engine"], "openclash");
+        let deps = caps.get("deps").expect("capabilities must include deps");
+        assert_eq!(deps["proxy"]["status"], "running");
+        assert_eq!(deps["proxy"]["engine"], "openclash");
+        assert_eq!(deps["proxy"]["label"], "OpenClash");
+        assert_eq!(deps["autodirect"]["status"], "readonly");
+        assert_eq!(deps["autodirect"]["proxy_engine"], "openclash");
+        assert_eq!(deps["autodirect"]["adapter"], "mihomo_rule_provider");
+        assert_eq!(deps["autodirect"]["mounted"], false);
+        assert_eq!(deps["autodirect"]["writable"], false);
+        assert_eq!(deps["autodirect"]["provider_name"], "zora-autodirect");
+        assert!(deps["autodirect"]["mount_hint"]
+            .as_str()
+            .unwrap()
+            .contains("RULE-SET,zora-autodirect,DIRECT"));
+        assert!(deps["autodirect"]["script_installed"].is_boolean());
+        assert!(deps["autodirect"]["jq_installed"].is_boolean());
+        assert!(["running", "stopped", "missing"]
+            .contains(&deps["qosmate"]["status"].as_str().unwrap()));
+        assert!(["running", "stopped", "missing"]
+            .contains(&deps["wg"]["status"].as_str().unwrap()));
+        assert!(["running", "stopped", "missing"]
+            .contains(&deps["dns_learn"]["status"].as_str().unwrap()));
+        assert!(["ebpf", "tcpdump", "none"]
+            .contains(&deps["dns_learn"]["backend"].as_str().unwrap()));
+        assert_eq!(deps["geoip"]["status"], "missing");
+        assert_eq!(deps["geoip"]["v4"], false);
+        assert_eq!(deps["geoip"]["v6"], false);
+        assert!(["running", "stopped", "missing"]
+            .contains(&deps["lucky"]["status"].as_str().unwrap()));
+        assert!(["running", "stopped", "missing"]
+            .contains(&deps["dnsmasq"]["status"].as_str().unwrap()));
+        assert_eq!(deps["dnsmasq"]["logqueries"], false);
+
+        // Verify WAN pulse 1m latency lookup feeds rpc_snapshotslice fallback
+        fs::write(
+            tmp.join("zora-wan-pulse-mins.json"),
+            serde_json::to_string(&json!({
+                "v": 1,
+                "pts": [
+                    [3000, 16.4, 21.0, 5.2, 48.7, 1, 0]
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let slice = disp
+            .rpc_snapshotslice(&json!({ "ts": 3020, "window_sec": 30 }))
+            .await;
+        assert_eq!(slice["success"], true);
+        assert_eq!(slice["latency"]["wan_ms"], 16.4);
+        assert_eq!(slice["latency"]["dns_ms"], 5.2);
+        assert_eq!(slice["latency"]["proxy_ms"], 48.7);
+        assert_eq!(slice["latency"]["loss_pct"], 25.0);
+    }
+
+    #[tokio::test]
+    async fn test_login_log_prefers_non_empty_hot_tmpfs_with_flash_fallback() {
+        let state_td = TestDir::new("login-hot-state");
+        let tmp_td = TestDir::new("login-hot-tmp");
+        let sd = state_td.path();
+        let td = tmp_td.path();
+        let now = now_unix_secs();
+
+        // Seed flash login.log with 1 failure.
+        fs::write(
+            sd.join("login.log"),
+            format!("{now}|ssh|failure|203.0.113.1|root\n"),
+        )
+        .unwrap();
+
+        let disp = build_test_dispatcher(sd, td).await;
+
+        // 1. Empty hot tmpfs file falls back to flash login.log.
+        fs::write(td.join("zora-login.log"), "").unwrap();
+        assert_eq!(disp.login_log_read_path(), sd.join("login.log"));
+        let dash_empty = disp.rpc_dashboard().await;
+        assert_eq!(dash_empty["logins_fail_24h"], 1);
+        assert_eq!(disp.build_ingressradar()["fail_24h"], 1);
+
+        // 2. Non-empty hot tmpfs zora-login.log takes precedence over flash login.log.
+        fs::write(
+            td.join("zora-login.log"),
+            format!(
+                "{now}|luci|success|192.168.1.20|root\n\
+                 {now}|ssh|failure|203.0.113.9|root\n\
+                 {now}|luci|failure|203.0.113.10|admin\n\
+                 {now}|ssh|failure|203.0.113.11|root\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(disp.login_log_read_path(), td.join("zora-login.log"));
+        let dash_hot = disp.rpc_dashboard().await;
+        assert_eq!(dash_hot["logins_ok_today"], 1);
+        assert_eq!(dash_hot["logins_fail_today"], 3);
+        assert_eq!(dash_hot["logins_fail_24h"], 3);
+        assert_eq!(disp.build_ingressradar()["fail_24h"], 3);
+    }
+
+    #[tokio::test]
+    async fn test_modules_snapshot_parallel_preserves_aliases_and_unknown_filtering() {
+        let state_td = TestDir::new("ms-alias-state");
+        let tmp_td = TestDir::new("ms-alias-tmp");
+        let disp = build_test_dispatcher(state_td.path(), tmp_td.path()).await;
+
+        let ms = RpcDispatcher::dispatch(
+            &disp,
+            "modules_snapshot",
+            json!({ "wants": "live_flows,liveflows,proxymap,devicetimeline,unknown_mod" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ms["success"], true);
+        assert_eq!(ms["running"], true);
+        assert!(ms["capabilities"].is_object());
+        let mods = ms["modules"].as_object().unwrap();
+        assert!(mods.contains_key("live_flows"));
+        assert!(mods.contains_key("liveflows"));
+        assert_eq!(mods["live_flows"], mods["liveflows"]);
+        assert!(mods.contains_key("proxymap"));
+        assert!(mods.contains_key("devicetimeline"));
+        assert!(!mods.contains_key("unknown_mod"));
     }
 }

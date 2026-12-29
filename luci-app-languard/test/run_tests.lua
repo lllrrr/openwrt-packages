@@ -501,7 +501,7 @@ do
 		and proxym.select_node({ engine = "openclash", clash_api = "http://127.0.0.1:9090" }, "Proxy", "bad\nnode") == false
 		and proxym.select_node({ engine = "none" }, "Proxy", "HK-01") == false)
 
-	local cap_cmd, cap_body, mcode, mresp = "", "", "204", ""
+	local cap_cmd, cap_body, cap_auth, mcode, mresp = "", "", "", "204", ""
 	proxym.setup({
 		read_all = function(p)
 			if p:find("zora-proxy-code.", 1, true) then return mcode end
@@ -515,26 +515,29 @@ do
 			cap_cmd = s
 			local bf = s:match("%-%-data%-binary%s+@'([^']+)'")
 			if bf then cap_body = read_all(bf) or "" end
+			local kf = s:match("%-K%s+'([^']+)'")
+			cap_auth = kf and (read_all(kf) or "") or ""
 		end
 		return 0
 	end
-	local cl_ok, cl_msg, cl_fail, cl_err, cmd1, body1
+	local cl_ok, cl_msg, cl_fail, cl_err, cmd1, body1, auth1
 	with_exec(put_capture, function()
 		cl_ok, cl_msg = proxym.select_node({ engine = "openclash", clash_api = "http://127.0.0.1:9090", secret = "tok123" }, "My Group/1", "HK-01")
-		cmd1, body1 = cap_cmd, cap_body
+		cmd1, body1, auth1 = cap_cmd, cap_body, cap_auth
 		mcode, mresp = "400", '{"message":"Selector update error"}'
 		cl_fail, cl_err = proxym.select_node({ engine = "singbox", clash_api = "http://127.0.0.1:9090", secret = "" }, "Proxy", "MissingNode")
 	end)
 	local pb1 = jsonc.parse(body1)
-	check("proxy select_node sends Clash API PUT with encoded group & JSON body",
+	check("proxy select_node sends Clash API PUT with encoded group, -K auth cfg & JSON body",
 		cl_ok == true and cl_msg == "ok" and cmd1:find("-X PUT", 1, true) ~= nil
 		and cmd1:find("/proxies/My%20Group%2F1", 1, true) ~= nil
-		and cmd1:find("Authorization: Bearer tok123", 1, true) ~= nil
+		and cmd1:find("tok123", 1, true) == nil
+		and auth1:find("Authorization: Bearer tok123", 1, true) ~= nil
 		and type(pb1) == "table" and pb1.name == "HK-01")
 	check("proxy select_node surfaces Clash API 400 error message", cl_fail == false and cl_err == "Selector update error")
 
 	local hf_idx, hf_list = 0, { honk_nodes, honk_groups }
-	cap_cmd, cap_body = "", ""
+	cap_cmd, cap_body, cap_auth = "", "", ""
 	proxym.setup({
 		read_all = function(p)
 			if p:find("zora-proxy-code.", 1, true) then return "200" end
@@ -553,9 +556,46 @@ do
 	local phb = jsonc.parse(cap_body)
 	check("proxy select_node sends Honk native PUT /api/v1/groups/{id}/selection",
 		hk_ok == true and hk_msg == "ok" and cap_cmd:find("/api/v1/groups/g-polaris/selection", 1, true) ~= nil
+		and cap_cmd:find("hsec", 1, true) == nil
+		and cap_auth:find("Authorization: Bearer hsec", 1, true) ~= nil
 		and type(phb) == "table" and phb.member_id == "n-sg" and phb.network == "both")
 	check("proxy fetch_group_now resolves Honk group_now recursively",
 		type(gnow) == "table" and gnow["Polaris"] == "acck_tyo" and gnow["Google"] == "acck_tyo" and gnow["auto"] == "🇸🇬 新加坡01")
+
+	-- 5d. Multi-engine Auto-Direct parity: proxy/modules exports, H.valid_provider_path & zora-autodirect static guards
+	check("proxy.lua & modules.lua expose multi-engine Auto-Direct helpers and autodirectstatus",
+		type(proxym.singbox_config_candidates) == "function"
+		and type(proxym.fetch_group_names) == "function"
+		and type(proxym.fetch_clash_rule_providers) == "function"
+		and type(proxym.fetch_clash_version) == "function"
+		and type(modm.autodirectstatus) == "function")
+
+	local mod_src = read_all("./root/usr/lib/lua/zora/modules.lua") or read_all("/usr/lib/lua/zora/modules.lua") or ""
+	check("modules.lua defines H.valid_provider_path scoped to /etc/zora/providers",
+		mod_src:find("function H.valid_provider_path(", 1, true) ~= nil
+		and mod_src:find('H.PROVIDERS_ROOT or "/etc/zora/providers"', 1, true) ~= nil)
+
+	with_tmpdir(function(adp_dir)
+		modm.setup(make_mock_deps(adp_dir))
+		local bad1 = modm.autodirectact("set_config", jsonc.stringify({ provider_path = "/etc/passwd" }))
+		local bad2 = modm.autodirectact("set_config", jsonc.stringify({ provider_path = "/etc/zora/providers/../passwd" }))
+		local bad3 = modm.autodirectact("set_config", jsonc.stringify({ provider_path = "/etc/zora/providers/bad path.yaml" }))
+		local good1 = modm.autodirectact("set_config", jsonc.stringify({ provider_path = "/etc/zora/providers/test-autodirect.yaml" }))
+		check("H.valid_provider_path rejects out-of-root/traversal/unsafe paths and accepts /etc/zora/providers/*",
+			bad1.success == false and bad2.success == false and bad3.success == false
+			and good1.success == true and good1.config and good1.config.provider_path == "/etc/zora/providers/test-autodirect.yaml")
+	end)
+
+	local ad_src = read_all("./root/usr/sbin/zora-autodirect") or read_all("/usr/sbin/zora-autodirect") or ""
+	check("zora-autodirect passes auth via curl -K - (no argv secret), enforces valid_provider_path/PROVIDERS_ROOT and strict behavior/format checks",
+		ad_src ~= ""
+		and ad_src:find('-H "Authorization: Bearer', 1, true) == nil
+		and ad_src:find("-H 'Authorization: Bearer", 1, true) == nil
+		and ad_src:find("curl -K -", 1, true) ~= nil
+		and ad_src:find("valid_provider_path()", 1, true) ~= nil
+		and ad_src:find("PROVIDERS_ROOT=/etc/zora/providers", 1, true) ~= nil
+		and ad_src:find("normalize_mihomo_behavior", 1, true) ~= nil
+		and ad_src:find("normalize_mihomo_format", 1, true) ~= nil)
 end
 
 -- ---------- 6. zora.modules ----------
@@ -777,7 +817,7 @@ end)
 
 -- ---------- 8. zora.version & zora.system (semver + current_version + hot update guards) ----------
 with_tmpdir(function(dir)
-	check("zora.version returns 4.1.3", verm == "4.1.3")
+	check("zora.version returns 4.3.0", verm == "4.3.0")
 	check("compare_semver equal without/with v",
 		sysm.compare_semver("3.1.0", "3.1.0") == 0 and sysm.compare_semver("v3.1.0", "3.1.0") == 0 and sysm.compare_semver("3.1.0", "v3.1.0") == 0)
 	check("compare_semver less/greater across minor/patch/multi-digit",
@@ -787,14 +827,14 @@ with_tmpdir(function(dir)
 	local ver_f, st_f, chk_f = dir .. "/version", dir .. "/update-status.json", dir .. "/update-check.json"
 	local base_sdeps = { read_all = read_all, load_json_map = jsonm.load, save_json_map = jsonm.save }
 	sysm.setup({ version_file = ver_f, update_status_file = st_f, update_check_cache = chk_f, deps = base_sdeps })
-	check("current_version falls back to zora.version when version file missing", sysm.current_version() == "4.1.3")
+	check("current_version falls back to zora.version when version file missing", sysm.current_version() == "4.3.0")
 	write_all(ver_f, "  3.2.1 \n")
 	check("current_version reads and trims version file", sysm.current_version() == "3.2.1")
 	write_all(ver_f, "   \n")
-	check("current_version falls back to 4.1.3 when version file is blank", sysm.current_version() == "4.1.3")
+	check("current_version falls back to 4.3.0 when version file is blank", sysm.current_version() == "4.3.0")
 	local ust = sysm.updatestatus()
 	check("updatestatus returns idle + current when status file absent",
-		ust and ust.success == true and ust.state == "idle" and ust.current == "4.1.3")
+		ust and ust.success == true and ust.state == "idle" and ust.current == "4.3.0")
 	check("updateapply rejects shell injection version tags",
 		sysm.updateapply("3.2.0; rm -rf /").success == false and sysm.updateapply("$(id)").success == false)
 
@@ -815,7 +855,7 @@ with_tmpdir(function(dir)
 	local u1, u2, u3, u4
 	with_exec(function() return 0 end, function()
 		m_red = "302 https://github.com/rheatin/zora/releases/tag/v9.9.9\n"; u1 = sysm.updatecheck(true)
-		m_red = "302 https://github.com/rheatin/zora/releases/tag/v4.1.3\n"; u2 = sysm.updatecheck(true)
+		m_red = "302 https://github.com/rheatin/zora/releases/tag/v4.3.0\n"; u2 = sysm.updatecheck(true)
 		m_red = "302 https://github.com/rheatin/zora/releases\n"; u3 = sysm.updatecheck(true)
 		m_red = "000 \n"; u4 = sysm.updatecheck(true)
 	end)
@@ -824,7 +864,7 @@ with_tmpdir(function(dir)
 		and u1.html_url == "https://github.com/rheatin/zora/releases/tag/v9.9.9"
 		and u1.tarball_url == "https://github.com/rheatin/zora/releases/download/v9.9.9/zora-9.9.9.tar.gz"
 		and u1.sha_url == "https://github.com/rheatin/zora/releases/download/v9.9.9/zora-9.9.9.tar.gz.sha256")
-	check("updatecheck 403 redirect same version reports up_to_date", u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "4.1.3")
+	check("updatecheck 403 redirect same version reports up_to_date", u2 and u2.status == "up_to_date" and u2.has_update == false and u2.latest == "4.3.0")
 	check("updatecheck 403 redirect to /releases reports no_release", u3 and u3.status == "no_release" and u3.has_update == false)
 	check("updatecheck 403 with unreachable redirect reports offline HTTP 403", u4 and u4.status == "offline" and u4.error == "HTTP 403")
 

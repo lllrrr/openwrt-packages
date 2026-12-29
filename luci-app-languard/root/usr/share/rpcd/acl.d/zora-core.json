@@ -46,6 +46,7 @@
 					"modules_snapshot",
 					"proxyledger",
 					"autodirectview",
+					"autodirectstatus",
 					"liveflows",
 					"wanpulse",
 					"wanpulseseries",

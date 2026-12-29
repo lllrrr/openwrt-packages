@@ -3,25 +3,28 @@
 //! event log control, storage cleanup/policy, backup import, wallpaper,
 //! hot update apply, and traffic reset (16 write RPCs).
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use serde_json::{json, Map, Value};
 
 use crate::params::{param_bool, param_str};
 use crate::rpc::ZoraDispatcher;
 use crate::state::{
-    local_tm, normalize_mac, now_unix_secs, pid_alive, read_storage_policy, read_string_bounded,
-    read_trimmed, StoragePolicy,
+    is_private_or_special_ipv4, local_tm, normalize_mac, now_unix_secs, pid_alive, read_meminfo,
+    read_storage_policy_for_mem, read_string_bounded, read_trimmed, StoragePolicy,
 };
 use crate::write_util::{
     append_evlog, http_download_to_file, read_json_object_fresh, read_json_value_fresh,
-    resolve_safe_existing_child_path, run_cmd_bounded, write_bytes_atomic, write_json_atomic,
-    write_text_atomic,
+    resolve_safe_existing_child_path, write_bytes_atomic, write_json_atomic, write_text_atomic,
 };
 
 const MAX_PREFS_PAYLOAD_BYTES: usize = 32 * 1024;
@@ -51,7 +54,7 @@ const FEATURE_KEYS: [&str; 8] = [
     "wg",
 ];
 
-const PREF_KEYS: [&str; 16] = [
+const PREF_KEYS: [&str; 19] = [
     "bento",
     "poll_sec",
     "slow_poll_sec",
@@ -62,12 +65,15 @@ const PREF_KEYS: [&str; 16] = [
     "sort",
     "trend_mode",
     "theme_mode",
+    "surface",
     "lang",
     "wallpaper",
     "wallpaper_url",
     "palette",
     "palette_custom",
     "iface_colors",
+    "site_probes",
+    "stun_servers",
 ];
 
 const ALLOWED_SVG_TAGS: [&str; 8] = [
@@ -207,6 +213,174 @@ fn is_safe_iface_color_key(key: &str) -> bool {
         && key.bytes().all(|b| {
             b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'@' | b'/')
         })
+}
+
+fn validate_site_probes(arr: &[Value]) -> Option<Vec<Value>> {
+    if arr.len() > 16 {
+        return None;
+    }
+    let mut seen: HashSet<&str> = HashSet::with_capacity(arr.len());
+    let mut out: Vec<Value> = Vec::with_capacity(arr.len());
+    for item in arr {
+        let obj = item.as_object()?;
+        let id = obj.get("id").and_then(Value::as_str)?.trim();
+        if !(1..=32).contains(&id.len())
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return None;
+        }
+        let name = obj.get("name").and_then(Value::as_str)?.trim();
+        let name_chars = name.chars().count();
+        if !(1..=32).contains(&name_chars)
+            || name.contains(['<', '>', '"', '\'', '\r', '\n'])
+        {
+            return None;
+        }
+        let group = obj.get("group").and_then(Value::as_str)?;
+        if !matches!(group, "cn" | "intl") {
+            return None;
+        }
+        let url = obj.get("url").and_then(Value::as_str)?.trim();
+        let url_chars = url.chars().count();
+        if !(10..=256).contains(&url_chars)
+            || url.len() > 256
+            || !(url.starts_with("http://") || url.starts_with("https://"))
+            || url.chars().any(|c| {
+                c.is_whitespace()
+                    || c.is_control()
+                    || matches!(c, '<' | '>' | '"' | '\'' | '\\')
+            })
+        {
+            return None;
+        }
+        let enabled = match obj.get("enabled") {
+            None => true,
+            Some(Value::Bool(b)) => *b,
+            _ => return None,
+        };
+        if !seen.insert(id) {
+            continue;
+        }
+        out.push(json!({
+            "id": id,
+            "name": name,
+            "group": group,
+            "url": url,
+            "enabled": enabled,
+        }));
+    }
+    Some(out)
+}
+
+pub(crate) fn is_valid_stun_host(host: &str) -> bool {
+    if !((1..=128).contains(&host.len())
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        && host.bytes().any(|b| b.is_ascii_alphanumeric())
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !host.starts_with('-')
+        && !host.ends_with('-')
+        && !host.contains(".."))
+    {
+        return false;
+    }
+
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower.ends_with(".lan")
+        || lower.ends_with(".internal")
+        || lower.ends_with(".home.arpa")
+    {
+        return false;
+    }
+
+    if let Ok(v4) = host.parse::<Ipv4Addr>() {
+        return !is_private_or_special_ipv4(&v4);
+    }
+
+    // Reject numeric-only / octal / hex / shorthand IPv4 SSRF bypass tricks
+    // (e.g. "0x7f000001", "2130706433", "0177.0.0.1", "127.1").
+    let all_labels_start_with_digit = host
+        .split('.')
+        .all(|label| label.as_bytes().first().is_some_and(u8::is_ascii_digit));
+    !all_labels_start_with_digit
+}
+
+pub(crate) fn parse_stun_port(v: Option<&Value>) -> Option<u16> {
+    match v {
+        None => Some(3478),
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .filter(|&p| (1..=65535).contains(&p))
+            .map(|p| p as u16),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            trimmed.parse::<u16>().ok().filter(|&p| p >= 1)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn normalize_stun_region(v: Option<&Value>) -> Option<&'static str> {
+    let s = v.and_then(Value::as_str)?.trim();
+    if s.eq_ignore_ascii_case("CN") {
+        Some("CN")
+    } else if s.eq_ignore_ascii_case("INTL") {
+        Some("INTL")
+    } else {
+        None
+    }
+}
+
+fn validate_stun_servers(arr: &[Value]) -> Result<Vec<Value>, String> {
+    if arr.len() > 12 {
+        return Err("too many stun_servers (max 12)".to_string());
+    }
+    let mut seen: HashSet<(String, u16)> = HashSet::with_capacity(arr.len());
+    let mut out: Vec<Value> = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(obj) = item.as_object() else {
+            return Err("invalid stun_servers".to_string());
+        };
+        let Some(host) = obj
+            .get("host")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|h| is_valid_stun_host(h))
+        else {
+            return Err("invalid stun_servers".to_string());
+        };
+        let Some(port) = parse_stun_port(obj.get("port")) else {
+            return Err("invalid stun_servers".to_string());
+        };
+        let Some(region) = normalize_stun_region(obj.get("region")) else {
+            return Err("invalid stun_servers".to_string());
+        };
+        let enabled = match obj.get("enabled") {
+            None => true,
+            Some(Value::Bool(b)) => *b,
+            _ => return Err("invalid stun_servers".to_string()),
+        };
+        if !seen.insert((host.to_ascii_lowercase(), port)) {
+            continue;
+        }
+        out.push(json!({
+            "host": host,
+            "port": port,
+            "region": region,
+            "enabled": enabled,
+        }));
+    }
+    Ok(out)
 }
 
 fn parse_payload_object(
@@ -589,15 +763,6 @@ fn prune_oldest_object_keys(obj: &mut Map<String, Value>, max_keep: usize) -> bo
     true
 }
 
-fn first_non_empty<'a>(a: &'a str, b: &'a str) -> &'a str {
-    let at = a.trim();
-    if !at.is_empty() {
-        at
-    } else {
-        b.trim()
-    }
-}
-
 fn validate_import_data(data: &mut Map<String, Value>) -> Result<(), String> {
     // Validate blocked (MAC -> object)
     if let Some(val) = data.get("blocked").cloned() {
@@ -781,6 +946,8 @@ impl ZoraDispatcher {
         };
 
         let mut clean = Map::new();
+        let mut remove_keys: Vec<String> = Vec::new();
+        let mut stun_servers_updated = false;
         for (k, v) in incoming {
             if !PREF_KEYS.contains(&k.as_str()) {
                 continue;
@@ -881,6 +1048,41 @@ impl ZoraDispatcher {
                     }
                     clean.insert(k, Value::Object(obj.clone()));
                 }
+                "site_probes" => match &v {
+                    Value::Null => {
+                        remove_keys.push(k);
+                    }
+                    Value::Array(arr) => {
+                        let Some(normalized) = validate_site_probes(arr) else {
+                            return err_resp("invalid site_probes");
+                        };
+                        clean.insert(k, Value::Array(normalized));
+                    }
+                    _ => return err_resp("invalid site_probes"),
+                },
+                "stun_servers" => match &v {
+                    Value::Null => {
+                        remove_keys.push(k);
+                        stun_servers_updated = true;
+                    }
+                    Value::Array(arr) => match validate_stun_servers(arr) {
+                        Ok(normalized) => {
+                            clean.insert(k, Value::Array(normalized));
+                            stun_servers_updated = true;
+                        }
+                        Err(e) => return err_resp(e),
+                    },
+                    _ => return err_resp("invalid stun_servers"),
+                },
+                "surface" => {
+                    let Some(s) = v.as_str() else {
+                        return err_resp("invalid surface");
+                    };
+                    if !matches!(s, "flat" | "liquid") {
+                        return err_resp("invalid surface");
+                    }
+                    clean.insert(k, Value::String(s.to_string()));
+                }
                 "lang" => {
                     let Some(s) = v.as_str() else {
                         return err_resp("invalid lang");
@@ -938,6 +1140,9 @@ impl ZoraDispatcher {
         for (k, v) in clean {
             prefs.insert(k, v);
         }
+        for k in remove_keys {
+            prefs.remove(&k);
+        }
         prefs.insert("updated_at".to_string(), json!(now_unix_secs()));
 
         let doc = Value::Object(prefs);
@@ -945,6 +1150,11 @@ impl ZoraDispatcher {
             return err_resp(format!("cannot save prefs: {e}"));
         }
         self.invalidate_path(&path);
+        if stun_servers_updated {
+            if let Ok(mut g) = self.stun_cache.lock() {
+                *g = None;
+            }
+        }
         append_evlog(&self.cfg.tmp_dir, "info", "action", "prefsset: updated ui_prefs");
 
         json!({
@@ -957,7 +1167,7 @@ impl ZoraDispatcher {
     // =========================================================================
     // 2. featuresset
     // =========================================================================
-    pub(crate) fn rpc_featuresset(&self, params: &Value) -> Value {
+    pub(crate) async fn rpc_featuresset(&self, params: &Value) -> Value {
         if let Err(e) = self.ensure_writable("featuresset") {
             return json!({"success": false, "error": e});
         }
@@ -995,6 +1205,14 @@ impl ZoraDispatcher {
         ];
         let is_existing = existing_markers.iter().any(|m| self.state_path(m).exists());
         let cur = read_json_object_fresh(&path);
+        let old_bool = |k: &str| {
+            cur.get(k)
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| feature_default_bool(is_existing, k))
+        };
+        let old_adblock = old_bool("adblock");
+        let old_appid = old_bool("appid");
+        let old_game_qos = old_bool("game_qos");
 
         let profile_override = incoming_map
             .get("profile")
@@ -1015,6 +1233,16 @@ impl ZoraDispatcher {
             out.insert(key.to_string(), Value::Bool(val));
         }
 
+        let new_adblock = out
+            .get("adblock")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let new_appid = out.get("appid").and_then(Value::as_bool).unwrap_or(false);
+        let new_game_qos = out
+            .get("game_qos")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
         let profile = compute_features_profile(&out).to_string();
         out.insert("profile".to_string(), Value::String(profile.clone()));
         out.insert("updated_at".to_string(), json!(now_unix_secs()));
@@ -1024,6 +1252,12 @@ impl ZoraDispatcher {
             return err_resp(format!("save failed: {e}"));
         }
         self.invalidate_path(&path);
+        if new_adblock != old_adblock {
+            let _ = self.reconcile_dnsmasq_domains().await;
+        }
+        if new_appid != old_appid || new_game_qos != old_game_qos {
+            let _ = self.reconcile_zora_tag().await;
+        }
         append_evlog(
             &self.cfg.tmp_dir,
             "info",
@@ -1495,7 +1729,11 @@ impl ZoraDispatcher {
                 td.join("zora-dnshits-cache.json"),
             ])),
             "dns_log" | "dnslog" | "dns-log" => {
-                let paths = [td.join("zora-dns-log.jsonl"), sd.join("dns-log.jsonl")];
+                let paths = [
+                    td.join("zora-dns-log.jsonl"),
+                    sd.join("dns-log.jsonl"),
+                    sd.join("dns-log.jsonl.gz"),
+                ];
                 let before: u64 = paths.iter().map(|p| stat_file_bytes(p)).sum();
                 if let Ok(mut g) = self.dns_log.lock() {
                     g.clear(false);
@@ -1510,7 +1748,11 @@ impl ZoraDispatcher {
                 Ok(before.saturating_sub(after))
             }
             "flow_log" | "flowlog" | "flow-log" => {
-                let paths = [td.join("zora-flow-log.jsonl"), sd.join("flow-log.jsonl")];
+                let paths = [
+                    td.join("zora-flow-log.jsonl"),
+                    sd.join("flow-log.jsonl"),
+                    sd.join("flow-log.jsonl.gz"),
+                ];
                 let before: u64 = paths.iter().map(|p| stat_file_bytes(p)).sum();
                 if let Ok(mut g) = self.flow_log.lock() {
                     g.clear(false);
@@ -1539,24 +1781,31 @@ impl ZoraDispatcher {
             ])),
             "proxyledger" => {
                 let appstat = sd.join("appstats.json");
-                let before = stat_file_bytes(&appstat);
-                if appstat.exists() {
-                    let mut st = read_json_object_fresh(&appstat);
+                let appstat_tmp = td.join("zora-appstats.json");
+                let before = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appstat_tmp));
+                if appstat.exists() || appstat_tmp.exists() {
+                    let mut st = read_json_object_fresh(&self.appstats_read_path());
                     st.remove("proxy");
                     st.remove("node");
                     st.remove("ph");
                     st.remove("pdays");
                     write_json_atomic(&appstat, &Value::Object(st), 0o644)
                         .map_err(|e| format!("cannot save appstats: {e}"))?;
+                    let _ = fs::remove_file(&appstat_tmp);
                     self.invalidate_path(&appstat);
+                    self.invalidate_path(&appstat_tmp);
                 }
-                Ok(before.saturating_sub(stat_file_bytes(&appstat)))
+                let after = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appstat_tmp));
+                Ok(before.saturating_sub(after))
             }
             "appstats" => {
                 let appstat = sd.join("appstats.json");
+                let appstat_tmp = td.join("zora-appstats.json");
                 let appips = sd.join("app_ips.json");
-                let before = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appips));
-                let mut st = read_json_object_fresh(&appstat);
+                let before = stat_file_bytes(&appstat)
+                    .saturating_add(stat_file_bytes(&appstat_tmp))
+                    .saturating_add(stat_file_bytes(&appips));
+                let mut st = read_json_object_fresh(&self.appstats_read_path());
                 // Preserve proxy ledger fields (proxy, node, ph, pdays)
                 for k in [
                     "apps", "dev", "hist", "apps_up", "apps_dn", "dev_up", "dev_dn", "apps_4w",
@@ -1567,12 +1816,20 @@ impl ZoraDispatcher {
                 st.remove("low");
                 write_json_atomic(&appstat, &Value::Object(st), 0o644)
                     .map_err(|e| format!("cannot save appstats: {e}"))?;
+                let _ = fs::remove_file(&appstat_tmp);
                 write_json_atomic(&appips, &json!({}), 0o644)
                     .map_err(|e| format!("cannot save app_ips: {e}"))?;
                 self.invalidate_path(&appstat);
+                self.invalidate_path(&appstat_tmp);
                 self.invalidate_path(&appips);
-                let after = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appips));
+                let after = stat_file_bytes(&appstat)
+                    .saturating_add(stat_file_bytes(&appstat_tmp))
+                    .saturating_add(stat_file_bytes(&appips));
                 Ok(before.saturating_sub(after))
+            }
+            "timeslice_archive" | "timeslice-archive" => {
+                let archive_dir = crate::timeslice::archive_dir_for(sd);
+                Ok(crate::timeslice::clear_archive_dir(&archive_dir))
             }
             "wal" => Ok(self.remove_paths_counting(&[
                 wd.join("snapshot.bin"),
@@ -1591,6 +1848,7 @@ impl ZoraDispatcher {
                     "dns_log",
                     "flow_log",
                     "wan_pulse",
+                    "timeslice_archive",
                     "legacy",
                     "proxyledger",
                     "appstats",
@@ -1616,7 +1874,8 @@ impl ZoraDispatcher {
             Err(e) => return err_resp(e),
         };
 
-        let mut pol: StoragePolicy = read_storage_policy(&self.cfg.state_dir);
+        let mut pol: StoragePolicy =
+            read_storage_policy_for_mem(&self.cfg.state_dir, read_meminfo().total_mb);
         for (k, v) in raw {
             let Some(f) = parse_finite_f64(&v) else {
                 return err_resp(format!("invalid value for {k}"));
@@ -1639,6 +1898,9 @@ impl ZoraDispatcher {
                 "evlog_max_lines" => pol.evlog_max_lines = n.clamp(200, 20000),
                 "dns_log_max_rows" => pol.dns_log_max_rows = n.clamp(500, 20000),
                 "flow_log_max_rows" => pol.flow_log_max_rows = n.clamp(500, 20000),
+                "timeslice_1m_hours" => pol.timeslice_1m_hours = n.clamp(0, 48),
+                "timeslice_1m_max_flows" => pol.timeslice_1m_max_flows = n.clamp(10, 500),
+                "timeslice_archive_days" => pol.timeslice_archive_days = n.clamp(0, 365),
                 _ => return err_resp(format!("unknown policy field: {k}")),
             }
         }
@@ -1656,8 +1918,9 @@ impl ZoraDispatcher {
         // Apply immediate retention pruning where applicable
         let mut warnings: Vec<&'static str> = Vec::new();
         let appstat_path = self.state_path("appstats.json");
-        if appstat_path.exists() {
-            let mut st = read_json_object_fresh(&appstat_path);
+        let appstat_tmp = self.tmp_path("zora-appstats.json");
+        if appstat_path.exists() || appstat_tmp.exists() {
+            let mut st = read_json_object_fresh(&self.appstats_read_path());
             let mut changed = false;
             if let Some(Value::Object(pdays)) = st.get_mut("pdays") {
                 changed |= prune_oldest_object_keys(pdays, pol.ledger_days as usize);
@@ -1669,7 +1932,9 @@ impl ZoraDispatcher {
                 if write_json_atomic(&appstat_path, &Value::Object(st), 0o644).is_err() {
                     warnings.push("appstat");
                 } else {
+                    let _ = fs::remove_file(&appstat_tmp);
                     self.invalidate_path(&appstat_path);
+                    self.invalidate_path(&appstat_tmp);
                 }
             }
         }
@@ -1705,6 +1970,20 @@ impl ZoraDispatcher {
             g.flush_tmp_if_due(now, 0, true, false);
         }
         self.invalidate_path(&self.tmp_path("zora-flow-log.jsonl"));
+
+        let eff_frames = crate::timeslice::effective_minute_ring_cap(
+            pol.timeslice_1m_hours,
+            pol.timeslice_archive_days,
+        );
+        if let Ok(mut g) = self.minute_slice_ring.lock() {
+            g.set_limits(eff_frames, pol.timeslice_1m_max_flows as usize);
+            g.save_tmpfs(&self.tmp_path("zora-timeslice-1m.json"));
+        }
+        self.invalidate_path(&self.tmp_path("zora-timeslice-1m.json"));
+        if pol.timeslice_archive_days > 0 {
+            let archive_dir = crate::timeslice::archive_dir_for(&self.cfg.state_dir);
+            crate::timeslice::prune_archive_dir(&archive_dir, pol.timeslice_archive_days, now);
+        }
 
         append_evlog(
             &self.cfg.tmp_dir,
@@ -2291,9 +2570,67 @@ impl ZoraDispatcher {
             *guard = None;
         }
 
-        let bin_str = bin_path.to_string_lossy().to_string();
-        match run_cmd_bounded(&bin_str, &[&ver], 60).await {
-            Ok((0, _, _)) => {
+        let log_path = self.tmp_path("zora-update.log");
+        let log_res: Result<(fs::File, fs::File), String> = (|| {
+            let mut opts = OpenOptions::new();
+            opts.create(true).truncate(true).write(true);
+            #[cfg(unix)]
+            opts.mode(0o600);
+            let f = opts
+                .open(&log_path)
+                .map_err(|e| format!("cannot open update log: {e}"))?;
+            let f_err = f
+                .try_clone()
+                .map_err(|e| format!("cannot clone update log handle: {e}"))?;
+            Ok((f, f_err))
+        })();
+        let (stdout_file, stderr_file) = match log_res {
+            Ok(pair) => pair,
+            Err(e) => {
+                let fail_status = json!({
+                    "state": "error",
+                    "progress": 0,
+                    "target": ver,
+                    "current": cur,
+                    "ts": now_unix_secs(),
+                    "message": e,
+                });
+                let _ = write_json_atomic(&status_path, &fail_status, 0o644);
+                self.invalidate_path(&status_path);
+                return json!({
+                    "success": false,
+                    "running": true,
+                    "error": e,
+                    "target": ver,
+                    "current": cur,
+                });
+            }
+        };
+
+        let mut cmd = Command::new(bin_path);
+        cmd.arg(&ver)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(stdout_file))
+            .stderr(Stdio::from(stderr_file));
+        #[cfg(unix)]
+        {
+            // SAFETY: setsid(2) is async-signal-safe and detaches the updater into its own
+            // session so restarting zorad inside zora-update never kills the updater.
+            unsafe {
+                cmd.pre_exec(|| {
+                    let _ = libc::setsid();
+                    Ok(())
+                });
+            }
+        }
+
+        match cmd.spawn() {
+            Ok(mut child) => {
+                let _ = std::thread::Builder::new()
+                    .name("zora-update-reap".to_string())
+                    .spawn(move || {
+                        let _ = child.wait();
+                    });
                 append_evlog(
                     &self.cfg.tmp_dir,
                     "info",
@@ -2308,13 +2645,8 @@ impl ZoraDispatcher {
                     "current": cur,
                 })
             }
-            Ok((code, out, err_s)) => {
-                let detail = first_non_empty(&err_s, &out);
-                let msg = if detail.is_empty() {
-                    format!("update failed (rc={code})")
-                } else {
-                    format!("update failed (rc={code}): {detail}")
-                };
+            Err(e) => {
+                let msg = format!("cannot spawn updater: {e}");
                 let fail_status = json!({
                     "state": "error",
                     "progress": 0,
@@ -2329,25 +2661,6 @@ impl ZoraDispatcher {
                     "success": false,
                     "running": true,
                     "error": msg,
-                    "target": ver,
-                    "current": cur,
-                })
-            }
-            Err(e) => {
-                let fail_status = json!({
-                    "state": "error",
-                    "progress": 0,
-                    "target": ver,
-                    "current": cur,
-                    "ts": now_unix_secs(),
-                    "message": e,
-                });
-                let _ = write_json_atomic(&status_path, &fail_status, 0o644);
-                self.invalidate_path(&status_path);
-                json!({
-                    "success": false,
-                    "running": true,
-                    "error": e,
                     "target": ver,
                     "current": cur,
                 })
@@ -2561,7 +2874,7 @@ mod tests {
 
         let checks = [
             ("prefsset", disp.rpc_prefsset(&json!({"payload": "{}"}))),
-            ("featuresset", disp.rpc_featuresset(&json!({"payload": "full"}))),
+            ("featuresset", disp.rpc_featuresset(&json!({"payload": "full"})).await),
             (
                 "customiconset",
                 disp.rpc_customiconset(&json!({"key": "router", "body": "<path d=\"M0 0\"/>"})),
@@ -2657,6 +2970,37 @@ mod tests {
         let got = disp.rpc_prefsget();
         assert_eq!(got["prefs"]["theme_mode"], "dark");
         assert!(got["prefs"]["updated_at"].as_u64().unwrap_or(0) > 0);
+    }
+
+    #[tokio::test]
+    async fn test_prefsset_surface_validation_and_roundtrip() {
+        let td = TestDir::new("prefs-surface");
+        let disp = build_dispatcher(&td, false).await;
+
+        let ok_liquid = disp.rpc_prefsset(&json!({"payload": {"surface": "liquid"}}));
+        assert_eq!(ok_liquid["success"], true);
+        assert_eq!(ok_liquid["prefs"]["surface"], "liquid");
+        assert_eq!(disp.rpc_prefsget()["prefs"]["surface"], "liquid");
+
+        for bad in [
+            json!("glassy"),
+            json!(""),
+            json!("FLAT"),
+            json!(123),
+            json!(true),
+            json!(null),
+        ] {
+            let res = disp.rpc_prefsset(&json!({"payload": {"surface": bad}}));
+            assert_eq!(res["success"], false);
+            assert_eq!(res["error"], "invalid surface");
+            // Existing persisted preference must remain intact.
+            assert_eq!(disp.rpc_prefsget()["prefs"]["surface"], "liquid");
+        }
+
+        let ok_flat = disp.rpc_prefsset(&json!({"payload": {"surface": "flat"}}));
+        assert_eq!(ok_flat["success"], true);
+        assert_eq!(ok_flat["prefs"]["surface"], "flat");
+        assert_eq!(disp.rpc_prefsget()["prefs"]["surface"], "flat");
     }
 
     #[tokio::test]
@@ -2820,19 +3164,292 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_prefsset_site_probes_validation_and_roundtrip() {
+        let td = TestDir::new("prefs-site-probes");
+        let disp = build_dispatcher(&td, false).await;
+
+        // Valid probes: trims whitespace, defaults enabled=true, preserves explicit enabled=false, deduplicates by id (keep first)
+        let ok = disp.rpc_prefsset(&json!({
+            "payload": {
+                "site_probes": [
+                    {
+                        "id": " cn_baidu ",
+                        "name": " 百度 ",
+                        "group": "cn",
+                        "url": " https://www.baidu.com/favicon.ico "
+                    },
+                    {
+                        "id": "intl-gh",
+                        "name": "GitHub",
+                        "group": "intl",
+                        "url": "https://github.com/favicon.ico",
+                        "enabled": false
+                    },
+                    {
+                        "id": "cn_baidu",
+                        "name": "Duplicate Ignored",
+                        "group": "cn",
+                        "url": "https://www.qq.com/favicon.ico",
+                        "enabled": false
+                    }
+                ]
+            }
+        }));
+        assert_eq!(ok["success"], true);
+        let expected = json!([
+            {
+                "id": "cn_baidu",
+                "name": "百度",
+                "group": "cn",
+                "url": "https://www.baidu.com/favicon.ico",
+                "enabled": true
+            },
+            {
+                "id": "intl-gh",
+                "name": "GitHub",
+                "group": "intl",
+                "url": "https://github.com/favicon.ico",
+                "enabled": false
+            }
+        ]);
+        assert_eq!(ok["prefs"]["site_probes"], expected);
+        let got = disp.rpc_prefsget();
+        assert_eq!(got["prefs"]["site_probes"], expected);
+
+        // Reject >16 items
+        let too_many: Vec<Value> = (0..17)
+            .map(|i| {
+                json!({
+                    "id": format!("p_{i}"),
+                    "name": format!("Site {i}"),
+                    "group": "cn",
+                    "url": format!("https://s{i}.example.com/p")
+                })
+            })
+            .collect();
+
+        // Reject non-array/non-null, >16 items, and malformed entries
+        let long_id = "a".repeat(33);
+        let long_name = "名".repeat(33);
+        let long_url = format!("https://example.com/{}", "x".repeat(240));
+        for bad in [
+            json!("not-an-array"),
+            json!({"id": "x"}),
+            json!(123),
+            Value::Array(too_many),
+            json!(["not-an-object"]),
+            json!([{"id": "", "name": "A", "group": "cn", "url": "https://example.com"}]),
+            json!([{"id": long_id, "name": "A", "group": "cn", "url": "https://example.com"}]),
+            json!([{"id": "bad.id", "name": "A", "group": "cn", "url": "https://example.com"}]),
+            json!([{"id": "ok", "name": "   ", "group": "cn", "url": "https://example.com"}]),
+            json!([{"id": "ok", "name": long_name, "group": "cn", "url": "https://example.com"}]),
+            json!([{"id": "ok", "name": "A<b>", "group": "cn", "url": "https://example.com"}]),
+            json!([{"id": "ok", "name": "A\"B", "group": "cn", "url": "https://example.com"}]),
+            json!([{"id": "ok", "name": "A\nB", "group": "cn", "url": "https://example.com"}]),
+            json!([{"id": "ok", "name": "A", "group": "other", "url": "https://example.com"}]),
+            json!([{"id": "ok", "name": "A", "group": "cn", "url": "ftp://example.com/a"}]),
+            json!([{"id": "ok", "name": "A", "group": "cn", "url": "https://a"}]),
+            json!([{"id": "ok", "name": "A", "group": "cn", "url": long_url}]),
+            json!([{"id": "ok", "name": "A", "group": "cn", "url": "https://example.com/a b"}]),
+            json!([{"id": "ok", "name": "A", "group": "cn", "url": "https://example.com/a\\b"}]),
+            json!([{"id": "ok", "name": "A", "group": "cn", "url": "https://example.com/<x>"}]),
+            json!([{"id": "ok", "name": "A", "group": "cn", "url": "https://example.com", "enabled": "yes"}]),
+        ] {
+            let res = disp.rpc_prefsset(&json!({"payload": {"site_probes": bad}}));
+            assert_eq!(res["success"], false);
+            assert_eq!(res["error"], "invalid site_probes");
+        }
+
+        // Empty array is valid
+        let empty_arr = disp.rpc_prefsset(&json!({"payload": {"site_probes": []}}));
+        assert_eq!(empty_arr["success"], true);
+        assert_eq!(empty_arr["prefs"]["site_probes"], json!([]));
+
+        // Null removes "site_probes" from stored prefs (reset to defaults)
+        let reset = disp.rpc_prefsset(&json!({"payload": {"site_probes": null}}));
+        assert_eq!(reset["success"], true);
+        assert!(reset["prefs"].get("site_probes").is_none());
+        let after_reset = disp.rpc_prefsget();
+        assert!(after_reset["prefs"].get("site_probes").is_none());
+    }
+
+    #[tokio::test]
+    async fn test_prefsset_stun_servers_validation_and_roundtrip() {
+        let td = TestDir::new("prefs-stun-servers");
+        let disp = build_dispatcher(&td, false).await;
+
+        // Seed stun_cache to verify prefsset invalidates it on update
+        {
+            let mut g = disp.stun_cache.lock().unwrap();
+            *g = Some((std::time::Instant::now(), json!({"cached": true})));
+        }
+
+        // Valid servers: trims whitespace, defaults port=3478, accepts numeric string port,
+        // normalizes region case-insensitively, defaults enabled=true, preserves enabled=false,
+        // deduplicates by (host.to_ascii_lowercase(), port) keeping first.
+        let ok = disp.rpc_prefsset(&json!({
+            "payload": {
+                "stun_servers": [
+                    {
+                        "host": " stun.miwifi.com ",
+                        "region": " cn "
+                    },
+                    {
+                        "host": "stun.l.google.com",
+                        "port": "19302",
+                        "region": "intl",
+                        "enabled": false
+                    },
+                    {
+                        "host": "STUN.MIWIFI.COM",
+                        "port": 3478,
+                        "region": "INTL",
+                        "enabled": false
+                    },
+                    {
+                        "host": "stun.miwifi.com",
+                        "port": 18000,
+                        "region": "CN"
+                    }
+                ]
+            }
+        }));
+        assert_eq!(ok["success"], true);
+        assert!(disp.stun_cache.lock().unwrap().is_none());
+
+        let expected = json!([
+            {
+                "host": "stun.miwifi.com",
+                "port": 3478,
+                "region": "CN",
+                "enabled": true
+            },
+            {
+                "host": "stun.l.google.com",
+                "port": 19302,
+                "region": "INTL",
+                "enabled": false
+            },
+            {
+                "host": "stun.miwifi.com",
+                "port": 18000,
+                "region": "CN",
+                "enabled": true
+            }
+        ]);
+        assert_eq!(ok["prefs"]["stun_servers"], expected);
+        let got = disp.rpc_prefsget();
+        assert_eq!(got["prefs"]["stun_servers"], expected);
+
+        // Reject >12 items with explicit error message
+        let too_many: Vec<Value> = (0..13)
+            .map(|i| {
+                json!({
+                    "host": format!("stun{i}.example.com"),
+                    "port": 3478,
+                    "region": "INTL"
+                })
+            })
+            .collect();
+        let res_too_many = disp.rpc_prefsset(&json!({"payload": {"stun_servers": too_many}}));
+        assert_eq!(res_too_many["success"], false);
+        assert_eq!(res_too_many["error"], "too many stun_servers (max 12)");
+
+        // Reject malformed entries and non-array/non-null types
+        let long_host = format!("{}.com", "a".repeat(125));
+        for bad in [
+            json!("not-an-array"),
+            json!({"host": "stun.example.com", "region": "INTL"}),
+            json!(123),
+            json!(["not-an-object"]),
+            json!([{"host": "", "region": "CN"}]),
+            json!([{"host": "   ", "region": "CN"}]),
+            json!([{"host": long_host, "region": "CN"}]),
+            json!([{"host": ".stun.example.com", "region": "CN"}]),
+            json!([{"host": "stun.example.com.", "region": "CN"}]),
+            json!([{"host": "-stun.example.com", "region": "CN"}]),
+            json!([{"host": "stun.example.com-", "region": "CN"}]),
+            json!([{"host": "stun..example.com", "region": "CN"}]),
+            json!([{"host": ".-.", "region": "CN"}]),
+            json!([{"host": "stun_bad.example.com", "region": "CN"}]),
+            json!([{"host": "stun.example.com:3478", "region": "CN"}]),
+            json!([{"host": "stun.example.com/a", "region": "CN"}]),
+            json!([{"host": "stun.example.com", "port": 0, "region": "CN"}]),
+            json!([{"host": "stun.example.com", "port": 65536, "region": "CN"}]),
+            json!([{"host": "stun.example.com", "port": -1, "region": "CN"}]),
+            json!([{"host": "stun.example.com", "port": 3478.5, "region": "CN"}]),
+            json!([{"host": "stun.example.com", "port": "0", "region": "CN"}]),
+            json!([{"host": "stun.example.com", "port": "abc", "region": "CN"}]),
+            json!([{"host": "stun.example.com", "port": true, "region": "CN"}]),
+            json!([{"host": "stun.example.com"}]),
+            json!([{"host": "stun.example.com", "region": "US"}]),
+            json!([{"host": "stun.example.com", "region": ""}]),
+            json!([{"host": "stun.example.com", "region": 1}]),
+            json!([{"host": "stun.example.com", "region": "CN", "enabled": "yes"}]),
+            // SSRF guards: loopback, RFC1918, link-local metadata, localhost, internal suffixes, numeric IPv4 tricks
+            json!([{"host": "127.0.0.1", "region": "INTL"}]),
+            json!([{"host": "192.168.1.1", "region": "CN"}]),
+            json!([{"host": "169.254.169.254", "region": "INTL"}]),
+            json!([{"host": "10.0.0.1", "region": "CN"}]),
+            json!([{"host": "172.16.0.1", "region": "CN"}]),
+            json!([{"host": "100.64.0.1", "region": "CN"}]),
+            json!([{"host": "0.0.0.0", "region": "INTL"}]),
+            json!([{"host": "localhost", "region": "INTL"}]),
+            json!([{"host": "LOCALHOST", "region": "INTL"}]),
+            json!([{"host": "router.lan", "region": "CN"}]),
+            json!([{"host": "nas.local", "region": "CN"}]),
+            json!([{"host": "meta.internal", "region": "INTL"}]),
+            json!([{"host": "gw.home.arpa", "region": "CN"}]),
+            json!([{"host": "0x7f000001", "region": "INTL"}]),
+            json!([{"host": "2130706433", "region": "INTL"}]),
+            json!([{"host": "0177.0.0.1", "region": "INTL"}]),
+        ] {
+            let res = disp.rpc_prefsset(&json!({"payload": {"stun_servers": bad}}));
+            assert_eq!(res["success"], false);
+            assert_eq!(res["error"], "invalid stun_servers");
+        }
+
+        // Public IPv4 literal is accepted
+        let pub_ip = disp.rpc_prefsset(&json!({
+            "payload": {"stun_servers": [{"host": "1.1.1.1", "port": 3478, "region": "INTL"}]}
+        }));
+        assert_eq!(pub_ip["success"], true);
+
+        // Empty array is valid
+        let empty_arr = disp.rpc_prefsset(&json!({"payload": {"stun_servers": []}}));
+        assert_eq!(empty_arr["success"], true);
+        assert_eq!(empty_arr["prefs"]["stun_servers"], json!([]));
+
+        // Re-seed stun_cache and verify null reset clears both stored pref and stun_cache
+        {
+            let mut g = disp.stun_cache.lock().unwrap();
+            *g = Some((std::time::Instant::now(), json!({"cached": true})));
+        }
+        let reset = disp.rpc_prefsset(&json!({"payload": {"stun_servers": null}}));
+        assert_eq!(reset["success"], true);
+        assert!(reset["prefs"].get("stun_servers").is_none());
+        assert!(disp.stun_cache.lock().unwrap().is_none());
+        let after_reset = disp.rpc_prefsget();
+        assert!(after_reset["prefs"].get("stun_servers").is_none());
+    }
+
+    #[tokio::test]
     async fn test_featuresset_presets_and_ce17b_override() {
         let td = TestDir::new("feat");
         let disp = build_dispatcher(&td, false).await;
 
-        let full = disp.rpc_featuresset(&json!({"payload": "full"}));
+        let full = disp.rpc_featuresset(&json!({"payload": "full"})).await;
         assert_eq!(full["success"], true);
         assert_eq!(full["profile"], "full");
         assert_eq!(full["features"]["adblock"], true);
+        assert!(disp.state_path("appqos.nft").exists());
 
         // CE-17b: light preset with explicit boolean override yields custom profile
-        let custom = disp.rpc_featuresset(&json!({
-            "payload": "{\"profile\":\"light\",\"adblock\":true}"
-        }));
+        let custom = disp
+            .rpc_featuresset(&json!({
+                "payload": "{\"profile\":\"light\",\"adblock\":true}"
+            }))
+            .await;
         assert_eq!(custom["success"], true);
         assert_eq!(custom["profile"], "custom");
         assert_eq!(custom["features"]["adblock"], true);
@@ -3132,30 +3749,115 @@ mod tests {
 
         // storagepolicyset clamps dns_log_max_rows / flow_log_max_rows to 500..=20000 and resizes live rings
         let pol_res = disp.rpc_storagepolicyset(&json!({
-            "payload": {"dns_log_max_rows": 100, "flow_log_max_rows": 999999}
+            "payload": {
+                "dns_log_max_rows": 100,
+                "flow_log_max_rows": 999999,
+                "timeslice_1m_hours": 99,
+                "timeslice_1m_max_flows": 5
+            }
         }));
         assert_eq!(pol_res["success"], true);
         assert_eq!(pol_res["policy"]["dns_log_max_rows"], 500);
         assert_eq!(pol_res["policy"]["flow_log_max_rows"], 20000);
-        let persisted = read_storage_policy(&disp.cfg.state_dir);
+        assert_eq!(pol_res["policy"]["timeslice_1m_hours"], 48);
+        assert_eq!(pol_res["policy"]["timeslice_1m_max_flows"], 10);
+        let persisted = crate::state::read_storage_policy(&disp.cfg.state_dir);
         assert_eq!(persisted.dns_log_max_rows, 500);
         assert_eq!(persisted.flow_log_max_rows, 20000);
+        assert_eq!(persisted.timeslice_1m_hours, 48);
+        assert_eq!(persisted.timeslice_1m_max_flows, 10);
         assert_eq!(disp.dns_log.lock().unwrap().max_rows(), 500);
         assert_eq!(disp.dns_log.lock().unwrap().len(), 500);
         assert_eq!(disp.flow_log.lock().unwrap().max_rows(), 20000);
         assert_eq!(disp.flow_log.lock().unwrap().len(), 520);
+        assert_eq!(disp.minute_slice_ring.lock().unwrap().max_frames(), 48 * 60);
+        assert_eq!(disp.minute_slice_ring.lock().unwrap().max_flows(), 10);
 
-        // Shrink flow_log_max_rows to 500 -> trims live flow_log immediately
+        // Shrink flow_log_max_rows to 500 and disable timeslice_1m (hours=0) -> resizes/clears live rings;
+        // timeslice_1m_max_flows=250 is now accepted within 10..=500.
         let pol_res2 = disp.rpc_storagepolicyset(&json!({
-            "payload": {"flow_log_max_rows": 500}
+            "payload": {
+                "flow_log_max_rows": 500,
+                "timeslice_1m_hours": 0,
+                "timeslice_1m_max_flows": 250
+            }
         }));
         assert_eq!(pol_res2["success"], true);
         assert_eq!(pol_res2["policy"]["flow_log_max_rows"], 500);
+        assert_eq!(pol_res2["policy"]["timeslice_1m_hours"], 0);
+        assert_eq!(pol_res2["policy"]["timeslice_1m_max_flows"], 250);
         assert_eq!(disp.flow_log.lock().unwrap().len(), 500);
+        assert_eq!(disp.minute_slice_ring.lock().unwrap().max_frames(), 0);
+        assert_eq!(disp.minute_slice_ring.lock().unwrap().max_flows(), 250);
+        assert!(!disp.tmp_path("zora-timeslice-1m.json").exists());
 
-        // storageclean target=dns_log frees both tmpfs and flash files and clears memory
+        // Upper clamp for timeslice_1m_max_flows is 500.
+        let pol_res2_cap = disp.rpc_storagepolicyset(&json!({
+            "payload": {
+                "timeslice_1m_max_flows": 999
+            }
+        }));
+        assert_eq!(pol_res2_cap["success"], true);
+        assert_eq!(pol_res2_cap["policy"]["timeslice_1m_max_flows"], 500);
+        assert_eq!(disp.minute_slice_ring.lock().unwrap().max_flows(), 500);
+
+        // Enable timeslice_archive_days=999 (clamps to 365) while timeslice_1m_hours=0 ->
+        // minute_slice_ring automatically keeps ARCHIVE_HOT_RAM_FRAMES + 30 capacity to collect 1m frames
+        let arch_dir = crate::timeslice::archive_dir_for(&disp.cfg.state_dir);
+        let now_s = crate::state::now_unix_secs();
+        let d_today = crate::state::format_local_day(now_s as i64);
+        let d_old = crate::state::format_local_day((now_s.saturating_sub(20 * 86400)) as i64);
+        fs::create_dir_all(&arch_dir).unwrap();
+        fs::write(arch_dir.join(format!("{d_today}.jsonl.gz")), b"recent-gz").unwrap();
+        fs::write(arch_dir.join(format!("{d_old}.jsonl.gz")), b"expired-gz").unwrap();
+
+        let pol_res3 = disp.rpc_storagepolicyset(&json!({
+            "payload": {
+                "timeslice_1m_hours": 0,
+                "timeslice_archive_days": 999
+            }
+        }));
+        assert_eq!(pol_res3["success"], true);
+        assert_eq!(pol_res3["policy"]["timeslice_archive_days"], 365);
+        assert_eq!(
+            disp.minute_slice_ring.lock().unwrap().max_frames(),
+            crate::timeslice::ARCHIVE_HOT_RAM_FRAMES + 30
+        );
+        assert!(arch_dir.join(format!("{d_old}.jsonl.gz")).exists());
+
+        // Shrinking timeslice_archive_days to 7 immediately prunes the 20d old archive file
+        let pol_res4 = disp.rpc_storagepolicyset(&json!({
+            "payload": {
+                "timeslice_archive_days": 7
+            }
+        }));
+        assert_eq!(pol_res4["success"], true);
+        assert_eq!(pol_res4["policy"]["timeslice_archive_days"], 7);
+        assert!(arch_dir.join(format!("{d_today}.jsonl.gz")).exists());
+        assert!(!arch_dir.join(format!("{d_old}.jsonl.gz")).exists());
+
+        // storageclean target=timeslice_archive deletes remaining archive files and reports freed_bytes
+        let cl_arch =
+            disp.rpc_storageclean(&json!({"target": "timeslice_archive", "confirm": "yes"}));
+        assert_eq!(cl_arch["success"], true);
+        assert_eq!(cl_arch["freed_bytes"], 9);
+        assert!(!arch_dir.join(format!("{d_today}.jsonl.gz")).exists());
+
+        // Disable archive again so subsequent tests see clean defaults
+        let pol_res5 = disp.rpc_storagepolicyset(&json!({
+            "payload": {
+                "timeslice_1m_hours": 0,
+                "timeslice_archive_days": 0
+            }
+        }));
+        assert_eq!(pol_res5["policy"]["timeslice_archive_days"], 0);
+        assert_eq!(disp.minute_slice_ring.lock().unwrap().max_frames(), 0);
+
+        // storageclean target=dns_log frees tmpfs, plain flash, and gzipped flash files and clears memory
+        write_bytes_atomic(&disp.state_path("dns-log.jsonl.gz"), b"gz-dns-bytes", 0o644).unwrap();
         let dns_expected_bytes = stat_file_bytes(&disp.tmp_path("zora-dns-log.jsonl"))
-            + stat_file_bytes(&disp.state_path("dns-log.jsonl"));
+            + stat_file_bytes(&disp.state_path("dns-log.jsonl"))
+            + stat_file_bytes(&disp.state_path("dns-log.jsonl.gz"));
         assert!(dns_expected_bytes > 0);
         let cl_dns = disp.rpc_storageclean(&json!({"target": "dns_log", "confirm": "yes"}));
         assert_eq!(cl_dns["success"], true);
@@ -3163,10 +3865,13 @@ mod tests {
         assert!(disp.dns_log.lock().unwrap().is_empty());
         assert!(!disp.tmp_path("zora-dns-log.jsonl").exists());
         assert!(!disp.state_path("dns-log.jsonl").exists());
+        assert!(!disp.state_path("dns-log.jsonl.gz").exists());
 
-        // storageclean target=flowlog (alias) frees both tmpfs and flash files and clears memory
+        // storageclean target=flowlog (alias) frees tmpfs, plain flash, and gzipped flash files and clears memory
+        write_bytes_atomic(&disp.state_path("flow-log.jsonl.gz"), b"gz-flow-bytes", 0o644).unwrap();
         let flow_expected_bytes = stat_file_bytes(&disp.tmp_path("zora-flow-log.jsonl"))
-            + stat_file_bytes(&disp.state_path("flow-log.jsonl"));
+            + stat_file_bytes(&disp.state_path("flow-log.jsonl"))
+            + stat_file_bytes(&disp.state_path("flow-log.jsonl.gz"));
         assert!(flow_expected_bytes > 0);
         let cl_flow = disp.rpc_storageclean(&json!({"target": "flowlog", "confirm": true}));
         assert_eq!(cl_flow["success"], true);
@@ -3177,6 +3882,7 @@ mod tests {
         assert!(disp.flow_log.lock().unwrap().is_empty());
         assert!(!disp.tmp_path("zora-flow-log.jsonl").exists());
         assert!(!disp.state_path("flow-log.jsonl").exists());
+        assert!(!disp.state_path("flow-log.jsonl.gz").exists());
 
         // Verify hyphenated aliases and "all" clean both ring logs
         {
@@ -3211,12 +3917,16 @@ mod tests {
             g.push(make_flow(1000));
             g.flush_tmp_if_due(1_700_000_800, 0, true, false);
         }
+        write_bytes_atomic(&disp.state_path("dns-log.jsonl.gz"), b"gz-all-dns", 0o644).unwrap();
+        write_bytes_atomic(&disp.state_path("flow-log.jsonl.gz"), b"gz-all-flow", 0o644).unwrap();
         let cl_all = disp.rpc_storageclean(&json!({"target": "all", "confirm": "yes"}));
         assert_eq!(cl_all["success"], true);
         assert!(disp.dns_log.lock().unwrap().is_empty());
         assert!(disp.flow_log.lock().unwrap().is_empty());
         assert!(!disp.tmp_path("zora-dns-log.jsonl").exists());
         assert!(!disp.tmp_path("zora-flow-log.jsonl").exists());
+        assert!(!disp.state_path("dns-log.jsonl.gz").exists());
+        assert!(!disp.state_path("flow-log.jsonl.gz").exists());
     }
 
     #[tokio::test]
@@ -3415,7 +4125,18 @@ mod tests {
         assert_eq!(ok_upd["success"], true);
         assert_eq!(ok_upd["started"], true);
         assert_eq!(ok_upd["target"], "3.11.2");
-        assert_eq!(fs::read_to_string(&marker).unwrap().trim(), "1|3.11.2");
+        let mut got_marker = String::new();
+        for _ in 0..40 {
+            if let Ok(s) = fs::read_to_string(&marker) {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    got_marker = trimmed.to_string();
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(got_marker, "1|3.11.2");
 
         // trafficreset clears flash + tmpfs traffic files and resets history
         write_json_atomic(

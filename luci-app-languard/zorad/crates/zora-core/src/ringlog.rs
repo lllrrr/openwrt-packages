@@ -8,7 +8,7 @@
 
 use std::collections::VecDeque;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
@@ -25,8 +25,10 @@ pub const MIN_OPEN_ROWS: usize = 100;
 pub const MIN_POLICY_ROWS: usize = 500;
 /// Upper bound enforced across open, resize, and `StoragePolicy`.
 pub const MAX_RING_ROWS: usize = 20_000;
-/// Hard byte cap when hydrating JSONL from disk to protect 2 GB routers against corrupt files.
+/// Hard byte cap when hydrating plain JSONL from disk to protect 2 GB routers against corrupt files.
 const MAX_LOAD_BYTES: u64 = 32 * 1024 * 1024;
+/// Hard decompressed byte cap when hydrating gzip-compressed JSONL flash checkpoints.
+const MAX_GZIP_LOAD_BYTES: u64 = 64 * 1024 * 1024;
 /// Default page size when `limit == 0`.
 const DEFAULT_QUERY_LIMIT: usize = 50;
 /// Maximum rows returned per RPC page.
@@ -87,9 +89,37 @@ pub struct PersistentRingLog<T> {
     last_flash_flush: u64,
 }
 
-fn load_jsonl_file<T: DeserializeOwned>(path: &Path, max_rows: usize) -> Option<VecDeque<T>> {
-    let file = File::open(path).ok()?;
-    let mut reader = BufReader::new(file.take(MAX_LOAD_BYTES));
+/// Return the gzip-compressed companion path `<path>.gz` (e.g. `dns-log.jsonl` -> `dns-log.jsonl.gz`).
+pub fn gz_path_for(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".gz");
+    PathBuf::from(os)
+}
+
+/// Atomically stream-compress `entries` as gzip JSONL (`0o644`) via [`write_stream_atomic`].
+pub fn write_jsonl_gz_atomic<T: Serialize>(
+    path: &Path,
+    entries: &VecDeque<T>,
+) -> std::io::Result<()> {
+    write_stream_atomic(path, 0o644, |bw| {
+        let mut enc = flate2::write::GzEncoder::new(bw, flate2::Compression::fast());
+        for entry in entries {
+            serde_json::to_writer(&mut enc, entry)
+                .map_err(|e| format!("ringlog gz jsonl serialize failed: {e}"))?;
+            enc.write_all(b"\n")
+                .map_err(|e| format!("ringlog gz jsonl write failed: {e}"))?;
+        }
+        enc.finish()
+            .map_err(|e| format!("ringlog gz finish failed: {e}"))?;
+        Ok(())
+    })
+    .map_err(std::io::Error::other)
+}
+
+fn read_jsonl_entries<T: DeserializeOwned, R: BufRead>(
+    mut reader: R,
+    max_rows: usize,
+) -> VecDeque<T> {
     let mut entries = VecDeque::with_capacity(max_rows.min(2048));
     let mut buf = Vec::with_capacity(512);
     loop {
@@ -114,16 +144,37 @@ fn load_jsonl_file<T: DeserializeOwned>(path: &Path, max_rows: usize) -> Option<
             Err(_) => break,
         }
     }
+    entries
+}
+
+fn load_jsonl_file<T: DeserializeOwned>(path: &Path, max_rows: usize) -> Option<VecDeque<T>> {
+    let mut file = File::open(path).ok()?;
+    let mut magic = [0u8; 2];
+    let is_gzip = file.read_exact(&mut magic).is_ok() && &magic == b"\x1f\x8b";
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let entries = if is_gzip {
+        let reader = BufReader::new(
+            flate2::read::MultiGzDecoder::new(file).take(MAX_GZIP_LOAD_BYTES),
+        );
+        read_jsonl_entries(reader, max_rows)
+    } else {
+        let reader = BufReader::new(file.take(MAX_LOAD_BYTES));
+        read_jsonl_entries(reader, max_rows)
+    };
     Some(entries)
 }
 
 impl<T: Serialize + DeserializeOwned> PersistentRingLog<T> {
-    /// Open or hydrate a ring log from `tmp_path` if readable, else fall back to `flash_path`.
+    /// Open or hydrate a ring log from `tmp_path` (if present & non-empty), else compressed
+    /// `<flash_path>.gz` (if present & non-empty), else fall back to legacy plain `flash_path`.
     /// Blank and malformed JSONL lines are silently skipped, keeping the newest `max_rows`
     /// (clamped to `100..=20_000`).
     pub fn open(tmp_path: PathBuf, flash_path: PathBuf, max_rows: usize) -> Self {
         let clamped_max = max_rows.clamp(MIN_OPEN_ROWS, MAX_RING_ROWS);
+        let gz_flash_path = gz_path_for(&flash_path);
         let entries = load_jsonl_file(&tmp_path, clamped_max)
+            .filter(|q| !q.is_empty())
+            .or_else(|| load_jsonl_file(&gz_flash_path, clamped_max).filter(|q| !q.is_empty()))
             .or_else(|| load_jsonl_file(&flash_path, clamped_max))
             .unwrap_or_else(|| VecDeque::with_capacity(clamped_max.min(2048)));
         Self {
@@ -228,6 +279,46 @@ impl<T: Serialize + DeserializeOwned> PersistentRingLog<T> {
         }
         true
     }
+
+    /// Atomically checkpoint gzip-compressed JSONL (`0o644`) to `<flash_path>.gz` (and sync
+    /// `tmp_path` if also dirty) when dirty and either `force` is set or at least
+    /// `min_interval_secs` seconds have elapsed. Removes any legacy uncompressed `flash_path`
+    /// on success.
+    pub fn checkpoint_flash_gz_if_due(
+        &mut self,
+        now: u64,
+        min_interval_secs: u64,
+        force: bool,
+    ) -> std::io::Result<bool> {
+        if !self.dirty_flash {
+            return Ok(false);
+        }
+        if !force && now.saturating_sub(self.last_flash_flush) < min_interval_secs {
+            return Ok(false);
+        }
+        let gz_path = gz_path_for(&self.flash_path);
+        write_jsonl_gz_atomic(&gz_path, &self.entries)?;
+        let _ = fs::remove_file(&self.flash_path);
+        self.dirty_flash = false;
+        self.last_flash_flush = now;
+
+        if self.dirty_tmp {
+            match self.write_jsonl_atomic(&self.tmp_path) {
+                Ok(()) => {
+                    self.dirty_tmp = false;
+                    self.last_tmp_flush = now;
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        path = %self.tmp_path.display(),
+                        error = %e,
+                        "ringlog: tmpfs sync during gz flash checkpoint failed"
+                    );
+                }
+            }
+        }
+        Ok(true)
+    }
 }
 
 impl<T> PersistentRingLog<T> {
@@ -271,14 +362,15 @@ impl<T> PersistentRingLog<T> {
         }
     }
 
-    /// Empty all in-memory entries, reset dirty flags, and (when `!read_only`) remove both
-    /// tmpfs and flash files, ignoring `NotFound`.
+    /// Empty all in-memory entries, reset dirty flags, and (when `!read_only`) remove
+    /// tmpfs, legacy flash, and gzip flash files, ignoring `NotFound`.
     pub fn clear(&mut self, read_only: bool) {
         self.entries.clear();
         self.dirty_tmp = false;
         self.dirty_flash = false;
         if !read_only {
-            for path in [&self.tmp_path, &self.flash_path] {
+            let gz_flash = gz_path_for(&self.flash_path);
+            for path in [&self.tmp_path, &self.flash_path, &gz_flash] {
                 if let Err(e) = fs::remove_file(path) {
                     if e.kind() != std::io::ErrorKind::NotFound {
                         tracing::warn!(
@@ -308,12 +400,19 @@ impl<T> PersistentRingLog<T> {
         self.dirty_flash
     }
 
-    /// Byte size on disk (prefers `flash_path`, falls back to `tmp_path`) for `storagestatus`.
+    /// Byte size on disk (prefers `<flash_path>.gz`, then `flash_path`, then `tmp_path`) for `storagestatus`.
     pub fn disk_bytes(&self) -> u64 {
-        fs::metadata(&self.flash_path)
+        let gz_flash = gz_path_for(&self.flash_path);
+        fs::metadata(&gz_flash)
+            .or_else(|_| fs::metadata(&self.flash_path))
             .or_else(|_| fs::metadata(&self.tmp_path))
             .map(|m| m.len())
             .unwrap_or(0)
+    }
+
+    /// Return the oldest retained entry (if any) in O(1).
+    pub fn front(&self) -> Option<&T> {
+        self.entries.front()
     }
 
     /// Iterate entries from newest to oldest.
@@ -974,6 +1073,118 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(entries_after_err, vec!["tmp-dns.jsonl".to_string()]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_gzip_flash_checkpoint_and_legacy_upgrade() {
+        let dir = temp_dir("gz-upgrade");
+        let tmp = dir.join("tmp-dns.jsonl");
+        let flash = dir.join("dns-log.jsonl");
+        let flash_gz = gz_path_for(&flash);
+        assert_eq!(flash_gz, dir.join("dns-log.jsonl.gz"));
+
+        // 1. Seed a legacy uncompressed flash checkpoint (no tmp, no .gz).
+        let legacy_items = [
+            make_dns(
+                100,
+                "192.168.1.10",
+                "MacBook",
+                "legacy1.example.com",
+                "A",
+                "allowed",
+                &["93.184.216.34"],
+            ),
+            make_dns(
+                200,
+                "192.168.1.11",
+                "iPhone",
+                "legacy2.example.com",
+                "AAAA",
+                "blocked",
+                &[],
+            ),
+        ];
+        let mut legacy_raw = String::new();
+        for item in &legacy_items {
+            legacy_raw.push_str(&serde_json::to_string(item).unwrap());
+            legacy_raw.push('\n');
+        }
+        fs::write(&flash, &legacy_raw).unwrap();
+        assert!(flash.exists());
+        assert!(!flash_gz.exists());
+
+        // 2. Seamless hydration from legacy plain flash file.
+        let mut log: PersistentRingLog<DnsLogEntry> =
+            PersistentRingLog::open(tmp.clone(), flash.clone(), 200);
+        assert_eq!(log.len(), 2);
+        assert!(!log.is_dirty_flash());
+        assert!(!log.checkpoint_flash_gz_if_due(1000, 900, false).unwrap());
+
+        // 3. Push a new entry and checkpoint to gzip; interval guard respected.
+        log.push(make_dns(
+            300,
+            "192.168.1.12",
+            "NAS",
+            "upgraded.example.com",
+            "HTTPS",
+            "allowed",
+            &["1.1.1.1"],
+        ));
+        assert!(!log.checkpoint_flash_gz_if_due(500, 900, false).unwrap());
+        assert!(log.checkpoint_flash_gz_if_due(1000, 900, false).unwrap());
+        assert!(!log.is_dirty_flash());
+        assert!(flash_gz.exists());
+        assert!(
+            !flash.exists(),
+            "legacy uncompressed flash checkpoint should be removed after gz checkpoint"
+        );
+        assert!(log.disk_bytes() > 0);
+
+        // Verify gzip magic header and 0o644 permissions.
+        let gz_bytes = fs::read(&flash_gz).unwrap();
+        assert!(gz_bytes.len() > 2);
+        assert_eq!(&gz_bytes[..2], b"\x1f\x8b");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&flash_gz).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o644);
+        }
+
+        // 4. Push another entry, skip before interval, then force checkpoint.
+        log.push(make_dns(
+            400,
+            "192.168.1.13",
+            "TV",
+            "forced.example.com",
+            "A",
+            "nxdomain",
+            &[],
+        ));
+        assert!(!log.checkpoint_flash_gz_if_due(1500, 900, false).unwrap());
+        assert!(log.checkpoint_flash_gz_if_due(1500, 900, true).unwrap());
+
+        // 5. Simulate reboot (tmp wiped or empty) and re-hydrate transparently from .jsonl.gz.
+        fs::remove_file(&tmp).unwrap();
+        let reopened: PersistentRingLog<DnsLogEntry> =
+            PersistentRingLog::open(tmp.clone(), flash.clone(), 200);
+        assert_eq!(reopened.len(), 4);
+        let ts_list: Vec<u64> = reopened.iter_newest_first().map(|e| e.ts).collect();
+        assert_eq!(ts_list, vec![400, 300, 200, 100]);
+
+        // Empty tmp file must fall back to non-empty .jsonl.gz.
+        fs::write(&tmp, b"").unwrap();
+        let mut reopened_empty_tmp: PersistentRingLog<DnsLogEntry> =
+            PersistentRingLog::open(tmp.clone(), flash.clone(), 200);
+        assert_eq!(reopened_empty_tmp.len(), 4);
+
+        // Clear removes tmp and .jsonl.gz.
+        reopened_empty_tmp.clear(false);
+        assert!(!tmp.exists());
+        assert!(!flash_gz.exists());
+        assert_eq!(reopened_empty_tmp.disk_bytes(), 0);
 
         let _ = fs::remove_dir_all(&dir);
     }

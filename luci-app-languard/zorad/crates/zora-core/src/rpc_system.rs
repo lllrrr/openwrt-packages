@@ -34,8 +34,9 @@ use crate::state::{
     clean_geo_ip, de_bool_or_false, de_dev_4way_map, de_map_or_empty, de_opt_bool,
     de_opt_u64_lenient, de_string_or_default, de_u64_lenient, de_u64_map_or_empty,
     de_vec_or_empty, detect_wan_dev, format_local_day, is_private_or_special_ip,
-    mask_notify_url, normalize_mac, now_unix_secs, parse_day_ts, read_json_typed, read_meminfo,
-    read_storage_policy, read_string_bounded, read_uci_option, MaybeObj,
+    is_private_or_special_ipv4, mask_notify_url, normalize_mac, now_unix_secs, parse_day_ts,
+    read_json_typed, read_meminfo, read_storage_policy_for_mem, read_string_bounded,
+    read_uci_option, MaybeObj,
 };
 
 /// ubus hard message ceiling (1 MiB) and safe payload budgets.
@@ -46,9 +47,10 @@ const EXPORT_MAX_TOTAL_BYTES: u64 = 900 * 1024;
 
 /// In-memory cache TTLs (strictly RAM-only, never persisted to disk).
 const STUN_CACHE_TTL: Duration = Duration::from_secs(60);
-const UPDATE_CACHE_TTL: Duration = Duration::from_secs(900);
+const UPDATE_CACHE_TTL: Duration = Duration::from_secs(7200);
 
-const GITHUB_RELEASE_API: &str = "https://api.github.com/repos/rheatin/zora/releases/latest";
+const GITHUB_RELEASE_API: &str = "https://api.github.com/repos/rheatin/Zora/releases/latest";
+const GITHUB_RELEASE_WEB: &str = "https://github.com/rheatin/Zora/releases/latest";
 
 const FEATURE_KEYS: [&str; 8] = [
     "adblock",
@@ -1348,6 +1350,555 @@ fn take_leading_digits(s: &str) -> Option<u64> {
     s[..n].parse::<u64>().ok()
 }
 
+/// Parse the `"<http_code> <redirect_url>"` output from a `curl -I` probe against
+/// `https://github.com/rheatin/Zora/releases/latest` (un-rate-limited fallback when
+/// the GitHub REST API returns HTTP 403/429 or fails).
+fn parse_release_redirect_response(cur: &str, now: u64, redirect_line: &str) -> Option<Value> {
+    let line = redirect_line.trim();
+    let code_len = line.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if code_len == 0 || &line[..code_len] == "000" {
+        return None;
+    }
+    let rurl = line[code_len..].trim();
+    if !(rurl.starts_with("https://") || rurl.starts_with("http://")) {
+        return None;
+    }
+
+    if let Some(after_tag) = rurl.split_once("/releases/tag/").map(|(_, rest)| rest) {
+        if let Some(rest) = after_tag
+            .strip_prefix('v')
+            .or_else(|| after_tag.strip_prefix('V'))
+        {
+            let candidate = rest
+                .split(['?', '#'])
+                .next()
+                .unwrap_or("")
+                .trim_end_matches('/');
+            let mut parts = candidate.split('.');
+            let (Some(maj), Some(min), Some(pat), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                return None;
+            };
+            let is_digits =
+                |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            if is_digits(maj) && is_digits(min) && is_digits(pat) {
+                let ver = candidate.to_string();
+                let tag = format!("v{ver}");
+                let tarball_url = format!(
+                    "https://github.com/rheatin/Zora/releases/download/{tag}/zora-{ver}.tar.gz"
+                );
+                let sha_url = format!("{tarball_url}.sha256");
+                let has_update = compare_semver(cur, &ver) == Ordering::Less;
+                return Some(json!({
+                    "success": true,
+                    "running": true,
+                    "current": cur,
+                    "latest": ver,
+                    "tag_name": tag,
+                    "has_update": has_update,
+                    "checked_at": now,
+                    "status": if has_update { "update_available" } else { "up_to_date" },
+                    "cached": false,
+                    "published_at": "",
+                    "html_url": rurl,
+                    "body": "",
+                    "tarball_url": tarball_url,
+                    "sha_url": sha_url,
+                    "source": "redirect",
+                }));
+            }
+        }
+    }
+
+    if rurl.trim_end_matches('/').ends_with("/releases") {
+        return Some(json!({
+            "success": true,
+            "running": true,
+            "current": cur,
+            "latest": cur,
+            "has_update": false,
+            "checked_at": now,
+            "status": "no_release",
+            "cached": false,
+            "error": "no release published yet",
+            "source": "redirect",
+        }));
+    }
+
+    None
+}
+
+const RELEASE_NOTES_MAX_SCAN_BYTES: usize = 512 * 1024;
+const RELEASE_NOTES_MAX_BYTES: usize = 4000;
+
+fn find_html_tag_end(s: &str, start: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let limit = bytes.len().min(start.saturating_add(4096));
+    let mut quote: Option<u8> = None;
+    let mut i = start;
+    while i < limit {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = Some(b);
+        } else if b == b'>' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    // Fallback to unquoted `>` in case of an unclosed quote inside malformed HTML.
+    s[start..limit].find('>').map(|rel| start + rel)
+}
+
+fn is_self_closing_tag_inner(inner: &[u8]) -> bool {
+    inner
+        .iter()
+        .rev()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|&b| b == b'/')
+}
+
+fn is_opening_div_tag(slice: &[u8]) -> bool {
+    slice.len() >= 5
+        && slice[0] == b'<'
+        && slice[1..4].eq_ignore_ascii_case(b"div")
+        && (slice[4].is_ascii_whitespace() || slice[4] == b'>' || slice[4] == b'/')
+}
+
+fn is_closing_div_tag(slice: &[u8]) -> bool {
+    slice.len() >= 6
+        && slice[0] == b'<'
+        && slice[1] == b'/'
+        && slice[2..5].eq_ignore_ascii_case(b"div")
+        && (slice[5].is_ascii_whitespace() || slice[5] == b'>')
+}
+
+fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn tag_has_markdown_body_class(attrs: &str) -> bool {
+    let bytes = attrs.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+            && bytes[i] != b'>'
+        {
+            i += 1;
+        }
+        let attr_name = &attrs[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let val = if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let q = bytes[i];
+            i += 1;
+            let val_start = i;
+            while i < bytes.len() && bytes[i] != q {
+                i += 1;
+            }
+            let slice = &attrs[val_start..i];
+            if i < bytes.len() {
+                i += 1;
+            }
+            slice
+        } else {
+            let val_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                i += 1;
+            }
+            &attrs[val_start..i]
+        };
+        if attr_name.eq_ignore_ascii_case("class") && contains_ascii_ci(val, "markdown-body") {
+            return true;
+        }
+    }
+    false
+}
+
+fn find_markdown_body_open_tag(html: &str) -> Option<usize> {
+    let bytes = html.as_bytes();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let rel_lt = html[pos..].find('<')?;
+        let lt = pos + rel_lt;
+        if bytes[lt..].starts_with(b"<!--") {
+            let end = html[lt + 4..].find("-->")?;
+            pos = lt + 4 + end + 3;
+            continue;
+        }
+        if is_opening_div_tag(&bytes[lt..]) {
+            let gt = find_html_tag_end(html, lt + 4)?;
+            let inner = &html[lt + 4..gt];
+            if !is_self_closing_tag_inner(inner.as_bytes()) && tag_has_markdown_body_class(inner) {
+                return Some(gt + 1);
+            }
+            pos = gt + 1;
+        } else {
+            pos = lt + 1;
+        }
+    }
+    None
+}
+
+fn extract_markdown_body_block(html: &str) -> Option<&str> {
+    let body_start = find_markdown_body_open_tag(html)?;
+    let mut scan_limit = html
+        .len()
+        .min(body_start.saturating_add(RELEASE_NOTES_MAX_SCAN_BYTES));
+    while scan_limit > body_start && !html.is_char_boundary(scan_limit) {
+        scan_limit -= 1;
+    }
+    let bytes = html.as_bytes();
+    let mut depth = 1usize;
+    let mut pos = body_start;
+    let mut first_close_div: Option<usize> = None;
+
+    while pos < scan_limit {
+        let Some(rel_lt) = html[pos..scan_limit].find('<') else {
+            break;
+        };
+        let lt = pos + rel_lt;
+        if bytes[lt..scan_limit].starts_with(b"<!--") {
+            let Some(end) = html[lt + 4..scan_limit].find("-->") else {
+                break;
+            };
+            pos = lt + 4 + end + 3;
+            continue;
+        }
+        if is_closing_div_tag(&bytes[lt..scan_limit]) {
+            if first_close_div.is_none() {
+                first_close_div = Some(lt);
+            }
+            depth -= 1;
+            if depth == 0 {
+                return Some(&html[body_start..lt]);
+            }
+            let Some(rel_gt) = html[lt + 5..scan_limit].find('>') else {
+                break;
+            };
+            pos = lt + 5 + rel_gt + 1;
+        } else if is_opening_div_tag(&bytes[lt..scan_limit]) {
+            let Some(gt) = find_html_tag_end(&html[..scan_limit], lt + 4) else {
+                break;
+            };
+            if !is_self_closing_tag_inner(&bytes[lt + 4..gt]) {
+                depth += 1;
+            }
+            pos = gt + 1;
+        } else {
+            pos = lt + 1;
+        }
+    }
+
+    first_close_div.map(|end| &html[body_start..end])
+}
+
+fn strip_html_comments(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut pos = 0usize;
+    while let Some(rel_start) = s[pos..].find("<!--") {
+        let start = pos + rel_start;
+        out.push_str(&s[pos..start]);
+        let after_open = start + 4;
+        if let Some(rel_end) = s[after_open..].find("-->") {
+            pos = after_open + rel_end + 3;
+        } else {
+            return out;
+        }
+    }
+    out.push_str(&s[pos..]);
+    out
+}
+
+fn convert_html_tags_to_markdown(block: &str) -> String {
+    let normalized = block.replace("\r\n", "\n").replace('\r', "\n");
+    let cleaned = strip_html_comments(&normalized);
+    let bytes = cleaned.as_bytes();
+    let mut out = String::with_capacity(cleaned.len());
+    let mut i = 0usize;
+    let mut chunk_start = 0usize;
+
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let Some(gt) = find_html_tag_end(&cleaned, i + 1) else {
+            i += 1;
+            continue;
+        };
+        let inner = cleaned[i + 1..gt].trim_start();
+        let Some(&first) = inner.as_bytes().first() else {
+            i += 1;
+            continue;
+        };
+        if !(first.is_ascii_alphabetic() || matches!(first, b'/' | b'!' | b'?')) {
+            i += 1;
+            continue;
+        }
+
+        out.push_str(&cleaned[chunk_start..i]);
+        let (is_closing, rest) = if let Some(r) = inner.strip_prefix('/') {
+            (true, r.trim_start())
+        } else {
+            (false, inner)
+        };
+        let name_len = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .count();
+        let tag_name = &rest[..name_len];
+        let after_name = rest.as_bytes().get(name_len).copied();
+        let valid_boundary = matches!(after_name, None | Some(b'/' | b'>'))
+            || after_name.is_some_and(|b| b.is_ascii_whitespace());
+
+        let mut next_i = gt + 1;
+        if valid_boundary {
+            if !is_closing {
+                if tag_name.eq_ignore_ascii_case("br") {
+                    out.push('\n');
+                } else if tag_name.eq_ignore_ascii_case("h1")
+                    || tag_name.eq_ignore_ascii_case("h2")
+                    || tag_name.eq_ignore_ascii_case("h3")
+                    || tag_name.eq_ignore_ascii_case("h4")
+                {
+                    out.push_str("\n### ");
+                    while next_i < bytes.len() && matches!(bytes[next_i], b' ' | b'\t' | b'\n') {
+                        next_i += 1;
+                    }
+                } else if tag_name.eq_ignore_ascii_case("code") {
+                    out.push('`');
+                } else if tag_name.eq_ignore_ascii_case("strong")
+                    || tag_name.eq_ignore_ascii_case("b")
+                {
+                    out.push_str("**");
+                } else if tag_name.eq_ignore_ascii_case("li") {
+                    out.push_str("\n- ");
+                    while next_i < bytes.len() && matches!(bytes[next_i], b' ' | b'\t' | b'\n') {
+                        next_i += 1;
+                    }
+                }
+            } else if tag_name.eq_ignore_ascii_case("p")
+                || tag_name.eq_ignore_ascii_case("li")
+                || tag_name.eq_ignore_ascii_case("div")
+                || tag_name.eq_ignore_ascii_case("h1")
+                || tag_name.eq_ignore_ascii_case("h2")
+                || tag_name.eq_ignore_ascii_case("h3")
+                || tag_name.eq_ignore_ascii_case("h4")
+                || tag_name.eq_ignore_ascii_case("h5")
+                || tag_name.eq_ignore_ascii_case("h6")
+            {
+                out.push('\n');
+            } else if tag_name.eq_ignore_ascii_case("code") {
+                out.push('`');
+            } else if tag_name.eq_ignore_ascii_case("strong") || tag_name.eq_ignore_ascii_case("b")
+            {
+                out.push_str("**");
+            }
+        }
+        i = next_i;
+        chunk_start = next_i;
+    }
+
+    out.push_str(&cleaned[chunk_start..]);
+    out
+}
+
+fn decode_html_entities(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    let mut chunk_start = 0usize;
+
+    while i < bytes.len() {
+        if bytes[i] != b'&' {
+            i += 1;
+            continue;
+        }
+        let max_semi = (i + 13).min(bytes.len());
+        let Some(semi) = (i + 1..max_semi).find(|&j| bytes[j] == b';') else {
+            i += 1;
+            continue;
+        };
+        let entity = &s[i + 1..semi];
+        if entity.is_empty()
+            || !entity
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'#')
+        {
+            i += 1;
+            continue;
+        }
+
+        let decoded_char = if let Some(hex) = entity
+            .strip_prefix("#x")
+            .or_else(|| entity.strip_prefix("#X"))
+        {
+            u32::from_str_radix(hex, 16)
+                .ok()
+                .filter(|&c| c != 0)
+                .and_then(char::from_u32)
+        } else if let Some(dec) = entity.strip_prefix('#') {
+            dec.parse::<u32>()
+                .ok()
+                .filter(|&c| c != 0)
+                .and_then(char::from_u32)
+        } else {
+            None
+        };
+
+        let decoded_str = if decoded_char.is_some() {
+            None
+        } else if entity.eq_ignore_ascii_case("amp") {
+            Some("&")
+        } else if entity.eq_ignore_ascii_case("lt") {
+            Some("<")
+        } else if entity.eq_ignore_ascii_case("gt") {
+            Some(">")
+        } else if entity.eq_ignore_ascii_case("quot") {
+            Some("\"")
+        } else if entity.eq_ignore_ascii_case("apos") {
+            Some("'")
+        } else if entity.eq_ignore_ascii_case("nbsp") {
+            Some(" ")
+        } else if entity.eq_ignore_ascii_case("mdash") {
+            Some("\u{2014}")
+        } else if entity.eq_ignore_ascii_case("ndash") {
+            Some("\u{2013}")
+        } else if entity.eq_ignore_ascii_case("middot") {
+            Some("\u{00B7}")
+        } else {
+            None
+        };
+
+        if let Some(ch) = decoded_char {
+            out.push_str(&s[chunk_start..i]);
+            out.push(ch);
+            i = semi + 1;
+            chunk_start = i;
+        } else if let Some(rep) = decoded_str {
+            out.push_str(&s[chunk_start..i]);
+            out.push_str(rep);
+            i = semi + 1;
+            chunk_start = i;
+        } else {
+            i += 1;
+        }
+    }
+
+    out.push_str(&s[chunk_start..]);
+    out
+}
+
+/// Extract and convert GitHub release page HTML (`<div class="...markdown-body...">`)
+/// into clean Markdown release notes (mirrors v3 Lua `extract_markdown_body`).
+fn extract_release_notes_from_html(html: &str) -> String {
+    let Some(block) = extract_markdown_body_block(html) else {
+        return String::new();
+    };
+    if block.is_empty() {
+        return String::new();
+    }
+
+    let md = convert_html_tags_to_markdown(block);
+    let decoded = decode_html_entities(&md);
+
+    let mut lines: Vec<&str> = Vec::new();
+    let mut prev_blank = false;
+    for raw_line in decoded.split('\n') {
+        let l = raw_line.trim_matches([' ', '\t']);
+        if l.is_empty() {
+            if !lines.is_empty() && !prev_blank {
+                lines.push("");
+                prev_blank = true;
+            }
+        } else {
+            if prev_blank
+                && l.starts_with("- ")
+                && lines.len() >= 2
+                && (lines[lines.len() - 2].starts_with("- ")
+                    || lines[lines.len() - 2].starts_with("### "))
+            {
+                lines.pop();
+            }
+            lines.push(l);
+            prev_blank = false;
+        }
+    }
+    while matches!(lines.last(), Some(&"")) {
+        lines.pop();
+    }
+    let out = lines.join("\n");
+    utf8_trunc(&out, RELEASE_NOTES_MAX_BYTES).to_string()
+}
+
+fn is_valid_github_release_url(html_url: &str) -> bool {
+    html_url.starts_with("https://github.com/")
+        && !html_url
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        && !html_url.chars().any(char::is_whitespace)
+}
+
+/// Fetch a GitHub release tag HTML page and extract its Markdown release notes
+/// when the GitHub REST API is rate-limited (403/429).
+async fn fetch_release_notes_html(html_url: &str) -> String {
+    if !is_valid_github_release_url(html_url) {
+        return String::new();
+    }
+    let fut = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            "1048576",
+            "-H",
+            "User-Agent: Mozilla/5.0",
+            html_url,
+        ])
+        .output();
+    match timeout(Duration::from_secs(12), fut).await {
+        Ok(Ok(out)) if out.status.success() => {
+            let html = String::from_utf8_lossy(&out.stdout);
+            extract_release_notes_from_html(&html)
+        }
+        _ => String::new(),
+    }
+}
+
 /// Pure RFC 5389 STUN Binding Success Response parser for deterministic offline testing.
 ///
 /// Validates the 20-byte header (`type == 0x0101`, magic cookie `0x2112A442`, matching
@@ -1396,6 +1947,29 @@ pub(crate) fn parse_stun_binding_response(packet: &[u8], txid: &[u8; 12]) -> Opt
         off = off.saturating_add(4 + padded);
     }
     fallback
+}
+
+/// Pick the first public IPv4 target from resolved STUN addresses, rejecting
+/// loopback, RFC1918, link-local, CGNAT, multicast, and reserved ranges
+/// (runtime DNS-rebinding / SSRF guard).
+fn select_public_stun_v4<I>(addrs: I) -> Result<SocketAddr, &'static str>
+where
+    I: IntoIterator<Item = SocketAddr>,
+{
+    let mut saw_v4 = false;
+    for a in addrs {
+        if let IpAddr::V4(v4) = a.ip() {
+            saw_v4 = true;
+            if !is_private_or_special_ipv4(&v4) {
+                return Ok(a);
+            }
+        }
+    }
+    if saw_v4 {
+        Err("forbidden target ip")
+    } else {
+        Err("no ipv4 addr")
+    }
 }
 
 fn build_stun_binding_request(txid: &[u8; 12]) -> [u8; 20] {
@@ -1832,7 +2406,7 @@ impl ZoraDispatcher {
     // 1. storagestatus
     // -------------------------------------------------------------------------
     pub(crate) fn rpc_storagestatus(&self) -> Value {
-        let pol = read_storage_policy(&self.cfg.state_dir);
+        let pol = read_storage_policy_for_mem(&self.cfg.state_dir, read_meminfo().total_mb);
         let sd = &self.cfg.state_dir;
         let td = &self.cfg.tmp_dir;
 
@@ -1862,9 +2436,25 @@ impl ZoraDispatcher {
             td.join("zora-dnshits-cursor.json"),
             td.join("zora-dnshits-cache.json"),
         ];
-        let dns_log_flash = vec![sd.join("dns-log.jsonl")];
+        let dns_log_flash_path = {
+            let gz = sd.join("dns-log.jsonl.gz");
+            if gz.exists() {
+                gz
+            } else {
+                sd.join("dns-log.jsonl")
+            }
+        };
+        let dns_log_flash = vec![dns_log_flash_path];
         let dns_log_tmpfs = vec![td.join("zora-dns-log.jsonl")];
-        let flow_log_flash = vec![sd.join("flow-log.jsonl")];
+        let flow_log_flash_path = {
+            let gz = sd.join("flow-log.jsonl.gz");
+            if gz.exists() {
+                gz
+            } else {
+                sd.join("flow-log.jsonl")
+            }
+        };
+        let flow_log_flash = vec![flow_log_flash_path];
         let flow_log_tmpfs = vec![td.join("zora-flow-log.jsonl")];
         let wan_pulse_flash = vec![sd.join("wan_pulse.json"), sd.join("wan_pulse_mins.json")];
         let wan_pulse_tmpfs = vec![
@@ -1938,7 +2528,8 @@ impl ZoraDispatcher {
         );
 
         // 2. proxyledger (embedded inside appstats.json; NOT added to seen_flash)
-        let pl_slim: AppStatsLedgerSlim = read_json_typed(&appstat).unwrap_or_default();
+        let appstat_read = self.appstats_read_path();
+        let pl_slim: AppStatsLedgerSlim = read_json_typed(&appstat_read).unwrap_or_default();
         let pl_count_sum =
             pl_slim.proxy.keys + pl_slim.node.keys + pl_slim.ph.keys + pl_slim.pdays.keys;
         let pl_est: u64 = if pl_count_sum > 0 {
@@ -1976,12 +2567,13 @@ impl ZoraDispatcher {
 
         // 3. appstats
         let appstats_files = vec![appstat, appips];
+        let appstats_tmpfs = vec![td.join("zora-appstats.json")];
         push_item(
             &mut items,
             "appstats",
-            "flash",
+            "flash+tmpfs",
             Some(&appstats_files),
-            None,
+            Some(&appstats_tmpfs),
             format!("{}d rolling", pol.app_days),
             None,
             false,
@@ -2120,6 +2712,28 @@ impl ZoraDispatcher {
             &mut seen_tmpfs,
         );
 
+        // 9b. timeslice_archive (cold daily gzip 1m snapshots on disk)
+        let archive_dir = crate::timeslice::archive_dir_for(sd);
+        let (archive_files, archive_bytes, archive_oldest_ts) =
+            crate::timeslice::archive_stats(&archive_dir);
+        items.push(json!({
+            "id": "timeslice_archive",
+            "location": "flash",
+            "flash_bytes": archive_bytes,
+            "tmpfs_bytes": 0,
+            "bytes": archive_bytes,
+            "files": archive_files,
+            "oldest_ts": archive_oldest_ts,
+            "days": pol.timeslice_archive_days,
+            "retention": if pol.timeslice_archive_days > 0 {
+                format!("{}d rolling", pol.timeslice_archive_days)
+            } else {
+                "off".to_string()
+            },
+            "retention_days": pol.timeslice_archive_days,
+            "cleanable": true,
+        }));
+
         // 10. legacy (only when bytes > 0)
         push_item(
             &mut items,
@@ -2134,8 +2748,29 @@ impl ZoraDispatcher {
             &mut seen_tmpfs,
         );
 
-        let flash_total: u64 = seen_flash.values().copied().sum();
+        let flash_total: u64 = seen_flash
+            .values()
+            .copied()
+            .sum::<u64>()
+            .saturating_add(archive_bytes);
         let tmpfs_total: u64 = seen_tmpfs.values().copied().sum();
+        let timeslice_1m = {
+            let mring = self
+                .minute_slice_ring
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            json!({
+                "frames": mring.len(),
+                "oldest_ts": mring.oldest_ts(),
+                "hours": pol.timeslice_1m_hours,
+                "max_flows": pol.timeslice_1m_max_flows,
+                "est_ram_kb": mring.est_ram_kb(),
+                "archive_days": pol.timeslice_archive_days,
+                "archive_files": archive_files,
+                "archive_bytes": archive_bytes,
+                "archive_oldest_ts": archive_oldest_ts,
+            })
+        };
 
         json!({
             "success": true,
@@ -2144,6 +2779,7 @@ impl ZoraDispatcher {
             "flash_total_bytes": flash_total,
             "tmpfs_total_bytes": tmpfs_total,
             "policy": pol,
+            "timeslice_1m": timeslice_1m,
             "items": items,
         })
     }
@@ -2219,36 +2855,38 @@ impl ZoraDispatcher {
             }
         }
 
-        // 1. /etc/zora/login.log (last 120 lines)
-        for line in tail_lines_bounded(&self.state_path("login.log"), 120, 256 * 1024) {
-            let mut parts = line.splitn(6, '|');
-            let (Some(ts_s), Some(kind), Some(result), Some(ip), Some(user), Some(detail)) = (
-                parts.next(),
-                parts.next(),
-                parts.next(),
-                parts.next(),
-                parts.next(),
-                parts.next(),
-            ) else {
-                continue;
-            };
-            let Ok(ts) = ts_s.parse::<u64>() else {
-                continue;
-            };
-            let k = clean_evlog_str(kind, 32);
-            let r = clean_evlog_str(result, 32);
-            let ev = format!(
-                "{}_{}",
-                if k.is_empty() { "auth" } else { &k },
-                if r.is_empty() { "event" } else { &r }
-            );
-            let lv = if r == "failure" { "warn" } else { "info" };
-            let msg = format_auth_msg(ip, user, detail);
-            let meta = sanitize_evlog_meta(
-                Some(json!({ "ip": ip, "user": user, "kind": k, "result": r })),
-                0,
-            );
-            add_entry(ts, lv, "auth", &ev, &msg, meta);
+        // 1. Hot /tmp/zora-login.log + checkpointed /etc/zora/login.log (last 120 lines each, deduped)
+        for login_path in [self.tmp_path("zora-login.log"), self.state_path("login.log")] {
+            for line in tail_lines_bounded(&login_path, 120, 256 * 1024) {
+                let mut parts = line.splitn(6, '|');
+                let (Some(ts_s), Some(kind), Some(result), Some(ip), Some(user), Some(detail)) = (
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                ) else {
+                    continue;
+                };
+                let Ok(ts) = ts_s.parse::<u64>() else {
+                    continue;
+                };
+                let k = clean_evlog_str(kind, 32);
+                let r = clean_evlog_str(result, 32);
+                let ev = format!(
+                    "{}_{}",
+                    if k.is_empty() { "auth" } else { &k },
+                    if r.is_empty() { "event" } else { &r }
+                );
+                let lv = if r == "failure" { "warn" } else { "info" };
+                let msg = format_auth_msg(ip, user, detail);
+                let meta = sanitize_evlog_meta(
+                    Some(json!({ "ip": ip, "user": user, "kind": k, "result": r })),
+                    0,
+                );
+                add_entry(ts, lv, "auth", &ev, &msg, meta);
+            }
         }
 
         // 2. /etc/zora/block-audit.log (last 80 lines)
@@ -3210,8 +3848,15 @@ impl ZoraDispatcher {
                 }
                 new_devices = seen_new.len() as u64;
 
-                if let Some(login) = read_string_bounded(&self.state_path("login.log"), 512 * 1024)
-                {
+                let login_path = {
+                    let tmp_login = self.tmp_path("zora-login.log");
+                    if tmp_login.exists() {
+                        tmp_login
+                    } else {
+                        self.state_path("login.log")
+                    }
+                };
+                if let Some(login) = read_string_bounded(&login_path, 512 * 1024) {
                     for line in login.lines() {
                         let mut it = line.split('|');
                         if let (Some(ts_s), Some(_), Some(res)) = (it.next(), it.next(), it.next())
@@ -3325,10 +3970,10 @@ impl ZoraDispatcher {
             );
         }
 
-        // Load appstats.json at most once if either proxy_ledger or apps section is enabled.
+        // Load appstats (tmpfs hot file if present else flash) at most once if either proxy_ledger or apps section is enabled.
         let appstats_opt: Option<AppStatsReportSlim> =
             if cfg.report_sections.proxy_ledger || cfg.report_sections.apps {
-                Some(read_json_typed(&self.state_path("appstats.json")).unwrap_or_default())
+                Some(read_json_typed(&self.appstats_read_path()).unwrap_or_default())
             } else {
                 None
             };
@@ -3839,6 +4484,65 @@ impl ZoraDispatcher {
         String::new()
     }
 
+    fn load_configured_stun_servers(&self) -> Vec<(String, u16, String)> {
+        let default_servers = || -> Vec<(String, u16, String)> {
+            STUN_SERVERS
+                .iter()
+                .map(|&(h, p, r)| (h.to_string(), p, r.to_string()))
+                .collect()
+        };
+
+        let doc = self
+            .cache
+            .load_object_or_empty(&self.state_path("ui_prefs.json"));
+        let Some(arr) = doc
+            .get("stun_servers")
+            .or_else(|| doc.get("prefs").and_then(|p| p.get("stun_servers")))
+            .and_then(Value::as_array)
+        else {
+            return default_servers();
+        };
+
+        let mut seen: HashSet<(String, u16)> = HashSet::with_capacity(arr.len().min(12));
+        let mut out: Vec<(String, u16, String)> = Vec::with_capacity(arr.len().min(12));
+        for item in arr {
+            if out.len() >= 12 {
+                break;
+            }
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            if obj.get("enabled").and_then(Value::as_bool) == Some(false) {
+                continue;
+            }
+            let Some(host) = obj
+                .get("host")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|h| crate::rpc_write_config::is_valid_stun_host(h))
+            else {
+                continue;
+            };
+            let Some(port) = crate::rpc_write_config::parse_stun_port(obj.get("port")) else {
+                continue;
+            };
+            let Some(region) = crate::rpc_write_config::normalize_stun_region(obj.get("region"))
+            else {
+                continue;
+            };
+            if !seen.insert((host.to_ascii_lowercase(), port)) {
+                continue;
+            }
+            out.push((host.to_string(), port, region.to_string()));
+        }
+
+        if out.is_empty() {
+            default_servers()
+        } else {
+            out
+        }
+    }
+
     pub(crate) async fn rpc_stuncheck(&self) -> Value {
         if let Ok(guard) = self.stun_cache.lock() {
             if let Some((at, ref val)) = *guard {
@@ -3860,10 +4564,11 @@ impl ZoraDispatcher {
             }
         };
         let local_port = sock.local_addr().map(|a| a.port()).unwrap_or(0);
+        let servers = self.load_configured_stun_servers();
 
         struct StunProbeRec {
             server: String,
-            region: &'static str,
+            region: String,
             ok: bool,
             mapped: String,
             ip: String,
@@ -3872,11 +4577,11 @@ impl ZoraDispatcher {
             error: String,
         }
 
-        let mut records: Vec<StunProbeRec> = STUN_SERVERS
+        let mut records: Vec<StunProbeRec> = servers
             .iter()
-            .map(|&(host, port, region)| StunProbeRec {
+            .map(|(host, port, region)| StunProbeRec {
                 server: format!("{host}:{port}"),
-                region,
+                region: region.clone(),
                 ok: false,
                 mapped: String::new(),
                 ip: String::new(),
@@ -3886,18 +4591,24 @@ impl ZoraDispatcher {
             })
             .collect();
 
-        // Send all 6 RFC 5389 Binding Requests from the SAME local UDP port with distinct
+        // Send all RFC 5389 Binding Requests from the SAME local UDP port with distinct
         // transaction IDs so EIM/Fullcone vs Symmetric NAT detection is accurate AND total
         // latency is bounded by a single 2.2s receive window.
-        let mut pending: Vec<(usize, [u8; 12])> = Vec::with_capacity(STUN_SERVERS.len());
-        for (idx, &(host, port, _)) in STUN_SERVERS.iter().enumerate() {
+        let mut pending: Vec<(usize, [u8; 12])> = Vec::with_capacity(servers.len());
+        for (idx, (host, port, _)) in servers.iter().enumerate() {
             let resolve_res = timeout(
                 Duration::from_millis(2200),
-                lookup_host((host, port)),
+                lookup_host((host.as_str(), *port)),
             )
             .await;
             let addr_v4: Option<SocketAddr> = match resolve_res {
-                Ok(Ok(addrs)) => addrs.into_iter().find(|a| matches!(a.ip(), IpAddr::V4(_))),
+                Ok(Ok(addrs)) => match select_public_stun_v4(addrs) {
+                    Ok(a) => Some(a),
+                    Err(msg) => {
+                        records[idx].error = msg.to_string();
+                        None
+                    }
+                },
                 Ok(Err(e)) => {
                     records[idx].error = utf8_trunc(&e.to_string(), 60).to_string();
                     None
@@ -4194,6 +4905,49 @@ impl ZoraDispatcher {
         }
 
         if code != "200" || body_raw.is_empty() {
+            // Fallback to web release redirect (avoids GitHub REST API IP rate limits)
+            let red_fut = Command::new("curl")
+                .args([
+                    "-sS",
+                    "-I",
+                    "--connect-timeout",
+                    "6",
+                    "--max-time",
+                    "12",
+                    "-o",
+                    "/dev/null",
+                    "-w",
+                    "%{http_code} %{redirect_url}",
+                    "-H",
+                    "User-Agent: zora-router",
+                    GITHUB_RELEASE_WEB,
+                ])
+                .output();
+            let rline = match timeout(Duration::from_secs(14), red_fut).await {
+                Ok(Ok(out)) => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+                _ => String::new(),
+            };
+            if let Some(mut res) = parse_release_redirect_response(&cur, now, &rline) {
+                if res.get("status").and_then(|v| v.as_str()) != Some("no_release") {
+                    if let Some(html_url) = res
+                        .get("html_url")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                    {
+                        let body = fetch_release_notes_html(&html_url).await;
+                        if !body.is_empty() {
+                            if let Some(obj) = res.as_object_mut() {
+                                obj.insert("body".to_string(), Value::String(body));
+                            }
+                        }
+                    }
+                }
+                if let Ok(mut guard) = self.update_cache.lock() {
+                    *guard = Some((Instant::now(), res.clone()));
+                }
+                return res;
+            }
+
             let err_msg = if !code.is_empty() && code != "000" {
                 format!("HTTP {code}")
             } else {
@@ -4643,6 +5397,27 @@ mod tests {
         assert_eq!(flow_item["rows"], 3);
         assert_eq!(flow_item["max_rows"], 3500);
         assert_eq!(flow_item["cleanable"], true);
+
+        let ts1m = res.get("timeslice_1m").unwrap();
+        assert_eq!(ts1m["frames"], 0);
+        assert!(ts1m["oldest_ts"].is_null());
+        assert_eq!(ts1m["hours"], res["policy"]["timeslice_1m_hours"]);
+        assert_eq!(ts1m["max_flows"], res["policy"]["timeslice_1m_max_flows"]);
+        assert!(ts1m["est_ram_kb"].is_u64());
+        assert_eq!(ts1m["archive_days"], 0);
+        assert_eq!(ts1m["archive_files"], 0);
+        assert_eq!(ts1m["archive_bytes"], 0);
+        assert!(ts1m["archive_oldest_ts"].is_null());
+
+        let arch_item = items
+            .iter()
+            .find(|i| i["id"] == "timeslice_archive")
+            .unwrap();
+        assert_eq!(arch_item["bytes"], 0);
+        assert_eq!(arch_item["files"], 0);
+        assert!(arch_item["oldest_ts"].is_null());
+        assert_eq!(arch_item["days"], 0);
+        assert_eq!(arch_item["cleanable"], true);
     }
 
     #[tokio::test]
@@ -5010,6 +5785,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_load_configured_stun_servers() {
+        let td = TestDir::new("stun-config");
+        let state_dir = td.path().join("state");
+        let tmp_dir = td.path().join("tmp");
+        fs::create_dir_all(&state_dir).unwrap();
+        fs::create_dir_all(&tmp_dir).unwrap();
+        let d = build_dispatcher(&state_dir, &tmp_dir).await;
+
+        let defaults: Vec<(String, u16, String)> = STUN_SERVERS
+            .iter()
+            .map(|&(h, p, r)| (h.to_string(), p, r.to_string()))
+            .collect();
+
+        // 1. Unset ui_prefs.json returns the 6 built-in STUN_SERVERS
+        assert_eq!(d.load_configured_stun_servers(), defaults);
+
+        // 2. Respects custom enabled/disabled entries (and skips invalid entries)
+        let prefs_path = state_dir.join("ui_prefs.json");
+        fs::write(
+            &prefs_path,
+            serde_json::to_string(&json!({
+                "stun_servers": [
+                    {"host": "stun.custom-cn.example", "port": 3478, "region": "cn", "enabled": true},
+                    {"host": "stun.disabled.example", "port": 3478, "region": "INTL", "enabled": false},
+                    {"host": "stun.default-en.example", "port": "19302", "region": "INTL"},
+                    {"host": "..bad..", "port": 3478, "region": "CN", "enabled": true}
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        d.invalidate_path(&prefs_path);
+        assert_eq!(
+            d.load_configured_stun_servers(),
+            vec![
+                ("stun.custom-cn.example".to_string(), 3478, "CN".to_string()),
+                ("stun.default-en.example".to_string(), 19302, "INTL".to_string()),
+            ]
+        );
+
+        // 3. Falls back to defaults when all configured servers are disabled
+        fs::write(
+            &prefs_path,
+            serde_json::to_string(&json!({
+                "stun_servers": [
+                    {"host": "stun.one.example", "port": 3478, "region": "CN", "enabled": false},
+                    {"host": "stun.two.example", "port": 3478, "region": "INTL", "enabled": false}
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        d.invalidate_path(&prefs_path);
+        assert_eq!(d.load_configured_stun_servers(), defaults);
+    }
+
+    #[tokio::test]
     async fn test_rpc_updatecheck_semver_cache_and_updatestatus_wallpaperget() {
         assert_eq!(compare_semver("3.10.1", "v3.10.2"), Ordering::Less);
         assert_eq!(compare_semver("v3.10.1", "3.10.1"), Ordering::Equal);
@@ -5100,6 +5932,159 @@ mod tests {
         assert_eq!(wp_default["title"], "Alps");
     }
 
+    #[test]
+    fn test_rpc_updatecheck_redirect_fallback() {
+        let now = 1700000123u64;
+
+        // 1. Update available from uppercase repo redirect
+        let res = parse_release_redirect_response(
+            "4.1.3",
+            now,
+            "302 https://github.com/rheatin/Zora/releases/tag/v4.2.0",
+        )
+        .expect("should parse valid redirect");
+        assert_eq!(res["success"], true);
+        assert_eq!(res["running"], true);
+        assert_eq!(res["current"], "4.1.3");
+        assert_eq!(res["latest"], "4.2.0");
+        assert_eq!(res["tag_name"], "v4.2.0");
+        assert_eq!(res["has_update"], true);
+        assert_eq!(res["checked_at"], now);
+        assert_eq!(res["status"], "update_available");
+        assert_eq!(res["cached"], false);
+        assert_eq!(res["published_at"], "");
+        assert_eq!(
+            res["html_url"],
+            "https://github.com/rheatin/Zora/releases/tag/v4.2.0"
+        );
+        assert_eq!(res["body"], "");
+        assert_eq!(
+            res["tarball_url"],
+            "https://github.com/rheatin/Zora/releases/download/v4.2.0/zora-4.2.0.tar.gz"
+        );
+        assert_eq!(
+            res["sha_url"],
+            "https://github.com/rheatin/Zora/releases/download/v4.2.0/zora-4.2.0.tar.gz.sha256"
+        );
+        assert_eq!(res["source"], "redirect");
+
+        // 2. Up-to-date from lowercase repo redirect (and uppercase V + trailing slash/query/fragment)
+        let up_to_date = parse_release_redirect_response(
+            "4.2.0",
+            now,
+            "302 https://github.com/rheatin/zora/releases/tag/v4.2.0",
+        )
+        .expect("should parse lowercase repo redirect");
+        assert_eq!(up_to_date["status"], "up_to_date");
+        assert_eq!(up_to_date["has_update"], false);
+        assert_eq!(up_to_date["latest"], "4.2.0");
+        assert_eq!(up_to_date["source"], "redirect");
+
+        let with_suffix = parse_release_redirect_response(
+            "4.1.3",
+            now,
+            "302 https://github.com/rheatin/Zora/releases/tag/V4.2.0/?ref=latest#notes",
+        )
+        .expect("should ignore trailing slash/query/fragment");
+        assert_eq!(with_suffix["latest"], "4.2.0");
+        assert_eq!(with_suffix["has_update"], true);
+        assert_eq!(with_suffix["status"], "update_available");
+
+        // 3. No release published yet
+        let no_rel = parse_release_redirect_response(
+            "4.1.3",
+            now,
+            "302 https://github.com/rheatin/Zora/releases",
+        )
+        .expect("should parse no_release redirect");
+        assert_eq!(no_rel["success"], true);
+        assert_eq!(no_rel["running"], true);
+        assert_eq!(no_rel["current"], "4.1.3");
+        assert_eq!(no_rel["latest"], "4.1.3");
+        assert_eq!(no_rel["status"], "no_release");
+        assert_eq!(no_rel["has_update"], false);
+        assert_eq!(no_rel["error"], "no release published yet");
+        assert_eq!(no_rel["source"], "redirect");
+
+        // 4. Offline / malformed redirect responses -> None
+        assert!(parse_release_redirect_response("4.1.3", now, "000 ").is_none());
+        assert!(parse_release_redirect_response("4.1.3", now, "").is_none());
+        assert!(parse_release_redirect_response(
+            "4.1.3",
+            now,
+            "302 https://github.com/rheatin/Zora/releases/tag/v4.2"
+        )
+        .is_none());
+        assert!(parse_release_redirect_response(
+            "4.1.3",
+            now,
+            "302 https://github.com/rheatin/Zora/releases/tag/v4.2.0-rc1"
+        )
+        .is_none());
+        assert!(parse_release_redirect_response("4.1.3", now, "302 not-a-url").is_none());
+    }
+
+    #[test]
+    fn test_extract_release_notes_from_github_html() {
+        // 1. Nested markdown-heading div + inline tags + HTML entities
+        let html = concat!(
+            "<html><body><div data-class=\"markdown-body\">wrong</div>",
+            "<div data-pjax=\"true\" class=\"markdown-body my-3\">",
+            "<div class=\"markdown-heading\"><h3>Features</h3></div>",
+            "<ul><li><strong>[zorad]</strong> <code>appstats</code> &amp; &quot;fast&quot; &#39;notes&#39;</li></ul>",
+            "</div><div>trailing outside</div></body></html>"
+        );
+        assert_eq!(
+            extract_release_notes_from_html(html),
+            "### Features\n- **[zorad]** `appstats` & \"fast\" 'notes'"
+        );
+
+        // 2. Comments, multiple sections, consecutive bullets, paragraphs, <br/>, named & numeric entities
+        let rich = concat!(
+            "<DIV CLASS='release-notes markdown-body'>\n",
+            "<!-- internal comment </div> -->\n",
+            "<div class=\"markdown-heading\"><h2>\n  What&apos;s New\n</h2></div>\n",
+            "<ul>\n",
+            "<li><b>Core</b>: A &mdash; B &ndash; C &middot; D&nbsp;</li>\n",
+            "<li>Unicode &#65; &#x27;ok&#x27; &lt;tag&gt;</li>\n",
+            "</ul>\n",
+            "<p>Line 1<br/>Line 2</p>\n",
+            "<p>Second paragraph</p>\n",
+            "</DIV>"
+        );
+        assert_eq!(
+            extract_release_notes_from_html(rich),
+            "### What's New\n- **Core**: A \u{2014} B \u{2013} C \u{00B7} D\n- Unicode A 'ok' <tag>\n\nLine 1\nLine 2\n\nSecond paragraph"
+        );
+
+        // 3. Missing markdown-body -> empty string
+        assert_eq!(
+            extract_release_notes_from_html("<html><body><div>no notes</div></body></html>"),
+            ""
+        );
+
+        // 4. UTF-8 truncation at 4000 bytes never splits a multi-byte char
+        let long_cjk = format!(
+            "<div class=\"markdown-body\"><p>{}</p></div>",
+            "更".repeat(2000)
+        );
+        let trunc = extract_release_notes_from_html(&long_cjk);
+        assert!((3997..=4000).contains(&trunc.len()));
+
+        // 5. URL validation blocks non-GitHub hosts, whitespace, and control chars
+        assert!(is_valid_github_release_url(
+            "https://github.com/rheatin/Zora/releases/tag/v4.2.0"
+        ));
+        assert!(!is_valid_github_release_url("http://github.com/rheatin/Zora"));
+        assert!(!is_valid_github_release_url("https://evil.example/releases"));
+        assert!(!is_valid_github_release_url(
+            "https://github.com/rheatin/Zora --output /tmp/x"
+        ));
+        assert!(!is_valid_github_release_url(
+            "https://github.com/rheatin/Zora\nfoo"
+        ));
+    }
+
     #[tokio::test]
     async fn test_exportconfig_cumulative_budget_and_dailyreport_today_fallback() {
         let td = TestDir::new("budget-fallback");
@@ -5135,5 +6120,77 @@ mod tests {
         assert_eq!(rep["preview"], true);
         assert_eq!(rep["sent"], 0);
         assert_eq!(rep["meta"]["total"], 0);
+    }
+
+    #[test]
+    fn test_select_public_stun_v4_ssrf_guard() {
+        let parse = |s: &str| s.parse::<SocketAddr>().unwrap();
+        for forbidden in [
+            "127.0.0.1:3478",
+            "10.0.0.1:3478",
+            "172.16.5.1:3478",
+            "192.168.1.1:3478",
+            "169.254.169.254:3478",
+            "100.64.0.1:3478",
+            "224.0.0.1:3478",
+            "0.0.0.0:3478",
+        ] {
+            assert_eq!(
+                select_public_stun_v4([parse(forbidden)]),
+                Err("forbidden target ip"),
+                "must reject private/special resolved IP {forbidden}"
+            );
+        }
+
+        // IPv6-only or empty resolution reports "no ipv4 addr"
+        assert_eq!(
+            select_public_stun_v4([parse("[2001:db8::1]:3478")]),
+            Err("no ipv4 addr")
+        );
+        assert_eq!(select_public_stun_v4(std::iter::empty()), Err("no ipv4 addr"));
+
+        // Mixed private + public returns the public IPv4 target
+        let pub_addr = parse("1.1.1.1:3478");
+        assert_eq!(
+            select_public_stun_v4([parse("127.0.0.1:3478"), parse("[::1]:3478"), pub_addr]),
+            Ok(pub_addr)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_rpc_storagestatus_prefers_jsonl_gz_and_tmpfs_login_log() {
+        let td = TestDir::new("storage_gz");
+        let state_dir = td.path().join("state");
+        let tmp_dir = td.path().join("tmp");
+        fs::create_dir_all(&state_dir).unwrap();
+        fs::create_dir_all(&tmp_dir).unwrap();
+
+        // Both .jsonl.gz and legacy .jsonl exist -> storagestatus must account .jsonl.gz
+        fs::write(state_dir.join("dns-log.jsonl.gz"), vec![0x1fu8; 42]).unwrap();
+        fs::write(state_dir.join("dns-log.jsonl"), vec![b'a'; 500]).unwrap();
+        fs::write(state_dir.join("flow-log.jsonl.gz"), vec![0x1fu8; 77]).unwrap();
+        fs::write(state_dir.join("flow-log.jsonl"), vec![b'b'; 800]).unwrap();
+
+        // Hot tmpfs zora-login.log merged into evloglist
+        fs::write(
+            tmp_dir.join("zora-login.log"),
+            "1700000500|ssh|failure|9.9.9.9|root|tmpfs auth\n",
+        )
+        .unwrap();
+
+        let d = build_dispatcher(&state_dir, &tmp_dir).await;
+        let res = d.rpc_storagestatus();
+        let items = res["items"].as_array().unwrap();
+        let dns_item = items.iter().find(|i| i["id"] == "dns_log").unwrap();
+        let flow_item = items.iter().find(|i| i["id"] == "flow_log").unwrap();
+        assert_eq!(dns_item["flash_bytes"], 42);
+        assert_eq!(flow_item["flash_bytes"], 77);
+        assert_eq!(res["flash_total_bytes"], 42 + 77);
+
+        let ev = d.rpc_evloglist(&json!({"source": "auth"}));
+        let ev_items = ev["entries"].as_array().unwrap();
+        assert!(ev_items
+            .iter()
+            .any(|e| e["msg"].as_str().unwrap_or("").contains("tmpfs auth")));
     }
 }

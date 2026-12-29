@@ -22,6 +22,7 @@ static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 const EVLOG_MAX_BYTES: u64 = 512 * 1024;
 const MAX_JSON_RW_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_DOMAINS_JSON_RW_BYTES: usize = 32 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 const DNS_TIMEOUT_SECS: u64 = 10;
 
@@ -191,11 +192,10 @@ pub fn is_trusted_proxy_target(target: &str, proxies: &[ParsedCidr]) -> bool {
 /// Atomically write UTF-8 text (`\r\n` normalized to `\n`) with `sync_all()` + explicit POSIX
 /// permissions (`mode`, e.g. `0o644` for dnsmasq-readable files or `0o600` for secrets) + rename.
 pub fn write_text_atomic(path: &Path, content: &str, mode: u32) -> Result<(), String> {
-    let normalized = if content.contains('\r') {
-        content.replace("\r\n", "\n").replace('\r', "\n")
-    } else {
-        content.to_string()
-    };
+    if !content.contains('\r') {
+        return write_bytes_atomic(path, content.as_bytes(), mode);
+    }
+    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
     write_bytes_atomic(path, normalized.as_bytes(), mode)
 }
 
@@ -311,6 +311,36 @@ pub fn read_json_object_fresh(path: &Path) -> Map<String, Value> {
     match serde_json::from_str::<Value>(&raw) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
+    }
+}
+
+/// Fresh uncached read of a JSON object file that distinguishes missing files (`Ok(empty)`)
+/// from I/O errors, oversized files (> `max_bytes`), non-object roots, and corrupt JSON (`Err`),
+/// preventing mutators from silently truncating multi-MB state files like `domains.json`.
+pub fn try_read_json_object_fresh(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<Map<String, Value>, String> {
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+        Err(e) => return Err(format!("failed to read {}: {e}", path.display())),
+    };
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    if meta.len() > max_bytes as u64 {
+        return Err(format!(
+            "{} exceeds {} MiB limit (refusing to truncate)",
+            path.display(),
+            max_bytes / (1024 * 1024)
+        ));
+    }
+    let reader = BufReader::new(file);
+    match serde_json::from_reader::<_, Value>(reader) {
+        Ok(Value::Object(m)) => Ok(m),
+        Ok(_) => Err(format!("{} root is not a JSON object", path.display())),
+        Err(e) => Err(format!("failed to parse {}: {e}", path.display())),
     }
 }
 
@@ -1565,5 +1595,67 @@ mod tests {
             eff_v6,
             vec!["2001:db8::/63", "2001:db8:0:3::/64"]
         );
+    }
+
+    #[test]
+    fn test_try_read_json_object_fresh_handles_missing_corrupt_and_oversized() {
+        let dir = std::env::temp_dir().join(format!(
+            "zora-write-util-try-read-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Missing file -> Ok(empty map)
+        let missing = dir.join("missing.json");
+        let empty = try_read_json_object_fresh(&missing, MAX_DOMAINS_JSON_RW_BYTES).unwrap();
+        assert!(empty.is_empty());
+
+        // Valid JSON object within limit -> Ok(map)
+        let valid = dir.join("valid.json");
+        write_json_atomic(
+            &valid,
+            &json!({"enabled": true, "names": {"a.com": "1"}}),
+            0o644,
+        )
+        .unwrap();
+        let map = try_read_json_object_fresh(&valid, MAX_DOMAINS_JSON_RW_BYTES).unwrap();
+        assert_eq!(map.get("enabled"), Some(&json!(true)));
+
+        // Corrupt JSON -> Err
+        let corrupt = dir.join("corrupt.json");
+        write_text_atomic(&corrupt, "{not valid json", 0o644).unwrap();
+        let err_corrupt =
+            try_read_json_object_fresh(&corrupt, MAX_DOMAINS_JSON_RW_BYTES).unwrap_err();
+        assert!(
+            err_corrupt.contains("failed to parse"),
+            "unexpected: {err_corrupt}"
+        );
+
+        // Non-object JSON root -> Err
+        let array_root = dir.join("array.json");
+        write_text_atomic(&array_root, "[1, 2, 3]\n", 0o644).unwrap();
+        let err_root =
+            try_read_json_object_fresh(&array_root, MAX_DOMAINS_JSON_RW_BYTES).unwrap_err();
+        assert!(
+            err_root.contains("not a JSON object"),
+            "unexpected: {err_root}"
+        );
+
+        // File exceeding max_bytes -> Err
+        let oversized = dir.join("oversized.json");
+        write_text_atomic(
+            &oversized,
+            r#"{"k":"0123456789abcdef0123456789abcdef"}"#,
+            0o644,
+        )
+        .unwrap();
+        let err_big = try_read_json_object_fresh(&oversized, 16).unwrap_err();
+        assert!(
+            err_big.contains("exceeds") && err_big.contains("refusing to truncate"),
+            "unexpected: {err_big}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

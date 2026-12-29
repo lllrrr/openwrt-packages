@@ -13,7 +13,9 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{self, AtomicUsize};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
@@ -36,6 +38,8 @@ const BLOCKAUDIT_MAX_BYTES: usize = 512 * 1024;
 const LOGIN_LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// Safe serialized response ceiling for `loglist` under `UBUS_MAX_MSGLEN` (1 MiB).
 const LOGLIST_MAX_PAYLOAD_BYTES: usize = 800 * 1024;
+/// Maximum distinct `domains.json` paths cached in-process (production uses 1; tests stay bounded).
+const DOMAIN_ATTR_CACHE_MAX_PATHS: usize = 8;
 const IP_CATS: [&str; 9] = [
     "feed", "ssh", "web", "auto", "manual", "schedule", "panic", "import", "other",
 ];
@@ -893,87 +897,425 @@ impl<'de> DeserializeSeed<'de> for LenientU64Seed {
     }
 }
 
-/// Zero-DOM streaming lookup for at most 20 top-domain attribution keys when missing from `recent`.
-fn stream_lookup_domain_rules(
-    domains_path: &Path,
-    wanted: &HashSet<String>,
-) -> HashMap<String, DomainRawEntry> {
-    if wanted.is_empty() {
-        return HashMap::new();
-    }
-    struct LookupNamesSeed<'a>(&'a HashSet<String>);
-    impl<'de> DeserializeSeed<'de> for LookupNamesSeed<'_> {
-        type Value = HashMap<String, DomainRawEntry>;
-        fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
-            de.deserialize_any(self)
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DomainAttrFull {
+    source: String,
+    feed: Option<String>,
+    note: Option<String>,
+    is_feed: bool,
+}
+
+/// Compact representation of a `domains.json` rule for DNS hit attribution.
+/// Keeps 113k+ feed entries allocation-free by interning feed IDs into a `u16` index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CompactDomainAttr {
+    FeedId(u16),
+    ManualPlain,
+    Full(Box<DomainAttrFull>),
+}
+
+#[derive(Debug)]
+struct CachedDomainAttribution {
+    file_len: u64,
+    modified_unix_nanos: i128,
+    ino: u64,
+    last_used: AtomicUsize,
+    feed_ids: Vec<String>,
+    rules: HashMap<Box<str>, CompactDomainAttr>,
+}
+
+impl CachedDomainAttribution {
+    fn lookup_attr(&self, dm: &str, feed_names: &HashMap<String, String>) -> Option<HitAttr> {
+        if self.rules.is_empty() || dm.is_empty() {
+            return None;
         }
-    }
-    impl<'de> Visitor<'de> for LookupNamesSeed<'_> {
-        type Value = HashMap<String, DomainRawEntry>;
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("domains.json names map")
-        }
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut found = HashMap::new();
-            while let Some(k) = map.next_key::<String>()? {
-                let lk = k.to_ascii_lowercase();
-                if self.0.contains(&lk) {
-                    let v = map.next_value::<DomainRawEntry>()?;
-                    found.insert(lk, v);
+        let ld_owned;
+        let mut cur = if dm.bytes().any(|b| b.is_ascii_uppercase()) {
+            ld_owned = dm.to_ascii_lowercase();
+            ld_owned.as_str()
+        } else {
+            dm
+        };
+        loop {
+            if let Some(entry) = self.rules.get(cur) {
+                let (source, feed_id, note, is_feed): (&str, &str, &str, bool) = match entry {
+                    CompactDomainAttr::FeedId(idx) => (
+                        "feed",
+                        self.feed_ids
+                            .get(*idx as usize)
+                            .map(String::as_str)
+                            .unwrap_or(""),
+                        "",
+                        true,
+                    ),
+                    CompactDomainAttr::ManualPlain => ("manual", "", "", false),
+                    CompactDomainAttr::Full(full) => (
+                        full.source.as_str(),
+                        full.feed.as_deref().unwrap_or(""),
+                        full.note.as_deref().unwrap_or(""),
+                        full.is_feed,
+                    ),
+                };
+                let feed_name = feed_names.get(feed_id).cloned().unwrap_or_default();
+                let blocked_by = if is_feed {
+                    if !feed_name.is_empty() {
+                        feed_name.clone()
+                    } else if !note.is_empty() {
+                        note.strip_prefix("feed:")
+                            .unwrap_or(note)
+                            .trim()
+                            .to_string()
+                    } else if !feed_id.is_empty() {
+                        format!("Feed #{feed_id}")
+                    } else {
+                        "feed".to_string()
+                    }
+                } else if !note.is_empty() {
+                    format!("manual: {note}")
                 } else {
-                    let _ = map.next_value::<IgnoredAny>()?;
+                    "manual".to_string()
+                };
+                return Some(HitAttr {
+                    rule: cur.to_string(),
+                    source: source.to_string(),
+                    feed: feed_id.to_string(),
+                    feed_name,
+                    blocked_by,
+                    mode: "suffix".to_string(),
+                });
+            }
+            let dot = cur.find('.')?;
+            cur = &cur[dot + 1..];
+            if cur.is_empty() {
+                return None;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct FeedInterner {
+    by_id: HashMap<String, u16>,
+    ids: Vec<String>,
+}
+
+impl FeedInterner {
+    fn intern(&mut self, id: &str) -> Option<u16> {
+        if let Some(&idx) = self.by_id.get(id) {
+            return Some(idx);
+        }
+        let idx = u16::try_from(self.ids.len()).ok()?;
+        self.ids.push(id.to_owned());
+        self.by_id.insert(id.to_owned(), idx);
+        Some(idx)
+    }
+
+    fn into_vec(self) -> Vec<String> {
+        self.ids
+    }
+}
+
+struct CompactDomainAttrSeed<'a>(&'a mut FeedInterner);
+
+impl<'de> DeserializeSeed<'de> for CompactDomainAttrSeed<'_> {
+    type Value = CompactDomainAttr;
+
+    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
+        de.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for CompactDomainAttrSeed<'_> {
+    type Value = CompactDomainAttr;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a domain entry object, feed id string/number, or scalar")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        let m = DomainObjMeta::deserialize(de::value::MapAccessDeserializer::new(map))?;
+        let source = m
+            .source
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "manual".to_string());
+        let is_feed = source == "feed";
+        let note_empty = m.note.as_deref().is_none_or(str::is_empty);
+        if is_feed && note_empty {
+            if let Some(fid) = m.feed.as_deref() {
+                if let Some(idx) = self.0.intern(fid) {
+                    return Ok(CompactDomainAttr::FeedId(idx));
                 }
             }
-            Ok(found)
+        } else if source == "manual" && m.feed.is_none() && note_empty {
+            return Ok(CompactDomainAttr::ManualPlain);
         }
-        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-            while seq.next_element::<IgnoredAny>()?.is_some() {}
-            Ok(HashMap::new())
-        }
-        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(HashMap::new())
-        }
-        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(HashMap::new())
+        Ok(CompactDomainAttr::Full(Box::new(DomainAttrFull {
+            source,
+            feed: m.feed,
+            note: m.note,
+            is_feed,
+        })))
+    }
+
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        if let Some(idx) = self.0.intern(v) {
+            Ok(CompactDomainAttr::FeedId(idx))
+        } else {
+            Ok(CompactDomainAttr::Full(Box::new(DomainAttrFull {
+                source: "feed".to_string(),
+                feed: Some(v.to_owned()),
+                note: Some(String::new()),
+                is_feed: true,
+            })))
         }
     }
 
-    struct LookupDocSeed<'a>(&'a HashSet<String>);
-    impl<'de> DeserializeSeed<'de> for LookupDocSeed<'_> {
-        type Value = HashMap<String, DomainRawEntry>;
-        fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
-            de.deserialize_any(self)
-        }
+    fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+        self.visit_str(&v)
     }
-    impl<'de> Visitor<'de> for LookupDocSeed<'_> {
-        type Value = HashMap<String, DomainRawEntry>;
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("domains.json root")
-        }
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut found = HashMap::new();
-            while let Some(k) = map.next_key::<String>()? {
-                if k == "names" {
-                    found = map.next_value_seed(LookupNamesSeed(self.0))?;
-                } else {
-                    let _ = map.next_value::<IgnoredAny>()?;
-                }
-            }
-            Ok(found)
-        }
-        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-            while seq.next_element::<IgnoredAny>()?.is_some() {}
-            Ok(HashMap::new())
-        }
-        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(HashMap::new())
-        }
-        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(HashMap::new())
+
+    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+        self.visit_str(&v.to_string())
+    }
+
+    fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+        self.visit_str(&v.to_string())
+    }
+
+    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+        if v.is_finite() {
+            self.visit_str(&v.to_string())
+        } else {
+            Ok(CompactDomainAttr::Full(Box::new(DomainAttrFull {
+                source: "feed".to_string(),
+                feed: None,
+                note: Some(String::new()),
+                is_feed: true,
+            })))
         }
     }
 
-    stream_json_seed(domains_path, LookupDocSeed(wanted)).unwrap_or_default()
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(CompactDomainAttr::ManualPlain)
+    }
+
+    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(CompactDomainAttr::ManualPlain)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(CompactDomainAttr::ManualPlain)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(CompactDomainAttr::ManualPlain)
+    }
+}
+
+struct AttributionNamesSeed;
+
+impl<'de> DeserializeSeed<'de> for AttributionNamesSeed {
+    type Value = (Vec<String>, HashMap<Box<str>, CompactDomainAttr>);
+
+    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
+        de.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for AttributionNamesSeed {
+    type Value = (Vec<String>, HashMap<Box<str>, CompactDomainAttr>);
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("domains.json names map")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut interner = FeedInterner::default();
+        let mut rules: HashMap<Box<str>, CompactDomainAttr> = HashMap::new();
+        while let Some(k) = map.next_key::<String>()? {
+            let attr = map.next_value_seed(CompactDomainAttrSeed(&mut interner))?;
+            let lk = if k.bytes().any(|b| b.is_ascii_uppercase()) {
+                k.to_ascii_lowercase().into_boxed_str()
+            } else {
+                k.into_boxed_str()
+            };
+            rules.insert(lk, attr);
+        }
+        Ok((interner.into_vec(), rules))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok((Vec::new(), HashMap::new()))
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok((Vec::new(), HashMap::new()))
+    }
+
+    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok((Vec::new(), HashMap::new()))
+    }
+}
+
+struct AttributionDocSeed;
+
+impl<'de> DeserializeSeed<'de> for AttributionDocSeed {
+    type Value = (Vec<String>, HashMap<Box<str>, CompactDomainAttr>);
+
+    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
+        de.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for AttributionDocSeed {
+    type Value = (Vec<String>, HashMap<Box<str>, CompactDomainAttr>);
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("domains.json root")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut out = (Vec::new(), HashMap::new());
+        while let Some(k) = map.next_key::<String>()? {
+            if k == "names" {
+                out = map.next_value_seed(AttributionNamesSeed)?;
+            } else {
+                let _ = map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(out)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok((Vec::new(), HashMap::new()))
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok((Vec::new(), HashMap::new()))
+    }
+
+    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok((Vec::new(), HashMap::new()))
+    }
+}
+
+fn next_domain_attr_tick() -> usize {
+    static TICK: AtomicUsize = AtomicUsize::new(1);
+    TICK.fetch_add(1, atomic::Ordering::Relaxed)
+}
+
+fn domain_attr_cache() -> &'static RwLock<HashMap<PathBuf, Arc<CachedDomainAttribution>>> {
+    static CACHE: OnceLock<RwLock<HashMap<PathBuf, Arc<CachedDomainAttribution>>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn empty_domain_attribution() -> Arc<CachedDomainAttribution> {
+    static EMPTY: OnceLock<Arc<CachedDomainAttribution>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| {
+        Arc::new(CachedDomainAttribution {
+            file_len: 0,
+            modified_unix_nanos: 0,
+            ino: 0,
+            last_used: AtomicUsize::new(0),
+            feed_ids: Vec::new(),
+            rules: HashMap::new(),
+        })
+    }))
+}
+
+fn meta_modified_unix_nanos(meta: &fs::Metadata) -> i128 {
+    (meta.mtime() as i128) * 1_000_000_000 + (meta.mtime_nsec() as i128)
+}
+
+fn evict_domain_attribution(domains_path: &Path) {
+    let cache = domain_attr_cache();
+    let has_entry = cache
+        .read()
+        .map(|g| g.contains_key(domains_path))
+        .unwrap_or(false);
+    if has_entry {
+        if let Ok(mut guard) = cache.write() {
+            guard.remove(domains_path);
+        }
+    }
+}
+
+fn parse_domain_attribution_from_file(domains_path: &Path) -> Option<CachedDomainAttribution> {
+    let file = File::open(domains_path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_STREAM_JSON_BYTES {
+        return None;
+    }
+    let file_len = meta.len();
+    let modified_unix_nanos = meta_modified_unix_nanos(&meta);
+    let ino = meta.ino();
+
+    let reader = BufReader::with_capacity(STREAM_BUF_BYTES, file);
+    let mut de = serde_json::Deserializer::from_reader(reader);
+    let (feed_ids, rules) = AttributionDocSeed.deserialize(&mut de).ok()?;
+    Some(CachedDomainAttribution {
+        file_len,
+        modified_unix_nanos,
+        ino,
+        last_used: AtomicUsize::new(next_domain_attr_tick()),
+        feed_ids,
+        rules,
+    })
+}
+
+/// Process-local `(path, len, mtime, ino)`-validated attribution index for `domains.json`.
+/// Avoids re-parsing the 4.5 MB (~113k-entry) ruleset on every `dnsradar` / `domainhits` poll.
+fn load_cached_domain_attribution(domains_path: &Path) -> Arc<CachedDomainAttribution> {
+    let Ok(meta) = fs::metadata(domains_path) else {
+        evict_domain_attribution(domains_path);
+        return empty_domain_attribution();
+    };
+    if !meta.is_file() || meta.len() > MAX_STREAM_JSON_BYTES {
+        evict_domain_attribution(domains_path);
+        return empty_domain_attribution();
+    }
+    let file_len = meta.len();
+    let modified_unix_nanos = meta_modified_unix_nanos(&meta);
+    let ino = meta.ino();
+
+    let cache = domain_attr_cache();
+    if let Ok(guard) = cache.read() {
+        if let Some(entry) = guard.get(domains_path) {
+            if entry.file_len == file_len
+                && entry.modified_unix_nanos == modified_unix_nanos
+                && entry.ino == ino
+            {
+                entry
+                    .last_used
+                    .store(next_domain_attr_tick(), atomic::Ordering::Relaxed);
+                return Arc::clone(entry);
+            }
+        }
+    }
+
+    // Stream-parse outside the write lock so concurrent readers never block on disk I/O.
+    let Some(parsed) = parse_domain_attribution_from_file(domains_path) else {
+        evict_domain_attribution(domains_path);
+        return empty_domain_attribution();
+    };
+    let arc = Arc::new(parsed);
+    if let Ok(mut guard) = cache.write() {
+        if !guard.contains_key(domains_path) && guard.len() >= DOMAIN_ATTR_CACHE_MAX_PATHS {
+            if let Some(evict_key) = guard
+                .iter()
+                .min_by_key(|(_, v)| v.last_used.load(atomic::Ordering::Relaxed))
+                .map(|(k, _)| k.clone())
+            {
+                guard.remove(&evict_key);
+            }
+        }
+        guard.insert(domains_path.to_path_buf(), Arc::clone(&arc));
+    }
+    arc
 }
 
 // =============================================================================
@@ -1292,28 +1634,20 @@ impl ZoraDispatcher {
         let mut recent: Vec<DnsHitRecord> = st.recent.into_iter().filter_map(|m| m.0).collect();
         recent.sort_by_key(|r| Reverse(r.ts));
 
-        let mut filtered_recent: Vec<Value> = Vec::with_capacity(limit.min(recent.len()));
+        let mut filtered_recent_recs: Vec<&DnsHitRecord> = Vec::with_capacity(limit.min(recent.len()));
         let mut last_ts_by_dom: HashMap<String, u64> = HashMap::new();
         let mut recent_attr_by_dom: HashMap<String, HitAttr> = HashMap::new();
 
         for rec in &recent {
-            if !rec.domain.is_empty() && !recent_attr_by_dom.contains_key(&rec.domain) {
+            if !rec.domain.is_empty()
+                && !rec.source.is_empty()
+                && !recent_attr_by_dom.contains_key(&rec.domain)
+            {
                 recent_attr_by_dom.insert(rec.domain.clone(), make_hit_attr(rec, &feed_names));
             }
             if rec.ts >= cutoff {
-                if filtered_recent.len() < limit {
-                    let attr = make_hit_attr(rec, &feed_names);
-                    filtered_recent.push(json!({
-                        "ts": rec.ts,
-                        "domain": rec.domain,
-                        "ip": rec.ip,
-                        "rule": attr.rule,
-                        "source": attr.source,
-                        "feed": attr.feed,
-                        "feed_name": attr.feed_name,
-                        "blocked_by": attr.blocked_by,
-                        "mode": attr.mode,
-                    }));
+                if filtered_recent_recs.len() < limit {
+                    filtered_recent_recs.push(rec);
                 }
                 if !rec.domain.is_empty() {
                     let entry = last_ts_by_dom.entry(rec.domain.clone()).or_insert(0);
@@ -1402,70 +1736,57 @@ impl ZoraDispatcher {
         });
         ranked_doms.truncate(20);
 
-        // Stream-lookup rule attribution only for top-20 domains missing from `recent`.
-        let mut wanted_suffixes: HashSet<String> = HashSet::new();
-        for (dm, _, _) in &ranked_doms {
-            if !recent_attr_by_dom.contains_key(dm) {
-                let mut cur = dm.to_ascii_lowercase();
-                while !cur.is_empty() {
-                    wanted_suffixes.insert(cur.clone());
-                    match cur.find('.') {
-                        Some(dot) => cur = cur[dot + 1..].to_string(),
-                        None => break,
+        // Look up authoritative rule attribution from cached `domains.json` index for BOTH top-20
+        // and recent hits so legacy/empty `recent[]` entries never mislabel feed rules as manual.
+        let need_attr_lookup = !ranked_doms.is_empty()
+            || filtered_recent_recs.iter().any(|rec| !rec.domain.is_empty());
+        let domain_attr = if need_attr_lookup {
+            load_cached_domain_attribution(&self.state_path("domains.json"))
+        } else {
+            empty_domain_attribution()
+        };
+        let lookup_attr =
+            |dm: &str| -> Option<HitAttr> { domain_attr.lookup_attr(dm, &feed_names) };
+
+        let filtered_recent: Vec<Value> = filtered_recent_recs
+            .into_iter()
+            .map(|rec| {
+                let attr = lookup_attr(&rec.domain).or_else(|| {
+                    if !rec.source.is_empty() {
+                        Some(make_hit_attr(rec, &feed_names))
+                    } else {
+                        None
                     }
-                }
-            }
-        }
-        let looked_up = stream_lookup_domain_rules(&self.state_path("domains.json"), &wanted_suffixes);
+                });
+                let (rule, source, feed, feed_name, blocked_by, mode) = match attr {
+                    Some(a) => (a.rule, a.source, a.feed, a.feed_name, a.blocked_by, a.mode),
+                    None => (
+                        if rec.rule.is_empty() { rec.domain.clone() } else { rec.rule.clone() },
+                        "removed".to_string(),
+                        String::new(),
+                        String::new(),
+                        "removed".to_string(),
+                        if rec.mode.is_empty() { "suffix".to_string() } else { rec.mode.clone() },
+                    ),
+                };
+                json!({
+                    "ts": rec.ts,
+                    "domain": rec.domain,
+                    "ip": rec.ip,
+                    "rule": rule,
+                    "source": source,
+                    "feed": feed,
+                    "feed_name": feed_name,
+                    "blocked_by": blocked_by,
+                    "mode": mode,
+                })
+            })
+            .collect();
 
         let top_domains: Vec<Value> = ranked_doms
             .into_iter()
             .map(|(dm, cnt, lts)| {
-                let attr = recent_attr_by_dom.get(&dm).cloned().or_else(|| {
-                    let ld = dm.to_ascii_lowercase();
-                    let mut cur = ld.as_str();
-                    loop {
-                        if let Some(raw) = looked_up.get(cur) {
-                            let feed_id = raw.feed.clone().unwrap_or_default();
-                            let feed_name = feed_names
-                                .get(&feed_id)
-                                .cloned()
-                                .unwrap_or_default();
-                            let note = raw.note.as_deref().unwrap_or("");
-                            let blocked_by = if raw.is_feed {
-                                if !feed_name.is_empty() {
-                                    feed_name.clone()
-                                } else if !note.is_empty() {
-                                    note.strip_prefix("feed:")
-                                        .unwrap_or(note)
-                                        .trim()
-                                        .to_string()
-                                } else if !feed_id.is_empty() {
-                                    format!("Feed #{feed_id}")
-                                } else {
-                                    "feed".to_string()
-                                }
-                            } else if !note.is_empty() {
-                                format!("manual: {note}")
-                            } else {
-                                "manual".to_string()
-                            };
-                            return Some(HitAttr {
-                                rule: cur.to_string(),
-                                source: raw.source.clone(),
-                                feed: feed_id,
-                                feed_name,
-                                blocked_by,
-                                mode: "suffix".to_string(),
-                            });
-                        }
-                        let dot = cur.find('.')?;
-                        cur = &cur[dot + 1..];
-                        if cur.is_empty() {
-                            return None;
-                        }
-                    }
-                });
+                let attr = lookup_attr(&dm).or_else(|| recent_attr_by_dom.get(&dm).cloned());
                 let (rule, source, feed, feed_name, blocked_by, mode) = match attr {
                     Some(a) => (a.rule, a.source, a.feed, a.feed_name, a.blocked_by, a.mode),
                     None => (
@@ -2000,6 +2321,21 @@ impl ZoraDispatcher {
         })
     }
 
+    /// Prefer hot tmpfs `zora-login.log` when non-empty; fall back to checkpointed `login.log`.
+    pub(crate) fn open_login_log(&self) -> Option<File> {
+        let hot = self.tmp_path("zora-login.log");
+        if let Ok(file) = File::open(&hot) {
+            if file
+                .metadata()
+                .map(|m| m.is_file() && m.len() > 0)
+                .unwrap_or(false)
+            {
+                return Some(file);
+            }
+        }
+        File::open(self.state_path("login.log")).ok()
+    }
+
     // =========================================================================
     // 7. loglist
     // =========================================================================
@@ -2017,7 +2353,7 @@ impl ZoraDispatcher {
 
         let mut all: Vec<LogEntry> = Vec::new();
         let mut last_auth: HashMap<String, String> = HashMap::new();
-        if let Ok(file) = File::open(self.state_path("login.log")) {
+        if let Some(file) = self.open_login_log() {
             let limited = file.take(LOGIN_LOG_MAX_BYTES);
             let mut reader = BufReader::with_capacity(STREAM_BUF_BYTES, limited);
             let mut line = String::new();
@@ -2516,6 +2852,25 @@ mod tests {
         assert_eq!(dh["series"].as_array().unwrap().len(), 24);
         assert_eq!(dh["hits"][0]["domain"], "ads.example.com");
 
+        // Regression: authoritative `domains.json` feed attribution must override stale `recent[].source == "manual"`.
+        fs::write(
+            state.join("feeds.json"),
+            json!({ "feeds": [{ "id": 18, "name": "AWAvenue CN Ads" }] }).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            state.join("domains.json"),
+            json!({ "enabled": true, "names": { "ads.example.com": "18" } }).to_string(),
+        )
+        .unwrap();
+        let dh_attr = disp.rpc_domainhits(&json!({ "limit": 10, "range": "24h" }));
+        assert_eq!(dh_attr["top_domains"][0]["domain"], "ads.example.com");
+        assert_eq!(dh_attr["top_domains"][0]["source"], "feed");
+        assert_eq!(dh_attr["top_domains"][0]["feed"], "18");
+        assert_eq!(dh_attr["top_domains"][0]["blocked_by"], "AWAvenue CN Ads");
+        assert_eq!(dh_attr["hits"][0]["source"], "feed");
+        assert_eq!(dh_attr["hits"][0]["blocked_by"], "AWAvenue CN Ads");
+
         let dh_1h = disp.rpc_domainhits(&json!({ "range": "1h" }));
         assert_eq!(dh_1h["series"].as_array().unwrap().len(), 12);
         assert_eq!(dh_1h["count"], 2);
@@ -2672,5 +3027,205 @@ mod tests {
         assert_eq!(entries[1]["detail"], "auth=password already tagged");
         assert_eq!(entries[2]["host"], "laptop");
         assert_eq!(entries[2]["detail"], "auth=publickey session closed");
+    }
+
+    #[tokio::test]
+    async fn test_domain_attribution_cache_hit_invalidation_and_parity() {
+        use std::time::{Duration, SystemTime};
+
+        let dir = TestDir::new("domain-attr-cache");
+        let state = dir.path().join("state");
+        let tmp = dir.path().join("tmp");
+        let disp = build_test_dispatcher(&state, &tmp).await;
+
+        fs::write(
+            tmp.join("uci").join("dhcp"),
+            "config dnsmasq\n\toption logqueries '1'\n",
+        )
+        .unwrap();
+        fs::write(
+            state.join("domains.meta.json"),
+            json!({ "enabled": true, "paused_until": 0 }).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            state.join("feeds.json"),
+            json!({
+                "feeds": [
+                    { "id": 18, "name": "AWAvenue CN Ads" },
+                    { "id": 22, "name": "OISD Small" }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let now = now_unix_secs();
+        let cur_hr = (now / 3600).to_string();
+        fs::write(
+            tmp.join("zora-dnshits.json"),
+            json!({
+                "hours": {
+                    cur_hr: {
+                        "total": 15,
+                        "d": {
+                            "sub.ads.example.com": 5,
+                            "num.tracker.net": 4,
+                            "manual-note.test": 3,
+                            "manual-plain.test": 2,
+                            "removed.test": 1
+                        },
+                        "c": { "192.168.1.50": 15 }
+                    }
+                },
+                "recent": [
+                    { "ts": now - 10, "domain": "sub.ads.example.com", "ip": "192.168.1.50", "rule": "sub.ads.example.com", "source": "manual" },
+                    { "ts": now - 20, "domain": "num.tracker.net", "ip": "192.168.1.50" },
+                    { "ts": now - 30, "domain": "manual-note.test", "ip": "192.168.1.50" },
+                    { "ts": now - 40, "domain": "manual-plain.test", "ip": "192.168.1.50" },
+                    { "ts": now - 50, "domain": "removed.test", "ip": "192.168.1.50" }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let dom_path = state.join("domains.json");
+        let doc_v1 = json!({
+            "enabled": true,
+            "names": {
+                "ads.example.com": "18",
+                "num.tracker.net": 22,
+                "manual-note.test": { "source": "manual", "note": "custom note" },
+                "manual-plain.test": { "source": "manual" }
+            }
+        })
+        .to_string();
+        fs::write(&dom_path, &doc_v1).unwrap();
+
+        // Cache hit: consecutive calls reuse the exact same Arc without re-parsing.
+        let first = load_cached_domain_attribution(&dom_path);
+        let second = load_cached_domain_attribution(&dom_path);
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "unchanged domains.json must reuse cached Arc"
+        );
+
+        let dr1 = disp.rpc_dnsradar(&json!({ "range": "24h" }));
+        let dr2 = disp.rpc_dnsradar(&json!({ "range": "24h" }));
+        assert_eq!(dr1["success"], true);
+        assert_eq!(dr1["hit_count"], 15);
+        assert_eq!(dr1["hits"], dr2["hits"]);
+        assert_eq!(dr1["top_domains"], dr2["top_domains"]);
+
+        let hits = dr1["hits"].as_array().unwrap();
+        assert_eq!(hits[0]["domain"], "sub.ads.example.com");
+        assert_eq!(hits[0]["rule"], "ads.example.com");
+        assert_eq!(hits[0]["source"], "feed");
+        assert_eq!(hits[0]["feed"], "18");
+        assert_eq!(hits[0]["blocked_by"], "AWAvenue CN Ads");
+        assert_eq!(hits[0]["mode"], "suffix");
+        assert_eq!(hits[1]["domain"], "num.tracker.net");
+        assert_eq!(hits[1]["source"], "feed");
+        assert_eq!(hits[1]["feed"], "22");
+        assert_eq!(hits[1]["blocked_by"], "OISD Small");
+        assert_eq!(hits[2]["domain"], "manual-note.test");
+        assert_eq!(hits[2]["source"], "manual");
+        assert_eq!(hits[2]["blocked_by"], "manual: custom note");
+        assert_eq!(hits[3]["domain"], "manual-plain.test");
+        assert_eq!(hits[3]["source"], "manual");
+        assert_eq!(hits[3]["blocked_by"], "manual");
+        assert_eq!(hits[4]["domain"], "removed.test");
+        assert_eq!(hits[4]["source"], "removed");
+        assert_eq!(hits[4]["blocked_by"], "removed");
+
+        // Invalidation on file size change.
+        let doc_v2 = json!({
+            "enabled": true,
+            "names": {
+                "ads.example.com": { "source": "manual", "note": "override" },
+                "num.tracker.net": 22
+            }
+        })
+        .to_string();
+        assert_ne!(doc_v1.len(), doc_v2.len());
+        fs::write(&dom_path, &doc_v2).unwrap();
+        let third = load_cached_domain_attribution(&dom_path);
+        assert!(
+            !Arc::ptr_eq(&first, &third),
+            "size change must invalidate cached attribution"
+        );
+        let dr3 = disp.rpc_dnsradar(&json!({ "range": "24h" }));
+        assert_eq!(dr3["hits"][0]["source"], "manual");
+        assert_eq!(dr3["hits"][0]["blocked_by"], "manual: override");
+
+        // Invalidation on mtime change with identical file size.
+        let doc_v3 = doc_v1.replacen("\"18\"", "\"22\"", 1);
+        assert_eq!(doc_v1.len(), doc_v3.len());
+        fs::write(&dom_path, &doc_v1).unwrap();
+        let before_mtime = load_cached_domain_attribution(&dom_path);
+        fs::write(&dom_path, &doc_v3).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&dom_path)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(5))
+            .unwrap();
+        let after_mtime = load_cached_domain_attribution(&dom_path);
+        assert!(
+            !Arc::ptr_eq(&before_mtime, &after_mtime),
+            "mtime change with identical size must invalidate cached attribution"
+        );
+        let dr4 = disp.rpc_dnsradar(&json!({ "range": "24h" }));
+        assert_eq!(dr4["hits"][0]["source"], "feed");
+        assert_eq!(dr4["hits"][0]["feed"], "22");
+        assert_eq!(dr4["hits"][0]["blocked_by"], "OISD Small");
+
+        // Clean eviction and fallback when domains.json is deleted.
+        fs::remove_file(&dom_path).unwrap();
+        let after_del = load_cached_domain_attribution(&dom_path);
+        assert!(after_del.rules.is_empty());
+        assert!(
+            !domain_attr_cache().read().unwrap().contains_key(&dom_path),
+            "deleted domains.json must evict stale cache entry"
+        );
+        let dr5 = disp.rpc_dnsradar(&json!({ "range": "24h" }));
+        assert_eq!(dr5["success"], true);
+        assert_eq!(dr5["hits"][0]["source"], "manual");
+        assert_eq!(dr5["hits"][1]["source"], "removed");
+    }
+
+    #[tokio::test]
+    async fn test_rpc_loglist_prefers_hot_tmpfs_login_log() {
+        let dir = TestDir::new("loglist-hot");
+        let state = dir.path().join("state");
+        let tmp = dir.path().join("tmp");
+        let disp = build_test_dispatcher(&state, &tmp).await;
+
+        fs::write(
+            state.join("login.log"),
+            "1700000001|ssh|success|192.168.1.10|root|auth=publickey\n",
+        )
+        .unwrap();
+
+        // Empty tmpfs file (len == 0) must fall back to checkpointed state login.log.
+        fs::write(tmp.join("zora-login.log"), "").unwrap();
+        let fallback = disp.rpc_loglist(&json!({ "limit": 10 }));
+        assert_eq!(fallback["success"], true);
+        assert_eq!(fallback["total"], 1);
+        assert_eq!(fallback["entries"][0]["ts"], 1700000001);
+
+        // Non-empty tmpfs zora-login.log takes precedence over checkpointed state login.log.
+        fs::write(
+            tmp.join("zora-login.log"),
+            "1700000010|web|failure|198.51.100.9|admin|bad pass\n\
+             1700000020|ssh|success|192.168.1.11|root|auth=password\n",
+        )
+        .unwrap();
+        let hot = disp.rpc_loglist(&json!({ "limit": 10 }));
+        assert_eq!(hot["success"], true);
+        assert_eq!(hot["total"], 2);
+        assert_eq!(hot["entries"][0]["ts"], 1700000020);
+        assert_eq!(hot["entries"][1]["ts"], 1700000010);
     }
 }

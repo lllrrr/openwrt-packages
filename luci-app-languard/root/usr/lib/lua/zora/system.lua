@@ -12,7 +12,7 @@ local util = require "zora.util"
 
 local M, cfg = {}, {}
 local UPDATE_CHECK_CACHE, UPDATE_STATUS_FILE = "/tmp/zora-update-check.json", "/tmp/zora-update-status.json"
-local UPDATE_LOCK_FILE, UPDATE_LOG_FILE, UPDATE_BIN, UPDATE_TTL = "/tmp/zora-update.lock", "/tmp/zora-update.log", "/usr/sbin/zora-update", 900
+local UPDATE_LOCK_FILE, UPDATE_LOG_FILE, UPDATE_BIN, UPDATE_TTL = "/tmp/zora-update.lock", "/tmp/zora-update.log", "/usr/sbin/zora-update", 7200
 local GITHUB_RELEASE_API = "https://api.github.com/repos/rheatin/zora/releases/latest"
 local GITHUB_RELEASE_WEB = "https://github.com/rheatin/zora/releases/latest"
 local BING_IMG, BING_META, BING_CACHE = "/www/luci-static/zora/bing-daily.jpg", "/etc/zora/bing.json", "/tmp/zora-bing.json"
@@ -210,7 +210,7 @@ function M.current_version()
 	if type(raw) == "string" then local v = trim(raw); if v ~= "" then return v end end
 	local okv, modv = pcall(require, "zora.version")
 	if okv and type(modv) == "string" then local v = trim(modv); if v ~= "" then return v end end
-	return "4.1.3"
+	return "4.3.0"
 end
 
 local function utf8_trunc(s, maxb)
