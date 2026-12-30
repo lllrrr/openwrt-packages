@@ -13,13 +13,13 @@
 # without buddycompile.
 #
 # Usage:
-#   scripts/fetch-core-assets.sh --manifest
-#       Print "arch<TAB>rust_target<TAB>sha256<TAB>binary_sha256" rows decoded
-#       from runtime-pins.json and exit. No network. Used by offline tests.
-#   scripts/fetch-core-assets.sh [OUT_DIR] [CORE_TAG]
-#       Download + verify every supported target into OUT_DIR (default
-#       dist-core). CORE_TAG defaults to the tag pinned in runtime-pins.json.
-#       Writes SHA256SUMS.core. Fail closed on any missing/invalid pin.
+# scripts/fetch-core-assets.sh --manifest
+# Print "arch<TAB>rust_target<TAB>sha256<TAB>binary_sha256" rows decoded
+# from runtime-pins.json and exit. No network. Used by offline tests.
+# scripts/fetch-core-assets.sh [OUT_DIR] [CORE_TAG]
+# Download + verify every supported target into OUT_DIR (default
+# dist-core). CORE_TAG defaults to the tag pinned in runtime-pins.json.
+# Writes SHA256SUMS.core. Fail closed on any missing/invalid pin.
 set -eu
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

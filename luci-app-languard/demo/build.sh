@@ -13,6 +13,10 @@ cp "$ROOT/demo/mock-data.js" "$OUT/mock-data.js"
 cp "$ROOT/demo/_headers" "$OUT/_headers"
 cp -R "$ROOT/luci-theme-zora/htdocs/luci-static/zora" "$OUT/luci-static/zora"
 cp -R "$ROOT/luci-theme-zora/htdocs/luci-static/resources" "$OUT/luci-static/resources"
+if [ -d "$ROOT/demo/modules" ]; then
+	mkdir -p "$OUT/luci-static/resources/zora/modules"
+	cp -R "$ROOT/demo/modules/." "$OUT/luci-static/resources/zora/modules/"
+fi
 
 # Keep static output free of macOS metadata files.
 find "$OUT" -name '._*' -exec rm -f {} +

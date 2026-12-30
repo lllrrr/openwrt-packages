@@ -4,7 +4,7 @@
 
 `luci-app-oxidns` is the OpenWrt LuCI management application for OxiDNS. It provides the web UI and rpcd backend used to install and manage an `oxidns` runtime on OpenWrt.
 
-The OxiDNS Rust core source lives in a separate repository. This repository bundles a pinned official core release through the `oxidns-core` package, which is a **hard dependency** of the LuCI app in the buildroot build, so selecting `luci-app-oxidns` also selects it. The rule data is not a package any more: the ad and China domain lists are tags inside `geosite.dat`, and the device refreshes them from the newest published release. At runtime the core may still be replaced or upgraded from an uploaded archive or a verified release asset via the `Core` page. Package-managed core installation through `opkg` / `apk` is not the default runtime workflow here.
+The OxiDNS Rust core source lives in a separate repository. This repository bundles a pinned official core release through the `oxidns-core` package, a **hard dependency** of the LuCI app in the buildroot build. Domain rules are tags inside `geosite.dat` (`cn`, `category-ads-all`, `apple-cn`), refreshed daily by the core's download and verification chain. At runtime the core may also be replaced or upgraded from an uploaded archive or a verified release asset via the `Core` page.
 
 Two supported build paths must keep working:
 
@@ -13,8 +13,8 @@ Two supported build paths must keep working:
 
 ## Main Responsibilities
 
-- LuCI pages: overview, core management, DNS hijack, Ace YAML configuration, logs, settings and DNS prewarming. There is no Geo data page.
-- rpcd backend: status, service control, boot enablement, core install/reinstall/upload/remove, config read/write/validate, DNS hijack sections, prewarm and log access. Core uploads are default-deny (`allow_core_upload=1` plus the `luci-app-oxidns-core-upload` ACL group); uploaded binaries are never executed during validation. Geo data is not an rpcd operation: the core `download` executor fetches `releases/latest/download/` pointers on a cron schedule and the `reload_provider` executor refreshes the providers.
+- LuCI pages: overview, core management, DNS hijack, Ace YAML configuration, logs, settings, statistics and DNS prewarming.
+- rpcd backend: status, service control, boot enablement, core install/reinstall/upload/remove, config read/write/validate, DNS hijack sections, prewarm, statistics and log access. Core uploads are default-deny (`allow_core_upload=1` plus the `luci-app-oxidns-core-upload` ACL group); uploaded binaries are never executed during validation. Geo data is owned by the core: the `download` executor fetches `releases/latest/download/` pointers on a cron schedule, `oxidns-geo-verify` validates SHA-256 sums, and `reload_provider` refreshes the providers.
 - Target mapping contract (`root/usr/share/oxidns/targets.json`) aligned with the buildroot mapping in `oxidns-core/Makefile`.
 - Internationalization: Simplified Chinese translations are shipped as `luci-i18n-oxidns-zh-cn`.
 
@@ -26,7 +26,7 @@ Two supported build paths must keep working:
 ## Boundaries
 
 - `root/usr/share/oxidns/targets.json` is an interface contract for mapping device architectures to OxiDNS release targets; `scripts/check.sh` cross-checks it against `oxidns-core/Makefile`.
-- `/usr/libexec/oxidns-postinst-init` is owned by `oxidns-core` in the buildroot (source: `oxidns-core/root/usr/libexec/oxidns-postinst-init`). Never put it back under `root/`: `luci.mk` copies `root/*` into `luci-app-oxidns`, and apk (OpenWrt 25.12+) rejects two packages declaring the same path. Both postinst scripts call the helper; `scripts/build-luci-package.sh` copies it explicitly into the standalone quick package.
+- `/usr/libexec/oxidns-postinst-init` is owned by `oxidns-core` in the buildroot (source: `oxidns-core/root/usr/libexec/oxidns-postinst-init`). It must remain outside `root/` because `luci.mk` copies `root/*` into `luci-app-oxidns` and apk rejects two packages declaring the same path. Both postinst scripts call it; `scripts/build-luci-package.sh` copies it explicitly into the standalone quick package.
 - Frontend pages must call system operations through the rpcd backend. Do not perform shell/system actions directly in LuCI JavaScript.
 - The configuration page is an Ace YAML editor with a textarea fallback. It may edit any part of the OxiDNS config, but must validate through the rpcd backend before saving.
 - DNS hijack changes must only touch firewall sections tagged `oxidns-dns-hijack` and must set `family=any` so IPv6 :53 is covered.
@@ -60,7 +60,7 @@ Use Node.js 22 locally. The scripts derive the package version from the root `Ma
 ```sh
 scripts/check.sh
 scripts/integration-check.sh
-scripts/release-check.sh 0.2.1 /tmp/luci-app-oxidns-release-check
+scripts/release-check.sh 0.5.9 /tmp/luci-app-oxidns-release-check
 ```
 
 CI runs `scripts/check.sh`, `scripts/integration-check.sh` and `scripts/release-check.sh`, and asserts that version strings in the Makefiles, README examples and workflows agree.

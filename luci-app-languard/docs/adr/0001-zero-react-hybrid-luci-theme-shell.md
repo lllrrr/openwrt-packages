@@ -1,5 +1,7 @@
 # Zero-React hybrid LuCI theme shell with zero-build JS and token CSS
 
+> **Status update (v4.x)**: The zero-build LuCI theme shell remains implemented and zero-React. The backend has retired the v3 Lua runtime; `zora-core` is now an arch-specific OpenWrt APK bundling the pure-Rust `zorad` daemon with zero Lua dependencies. The frontend evolved with split `zora/overview/*` modules, lazily loaded `zora/settings/*` tab modules, and explicit-opt-in WebSocket telemetry while all RPCs stay permanently on `/ubus`. A standalone SPA/UI shell remains optional and planned. The historical text below records the original v3 decision context.
+
 | Field | Value |
 |---|---|
 | Status | Accepted and implemented |

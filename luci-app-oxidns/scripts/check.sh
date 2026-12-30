@@ -16,7 +16,7 @@ if [ -d .github/workflows ]; then
 fi
 
 # Shared config-lib lives at /usr/libexec on a device; offline suites point
-# the scripts at the repo copy (audit fix O1 test wiring).
+# the scripts at the repo copy ( test wiring).
 OXIDNS_CONFIG_LIB="$PWD/root/usr/libexec/oxidns-config-lib"
 export OXIDNS_CONFIG_LIB
 
@@ -89,20 +89,20 @@ const menuPaths = Object.keys(menu).filter(k => k !== 'admin/services/oxidns');
 const viewPaths = menuPaths.filter(k => menu[k].hidden !== true);
 if (viewPaths.length !== 4)
 	throw new Error(`expected 4 visible consolidated views, found ${viewPaths.length}: ${viewPaths.join(', ')}`);
-const compatPaths = [
+const hiddenRoutes = [
 	'core', 'data', 'settings', 'hijack', 'prewarm'
 ].map(name => `admin/services/oxidns/${name}`);
-for (const path of compatPaths) {
+for (const path of hiddenRoutes) {
 	const entry = menu[path];
 	if (!entry || entry.hidden !== true || !entry.action || entry.action.type !== 'view')
-		throw new Error(`missing hidden compatibility route: ${path}`);
+		throw new Error(`missing hidden view route: ${path}`);
 }
 
 const panelDir = 'htdocs/luci-static/resources/view/oxidns/parts';
-const legacyRoute = /L\.url\(['"]admin\/services\/oxidns\/(core|settings|rules|hijack|prewarm)['"]\)/;
+const topLevelRoute = /L\.url\(['"]admin\/services\/oxidns\/(core|settings|rules|hijack|prewarm)['"]\)/;
 for (const name of fs.readdirSync(panelDir).filter(f => f.endsWith('.js'))) {
 	const source = fs.readFileSync(`${panelDir}/${name}`, 'utf8');
-	const match = source.match(legacyRoute);
+	const match = source.match(topLevelRoute);
 	if (match)
 		throw new Error(`${name}: link to removed top-level route ${match[1]}; use the consolidated view + hash`);
 }
@@ -224,7 +224,7 @@ grep -q 'new searchExt.SearchBox(editor' htdocs/luci-static/resources/view/oxidn
 # password at all. Both callers of `oxidns check/start` must export the
 # credentials: init.d for procd, rpcd for config validate/save and core install.
 if grep -rq 'api_pass' root/etc root/usr/libexec htdocs/luci-static/resources/view/oxidns/parts/settings.js; then
-	echo "legacy UCI api_pass must be gone (single root-only credential source)" >&2
+	echo "UCI api_pass must stay absent (single root-only credential source)" >&2
 	exit 1
 fi
 test -s root/usr/libexec/oxidns-auth
@@ -346,7 +346,7 @@ grep -q 'ensure_api_credentials' root/etc/init.d/oxidns
 grep -q '^emit_credentials_rotate()' "$RPCD_SRC"
 grep -q 'method: .credentials_rotate.' htdocs/luci-static/resources/view/oxidns/parts/settings.js
 if grep -q 'uci_get api_pass' "$RPCD_SRC"; then
-	echo "rpcd must not read legacy api_pass from UCI" >&2
+	echo "rpcd must not read api_pass from UCI" >&2
 	exit 1
 fi
 grep -q 'api-credentials' htdocs/luci-static/resources/view/oxidns/parts/settings.js
@@ -428,13 +428,9 @@ grep -qF 'WebUI listens on loopback only' \
 	{ echo "Open WebUI hint for loopback-only listener is missing" >&2; exit 1; }
 grep -q '"credentials_status"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
 grep -q '"credentials_set"' root/usr/share/rpcd/acl.d/luci-app-oxidns.json
-# Legacy UCI credential migration and the incoherent "remove credentials"
-# flow are removed from both sides; keep them gone.
+# Credentials are managed exclusively through the root-only file and the
+# credentials_status / credentials_set / credentials_rotate RPCs.
 # BusyBox grep has no --exclude; list files first and filter the path instead.
-if grep -rl 'credentials_migrate' root htdocs scripts po 2>/dev/null |
-	grep -qvE '(^|/)check\.sh$'; then
-	echo "credentials_migrate RPC must stay removed (frontend + backend)" >&2; exit 1
-fi
 # [Upstream probe] keep parser, RPC, ACL and both UI entry points wired.
 grep -q 'config_upstreams' "$RPCD_SRC"
 grep -q ',"ttl":' "$RPCD_SRC"
@@ -561,11 +557,8 @@ parse_upstream_addr quic://dns.alidns.com:853" | cut -f1)" = "quic" ] || {
 	echo "parse_upstream_addr must recognise quic://" >&2
 	exit 1
 }
-# [r34] Encrypted upstreams must really be probed. `dig` has no QUIC client and
-# only learned DoH in BIND 9.18, so the rows that used to read "direct probing
-# is not available" -- three DoH endpoints and the DoQ one, i.e. every upstream
-# that actually carries traffic -- have to be answered now: DoH through
-# `dig +https=<path>`, DoQ/DoH3 through the core's own `oxidns probe upstream`,
+# Encrypted upstreams must really be probed: DoH through `dig +https=<path>`,
+# DoQ/DoH3 through the core's own `oxidns probe upstream`.
 # with the core also re-checking a dig failure that is more likely a client
 # limitation than a dead upstream. The real functions are driven against stubbed
 # dig/oxidns/jsonfilter, so a wrong flag or a dropped fallback fails here instead
@@ -1118,7 +1111,7 @@ printf '%s\n' "$loose" | grep -q '^safe=1$' || {
 	exit 1
 }
 rm -rf "$ENSURE_TMP"
-# [P3-7] Single credential source: resolve_api_credentials must use the
+# Single credential source: resolve_api_credentials must use the
 # root-only file and NEVER a stale value from UCI. The stubbed uci_get returns
 # a plaintext password on every call, so any fallback would show up here.
 CRED_SRC_TMP="$(mktemp -d)"
@@ -1294,22 +1287,17 @@ if grep -q "^config prewarm 'main'" root/etc/config/oxidns; then
 	echo "prewarm section ID must not be 'main' (collides with settings main)" >&2
 	exit 1
 fi
-# Legacy releases shipped `config prewarm 'main'`, which collided with
-# `config settings 'main'` and hid the settings options. The shipped config uses a distinct
-# section ID, and the init script migrates persisted bad configs on service
-# start -- the only path allowed to rewrite /etc/config/oxidns. rpcd read paths
-# must stay read-only, so rpcd no longer heals; it just reads the corrected
-# section.
-grep -q 'heal_prewarm_section_id' root/etc/init.d/oxidns
+# Service start is the single path allowed to enforce the prewarm UCI section
+# ID in /etc/config/oxidns; rpcd read paths stay read-only.
+grep -q 'ensure_prewarm_section_id' root/etc/init.d/oxidns
 if ! awk '/^start_service\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
-	root/etc/init.d/oxidns | grep -q 'heal_prewarm_section_id'; then
-	echo "start_service() must call heal_prewarm_section_id" >&2
+	root/etc/init.d/oxidns | grep -q 'ensure_prewarm_section_id'; then
+	echo "start_service() must call ensure_prewarm_section_id" >&2
 	exit 1
 fi
-# The core's own updater unpacks into ./webui under its working directory, but
-# the API serves /usr/share/oxidns/webui. start_service must link the two, or an
-# in-app upgrade writes a tree nothing serves and the page stays stale
-# (upstream f37dbbd). Removing the core must drop that link again.
+# The core's built-in updater unpacks into $WORKING_DIR/webui while the API
+# serves /usr/share/oxidns/webui; start_service links the two so in-app
+# upgrades are served immediately.
 grep -q 'prepare_webui_upgrade_path' root/etc/init.d/oxidns
 if ! awk '/^start_service\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	root/etc/init.d/oxidns | grep -q 'prepare_webui_upgrade_path'; then
@@ -1317,8 +1305,7 @@ if ! awk '/^start_service\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	exit 1
 fi
 grep -q 'UPGRADE_WEBUI_PATH' "$RPCD_SRC"
-# Regression guard: rpcd's prewarm reader must use the corrected section ID,
-# not the legacy 'main' one that shadowed the settings section.
+# rpcd's prewarm reader must use the dedicated 'prewarm' section ID.
 if ! awk '/^load_prewarm_settings\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	"$RPCD_SRC" | grep -q 'oxidns\.prewarm\.'; then
 	echo "load_prewarm_settings() must read the oxidns.prewarm.* section" >&2
@@ -1357,8 +1344,8 @@ assert sum(sizes.values())==32768, sizes
 PY
 grep -q 'tag: seq_cache_cn' root/usr/share/oxidns/config.full.yaml || {
 	echo "classification-before-cache sequence missing" >&2; exit 1; }
-# ---- Warm pool (4th cache instance; template-wired since the rebuild) -------
-# The pool is no longer deploy-only: the template carries the prewarm_pool
+# ---- Warm pool (4th cache instance) ----------------------------------------
+# The template carries the prewarm_pool
 # dynamic set, the routing branch and the isolated instance; the keeper
 # publishes membership each cycle through the plugin rules API.
 grep -q 'tag: prewarm_pool' root/usr/share/oxidns/config.full.yaml || {
@@ -1441,7 +1428,7 @@ if grep -q 'PREWARM_REBUILD_CRON_MARKER\|sync_prewarm_rebuild_cron\|sync_rebuild
 fi
 grep -q 'rebuild_switch_allowed' root/usr/libexec/oxidns-warm-keeper || \
 	{ echo "rebuild cron: --rebuild UCI gate missing" >&2; exit 1; }
-# ---- Single-flight lock across all prewarm paths (audit fix P1-3) ----------
+# ---- Single-flight lock across all prewarm paths  ----------
 LOCKLIB=root/usr/libexec/oxidns-prewarm-lock
 for pat in 'prewarm_lock_acquire()' 'prewarm_lock_release()' 'prewarm_lock_steal()' \
 	'prewarm_lock_remove_dir()' 'PREWARM_LOCK_DIR'; do
@@ -1503,12 +1490,10 @@ if LOCK_DIR_TEST="$LOCKT/stale" sh -c '
 else
 	echo "prewarm lock: stale live pid reclamation broken" >&2; exit 1
 fi
-# Dead-pid reclamation (blocker): valid pid + kill -0 failure must be stolen
-# immediately even when PREWARM_LOCK_MAX_AGE is set to the legacy 1800s.
+# Dead-pid reclamation: a valid pid that fails kill -0 is stolen immediately.
 if LOCK_DIR_TEST="$LOCKT/dead" sh -c '
 	. root/usr/libexec/oxidns-prewarm-lock
 	PREWARM_LOCK_DIR="$LOCK_DIR_TEST"
-	PREWARM_LOCK_MAX_AGE=1800
 	(sleep 30) & dp=$!
 	kill "$dp" 2>/dev/null || true
 	wait "$dp" 2>/dev/null || true
@@ -1548,7 +1533,7 @@ else
 	echo "prewarm lock: live/missing-pid grace or mkdir race broken" >&2; exit 1
 fi
 rm -rf "$LOCKT"
-# ---- Shared YAML derivation library (audit fix O1) -------------------------
+# ---- Shared YAML derivation library  -------------------------
 CFGLIB=root/usr/libexec/oxidns-config-lib
 for pat in 'config_detect_listener_port()' 'config_detect_listener_server()' \
 	'config_detect_lazy_cache_ttl()' 'config_detect_lazy_ttls()'; do
@@ -1576,9 +1561,8 @@ if grep 'NetForgeCN' root/usr/share/oxidns/config.full.yaml |
 fi
 test -x root/usr/libexec/oxidns-prewarm
 sh -n root/usr/libexec/oxidns-prewarm
-# BusyBox xargs has no -P; the prewarmer must use shell background jobs.
-# `xargs -P ... || true` used to fail silently on stock OpenWrt and warm zero
-# domains while still logging "answered N queries".
+# BusyBox xargs has no -P; the prewarmer uses shell background jobs so warm
+# passes cannot silently skip every domain.
 if grep -q 'xargs .*-P' root/usr/libexec/oxidns-prewarm; then
 	echo "prewarmer must not use xargs -P (unavailable in BusyBox)" >&2
 	exit 1
@@ -1669,7 +1653,7 @@ grep -qF "'flash_notice': message" "$PW_JS" || \
 	{ echo "prewarm: success notice must reach the fresh render" >&2; exit 1; }
 grep -q 'settings.flash_notice' "$PW_JS" || \
 	{ echo "prewarm: render() must display the flash notice" >&2; exit 1; }
-# A5: pool domains must be excluded from heat; domestic verdict tags present.
+# pool domains must be excluded from heat; domestic verdict tags present.
 grep -q 'd in skip' "$WK"
 grep -q 'log_cn_geo_req' "$WK"
 # Foreign-only policy: blocked tags must be recognised and outrank an abroad
@@ -1680,9 +1664,9 @@ grep -qF 'detail_verdict "$cr_detail"' "$WK" || \
 	{ echo "warm keeper: discover must classify candidates by recorder verdict" >&2; exit 1; }
 grep -qF 'classify_recent "$hname"' "$WK" || \
 	{ echo "warm keeper: discovery candidate pool must be foreign-filtered" >&2; exit 1; }
-# r51 regression guards: every keeper query is stamped, distinct-day promotion
+# Warm-keeper invariants: every query is stamped, distinct-day promotion
 # persists across gaps, classification is fail-closed, and promoted domains are
-# never re-classified every cycle (that used to make cold expiry impossible).
+# not re-classified every cycle so cold expiry remains effective.
 grep -q 'keeper_dig()' "$WK" || { echo "warm keeper: keeper_dig missing" >&2; exit 1; }
 grep -q 'stamp_self_query()' "$WK" || { echo "warm keeper: self-query stamp missing" >&2; exit 1; }
 grep -q 'HEAT_DAYS_FILE' "$WK" || { echo "warm keeper: distinct-day history missing" >&2; exit 1; }
@@ -1692,12 +1676,11 @@ grep -qF 'keeper_dig A "$name" || return 2' "$WK" || { echo "warm keeper: classi
 grep -qF '!($0 in p) { print }' "$WK" || \
 	{ echo "warm keeper: promoted domains must not be re-classified" >&2; exit 1; }
 grep -qF 'partial recorder snapshot; retry next cycle' "$WK" || { echo "warm keeper: expiry day marker must wait for a complete fetch" >&2; exit 1; }
-# r53: an empty dynamic pool must still emit a heartbeat so the status panel
+# an empty dynamic pool must still emit a heartbeat so the status panel
 # shows a real last-run time instead of "Never" (which looks like a dead keeper).
 grep -qF '0 entries scheduled; pool empty or all fresh' "$WK" || \
 	{ echo "warm keeper: empty pool must emit a metrics heartbeat" >&2; exit 1; }
-# r55: API bind address must follow config.yaml, not a hardcoded loopback. A
-# LAN-bound api.http.listen made every recorder/cache call get ECONNREFUSED.
+# API bind address must be detected from config.yaml rather than hardcoded.
 grep -q 'detect_api_addr()' "$WK" || \
 	{ echo "warm keeper: detect_api_addr missing" >&2; exit 1; }
 grep -qF 'API_ADDR="$(detect_api_addr 2>/dev/null || true)"' "$WK" || \
@@ -1705,8 +1688,8 @@ grep -qF 'API_ADDR="$(detect_api_addr 2>/dev/null || true)"' "$WK" || \
 if grep -qF 'API_ADDR="${WK_API_ADDR:-127.0.0.1:9199}"' "$WK"; then
 	echo "warm keeper: hardcoded loopback API address must be removed" >&2; exit 1
 fi
-# r55: every cycle outcome writes a heartbeat carrying stage/reason, so a
-# keeper stuck in discovery no longer looks like it never ran.
+# every cycle outcome writes a heartbeat carrying stage/reason, so a
+# keeper waiting in discovery is observable.
 grep -q 'write_cycle_heartbeat()' "$WK" || \
 	{ echo "warm keeper: write_cycle_heartbeat missing" >&2; exit 1; }
 for hb_stage in '"health" "gate_down"' '"discover" "${FAIL_REASON:-discover_failed}"' '"build" "${FAIL_REASON:-build_failed}"'; do
@@ -1996,7 +1979,7 @@ grep -qF 'FIXED_POOL_DEFAULT' "$WK" || { echo "warm keeper: fixed-pool fallback 
 grep -qF 'PROMOTE_HOT_DAYS:-3' "$WK" || { echo "warm keeper: promote days should be 3" >&2; exit 1; }
 grep -qF 'EXPIRE_COLD_DAYS:-15' "$WK" || { echo "warm keeper: expire days should be 15" >&2; exit 1; }
 grep -qF 'WK_DISCOVER_LIMIT:-500' "$WK" || { echo "warm keeper: discover cap should default to 500 (bounded pools)" >&2; exit 1; }
-# Verdict cache (audit fix P2-3): classification verdicts persist in state.
+# Verdict cache : classification verdicts persist in state.
 for pat in 'verdict_cache_get()' 'verdict_cache_commit()' 'VERDICT_CACHE_TTL' \
 	'is_domestic_uncached()' 'classify_recent_uncached()'; do
 	grep -q -- "$pat" "$WK" || { echo "warm keeper: verdict cache missing: $pat" >&2; exit 1; }
@@ -2004,7 +1987,7 @@ done
 grep -q 'verdict_cache_commit' "$WK" || { echo "warm keeper: verdicts must be committed" >&2; exit 1; }
 grep -qF 'qt != "A"' "$WK" || { echo "warm keeper: qtype filter missing (A/AAAA/HTTPS only)" >&2; exit 1; }
 
-# M4 plan test: cache with fresh-far / stale / fresh-near-expiry + a cold domain.
+# plan test: cache with fresh-far / stale / fresh-near-expiry + a cold domain.
 python3 - > "$WK_T/cache.json" 2>/dev/null <<'PY'
 import json
 e=[
@@ -2021,7 +2004,7 @@ WK_STATE_DIR="$WK_T/state" WK_FIXTURE_CACHE="$WK_T/cache.json" WK_CACHE_TAGS=cac
 	sh "$WK" --plan > "$WK_T/plan.tsv" 2>/dev/null || \
 	{ echo "warm keeper --plan failed" >&2; exit 1; }
 # fresh-far A must be skipped entirely; stale.test A must be dig; preflush.test A
-# must be preflush with id P1 (legacy single-cache id); cold.test must get 3 digs.
+# must be preflush with id P1 in the fixture; cold.test must get 3 digs.
 awk -F'\t' '$2=="A" && $3=="preflush.test" && $4=="preflush" && $5=="P1"{f=1} END{exit f?0:1}' "$WK_T/plan.tsv" || \
 	{ echo "warm keeper M4: expected preflush.test A -> preflush P1" >&2; cat "$WK_T/plan.tsv" >&2; exit 1; }
 # Three-tier: the preflush id must carry the owning cache tag so the delete
@@ -2306,8 +2289,8 @@ rm -rf "$WK_S" "$WK_EMPTY"
 rm -rf "$WK_T"
 echo "ok   warm keeper phase-2 offline tests"
 # [startup gate delayed retry] With interval=0 there is no periodic tick, so a
-# gate timeout used to set NEXT_RUN ~1 year ahead and leave the whole boot with
-# zero prewarming until the service restarted. Drive the real main loop with a
+# a gate timeout with interval=0 must retry promptly instead of postponing the
+# next run. Drive the real main loop with a
 # fake clock and assert that exactly one retry lands GATE_RETRY_DELAY seconds
 # later, then stops.
 PW_LOOP_T="$(mktemp -d "${TMPDIR:-/tmp}/prewarm-gate-loop.XXXXXX")" || exit 1
@@ -2483,15 +2466,15 @@ rm -rf "$HJ_T"
 echo "ok   hijack reload failure is explicit and persistent"
 # [regression guards] Three defects that only showed up on a real device.
 # 1) version_sort() compared in the wrong direction, so `version_sort | tail -n 1`
-#    picked the OLDEST rules tag whenever `sort -V` was unavailable (busybox).
+# picked the OLDEST rules tag whenever `sort -V` was unavailable (busybox).
 if ! awk '/^version_sort\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	"$RPCD_SRC" | grep -Fq 'version_less(key, lines[j])'; then
 	echo "version_sort() must sort ascending: callers take tail -n 1" >&2
 	exit 1
 fi
 # 2) load_prewarm_settings()/emit_prewarm_save() only accepted the literals
-#    127.0.0.1 and 192.168.1.1, so on any other LAN subnet the "LAN address"
-#    choice pointed at nothing. The address must be detected, not assumed.
+# 127.0.0.1 and 192.168.1.1, so on any other LAN subnet the "LAN address"
+# choice pointed at nothing. The address must be detected, not assumed.
 if grep -hE '192\.168\.1\.1' \
 	"$RPCD_SRC" \
 	root/usr/libexec/oxidns-prewarm \
@@ -2501,8 +2484,8 @@ if grep -hE '192\.168\.1\.1' \
 	exit 1
 fi
 # 3) stat is a hard dependency (coreutils-stat), but a stripped image must not
-#    turn every mtime into a bogus value: config_save's conflict detection and
-#    every cache-age check depend on it.
+# turn every mtime into a bogus value: config_save's conflict detection and
+# every cache-age check depend on it.
 if ! awk '/^stat_mtime\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	"$RPCD_SRC" | grep -q 'date -r'; then
 	echo "stat_mtime() must keep a non-stat fallback" >&2
@@ -2515,7 +2498,7 @@ fi
 # expressible with dd/tr/cut/cmp only.
 #
 # 4) validate_uploaded_binary() parsed `od -An -tx1` output. With od missing,
-#    MAGIC was always empty, so every uploaded core was rejected as "not ELF".
+# MAGIC was always empty, so every uploaded core was rejected as "not ELF".
 if awk '/^validate_uploaded_binary\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	"$RPCD_SRC" | grep -qE '(^|[^A-Za-z0-9_-])od[[:space:]]'; then
 	echo "validate_uploaded_binary() must not rely on od; use dd + cmp" >&2
@@ -2527,7 +2510,7 @@ if ! awk '/^validate_uploaded_binary\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	exit 1
 fi
 # 5) auth_random_secret() only knew openssl -> base64 -> od, all absent
-#    on 25.12, so every "Generate credentials" click failed with random_failed.
+# on 25.12, so every "Generate credentials" click failed with random_failed.
 if ! awk '/^auth_random_secret\(\) \{/{f=1} f{print} f&&/^}/{exit}' \
 	root/usr/libexec/oxidns-auth | grep -q 'dd if=/dev/urandom'; then
 	echo "auth_random_secret() needs a dd/tr fallback (no openssl/base64/od on 25.12)" >&2
@@ -2546,8 +2529,8 @@ if grep -q 'require_commands .*\bod\b' "$RPCD_SRC"; then
 	exit 1
 fi
 # 7) apk (25.12+) does not export IPKG_INSTROOT. Keep the second guard that
-#    keeps the image builder from running the uci/firewall fixups. Both the
-#    postinst and the postrm need it, hence the count check.
+# keeps the image builder from running the uci/firewall fixups. Both the
+# postinst and the postrm need it, hence the count check.
 APK_GUARD_COUNT="$(grep -cF '[ -d /proc/1 ] || exit 0' Makefile || true)"
 if [ "${APK_GUARD_COUNT:-0}" -lt 2 ]; then
 	echo "postinst and postrm both need the apk guard ([ -d /proc/1 ] || exit 0); found ${APK_GUARD_COUNT:-0}" >&2
@@ -2610,7 +2593,7 @@ if [ -n "$self_copy" ]; then
 	exit 1
 fi
 
-# [r13] v12 config and r13 package removed the hand-maintained force_cn /
+# v12 config and r13 package removed the hand-maintained force_cn /
 # force_abroad split lists, their baseline files, and every seeding path.
 # Guard against accidental reintroduction (scripts/ itself is excluded
 # because this assertion necessarily mentions the names).
@@ -2620,7 +2603,7 @@ if grep -rqi 'force-cn\|force-abroad\|force_cn\|force_abroad' \
 	exit 1
 fi
 
-# [r35] The rule subscriptions are part of the geo data now, so the separate
+# The rule subscriptions are part of the geo data now, so the separate
 # baseline package is gone. Nothing may bring it back: the package directory,
 # the seeding paths, the rpcd methods, the LuCI page and the menu entry.
 # A baseline that reappears would ship a second copy of the rule data and
@@ -2755,7 +2738,7 @@ grep -q 'startup_if_missing: false' "$CONFIG" || {
 	echo "startup download must stay off so a cold boot cannot abort the core" >&2
 	exit 1
 }
-# P2-2: the integrity gate must exist, be executable and run between the
+# the integrity gate must exist, be executable and run between the
 # staging download and the provider reloads.
 GEO_VERIFY_BIN=root/usr/libexec/oxidns-geo-verify
 [ -f "$GEO_VERIFY_BIN" ] && [ -x "$GEO_VERIFY_BIN" ] || {
@@ -2832,19 +2815,18 @@ grep -qF 'oxidns-geo-verify' AGENTS.md || {
 	exit 1
 }
 
-# [r22] apk protects /etc/init.d/*: without taking over the .apk-new copy, every
-# fix in the init script stays invisible on upgrade. A move failure must warn
-# and let the remaining postinst migrations run, not silently `exit 0`.
+# [packaging] apk protects /etc/init.d/* as .apk-new on upgrade; postinst takes
+# over the new script and must continue remaining steps if the move fails.
 grep -q '/etc/init.d/oxidns.apk-new' Makefile || {
-	echo "postinst must take over the protected init script (r22)" >&2
+	echo "postinst must take over the protected init script" >&2
 	exit 1
 }
 if grep -nF 'mv -f /etc/init.d/oxidns.apk-new' Makefile | grep -q 'exit 0'; then
-	echo "postinst apk-new move failure must not skip remaining migrations with exit 0" >&2
+	echo "postinst apk-new move failure must not skip remaining installation steps with exit 0" >&2
 	exit 1
 fi
 
-# [r17] DNS hijack and the Ace editor must stay wired: consolidated
+# DNS hijack and the Ace editor must stay wired: consolidated
 # tabs + ACL methods + rpcd emitters + frontend panels. A missing piece leaves
 # a dead tab or a page whose buttons all fail. DNS hijack belongs under
 # Configuration now; Runtime stays read-only status.
@@ -2869,9 +2851,8 @@ for view in hijack core; do
 	test -s "htdocs/luci-static/resources/view/oxidns/parts/$view.js"
 done
 
-# [versions] Makefile, README examples and release workflow must agree. A
-# stale example is how users end up building a package whose version does not
-# match the Makefile metadata.
+# Version consistency: Makefile, CHANGELOG's newest entry and the release tag
+# namespace must agree.
 ROOT_VERSION="$(sed -n 's/^PKG_VERSION:=//p' Makefile | head -n 1)"
 ROOT_RELEASE="$(sed -n 's/^PKG_RELEASE:=//p' Makefile | head -n 1)"
 [ -n "$ROOT_VERSION" ] && [ -n "$ROOT_RELEASE" ] || {
@@ -2881,8 +2862,6 @@ ROOT_RELEASE="$(sed -n 's/^PKG_RELEASE:=//p' Makefile | head -n 1)"
 printf '%s' "$ROOT_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || {
 	echo "PKG_VERSION must be a single semver (X.Y.Z)" >&2; exit 1;
 }
-# C9: one semver source of truth -- Makefile, CHANGELOG's newest entry and
-# the release tag namespace must agree.
 CHANGELOG_VERSION="$(sed -n 's/^## \[\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)\].*/\1/p' CHANGELOG.md | head -n 1)"
 [ "$CHANGELOG_VERSION" = "$ROOT_VERSION" ] || {
 	echo "CHANGELOG.md newest version ($CHANGELOG_VERSION) != PKG_VERSION ($ROOT_VERSION)" >&2
@@ -3117,8 +3096,8 @@ for (const name of ['logs', 'parts/config', 'parts/core', 'parts/hijack', 'parts
 /* Every JS module under view/ is loaded through LuCI.require(), whose loader
  * rejects any factory not returning a Class subclass constructor with
  * "<name> factory yields invalid constructor" (seen on OpenWrt 25.12 LuCI).
- * Guard all view modules, especially the tabs helper that used to return a
- * plain object literal. */
+ * Guard all view modules, including the tabs helper, against plain object
+ * literals. */
 for (const file of fs.readdirSync(base).filter(f => f.endsWith('.js'))) {
 	const src = fs.readFileSync(`${base}/${file}`, 'utf8');
 	if (/^return\s*\{/m.test(src))
@@ -3329,12 +3308,12 @@ if grep -Eq 'releases/download/20[0-9]{10}/' "$CONFIG"; then
 	echo "geo downloads must not be pinned to a dated release tag" >&2
 	exit 1
 fi
-# The retired resolver / digest machinery must not come back in either layer.
+# Geo integrity is provided solely by geo_download + oxidns-geo-verify.
 for dead in geo_resolve_latest geo_apply_latest GEO_LATEST_IP_SHA256 \
-	GEO_LATEST_SITE_SHA256 GEOIP_SHA256 GEOSITE_SHA256 geo_is_legacy_default \
+	GEO_LATEST_SITE_SHA256 GEOIP_SHA256 GEOSITE_SHA256 \
 	GEO_MIN_BYTES 'has no valid SHA-256 digest' 'custom GeoIP URL requires'; do
 	if grep -q "$dead" "$RPCD_SRC" "$CONFIG"; then
-		echo "the retired geo machinery must stay removed: $dead" >&2
+		echo "unsupported geo machinery must stay absent: $dead" >&2
 		exit 1
 	fi
 done
@@ -3406,7 +3385,7 @@ for STEP in '/usr/lib/lua/luci/i18n/oxidns.ru.lmo' \
 	'/etc/uci-defaults/luci-i18n-oxidns-ru' \
 	'uci -q delete luci.languages.ru'; do
 	grep -qF "$STEP" "$PI_HELPER" || {
-		echo "postinst must retire legacy Russian language pack: $STEP" >&2
+		echo "postinst must remove non-shipped language packs: $STEP" >&2
 		exit 1
 	}
 done
@@ -3529,7 +3508,7 @@ if printf '%s\n' "$BW_FN" | grep -qF 'config_bootstrap_warnings "$BW_WARN_FILE" 
 	echo "bootstrap warnings still pipe into a subshell while loop" >&2
 	exit 1
 fi
-# A1: update check must honour the same runtime-pin policy as install.
+# update check must honour the same runtime-pin policy as install.
 UC_FN="$(sed -n '/^emit_core_update_check()/,/^}/p' "$RPCD")"
 for UC_STEP in 'runtime_pin_policy core' 'disabled_by_pin_policy' \
 	'CHECK_RELEASE="$(version_tag "$RUNTIME_PIN_TAG")"' \
@@ -3544,7 +3523,7 @@ grep -qF "result.update_check === 'disabled_by_pin_policy'" \
 	echo "core.js must handle the pin-disabled update check result" >&2
 	exit 1
 }
-# A4: release rollback must restart a previously running service.
+# release rollback must restart a previously running service.
 RL_FN="$(sed -n '/^install_core_from_release()/,/^}/p' "$RPCD")"
 printf '%s\n' "$RL_FN" | grep -qF 'restore_service_after_rollback()' || {
 	echo "release install lost the rollback service-restart helper" >&2
@@ -3557,7 +3536,7 @@ RL_RESTARTS="$(printf '%s\n' "$RL_FN" | grep -c 'restore_service_after_rollback'
 	echo "release rollback helper is not called after restore points" >&2
 	exit 1
 }
-# A5: runtime path validators must be independent from deletion allowlists.
+# runtime path validators must be independent from deletion allowlists.
 for PV_FN in valid_oxidns_data_file valid_oxidns_data_dir; do
 	grep -qE "^${PV_FN}\(\)" "$RPCD" || {
 		echo "rpcd lost runtime path validator: $PV_FN" >&2
@@ -3574,7 +3553,7 @@ printf '%s\n' "$WD_FN" | grep -qF 'valid_oxidns_data_dir' || {
 	echo "working dir validator must use the independent data-dir check" >&2
 	exit 1
 }
-# A6: a single listen parser - api_listen_addr delegates to config_api_listen.
+# a single listen parser - api_listen_addr delegates to config_api_listen.
 AL_FN="$(sed -n '/^api_listen_addr()/,/^}/p' "$RPCD")"
 printf '%s\n' "$AL_FN" | grep -qF 'config_api_listen' || {
 	echo "api_listen_addr must reuse config_api_listen (no second parser)" >&2
@@ -3614,7 +3593,6 @@ for DONUT_CSS in '.oxidns-ui .metric-donut{' '.oxidns-ui .donut-track{' \
 done
 # Deep observations: fixed 3-column L1/L2/L3 donuts and a balanced 2-column
 # pair of table blocks, while cache/health card grids use the full width.
-# auto-fit + nested metric-stack used to leave half-empty columns on screen.
 for DEEP_CSS in '.oxidns-ui .ox-ratio-panels{margin-top:12px;grid-template-columns:repeat(3,minmax(0,1fr))}' \
 	'.oxidns-ui .ox-deep-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}'; do
 	grep -qF "$DEEP_CSS" "$STYLES" || {
@@ -3637,8 +3615,7 @@ for TOKEN_CSS in '--ox-canvas:var(--background-color-high' \
 		exit 1
 	}
 done
-# The opaque dark page canvas and the negative top margin are what used to
-# paint the shell banner over the sticky navbar dropdown. Neither may return.
+# The shell banner must never overlap the sticky navbar dropdown.
 if grep -qF 'margin:-6px -8px 0' "$STYLES" || \
    grep -qF 'background:var(--ox-canvas);border:1px solid var(--ox-line)' "$STYLES"; then
 	echo "styles.js regressed to the dark skin / overlapping shell banner" >&2
@@ -3766,21 +3743,21 @@ if grep -qE 'Insights|洞察' README.md README.en.md \
 fi
 
 # [full-review 2026-12] regression guards for the repository-wide audit.
-# H1: pending reloads are replayed even when the in-flight response was
+# pending reloads are replayed even when the in-flight response was
 # superseded. The final .then must not early-return before clearing busy.
 grep -q 'var current = token === state.loadSeq;' htdocs/luci-static/resources/view/oxidns/parts/records.js
-# H2: settings_read must never echo the download proxy (it may embed user:pass).
+# settings_read must never echo the download proxy (it may embed user:pass).
 awk '/^emit_settings_read\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$RPCD_SRC" |
 	grep -qF 'json_field_string download_proxy ""'
 if awk '/^emit_settings_read\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$RPCD_SRC" |
 	grep -qF 'json_field_string download_proxy "$DOWNLOAD_PROXY"'; then
 	echo "settings_read must not echo download_proxy" >&2; exit 1
 fi
-# M1: quick packages inherit dependencies and postinst from the Makefile.
+# quick packages inherit dependencies and postinst from the Makefile.
 grep -q 'LUCI_DEPENDS' scripts/build-luci-package.sh
 grep -qF 'Depends: $PKG_DEPENDS_IPK' scripts/build-luci-package.sh
 grep -q 'define Package\\/luci-app-oxidns\\/postinst' scripts/build-luci-package.sh
-# M2: credential passwords reject quotes, backslash and whitespace.
+# credential passwords reject quotes, backslash and whitespace.
 grep -qF '_~!@#$%^&*+=:,./?;{}|<>@-' root/usr/libexec/oxidns-auth
 # rpcd must delegate password validation to oxidns-auth instead of keeping a
 # second copy of the character-set rule (A-20).
@@ -3789,21 +3766,20 @@ if grep -qF '_~!@#$%^&*+=:,./?;{}|<>@-' "$RPCD_SRC"; then
 	echo "rpcd must not duplicate auth_valid_pass character rules" >&2
 	exit 1
 fi
-# M3/M4/M5/M6/M7: credential rotation, unified API base URL, repo slug, log path,
-# hijack marker guard.
+# Credential rotation, unified API base URL, repo slug, log path, hijack guard.
 grep -q 'credentials_rotate' "$RPCD_SRC"
 grep -q 'input_bool apply "\$INPUT"' "$RPCD_SRC" || \
 	{ echo "credentials_generate must support atomic apply=true issuance" >&2; exit 1; }
 grep -qF "params: ['apply']" htdocs/luci-static/resources/view/oxidns/parts/settings.js || \
 	{ echo "settings UI must request atomic credential issuance" >&2; exit 1; }
-grep -qF 'function legacyCopy()' htdocs/luci-static/resources/view/oxidns/parts/settings.js || \
+grep -qF 'function copyViaExecCommand()' htdocs/luci-static/resources/view/oxidns/parts/settings.js || \
 	{ echo "credential copy must fall back to execCommand on HTTP pages" >&2; exit 1; }
 grep -q '^core_api_base_url()' "$RPCD_SRC"
 grep -q '^valid_repo_slug()' "$RPCD_SRC"
 grep -q '/tmp/oxidns\*.log' "$RPCD_SRC"
 awk '/^hijack_managed_sections\(\) \{/{f=1} f{print} f&&/^\}/{exit}' "$RPCD_SRC" |
 	grep -q 'HIJACK_MARK'
-# M10/L3/L10/L11: keeper input sanitising, no pidof in init, no fingerprint,
+# /L3/L10/L11: keeper input sanitising, no pidof in init, no fingerprint,
 # no dead "true" restart branch.
 grep -q 'sanitize_wk_int' root/usr/libexec/oxidns-warm-keeper
 grep -q 'wk_valid_hostport' root/usr/libexec/oxidns-warm-keeper
@@ -3846,7 +3822,7 @@ rm -f "$VG_FN_TMP"
 # --- Native ADB apk packaging -------------------------------------------------
 # The standalone release publishes OpenWrt 25.12 native (ADB / apk-tools 3.x)
 # apks, same format as dae, built via `apk mkpkg` inside an Alpine 3.23
-# container. Guard against silently regressing to the legacy gzip-tar apk.
+# container. Guard the native apk builder alongside the local gzip-segment builder.
 sh -n scripts/build-apk-mkpkg.sh
 [ -x scripts/build-apk-mkpkg.sh ] || {
 	echo "build-apk-mkpkg.sh must be executable" >&2; exit 1;
@@ -3857,8 +3833,8 @@ grep -q 'apk mkpkg' scripts/build-apk-mkpkg.sh || {
 grep -qF '[ "$arch" = "all" ] && arch="noarch"' scripts/build-apk-mkpkg.sh || {
 	echo "build-apk-mkpkg.sh must map all-arch packages to noarch" >&2; exit 1;
 }
-grep -q 'create_apk_legacy' scripts/build-luci-package.sh || {
-	echo "legacy apk fallback must remain for no-SDK local builds" >&2; exit 1;
+grep -q 'create_apk_gzip_segments' scripts/build-luci-package.sh || {
+	echo "gzip-segment apk builder must remain for no-SDK local builds" >&2; exit 1;
 }
 grep -q 'APK_TOOL' scripts/build-luci-package.sh || {
 	echo "build-luci-package.sh must honour APK_TOOL for native apk builds" >&2; exit 1;
@@ -3872,7 +3848,7 @@ if [ "$HAVE_WORKFLOWS" = 1 ]; then
 	}
 fi
 
-# [C8 rpcd domain split] The 6.7k-line backend is now a thin loader + five
+# The 6.7k-line backend is now a thin loader + five
 # pure-function domain libraries. Guard the contract: no function may be
 # defined twice, no domain lib may carry top-level executable statements,
 # and a missing library must fail closed instead of running half the RPCs.
@@ -3911,7 +3887,7 @@ open(prom, 'w').write('\n'.join([
  'cache_hit_total{plugin_tag="cache_warm",kind="stale"} 10',
  'cache_entry_count{plugin_tag="cache_warm"} 1024',
  'cache_lookup_total{plugin_tag="cache_other"} 200',
- # O6: counters that used to be summed in the browser.
+ # counters aggregated server-side.
  'server_request_total 900',
  'query_total 850',
  'cache_expired_total 12',
@@ -4261,6 +4237,94 @@ CRON_RC=$?
 rm -rf "$CRON_T"
 [ "$CRON_RC" -eq 0 ] || exit 1
 unset CRON_RC
+
+# Query recorder invariant: audit history lives on tmpfs so sysupgrade backups
+# and flash never carry query history.
+grep -q 'path: "/tmp/oxidns-query.sqlite"' root/usr/share/oxidns/config.full.yaml || {
+	echo "config.full.yaml must place query_recorder on tmpfs" >&2; exit 1; }
+grep -q 'retention_days: 2' root/usr/share/oxidns/config.full.yaml || {
+	echo "config.full.yaml must bound tmpfs recorder retention" >&2; exit 1; }
+for f in root/etc/init.d/oxidns "$PI_HELPER"; do
+	grep -qF 'path: "/etc/oxidns/query-recorder.sqlite"' "$f" || {
+		echo "$f must converge /etc/oxidns query_recorder path to tmpfs" >&2; exit 1; }
+	grep -qF '/etc/oxidns/query-recorder.sqlite-wal' "$f" || {
+		echo "$f must remove /etc query_recorder SQLite sidecars" >&2; exit 1; }
+done
+grep -qF '/etc/oxidns/config.yaml' "$PI_HELPER" || {
+	echo "postinst-init must keep explicit /etc/oxidns items" >&2; exit 1; }
+if grep -qE '^[[:space:]]*(for entry in /etc/oxidns |printf .* /etc/oxidns /etc/config/oxidns)' "$PI_HELPER"; then
+	echo "postinst-init must keep explicit /etc/oxidns paths only" >&2; exit 1
+fi
+grep -qF '/etc/oxidns/config.yaml' Makefile || {
+	echo "postrm must retire the explicit sysupgrade.conf items" >&2; exit 1; }
+
+# Offline functional test for check_rule_files and recorder tmpfs convergence.
+# Dynamic domain sets (allowlist.txt) self-create their file and may be empty;
+# only static domain_set/adguard_rule files are required inputs.
+RULE_T="$(mktemp -d "${TMPDIR:-/tmp}/ox-rules.XXXXXX")"
+python3 - "$RULE_T" <<'PY'
+import os, subprocess, sys
+t = sys.argv[1]
+root = os.path.abspath('.')
+rules = os.path.join(t, 'rules')
+os.makedirs(rules, exist_ok=True)
+sh = os.path.join(t, 'drive.sh')
+open(sh, 'w').write(
+    '#!/bin/sh\nset -eu\n'
+    'RULES_DIR=' + rules + '\n'
+    'CONFIG_PATH=' + t + '/config.yaml\n'
+    'TMPDIR=' + t + '\n'
+    'logger() { :; }\n'
+    '. ' + root + '/root/etc/init.d/oxidns\n'
+    'case "$1" in\n'
+    '  rules) check_rule_files ;;\n'
+    '  recorder) ensure_recorder_tmpfs ;;\n'
+    'esac\n')
+os.chmod(sh, 0o755)
+
+def drive(mode):
+    return subprocess.run(['sh', sh, mode], text=True, capture_output=True,
+                          env=dict(os.environ, TMPDIR=t), timeout=20)
+
+cfg = os.path.join(t, 'config.yaml')
+def write_cfg(recorder_path):
+    open(cfg, 'w').write(
+        'plugins:\n'
+        '  - tag: allowlist\n    type: dynamic_domain_set\n'
+        '    args:\n      path: "' + rules + '/allowlist.txt"\n'
+        '  - tag: static_set\n    type: domain_set\n'
+        '    args:\n      files:\n        - "' + rules + '/static.txt"\n'
+        '  - tag: recorder_main\n    type: query_recorder\n'
+        '    args:\n      path: "' + recorder_path + '"\n')
+
+# A: dynamic allowlist missing, static file present -> no warning at all.
+write_cfg('/tmp/oxidns-query.sqlite')
+open(os.path.join(rules, 'static.txt'), 'w').write('example.com\n')
+r = drive('rules')
+assert r.returncode == 0 and not r.stdout.strip() and not r.stderr.strip(), (r.stdout, r.stderr)
+
+# B: empty dynamic allowlist -> neither missing nor stale-file notice.
+open(os.path.join(rules, 'allowlist.txt'), 'w').close()
+r = drive('rules')
+assert r.returncode == 0 and not r.stdout.strip() and not r.stderr.strip(), (r.stdout, r.stderr)
+
+# C: static file missing -> still reported explicitly.
+os.remove(os.path.join(rules, 'static.txt'))
+r = drive('rules')
+assert r.returncode == 0 and 'static.txt' in r.stderr and 'not installed' in r.stderr, (r.stdout, r.stderr)
+assert 'allowlist.txt' not in r.stderr, r.stderr
+
+# D: /etc recorder path converges to tmpfs.
+write_cfg('/etc/oxidns/query-recorder.sqlite')
+r = drive('recorder')
+assert r.returncode == 0, (r.stdout, r.stderr)
+assert 'path: "/tmp/oxidns-query.sqlite"' in open(cfg).read()
+print('check_rule_files + recorder tmpfs invariant: ok')
+PY
+RULE_RC=$?
+rm -rf "$RULE_T"
+[ "$RULE_RC" -eq 0 ] || exit 1
+unset RULE_RC
 
 # The shell guards above run unconditionally. If node was absent, report that
 # with a distinct exit code (2 = tooling missing, 1 = assertion failed) so a

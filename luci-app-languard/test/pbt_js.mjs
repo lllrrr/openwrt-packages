@@ -18,6 +18,40 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const RESOURCES_DIR = path.join(REPO_ROOT, 'luci-theme-zora/htdocs/luci-static/resources');
 const CASCADE_CSS_PATH = path.join(REPO_ROOT, 'luci-theme-zora/htdocs/luci-static/zora/cascade.css');
 
+const SETTINGS_BUNDLE_FILES = [
+	'zora/settings.js',
+	'zora/settings/shared.js',
+	'zora/settings/appearance.js',
+	'zora/settings/guard.js',
+	'zora/settings/feeds.js',
+	'zora/settings/modules.js',
+	'zora/settings/qos.js',
+	'zora/settings/wg.js',
+	'zora/settings/notify.js',
+	'zora/settings/system.js',
+	'zora/settings/logs.js'
+];
+const OVERVIEW_BUNDLE_FILES = [
+	'view/zora/overview.js',
+	'zora/overview/format.js',
+	'zora/overview/bento.js',
+	'zora/overview/time_slice.js',
+	'zora/overview/trend_drawer.js',
+	'zora/overview/icon_picker.js',
+	'zora/overview/inspector_apps.js',
+	'zora/overview/inspector_endpoints.js',
+	'zora/overview/inspector_flows_history.js',
+	'zora/overview/inspector.js'
+];
+
+function readSettingsBundleSrc() {
+	return SETTINGS_BUNDLE_FILES.map((rel) => fs.readFileSync(path.join(RESOURCES_DIR, rel), 'utf8')).join('\n');
+}
+
+function readOverviewBundleSrc() {
+	return OVERVIEW_BUNDLE_FILES.map((rel) => fs.readFileSync(path.join(RESOURCES_DIR, rel), 'utf8')).join('\n');
+}
+
 const PBT_SEED = parseInt(process.env.PBT_SEED || '20261226', 10) || 20261226;
 const PBT_RUNS = Math.max(1, parseInt(process.env.PBT_RUNS || '100', 10) || 100);
 
@@ -161,6 +195,19 @@ function check(name, fn) {
 	}
 }
 
+async function checkAsync(name, fn) {
+	try {
+		await fn();
+		totalPass++;
+		console.log(`PASS ${name}`);
+	} catch (err) {
+		totalFail++;
+		const msg = err && err.message ? err.message : String(err);
+		failures.push({ name, msg });
+		console.log(`FAIL ${name}: ${msg}`);
+	}
+}
+
 function forall(name, gen, prop, opts = {}) {
 	const runs = opts.runs || PBT_RUNS;
 	const edgeCases = Array.isArray(opts.edgeCases) ? opts.edgeCases : [];
@@ -250,6 +297,70 @@ function makeFakeElement(tag = 'div') {
 	};
 }
 
+function createFakeTimers() {
+	let now = 0;
+	let seq = 0;
+	const tasks = new Map();
+	function setTimeoutFn(fn, ms) {
+		const id = ++seq;
+		tasks.set(id, { fn, due: now + Math.max(0, Number(ms) || 0) });
+		return id;
+	}
+	function clearTimeoutFn(id) {
+		tasks.delete(id);
+	}
+	function advance(ms) {
+		now += Math.max(0, Number(ms) || 0);
+		while (true) {
+			const due = [...tasks.entries()].filter(([, t]) => t.due <= now).sort((a, b) => a[1].due - b[1].due);
+			if (!due.length) break;
+			const [id, task] = due[0];
+			tasks.delete(id);
+			task.fn();
+		}
+	}
+	return {
+		setTimeout: setTimeoutFn,
+		clearTimeout: clearTimeoutFn,
+		advance,
+		pendingCount: () => tasks.size
+	};
+}
+
+async function flushMicrotasks(rounds = 10) {
+	for (let i = 0; i < rounds; i++) await Promise.resolve();
+}
+
+function deferred() {
+	let resolve, reject;
+	const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+	return { promise, resolve, reject };
+}
+
+function installTestEventBus(ctx) {
+	const listeners = new Map();
+	ctx.addEventListener = function(type, fn) {
+		if (!listeners.has(type)) listeners.set(type, []);
+		listeners.get(type).push(fn);
+	};
+	ctx.removeEventListener = function(type, fn) {
+		const arr = listeners.get(type);
+		if (!arr) return;
+		const idx = arr.indexOf(fn);
+		if (idx >= 0) arr.splice(idx, 1);
+	};
+	ctx.dispatchEvent = function(ev) {
+		const arr = (listeners.get(ev && ev.type) || []).slice();
+		for (const fn of arr) fn(ev);
+		return true;
+	};
+	return {
+		listeners,
+		fire(type, detail) { return ctx.dispatchEvent({ type, detail }); },
+		count(type) { return (listeners.get(type) || []).length; }
+	};
+}
+
 function createLuciSandbox(opts = {}) {
 	const storageMap = new Map();
 	const docEl = makeFakeElement('html');
@@ -276,6 +387,7 @@ function createLuciSandbox(opts = {}) {
 		removeEventListener() {}
 	};
 
+	const lazyRequires = [];
 	const ctxObj = {
 		console,
 		document,
@@ -301,7 +413,14 @@ function createLuciSandbox(opts = {}) {
 		L: {
 			env: { lang: 'zh_cn' },
 			resource(p) { return '/luci-static/resources/' + p; },
-			url(p) { return '/cgi-bin/luci/' + p; }
+			url(p) { return '/cgi-bin/luci/' + p; },
+			require(modName) {
+				lazyRequires.push(modName);
+				if (typeof opts.requireHandler === 'function') {
+					return Promise.resolve().then(() => opts.requireHandler(modName));
+				}
+				return Promise.resolve().then(() => load(modName));
+			}
 		},
 		matchMedia() { return { matches: false, addEventListener() {}, removeEventListener() {} }; },
 		addEventListener() {},
@@ -322,6 +441,65 @@ function createLuciSandbox(opts = {}) {
 	const vmCtx = vm.createContext(ctxObj);
 
 	function extendClass(proto) {
+		if (opts.protoExtend === 'demo_constructor') {
+			var DemoParent = this && this.prototype ? this : function DemoBase() {};
+			function DemoSub() {
+				if (this && typeof this.__init__ === 'function') return this.__init__.apply(this, arguments);
+			}
+			DemoSub.prototype = Object.create(DemoParent.prototype || Object.prototype);
+			DemoSub.prototype.constructor = DemoSub;
+			DemoSub.extend = extendClass;
+			DemoSub.instantiate = function(args) {
+				var inst = Object.create(DemoSub.prototype);
+				if (typeof inst.__init__ === 'function') inst.__init__.apply(inst, args || []);
+				return inst;
+			};
+			DemoSub.singleton = function(props) {
+				var obj = Object.create(DemoSub.prototype);
+				if (props) Object.assign(obj, props);
+				return obj;
+			};
+			if (proto && typeof proto === 'object') Object.assign(DemoSub.prototype, proto);
+			return DemoSub;
+		}
+		if (opts.protoExtend === 'object_create') {
+			const spec = Object.create(this);
+			if (proto && typeof proto === 'object') {
+				Object.defineProperties(spec, Object.getOwnPropertyDescriptors(proto));
+			}
+			return Object.create(spec);
+		}
+		if (opts.protoExtend === 'luci_class') {
+			const baseProto = Object.create(Object.prototype);
+			baseProto.__init__ = function() {};
+			baseProto.__name__ = 'LuCI.baseclass';
+			baseProto.__base__ = null;
+			baseProto.super = function() {};
+			baseProto.extend = extendClass;
+			baseProto.instantiate = function() { return Object.create(this); };
+			baseProto.singleton = function(p) { return extendClass.call(this, p); };
+			baseProto.isSubclass = function() { return false; };
+			baseProto.varargs = function() { return []; };
+			baseProto.call = function() {};
+			baseProto.apply = function() {};
+			baseProto.bind = function() {};
+			function SubClass() {
+				this._luciInst = true;
+			}
+			SubClass.prototype = Object.create(baseProto);
+			SubClass.prototype.constructor = SubClass;
+			if (proto && typeof proto === 'object') {
+				// Mirror OpenWrt LuCI Class.extend: Object.create defaults enumerable:false, configurable:false.
+				const descs = {
+					__id__: { value: 1, writable: false, enumerable: false, configurable: false }
+				};
+				for (const k of Object.keys(proto)) {
+					descs[k] = { value: proto[k], writable: true, enumerable: false, configurable: false };
+				}
+				Object.defineProperties(SubClass.prototype, descs);
+			}
+			return new SubClass();
+		}
 		const obj = Object.create(this);
 		if (proto && typeof proto === 'object') {
 			Object.defineProperties(obj, Object.getOwnPropertyDescriptors(proto));
@@ -426,7 +604,7 @@ function createLuciSandbox(opts = {}) {
 		return result;
 	}
 
-	return { load, ctx: ctxObj, storageMap };
+	return { load, ctx: ctxObj, storageMap, lazyRequires };
 }
 
 // ============================================================================
@@ -1484,10 +1662,11 @@ check('P6.6a Every Zora JS module under resources/ exports baseclass.extend(...)
 			/^['"]require\s+(?:baseclass|view)['"];?\s*$/m,
 			`${rel} must declare 'require baseclass' or 'require view'`
 		);
-		assert.match(
-			src,
-			/\nreturn\s+(?:baseclass|view)\.extend\(/,
-			`${rel} must export return baseclass.extend(...) or return view.extend(...)`
+		const directExport = /\nreturn\s+(?:baseclass|view)\.extend\(/.test(src);
+		const assignedExport = /\nvar\s+([A-Za-z_$][\w$]*)\s*=\s*(?:baseclass|view)\.extend\([\s\S]*?\nreturn\s+\1\s*;/.test(src);
+		assert.ok(
+			directExport || assignedExport,
+			`${rel} must export baseclass.extend(...) or view.extend(...) (returned directly or via assigned module var)`
 		);
 
 		const modName = rel.replace(/\.js$/, '').replace(/\//g, '.');
@@ -1746,7 +1925,7 @@ check('P6.8b Flows app badge is the classify/reclassify button; separate row but
 });
 
 check('P6.9a Space-saving UI: History/Security/Domains/Topology/Real-Time', () => {
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const proxySrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/proxy_map.js'), 'utf8');
 	const liveSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/live_chart.js'), 'utf8');
@@ -1784,7 +1963,7 @@ check('P6.9a Space-saving UI: History/Security/Domains/Topology/Real-Time', () =
 });
 
 check('P6.9b Space-saving UI: Curfew/QoS/Flows overflow menu', () => {
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	// #11 Curfew: compact edit icon, quiet status text, no colored pill stack
@@ -1819,7 +1998,7 @@ check('P6.10a No undefined Ltxt() helper calls in standalone widget modules', ()
 });
 
 check('P6.10d Gateway 4 action buttons use strict 1-row 4-column grid with compact spacing', () => {
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	assert.ok(overviewSrc.includes("E('div', { 'class': 'orb-quick-row' }, ["), 'Gateway quick row container missing');
 	for (const act of ['ipv6', 'panic', 'sync', 'adblock']) {
@@ -1835,7 +2014,7 @@ check('P6.10d Gateway 4 action buttons use strict 1-row 4-column grid with compa
 });
 
 check('P6.10e Apps device mode #10A uses inline micro app icons instead of second-row wide chips', () => {
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	assert.ok(overviewSrc.includes('/* space #10A:'), '#10A marker missing');
 	assert.ok(overviewSrc.includes('zora-apps-inline-icons') && overviewSrc.includes('zora-apps-inline-ico'), 'inline app icon strip missing');
@@ -1853,7 +2032,7 @@ check('P6.10e Apps device mode #10A uses inline micro app icons instead of secon
 
 check('P6.10c DNS/Flows log links sit at end of single .bento-body scroller (no nested list scroll)', () => {
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	assert.ok(/E\('div', \{ 'class': 'bento-body', id: bodyId \}\)/.test(widgetsSrc), 'widget shell body must be the single .bento-body scroller');
 	assert.ok(widgetsSrc.includes("}).join('') + '</div>' + cardLogLinkHtml('flows');"), 'Flows log link must follow .zora-lf-list inside #zora-lf-body');
@@ -1917,9 +2096,9 @@ check('P6.11a Polling cadence tiers/defaults and capability-gated 1s sampling ar
 	assert.equal(zrpc.getPollIntervalSec(), 1, 'stored 1s is effective when v4 capability is confirmed');
 	sandbox.storageMap.delete(pollKey);
 
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
 	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
 	assert.ok(rpcSrc.includes("'want_1s'") && rpcSrc.includes('setLive1sSupport'), 'rpc.js must expose v4 want_1s demand and capability gate');
@@ -1932,7 +2111,7 @@ check('P6.11a Polling cadence tiers/defaults and capability-gated 1s sampling ar
 });
 
 check('P6.11b Clients total live speed sits right-aligned on bottom split row; header capsule stays iface+mode', () => {
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	const capStart = overviewSrc.indexOf("'id': 'zora-wan-meta'");
 	assert.ok(capStart > 0, 'Clients header capsule missing');
@@ -1951,7 +2130,7 @@ check('P6.11b Clients total live speed sits right-aligned on bottom split row; h
 check('P6.12 AutoDirect UX copy is plain-language and preserves IDs/RPC actions', () => {
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	assert.ok(i18nSrc.includes("'card.autodirect.title': ['自动直连', 'Auto-Direct']"), 'card title must be 自动直连 / Auto-Direct');
 	assert.ok(i18nSrc.includes("'card.autodirect.badge': ['自动直连', 'Auto-Direct']"), 'card badge must be 自动直连 / Auto-Direct');
@@ -2001,7 +2180,7 @@ check('P6.12 AutoDirect UX copy is plain-language and preserves IDs/RPC actions'
 
 check('P6.13 Full error visibility: AutoDirect banner, Feeds inline error, wrapping error toasts', () => {
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	// AutoDirect: any non-empty last_run.error triggers banner, not only status == failed.
@@ -2058,7 +2237,7 @@ check('P6.14 Curfew UI polish: fixed-height schedule button, locked popover edge
 
 check('P6.15 Three-mode Block Schedules: weekly/monthly/once backend UI, formatting, expired state', () => {
 	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	// rpc.js trailing optional args preserve existing callers while exposing new params.
@@ -2156,7 +2335,7 @@ check('P6.16 Topology drawer triggers: no floating popover, Proxy Egress / Direc
 
 check('P6.18 Overview row-level icon buttons: shared .zora-act-ico, flows/domains/security/groups/autodirect icons', () => {
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	// Shared crisp icon button system + SVG contract.
 	assert.ok(/\.btn-ghost\.is-ico,\s*\.btn-ghost\.is-ico\.zora-act-ico,\s*\.zora-act-ico\s*\{/.test(css), 'shared .btn-ghost.is-ico/.zora-act-ico rule missing');
@@ -2290,7 +2469,7 @@ check('P6.17 Time-Slice drill-down: snapshotslice RPC, click-vs-drag dispatch, d
 	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
 	const liveSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/live_chart.js'), 'utf8');
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	// RPC registration + exported callable.
 	assert.ok(rpcSrc.includes("callSnapshotSlice: ['snapshotslice', 'ts,window_sec']"), 'callSnapshotSlice RPC def missing');
@@ -2335,9 +2514,9 @@ check('P6.17 Time-Slice drill-down: snapshotslice RPC, click-vs-drag dispatch, d
 	assert.ok(widgetsSrc.includes("id: 'zora-wp-pause-btn'") && widgetsSrc.includes('_wpPaused: false') && widgetsSrc.includes("if (this._wpPaused && !this._wpForceRender)") && widgetsSrc.includes('this._wpLiveDirty = true;') && widgetsSrc.includes('self._wpLiveDirty = false; self.updateWanPulse();'), 'Latency pause button/state/_wpPaused guard missing');
 	assert.ok(/syncFreezeBtn\(ov\.byId\('zora-wp-pause-btn'\), this\._wpPaused, '_wpPauseSig'\)/.test(widgetsSrc), 'Latency pause button must reuse syncFreezeBtn states');
 	assert.ok(/svg_pause|SVG_PAUSE/.test(widgetsSrc) && /SVG_PAUSE_ICON/.test(liveSrc), 'pause/play SVG assets missing');
-	assert.ok(liveSrc.includes('zora-lc-chart-head') && liveSrc.includes('zora-wp-ranges zora-lc-ranges') && liveSrc.includes('data-lc-range="') && liveSrc.includes("['3m', '1h', '24h', '7d'].map") && liveSrc.includes('SVG_CALENDAR'), 'Real-Time segmented range toggle + calendar icon missing');
+	assert.ok(liveSrc.includes('zora-lc-chart-head') && liveSrc.includes('zora-wp-ranges zora-lc-ranges') && liveSrc.includes('data-lc-range="') && liveSrc.includes("['3m', '24h'].map") && liveSrc.includes('SVG_CALENDAR'), 'Real-Time segmented range toggle + calendar icon missing');
 	assert.ok(liveSrc.includes("if (act === 'cal') self._openCustomCalPopover(btn);") && liveSrc.includes('else self._setSpan(act);'), 'Real-Time range button handlers missing');
-	assert.ok(liveSrc.includes('zora-lc-cal-presets') && liveSrc.includes("'30d'") && liveSrc.includes("'90d'") && liveSrc.includes("'180d'") && liveSrc.includes("'all'") && liveSrc.includes("zh: '半年'") && liveSrc.includes("zh: '全部'"), 'Real-Time calendar popover quick presets missing');
+	assert.ok(liveSrc.includes('zora-lc-cal-presets') && liveSrc.includes("'1h'") && liveSrc.includes("'7d'") && liveSrc.includes("'30d'") && liveSrc.includes("'90d'") && liveSrc.includes("'180d'") && liveSrc.includes("'all'") && liveSrc.includes("zh: '半年'") && liveSrc.includes("zh: '全部'"), 'Real-Time calendar popover quick presets missing');
 	assert.ok(liveSrc.includes('activeKey = (!this.zoomWindow && quickKeys.indexOf(this.span) !== -1) ? this.span : \'\''), 'Real-Time range active sync missing');
 	assert.ok(!liveSrc.includes("最近 ' + spanMins + ' 分钟") && !liveSrc.includes("Last ' + spanMins + 'm"), 'Real-Time live detail compact span must be removed');
 	assert.ok(widgetsSrc.includes("fmtWpWindowRange(winStart, winEnd, resolution) + ' · ' + resolution") && widgetsSrc.includes('id="zora-wp-zb-range"') && !widgetsSrc.includes('zora-wp-zb-res'), 'Latency zoombar must combine range + resolution into one .zora-zb-badge pill');
@@ -2421,8 +2600,13 @@ check('P6.17 Time-Slice drill-down: snapshotslice RPC, click-vs-drag dispatch, d
 	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-ts-dev-card\s*\{/.test(css), 'hierarchical cards need dark theme styling');
 	// Backend hierarchical schema + history nesting + 1m ring / disk archive assertions.
 	const timesliceSrc = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/timeslice.rs'), 'utf8');
-	const schedulerSrc = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/scheduler.rs'), 'utf8');
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const schedulerDir = path.join(REPO_ROOT, 'zorad/crates/zora-core/src/scheduler');
+	const schedulerSrc = fs.readdirSync(schedulerDir)
+		.filter((f) => f.endsWith('.rs'))
+		.sort()
+		.map((f) => fs.readFileSync(path.join(schedulerDir, f), 'utf8'))
+		.join('\n');
+	const settingsSrc = readSettingsBundleSrc();
 	assert.ok(timesliceSrc.includes('pub const TOP_CLIENT_APPS: usize = 8;') && timesliceSrc.includes('pub const TOP_FLOWS: usize = 50;'), 'TOP_CLIENT_APPS=8 / TOP_FLOWS=50 missing');
 	assert.ok(timesliceSrc.includes('pub struct MinuteSliceRing'), 'MinuteSliceRing missing in timeslice.rs');
 	assert.ok(settingsSrc.includes('timeslice_archive_days') && settingsSrc.includes('zora-sp-ts-archive') && settingsSrc.includes('timeslice_archive'), 'timeslice_archive_days UI/storage wiring missing in settings.js');
@@ -2437,7 +2621,7 @@ check('P6.19 Semantic traffic palettes + multi-WAN/LAN/VLAN colors: CSS light/da
 	const headerSrc = fs.readFileSync('luci-theme-zora/ucode/template/themes/zora/header.ut', 'utf8');
 	const sysauthSrc = fs.readFileSync('luci-theme-zora/ucode/template/themes/zora/sysauth.ut', 'utf8');
 	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const liveChartSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/live_chart.js'), 'utf8');
 	const paletteSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/palette.js'), 'utf8');
 	const rpcRust = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/rpc_write_config.rs'), 'utf8');
@@ -2746,14 +2930,14 @@ check('P6.19 Semantic traffic palettes + multi-WAN/LAN/VLAN colors: CSS light/da
 
 	// 6) Rust PREF_KEYS + strict validators + tests.
 	assert.ok(rpcRust.includes('"palette",') && rpcRust.includes('"palette_custom",') && rpcRust.includes('"iface_colors",') && rpcRust.includes('"site_probes",') && rpcRust.includes('"stun_servers",'), 'PREF_KEYS must export palette keys, site_probes, and stun_servers');
-	assert.ok(rpcRust.includes('const PREF_KEYS: [&str; 19]'), 'PREF_KEYS length must be 19');
+	assert.ok(rpcRust.includes('const PREF_KEYS: [&str; 20]'), 'PREF_KEYS length must be 20');
 	assert.ok(rpcRust.includes('fn is_hex_rgb(s: &str) -> bool') && rpcRust.includes('obj.len() > 32') && rpcRust.includes('"invalid palette_custom"') && rpcRust.includes('"invalid iface_colors"'), 'Rust validation for palette_custom/iface_colors missing');
 	assert.ok(rpcRust.includes('test_prefsset_palette_custom_and_iface_colors_validation'), 'Rust palette validation test missing');
 });
 
 check('P6.22 Bento layout save never poisoned by legacy cadence + immediate Done flush', () => {
 	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	// Hydrate normalizes cadence values back into _remotePrefsCache.
 	for (const pair of [
 		['poll_sec', 'ppNorm'], ['slow_poll_sec', 'spNorm'], ['dns_poll_sec', 'dpNorm'],
@@ -2801,7 +2985,7 @@ check('P6.22 Bento layout save never poisoned by legacy cadence + immediate Done
 check('P6.23 Dashboard header-left 3-tier primitives: live status, unified badge-pill, muted meta, Apps/QoS wrappers', () => {
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const proxySrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/proxy_map.js'), 'utf8');
 	// Live status tier: Latency + Domains use .zora-card-status + .zora-status-dot (no bespoke pill box).
 	assert.ok(widgetsSrc.includes("'class': 'zora-card-status', id: 'zora-wp-grade'") && widgetsSrc.includes("E('span', { 'class': 'zora-status-dot', 'aria-hidden': 'true' })") && widgetsSrc.includes("gradeEl.className = 'zora-card-status'"), 'Latency #zora-wp-grade must use .zora-card-status + dot');
@@ -2829,7 +3013,7 @@ check('P6.23 Dashboard header-left 3-tier primitives: live status, unified badge
 });
 
 check('P6.24 AutoDirect excluded domains searchable table: no textarea, search, normalize/dedup, remove, dirty, array payload', () => {
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	// Textarea replaced by structured searchable table/list.
@@ -2869,7 +3053,7 @@ check('P6.24 AutoDirect excluded domains searchable table: no textarea, search, 
 
 check('P6.25 Apps custom date calendar + AutoDirect manual policy group route_to', () => {
 	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	assert.ok(rpcSrc.includes("callAppStats: ['appstats', 'range,start,end']"), 'callAppStats must accept start/end');
@@ -2917,15 +3101,12 @@ check('P6.26 Optional Liquid Glass surface: SSR seed, pre-paint hydration, Light
 	const rtBlurOff = rules.some((r) => /prefers-reduced-transparency:\s*reduce/i.test(r.media) && r.selectors.some((s) => s.includes('html[data-zora-surface="liquid"]')) && /none/i.test(r.decls['backdrop-filter'] || ''));
 	assert.ok(rtBlurOff, 'prefers-reduced-transparency must explicitly disable backdrop-filter on liquid surfaces');
 
-	// 4) Backend PREF_KEYS (Rust + Lua) and UI controls (menu-zora.js + settings.js) wire "surface".
+	// 4) Backend PREF_KEYS (Rust) and UI controls (menu-zora.js + settings.js) wire "surface".
 	const rpcRust = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/rpc_write_config.rs'), 'utf8');
-	const appsLua = fs.readFileSync(path.join(REPO_ROOT, 'root/usr/lib/lua/zora/apps.lua'), 'utf8');
 	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const rustPrefKeysMatch = rpcRust.match(/const\s+PREF_KEYS:\s*\[&str;\s*\d+\]\s*=\s*\[[\s\S]*?\];/);
 	assert.ok(rustPrefKeysMatch && rustPrefKeysMatch[0].includes('"surface"'), 'rpc_write_config.rs PREF_KEYS must include "surface"');
-	const luaPrefKeysMatch = appsLua.match(/local\s+PREF_KEYS\s*=\s*\{[^}]*\}/);
-	assert.ok(luaPrefKeysMatch && /\bsurface\s*=\s*true\b/.test(luaPrefKeysMatch[0]), 'apps.lua PREF_KEYS must include surface = true');
 	assert.ok(menuSrc.includes('data-zora-set-surface'), 'menu-zora.js must wire data-zora-set-surface');
 	assert.ok(settingsSrc.includes('data-set-surface'), 'settings.js must wire data-set-surface');
 });
@@ -2934,9 +3115,9 @@ check('P6.27 Multi-core Auto-Direct UI: callAutoDirectStatus, Mihomo/sing-box i1
 	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
 	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const proxySrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/proxy_map.js'), 'utf8');
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 
 	// 1) rpc.js declares callAutoDirectStatus
 	assert.ok(rpcSrc.includes("callAutoDirectStatus: ['autodirectstatus', '', 1]"), 'rpc.js must declare callAutoDirectStatus');
@@ -3064,7 +3245,7 @@ check('P6.27 Multi-core Auto-Direct UI: callAutoDirectStatus, Mihomo/sing-box i1
 
 check('P6.28 Multi-core Auto-Direct P2 hardening: numeric sing-box version check, badge precedence, mounted-rejected guide & callAutoDirectStatus wiring', () => {
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const sb = createLuciSandbox();
 	const sbI18n = sb.load('zora.i18n');
 	const sbWidgets = sb.load('zora.widgets');
@@ -3209,7 +3390,7 @@ check('P6.28 Multi-core Auto-Direct P2 hardening: numeric sing-box version check
 });
 
 check('P6.29 Desktop wide-screen Settings layouts (feeds, qos master-detail, system balanced stacks, wg auto-fit)', () => {
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 
 	// 1) Feeds tab: 2-col zora-settings-grid, orphan single-preset full-width guard, 2-row feed form, full-width feed list
@@ -3267,12 +3448,12 @@ check('P6.29 Desktop wide-screen Settings layouts (feeds, qos master-detail, sys
 	assert.ok(/\.zora-tunnel-grid\s*\{[^}]*repeat\(auto-fit,\s*minmax\(250px,\s*1fr\)\)/.test(css), 'cascade.css .zora-tunnel-grid must use auto-fit minmax(250px, 1fr)');
 });
 
-check('P6.30 Scheme C Time-Slice 3-tier slider UI, archive-lock hot hours, unified borderless budget & Lua parity', () => {
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+check('P6.30 Scheme C Time-Slice 3-tier slider UI, archive-lock hot hours, unified borderless budget & Rust parity', () => {
+	const settingsSrc = readSettingsBundleSrc();
+	const overviewSrc = readOverviewBundleSrc();
 	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
-	const jsonLua = fs.readFileSync(path.join(REPO_ROOT, 'root/usr/lib/lua/zora/json.lua'), 'utf8');
+	const stateRs = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/state.rs'), 'utf8');
 
 	// 1) settings.js: all 12 general + 4 Time-Slice sliders, 3-option bsec segmented pill, archive-disables-hot-hours, unified borderless .zora-sp-budget
 	assert.ok(settingsSrc.includes('class="zora-ts-cfg-box"') && settingsSrc.includes('id="zora-ts-cfg-box"'), 'settings.js must render .zora-ts-cfg-box sub-panel');
@@ -3369,12 +3550,12 @@ check('P6.30 Scheme C Time-Slice 3-tier slider UI, archive-lock hot hours, unifi
 		'cascade.css must define .zora-sp-slider-field, .zora-sp-range, .zora-ts-bsec-seg, borderless .zora-sp-budget, 3px .zora-ts-meter, and remove nested .zora-ts-calc-card'
 	);
 
-	// 4) json.lua: policy defaults, bounds & 10|30|60 snap parity
+	// 4) state.rs: policy defaults, bounds & 10|30|60 snap parity
 	for (const k of ['timeslice_2s_minutes', 'timeslice_bucket_sec', 'timeslice_1m_hours', 'timeslice_1m_max_flows', 'timeslice_archive_days', 'dns_log_max_rows', 'flow_log_max_rows']) {
-		assert.ok(jsonLua.includes(k), `json.lua missing policy field "${k}"`);
+		assert.ok(stateRs.includes(k), `state.rs missing policy field "${k}"`);
 	}
-	assert.ok(/timeslice_2s_minutes\s*=\s*5/.test(jsonLua) && /timeslice_2s_minutes\s*=\s*\{\s*5,\s*60\s*\}/.test(jsonLua), 'json.lua timeslice_2s_minutes default=5 bounds=5..60');
-	assert.ok(/timeslice_bucket_sec\s*=\s*60/.test(jsonLua) && /timeslice_bucket_sec\s*=\s*\{\s*10,\s*60\s*\}/.test(jsonLua) && jsonLua.includes('out.timeslice_bucket_sec = 30'), 'json.lua timeslice_bucket_sec default=60 bounds=10..60 with 10|30|60 snap');
+	assert.ok(/timeslice_2s_minutes:\s*5/.test(stateRs) && stateRs.includes('normalize_timeslice_bucket_sec'), 'state.rs must define timeslice_2s_minutes default=5 and normalize_timeslice_bucket_sec');
+	assert.ok(/timeslice_bucket_sec:\s*60/.test(stateRs), 'state.rs must define timeslice_bucket_sec default=60');
 
 	// 5) i18n.js: Scheme C, slider readouts & unified budget symmetric zh/en keys present
 	for (const key of [
@@ -3397,7 +3578,7 @@ check('P6.30 Scheme C Time-Slice 3-tier slider UI, archive-lock hot hours, unifi
 });
 
 check('P6.31 Polling-interval label honesty for Gateway slowPollSec & Domains dns_poll_sec', () => {
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
 
@@ -3449,7 +3630,7 @@ check('P6.31 Polling-interval label honesty for Gateway slowPollSec & Domains dn
 });
 
 check('P6.32 Unified App Hourly Ledger UI contract: hours picker, exact key pass-through, honest daily-only fallback + i18n', () => {
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
 	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
 	assert.ok(overviewSrc.includes('showHours: true'), 'Apps calendar must enable showHours');
@@ -3459,17 +3640,15 @@ check('P6.32 Unified App Hourly Ledger UI contract: hours picker, exact key pass
 	assert.ok(overviewSrc.includes('sK.hr') && overviewSrc.includes('eK.hr') && overviewSrc.includes('–'), 'getAppsRangeLabel must format compact hour ranges');
 	assert.ok(i18nSrc.includes("'apps.daily_only_note'") && i18nSrc.includes("'apps.hour_fallback_note'") && i18nSrc.includes("'apps.daily_only_tip'"), 'i18n must define daily-only fallback labels');
 	assert.ok(rpcSrc.includes("callAppStats: ['appstats', 'range,start,end']"), 'appstats RPC must accept start/end bounds');
-	// Rust/Lua unified ledger invariants and hour-range contract.
+	// Rust unified ledger invariants and hour-range contract.
 	const rustSrc = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/app_ledger.rs'), 'utf8');
 	const rpcAppSrc = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/rpc_appid.rs'), 'utf8');
-	const luaLedger = fs.readFileSync(path.join(REPO_ROOT, 'root/usr/lib/lua/zora/app_ledger.lua'), 'utf8');
 	assert.ok(rustSrc.includes('pub struct AppLedgerDoc') && rustSrc.includes('pub hours: BTreeMap') && rustSrc.includes('fn fold_hours'), 'Rust unified ledger model missing');
 	assert.ok(rpcAppSrc.includes('hourly_available') && rpcAppSrc.includes('fallback_daily_only') && rpcAppSrc.includes('parse_ledger_bound'), 'Rust appstats hour-range/fallback contract missing');
-	assert.ok(luaLedger.includes('hourly_available') && luaLedger.includes('fallback_daily_only') && luaLedger.includes('record_events'), 'Lua unified ledger parity missing');
 });
 
 check('P6.33 Apps header custom-hour guard: preset week with folded history never shows hour-filter-ignored warning', () => {
-	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const overviewSrc = readOverviewBundleSrc();
 	const sig = '\tupdateAppsHeader: function() {';
 	const start = overviewSrc.indexOf(sig);
 	const end = overviewSrc.indexOf('\n\tupdateAppsCard: function()', start);
@@ -3479,6 +3658,8 @@ check('P6.33 Apps header custom-hour guard: preset week with folded history neve
 		{ t: (k) => k, isEn: () => false },
 		(zh, en) => zh
 	);
+	// Must not throw when called from load() before rebuildBentoGrid() initializes cardEls.
+	fn.call({ appsRange: 'today', appStats: {} });
 	const note = { textContent: '', hidden: true, title: '' };
 	const lbl = { textContent: '' };
 	const rangeBtn = {
@@ -3509,7 +3690,7 @@ check('P6.33 Apps header custom-hour guard: preset week with folded history neve
 });
 
 check('P6.34 Recalibrated x86_64-musl SQLite + 1s RAM/Flash budget calculator & history_db storage metadata', () => {
-	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const settingsSrc = readSettingsBundleSrc();
 	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
 
 	// 1) Storage item metadata for history_db + refreshStorageCard re-sync + 1s/2s RAM split copy
@@ -3545,58 +3726,1936 @@ check('P6.34 Recalibrated x86_64-musl SQLite + 1s RAM/Flash budget calculator & 
 		() => ({ hasSqlite: true, has1s: true })
 	);
 
-	// Empirical PVE CT 102 x86_64-musl (mallocng) measured presets (MiB)
+	// Empirical PVE CT 102 x86_64-musl (mallocng) Step 2 measured presets (SQLite-only history.db + logs.db, MiB)
 	const baseLogs = { ld: 35, dh: 30, wp: 7, kb: 256, ev: 800, dl: 2000, fl: 2000, ts2s: 5, bsec: 60, tsH: 24, tsF: 50, tsA: 0 };
+	assert.ok(
+		i18nSrc.includes('1s/2s {m2s}'),
+		'i18n.js st.ts_calc_ram_split should label the ring as 1s/2s {m2s}'
+	);
+	assert.ok(
+		settingsSrc.includes("caps.storage_tier === 'tiny'") &&
+		settingsSrc.includes("st.storage_tier === 'tiny'") &&
+		settingsSrc.includes('hasSqlite && !isTiny'),
+		'getBudgetCaps must derive isTiny from storage_tier and gate has1s on !isTiny (not !sqliteOnly)'
+	);
+	const sqOnly = calcPolicyBudget(
+		{ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7 },
+		{ hasSqlite: true, has1s: true, sqliteOnly: true, storageTier: 'balanced' }
+	);
+	assert.equal(sqOnly.sqliteOnly, true);
+	assert.equal(sqOnly.jsonFlash, 0, 'SQLite-only history must have 0 legacy JSON flash');
+	assert.equal(sqOnly.storageTier, 'balanced');
+
+	// 2a) ALL 6 measured Step 2 history.db presets (steady main + 900s -wal + 32 KiB -shm) within ±2.0%
 	const presets = [
-		{ name: 'default_7d',     p: { ...baseLogs, '1m': 7,  '1h': 30,  '1d': 90,  app: 7,   pr: 7   }, sqliteMeas: 3.20,  jsonMeas: 2.19 },
-		{ name: 'balanced_30d',   p: { ...baseLogs, '1m': 30, '1h': 30,  '1d': 90,  app: 30,  pr: 30  }, sqliteMeas: 8.81,  jsonMeas: 6.60 },
-		{ name: 'halfyear_180d',  p: { ...baseLogs, '1m': 30, '1h': 180, '1d': 365, app: 180, pr: 180 }, sqliteMeas: 31.26, jsonMeas: 21.47 },
-		{ name: 'year_365d',      p: { ...baseLogs, '1m': 30, '1h': 365, '1d': 365, app: 365, pr: 365 }, sqliteMeas: 47.39, jsonMeas: 31.91 },
-		{ name: 'year_ui_preset', p: { ...baseLogs, '1m': 60, '1h': 365, '1d': 730, app: 365, pr: 365 }, sqliteMeas: 49.19, jsonMeas: 34.09 }
+		{ name: 'tier_tiny',      p: { ...baseLogs, '1m': 3,  '1h': 14,  '1d': 60,  app: 3,   pr: 3   }, tier: 'tiny',     sqliteMeas: 1.91  },
+		{ name: 'default_7d',     p: { ...baseLogs, '1m': 7,  '1h': 30,  '1d': 90,  app: 7,   pr: 7   }, tier: 'balanced', sqliteMeas: 3.57  },
+		{ name: 'balanced_30d',   p: { ...baseLogs, '1m': 30, '1h': 30,  '1d': 90,  app: 30,  pr: 30  }, tier: 'balanced', sqliteMeas: 10.08 },
+		{ name: 'halfyear_180d',  p: { ...baseLogs, '1m': 30, '1h': 180, '1d': 365, app: 180, pr: 180 }, tier: 'archive',  sqliteMeas: 34.82 },
+		{ name: 'year_365d',      p: { ...baseLogs, '1m': 30, '1h': 365, '1d': 365, app: 365, pr: 365 }, tier: 'archive',  sqliteMeas: 51.56 },
+		{ name: 'year_ui_preset', p: { ...baseLogs, '1m': 60, '1h': 365, '1d': 730, app: 365, pr: 365 }, tier: 'archive',  sqliteMeas: 53.17 }
 	];
 	for (const c of presets) {
-		const r = calcPolicyBudget(c.p, { hasSqlite: true, has1s: true });
+		const r = calcPolicyBudget(c.p, { hasSqlite: true, has1s: true, storageTier: c.tier });
 		const sqErr = Math.abs(r.sqliteFlash - c.sqliteMeas) / c.sqliteMeas;
-		const jsErr = Math.abs(r.jsonFlash - c.jsonMeas) / c.jsonMeas;
-		const totMeas = c.sqliteMeas + c.jsonMeas;
-		const totEst = r.sqliteFlash + r.jsonFlash;
-		const totErr = Math.abs(totEst - totMeas) / totMeas;
-		assert.ok(sqErr <= 0.03, `${c.name} sqliteFlash ${r.sqliteFlash.toFixed(2)} vs measured ${c.sqliteMeas} exceeded 3% (${(sqErr * 100).toFixed(2)}%)`);
-		assert.ok(jsErr <= 0.03, `${c.name} jsonFlash ${r.jsonFlash.toFixed(2)} vs measured ${c.jsonMeas} exceeded 3% (${(jsErr * 100).toFixed(2)}%)`);
-		assert.ok(totErr <= 0.03, `${c.name} total SQLite+JSON flash ${totEst.toFixed(2)} vs measured ${totMeas.toFixed(2)} exceeded 3% (${(totErr * 100).toFixed(2)}%)`);
+		assert.ok(sqErr <= 0.02, `${c.name} sqliteFlash ${r.sqliteFlash.toFixed(3)} vs measured ${c.sqliteMeas} exceeded 2% (${(sqErr * 100).toFixed(2)}%)`);
+		assert.equal(r.jsonFlash, 0, `${c.name} must have 0 legacy JSON flash`);
+		assert.equal(r.sqliteOnly, true);
 		assert.equal(r.hasSqlite, true);
-		assert.equal(r.has1s, true);
+		assert.equal(r.storageTier, c.tier);
+		assert.equal(r.has1s, c.tier !== 'tiny');
 		assert.equal(r.genDisk, r.genFlash);
 		assert.equal(r.ram2s, r.ram2sTyp);
 		assert.equal(r.ramAgg, r.ramAggTyp);
 	}
 
+	// 2b) logs.db flash accuracy across dns / flow / evlog sweeps (within ±2.0% for all >= 0.23 MiB checkpoints)
+	const logsSweeps = [
+		{ name: '2k_dns',   dl: 2000,  fl: 0,     ev: 0,    meas: 0.23 },
+		{ name: '20k_dns',  dl: 20000, fl: 0,     ev: 0,    meas: 1.77 },
+		{ name: '50k_dns',  dl: 50000, fl: 0,     ev: 0,    meas: 4.40 },
+		{ name: '2k_flow',  dl: 0,     fl: 2000,  ev: 0,    meas: 0.30 },
+		{ name: '20k_flow', dl: 0,     fl: 20000, ev: 0,    meas: 2.45 },
+		{ name: '50k_flow', dl: 0,     fl: 50000, ev: 0,    meas: 6.13 },
+		{ name: '5k_ev',    dl: 0,     fl: 0,     ev: 5000, meas: 1.10 }
+	];
+	for (const s of logsSweeps) {
+		const r = calcPolicyBudget(
+			{ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7, dl: s.dl, fl: s.fl, ev: s.ev },
+			{ storageTier: 'balanced', has1s: true }
+		);
+		const err = Math.abs(r.logsDbFlash - s.meas) / s.meas;
+		assert.ok(err <= 0.02, `logs.db ${s.name} flash ${r.logsDbFlash.toFixed(4)} vs measured ${s.meas} exceeded 2% (${(err * 100).toFixed(2)}%)`);
+	}
+	const ev500 = calcPolicyBudget(
+		{ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7, dl: 0, fl: 0, ev: 500 },
+		{ storageTier: 'balanced', has1s: true }
+	);
+	assert.ok(Math.abs(ev500.logsDbFlash - 0.17) <= 0.01, `logs.db 500_ev flash ${ev500.logsDbFlash.toFixed(4)} should be within 0.01 MiB of 0.17 MiB`);
+	const combLogs = calcPolicyBudget(
+		{ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7, dl: 2000, fl: 2000, ev: 1500 },
+		{ storageTier: 'balanced', has1s: true }
+	);
+	assert.ok(Math.abs(combLogs.logsDbFlash - 0.75) <= 0.05, `logs.db combined default truncated ${combLogs.logsDbFlash.toFixed(3)} should track 0.75 MiB`);
+	assert.ok(Math.abs((combLogs.logsDbFlash + combLogs.logsDbWal) - 1.10) <= 0.05, `logs.db combined pre-ckpt active WAL ${(combLogs.logsDbFlash + combLogs.logsDbWal).toFixed(3)} should track 1.10 MiB`);
+	assert.ok(combLogs.diskPeak > combLogs.diskTotal, 'Balanced diskPeak must include logs.db active WAL headroom');
+
+	// 2c) Tiny tier moves logs.db from Flash to RAM/tmpfs and uses cache_size=-512 HistoryDb/LogsDb RSS
+	const tinyLow = calcPolicyBudget(
+		{ ...baseLogs, '1m': 3, '1h': 14, '1d': 60, app: 3, pr: 3, dl: 2000, fl: 2000, ev: 1500 },
+		{ storageTier: 'tiny', has1s: true }
+	);
+	const tinyHigh = calcPolicyBudget(
+		{ ...baseLogs, '1m': 3, '1h': 14, '1d': 60, app: 3, pr: 3, dl: 20000, fl: 2000, ev: 1500 },
+		{ storageTier: 'tiny', has1s: true }
+	);
+	const balSame = calcPolicyBudget(
+		{ ...baseLogs, '1m': 3, '1h': 14, '1d': 60, app: 3, pr: 3, dl: 2000, fl: 2000, ev: 1500 },
+		{ storageTier: 'balanced', has1s: true }
+	);
+	const balMaxLogs = calcPolicyBudget(
+		{ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7, dl: 50000, fl: 50000, ev: 5000 },
+		{ storageTier: 'balanced', has1s: true }
+	);
+	assert.equal(tinyLow.storageTier, 'tiny');
+	assert.equal(tinyLow.has1s, false, 'Tiny tier must gate has1s off');
+	assert.equal(tinyLow.logsDbFlash, 0, 'Tiny tier logs.db lives on tmpfs and contributes 0 Flash');
+	assert.equal(tinyLow.genFlash, tinyHigh.genFlash, 'Growing logs.db rows on Tiny tier must not increase Flash');
+	const expectedTmpfsDelta = (18000 * 0.0890) / 1024;
+	assert.ok(Math.abs((tinyHigh.genRam - tinyLow.genRam) - expectedTmpfsDelta) < 1e-9, 'Growing logs.db rows on Tiny tier must add exact tmpfs delta to genRam');
+	assert.ok(Math.abs(tinyLow.histRam - 3.65) < 1e-9, `Tiny HistoryDb RSS must be 3.65 MiB (-512 cache), got ${tinyLow.histRam}`);
+	assert.ok(tinyLow.histRam < balSame.histRam, 'Tiny HistoryDb RSS (-512) must be lower than Balanced (-2000)');
+	assert.ok(Math.abs(tinyLow.logsRam - (2.12 + balSame.logsDbFlash)) < 1e-9, 'Tiny LogsDb RSS must be 2.12 + logsDb tmpfs size');
+	assert.ok(Math.abs(balSame.logsRam - (2.15 + 5500 * 0.000032)) < 1e-9, 'Balanced LogsDb RSS must match calibrated 5.5k row delta');
+	assert.ok(Math.abs(balMaxLogs.logsRam - 3.75) < 1e-9, `Balanced LogsDb RSS must cap at 3.75 MiB at >=50k rows, got ${balMaxLogs.logsRam}`);
+
 	// 3) 90d hourly fold inflection: app_days > 90 marginal daily growth drops by >= 3.5x vs <= 90
-	const p89 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 89, pr: 7 }, { hasSqlite: true, has1s: true });
-	const p90 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 90, pr: 7 }, { hasSqlite: true, has1s: true });
-	const p91 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 91, pr: 7 }, { hasSqlite: true, has1s: true });
+	const p89 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 89, pr: 7 }, { storageTier: 'balanced', has1s: true });
+	const p90 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 90, pr: 7 }, { storageTier: 'balanced', has1s: true });
+	const p91 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 91, pr: 7 }, { storageTier: 'balanced', has1s: true });
 	const dPre = p90.genFlash - p89.genFlash;
 	const dPost = p91.genFlash - p90.genFlash;
 	assert.ok(dPre / dPost >= 3.5, `expected >= 3.5x drop in marginal daily flash after 90d fold, got ${(dPre / dPost).toFixed(2)}x`);
 	assert.ok((p90.sqliteFlash - p89.sqliteFlash) / (p91.sqliteFlash - p90.sqliteFlash) >= 3.5, 'SQLite marginal daily growth must drop >= 3.5x after 90d');
 
 	// 4) On-demand 1s sampling doubles peak 1s/2s ring RAM exactly (2.0x)
-	const p1sOn = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7, ts2s: 15, tsF: 100 }, { hasSqlite: true, has1s: true });
-	const p1sOff = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7, ts2s: 15, tsF: 100 }, { hasSqlite: true, has1s: false });
+	const p1sOn = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7, ts2s: 15, tsF: 100 }, { storageTier: 'balanced', has1s: true });
+	const p1sOff = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7, ts2s: 15, tsF: 100 }, { storageTier: 'balanced', has1s: false });
 	assert.ok(Math.abs((p1sOn.ram2sPeak / p1sOff.ram2sPeak) - 2.0) < 1e-9, `expected exact 2.0x ram2sPeak with has1s=true, got ${p1sOn.ram2sPeak / p1sOff.ram2sPeak}`);
 	assert.equal(p1sOn.ram2sTyp, p1sOff.ram2sTyp, 'steady 2s background ram2sTyp must stay identical regardless of 1s peak ceiling');
 
-	// 5) Steady genRam with SQLite stays bounded (< 10 MB) even at year_365d due to PRAGMA cache_size=-2000
-	const yr = calcPolicyBudget(presets[3].p, { hasSqlite: true, has1s: true });
-	assert.ok(yr.genRam > 0 && yr.genRam < 10, `expected bounded steady genRam < 10 MB at year_365d, got ${yr.genRam.toFixed(2)} MB`);
-	assert.ok(Math.abs((yr.genRamPeak - yr.genRam) - 1.48) < 1e-9, `expected TrafficRamState surge delta 1.48 MB, got ${(yr.genRamPeak - yr.genRam).toFixed(4)}`);
+	// 5) 730d (2-year) long-run monotonicity & bounded RAM sanity
+	const yr365 = calcPolicyBudget(presets[4].p, { storageTier: 'archive', has1s: true });
+	const yrUi = calcPolicyBudget(presets[5].p, { storageTier: 'archive', has1s: true });
+	const yr730 = calcPolicyBudget({ ...baseLogs, '1m': 60, '1h': 730, '1d': 730, app: 730, pr: 730 }, { storageTier: 'archive', has1s: true });
+	assert.ok(yr365.sqliteFlash < yrUi.sqliteFlash && yrUi.sqliteFlash < yr730.sqliteFlash, 'history.db flash must stay strictly monotonic through 730d');
+	assert.ok(yr730.sqliteFlash > 70 && yr730.sqliteFlash < 100, `730d sqliteFlash expected in (70, 100) MiB, got ${yr730.sqliteFlash.toFixed(2)} MiB`);
+	assert.ok(yr365.genRam > 0 && yr365.genRam < 10 && yr730.genRam < 10, `expected bounded steady genRam < 10 MB at 365d/730d, got ${yr730.genRam.toFixed(2)} MB`);
+	assert.ok(Math.abs((yr365.genRamPeak - yr365.genRam) - 1.48) < 1e-9, `expected TrafficRamState surge delta 1.48 MB, got ${(yr365.genRamPeak - yr365.genRam).toFixed(4)}`);
 
-	// 6) v3 Lua fallback (!hasSqlite): sqliteFlash === 0 and 7d app_hourly fold
-	const v3d7 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7 }, { hasSqlite: false, has1s: false });
-	const v3d6 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 6, pr: 7 }, { hasSqlite: false, has1s: false });
-	const v3d8 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 8, pr: 7 }, { hasSqlite: false, has1s: false });
-	assert.equal(v3d7.sqliteFlash, 0, 'v3 Lua fallback must report 0 sqliteFlash');
-	assert.ok((v3d7.jsonFlash - v3d6.jsonFlash) / (v3d8.jsonFlash - v3d7.jsonFlash) >= 3.5, 'v3 Lua fallback must fold app_hourly at 7d');
+	// 6) Legacy v3 !hasSqlite branch is retired: SQLite-only model is always used.
+	assert.ok(
+		!/opts\.hasSqlite/.test(fnSrc) && !/if\s*\(\s*hasSqlite\s*\)/.test(fnSrc) && !/hasSqlite\s*\?/.test(fnSrc) && !/appHrV3|appFoldV3/.test(fnSrc),
+		'calcPolicyBudget must not contain the dead !hasSqlite legacy v3 branch'
+	);
+	const legacyOpt = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7 }, { hasSqlite: false, has1s: false });
+	const sqliteOpt = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7 }, { hasSqlite: true, has1s: false });
+	assert.equal(legacyOpt.hasSqlite, true, 'calcPolicyBudget always reports SQLite model');
+	assert.equal(legacyOpt.jsonFlash, 0, 'legacy JSON flash is permanently 0 in SQLite-only v4');
+	assert.ok(legacyOpt.sqliteFlash > 0, 'SQLite flash model must always be used');
+	assert.equal(legacyOpt.sqliteFlash, sqliteOpt.sqliteFlash, 'hasSqlite option must no longer switch to a legacy model');
+	const l89 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 89, pr: 7 }, { hasSqlite: false, has1s: false });
+	const l90 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 90, pr: 7 }, { hasSqlite: false, has1s: false });
+	const l91 = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 91, pr: 7 }, { hasSqlite: false, has1s: false });
+	assert.ok((l90.sqliteFlash - l89.sqliteFlash) / (l91.sqliteFlash - l90.sqliteFlash) >= 3.5, 'SQLite model must fold app_hourly at 90d');
+});
+
+check('P6.35 Frontend split DAG acyclicity & LuCI baseclass.extend prototype-chain mixin preservation', () => {
+	function extractRequires(relPath) {
+		const src = fs.readFileSync(path.join(RESOURCES_DIR, relPath), 'utf8');
+		const out = [];
+		const re = /^['"]require\s+([a-zA-Z0-9_.-]+)(?:\s+as\s+[a-zA-Z0-9_$]+)?['"];?\s*$/gm;
+		let m;
+		while ((m = re.exec(src)) !== null) out.push(m[1]);
+		return out;
+	}
+
+	// 1) Acyclic DAG rules for settings & overview split modules
+	const settingsSharedReqs = extractRequires('zora/settings/shared.js');
+	assert.ok(
+		!settingsSharedReqs.some((r) => r === 'zora.settings' || r.startsWith('zora.settings.')),
+		`zora/settings/shared.js must not require zora.settings or zora.settings.*: ${settingsSharedReqs.join(', ')}`
+	);
+	const overviewFormatReqs = extractRequires('zora/overview/format.js');
+	assert.ok(
+		!overviewFormatReqs.some((r) => r === 'view.zora.overview' || r.startsWith('zora.overview.')),
+		`zora/overview/format.js must not require view.zora.overview or zora.overview.*: ${overviewFormatReqs.join(', ')}`
+	);
+
+	const settingsTabs = ['appearance', 'guard', 'feeds', 'modules', 'qos', 'wg', 'notify', 'system', 'logs'];
+	for (const tab of settingsTabs) {
+		const reqs = extractRequires(`zora/settings/${tab}.js`);
+		assert.ok(!reqs.includes('zora.settings'), `zora/settings/${tab}.js must not require zora.settings`);
+		const badSiblings = reqs.filter((r) => r.startsWith('zora.settings.') && r !== 'zora.settings.shared');
+		assert.deepEqual(badSiblings, [], `zora/settings/${tab}.js must not require sibling tab(s): ${badSiblings.join(', ')}`);
+	}
+
+	const overviewMods = ['bento', 'time_slice', 'trend_drawer', 'icon_picker', 'inspector_apps', 'inspector_endpoints', 'inspector_flows_history', 'inspector'];
+	for (const mod of overviewMods) {
+		const reqs = extractRequires(`zora/overview/${mod}.js`);
+		assert.ok(!reqs.includes('view.zora.overview'), `zora/overview/${mod}.js must not require view.zora.overview`);
+		const badSiblings = reqs.filter((r) => r.startsWith('zora.overview.') && r !== 'zora.overview.format');
+		assert.deepEqual(badSiblings, [], `zora/overview/${mod}.js must not require sibling module(s): ${badSiblings.join(', ')}`);
+	}
+
+	// Global DFS cycle check across all JS modules under resources/
+	const graph = new Map();
+	for (const file of walkJsFiles(RESOURCES_DIR)) {
+		const rel = path.relative(RESOURCES_DIR, file).replace(/\\/g, '/');
+		const modName = rel.replace(/\.js$/, '').replace(/\//g, '.');
+		graph.set(modName, extractRequires(rel));
+	}
+	const state = new Map(); // 0=unvisited, 1=visiting, 2=done
+	function dfs(node, trail) {
+		state.set(node, 1);
+		for (const dep of graph.get(node) || []) {
+			if (!graph.has(dep)) continue;
+			const st = state.get(dep) || 0;
+			assert.notEqual(st, 1, `Circular require detected: ${trail.concat(dep).join(' -> ')}`);
+			if (st === 0) dfs(dep, trail.concat(dep));
+		}
+		state.set(node, 2);
+	}
+	for (const node of graph.keys()) {
+		if (!state.get(node)) dfs(node, [node]);
+	}
+
+	// 2) Prototype-chain mixin compatibility under both Object.create(spec) and LuCI Class.extend
+	const expectedSettingsMethods = [
+		'create', 'mount', 'buildShell', 'switchSection', 'renderSection', 'destroy',
+		'renderAppearance', 'syncAppearanceSegments', 'formatWallpaperMeta',
+		'renderGuard', 'paintGuard', 'bindGuardEvents',
+		'renderFeeds', 'paintFeeds', 'buildGeoipCardInner', 'startGeoipPoll',
+		'renderModules', 'paintModules', 'bindModulesEvents', '_openAutoDirectConfig', '_openApConfig',
+		'renderQos', 'paintQos',
+		'renderWg', 'paintWg', 'showWgModal',
+		'renderNotify', 'paintNotify', 'bindNotifyEvents',
+		'renderSystem', 'paintSystem', 'refreshStorageCard', 'buildDoctorParts', 'buildStorageParts',
+		'renderLogs', 'switchLogsSubtab', 'stopLogsPoll', 'syncLogsPollTimer', 'loadLogs', 'loadDnsLog', 'loadFlowLog'
+	];
+	const expectedOverviewMethods = [
+		'load', 'render', 'switchSurface', 'updateAllWidgets', 'updateWidget', 'bindEvents', 'destroy',
+		'buildEditToolbar', 'setEditMode', 'rebuildBentoGrid', 'mountWidgetDrawer', 'openWidgetDrawer', 'closeWidgetDrawer',
+		'mountTimeSliceDrawer', 'openTimeSliceDrawer', 'renderTimeSliceDrawer', 'renderTimeSliceBody', 'closeTimeSliceDrawer',
+		'mountTrendDrawer', 'openTrendDrawer', 'renderTrendDrawerBody', 'closeTrendDrawer',
+		'closeIconPicker', 'toggleIconPicker', 'applyDeviceIcon',
+		'_ensureInspectorAppsShell', 'mountInspectorApps', 'renderInspectorApps', 'findDevAppBlockRule',
+		'renderAppInspector', 'renderDevAppInspector', 'renderEndpointsSection',
+		'mountDeviceInspectorFlows', 'mountInspectorHistory', 'renderInspectorHistory',
+		'mountDeviceDrawer', 'openInspector', 'openAppInspector', 'pushInspector', 'popInspector', 'closeInspector'
+	];
+	const forbiddenCopiedInternals = [
+		'__init__', '__name__', '__base__', '__id__', 'super', 'extend', 'varargs', 'call', 'apply', 'bind', 'instantiate', 'singleton', 'isSubclass', 'constructor'
+	];
+
+	for (const mode of ['object_create', 'luci_class']) {
+		const sb = createLuciSandbox({ protoExtend: mode });
+		const settingsMod = sb.load('zora.settings', ['settingsProto']);
+		const settingsExports = settingsMod.exports;
+		const settingsProto = settingsMod.locals.settingsProto;
+		for (const fnName of expectedSettingsMethods) {
+			assert.equal(typeof settingsExports[fnName], 'function', `[${mode}] zora.settings missing method ${fnName}`);
+			assert.equal(typeof settingsProto[fnName], 'function', `[${mode}] settingsProto missing method ${fnName}`);
+		}
+		const ctrl = settingsExports.create({ section: 'appearance' });
+		for (const fnName of ['renderAppearance', 'renderGuard', 'renderFeeds', 'renderModules', 'renderQos', 'renderWg', 'renderNotify', 'renderSystem', 'renderLogs']) {
+			assert.equal(typeof ctrl[fnName], 'function', `[${mode}] settings controller instance missing ${fnName}`);
+		}
+		for (const k of forbiddenCopiedInternals) {
+			assert.equal(Object.prototype.hasOwnProperty.call(settingsProto, k), false, `[${mode}] settingsProto must not copy LuCI internal key ${k}`);
+		}
+
+		const overviewMod = sb.load('view.zora.overview', ['viewSpec']);
+		const overviewExports = overviewMod.exports;
+		const viewSpec = overviewMod.locals.viewSpec;
+		for (const fnName of expectedOverviewMethods) {
+			assert.equal(typeof overviewExports[fnName], 'function', `[${mode}] view.zora.overview missing method ${fnName}`);
+			assert.equal(typeof viewSpec[fnName], 'function', `[${mode}] viewSpec missing method ${fnName}`);
+		}
+		for (const k of forbiddenCopiedInternals) {
+			assert.equal(Object.prototype.hasOwnProperty.call(viewSpec, k), false, `[${mode}] viewSpec must not copy LuCI internal key ${k}`);
+		}
+	}
+});
+
+
+// ============================================================================
+// Suite 6.36: Real WS telemetry stream & lazy settings tabs
+// ============================================================================
+
+function makeWsSandbox(locationPatch, opts = {}) {
+	const sb = createLuciSandbox(opts);
+	const timers = createFakeTimers();
+	sb.ctx.setTimeout = timers.setTimeout;
+	sb.ctx.clearTimeout = timers.clearTimeout;
+	const bus = installTestEventBus(sb.ctx);
+	sb.ctx.location = Object.assign({
+		protocol: 'http:',
+		host: 'router.lan',
+		hostname: 'router.lan',
+		port: '',
+		pathname: '/cgi-bin/luci/admin/zora',
+		search: '',
+		hash: ''
+	}, locationPatch || {});
+	return { sb, timers, bus };
+}
+
+function makeRecordingWebSocket() {
+	const instances = [];
+	class RecordingWebSocket {
+		constructor(url) {
+			this.url = url;
+			this.readyState = 0;
+			this.closed = false;
+			this.sent = [];
+			instances.push(this);
+		}
+		close() {
+			this.closed = true;
+			this.readyState = 3;
+		}
+		send(data) {
+			this.sent.push(data);
+		}
+	}
+	return { instances, WebSocketImpl: RecordingWebSocket };
+}
+
+check('P6.36e getBudgetCaps executes with storage_tier tiny gating has1s', () => {
+	const systemSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/system.js'), 'utf8');
+	const startSig = '\t\t\tvar getBudgetCaps = function() {';
+	const endSig = '\t\t\t// Empirically calibrated';
+	const start = systemSrc.indexOf(startSig);
+	const end = systemSrc.indexOf(endSig, start);
+	assert.ok(start > 0 && end > start, 'getBudgetCaps must be extractable from system.js');
+	const fnSrc = systemSrc.slice(start, end);
+	const mockZrpc = {
+		supports1sSampling: () => true,
+		supportsLive1s: () => true
+	};
+	const makeGetBudgetCaps = new Function('self', 'zrpc', `${fnSrc}\nreturn getBudgetCaps;`);
+	function makeSelf(caps, storage) {
+		return { getCaps: () => caps, sysData: { storage }, storageData: null };
+	}
+	function runBudgetCaps(caps, storage) {
+		const fn = makeGetBudgetCaps(makeSelf(caps, storage), mockZrpc);
+		return fn();
+	}
+	const tinyCaps = { storage_tier: 'tiny', supports_1s_sampling: true, sqlite_only: true, history_mode: 'sqlite' };
+	const tinyStorage = { storage_tier: 'tiny', sqlite_only: true, history_mode: 'sqlite', items: [{ id: 'history_db', sqlite_only: true }] };
+	let r = runBudgetCaps(tinyCaps, tinyStorage);
+	assert.equal(r.isTiny, true, 'tiny caps/storage must derive isTiny');
+	assert.equal(r.storageTier, 'tiny', 'tiny caps/storage must report storageTier=tiny');
+	assert.equal(r.has1s, false, 'tiny tier must gate has1s off even when supports_1s_sampling is true');
+	assert.equal(r.hasSqlite, true);
+	assert.equal(r.sqliteOnly, true);
+
+	r = runBudgetCaps({ supports_1s_sampling: true }, { storage_tier: 'tiny', items: [{ id: 'history_db' }] });
+	assert.equal(r.isTiny, true, 'storage_tier tiny alone must derive isTiny');
+	assert.equal(r.storageTier, 'tiny', 'storage_tier tiny alone must report storageTier=tiny');
+	assert.equal(r.has1s, false, 'storage_tier tiny alone must gate has1s off');
+
+	const balancedCaps = { storage_tier: 'balanced', supports_1s_sampling: true, sqlite_only: true, history_mode: 'sqlite' };
+	const balancedStorage = { storage_tier: 'balanced', sqlite_only: true, history_mode: 'sqlite', items: [{ id: 'history_db', sqlite_only: true }] };
+	r = runBudgetCaps(balancedCaps, balancedStorage);
+	assert.equal(r.isTiny, false);
+	assert.equal(r.storageTier, 'balanced');
+	assert.equal(r.has1s, true, 'balanced tier with 1s support allows has1s');
+
+	const archiveCaps = { storage_tier: 'archive', supports_1s_sampling: true, sqlite_only: true, history_mode: 'sqlite' };
+	const archiveStorage = { storage_tier: 'archive', sqlite_only: true, history_mode: 'sqlite', items: [{ id: 'history_db', sqlite_only: true }] };
+	r = runBudgetCaps(archiveCaps, archiveStorage);
+	assert.equal(r.isTiny, false);
+	assert.equal(r.storageTier, 'archive');
+	assert.equal(r.has1s, true, 'archive tier with 1s support allows has1s');
+
+	// Legacy/no-capability fallback remains honest (unknown non-tiny -> balanced & has1s when sqlite available).
+	r = runBudgetCaps({}, null);
+	assert.equal(r.isTiny, false);
+	assert.equal(r.storageTier, 'balanced');
+	assert.equal(r.hasSqlite, true);
+	assert.equal(r.has1s, true);
+});
+
+await checkAsync('P6.36a no implicit /zora-ws probe; explicit HTTPS ws:// refused; standalone token/ticket uses real /api/v1/ws', async () => {
+	// Stock LuCI page without explicit opt-in: zero WebSocket attempts.
+	const luci = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/cgi-bin/luci/admin/zora' });
+	const wsL = makeRecordingWebSocket();
+	luci.sb.ctx.WebSocket = wsL.WebSocketImpl;
+	const zrpcL = luci.sb.load('zora.rpc');
+	assert.equal(wsL.instances.length, 0, 'stock LuCI page must never probe /zora-ws or any implicit WS endpoint');
+	assert.equal(zrpcL.getTransportStatus(), 'ubus');
+	assert.equal(zrpcL.transportStatus, 'ubus');
+
+	// HTTPS page + explicit mixed-content ws:// URL must never construct a socket.
+	const mixed = makeWsSandbox({ protocol: 'https:', host: 'router.lan', pathname: '/cgi-bin/luci/admin/zora' });
+	const wsM = makeRecordingWebSocket();
+	mixed.sb.ctx.WebSocket = wsM.WebSocketImpl;
+	mixed.sb.ctx.__ZORA_WS_URL = 'ws://router.lan/api/v1/ws';
+	mixed.sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_mixed';
+	const zrpcM = mixed.sb.load('zora.rpc');
+	assert.equal(wsM.instances.length, 0, 'HTTPS mixed-content ws:// must be refused before construction');
+	assert.equal(zrpcM.getTransportStatus(), 'ubus');
+
+	// HTTPS page with explicit same-origin wss:// uses first-frame auth and waits for auth_ok.
+	const sec = makeWsSandbox({ protocol: 'https:', host: 'router.lan', pathname: '/cgi-bin/luci/admin/zora' });
+	const wsS = makeRecordingWebSocket();
+	sec.sb.ctx.WebSocket = wsS.WebSocketImpl;
+	sec.sb.ctx.__ZORA_WS_URL = 'wss://router.lan/api/v1/ws';
+	sec.sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_secure';
+	const zrpcS = sec.sb.load('zora.rpc');
+	assert.equal(wsS.instances.length, 1);
+	assert.equal(wsS.instances[0].url, 'wss://router.lan/api/v1/ws');
+	assert.equal(zrpcS.getTransportStatus(), 'ubus', 'status must stay ubus until auth_ok');
+	wsS.instances[0].onopen();
+	assert.deepEqual(JSON.parse(wsS.instances[0].sent[0]), { type: 'auth', token: 'zora_tok_secure' });
+	assert.equal(zrpcS.getTransportStatus(), 'ubus', 'onopen alone must never flip status to ws');
+	wsS.instances[0].onmessage({ data: JSON.stringify({ type: 'auth_ok', scope: 'readonly' }) });
+	assert.equal(zrpcS.getTransportStatus(), 'ws');
+	assert.equal(zrpcS.transportStatus, 'ws', 'post-extend transportStatus getter must stay live');
+
+	// Standalone page + __ZORA_WS_TOKEN derives /api/v1/ws (no token in query).
+	const standalone = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/panel' });
+	const wsT = makeRecordingWebSocket();
+	standalone.sb.ctx.WebSocket = wsT.WebSocketImpl;
+	standalone.sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_standalone';
+	const zrpcT = standalone.sb.load('zora.rpc');
+	assert.equal(wsT.instances.length, 1);
+	assert.equal(wsT.instances[0].url, 'ws://router.lan/api/v1/ws');
+	assert.ok(!wsT.instances[0].url.includes('zora_tok_standalone'), 'permanent token must never be in query string');
+	wsT.instances[0].onopen();
+	assert.deepEqual(JSON.parse(wsT.instances[0].sent[0]), { type: 'auth', token: 'zora_tok_standalone' });
+	assert.equal(zrpcT.getTransportStatus(), 'ubus');
+	wsT.instances[0].onmessage({ data: JSON.stringify({ type: 'auth_ok', scope: 'admin' }) });
+	assert.equal(zrpcT.getTransportStatus(), 'ws');
+
+	// Standalone ticket endpoint opt-in fetches /api/v1/ws-ticket and connects with ?ticket=.
+	const ticketEnv = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/panel' });
+	const wsK = makeRecordingWebSocket();
+	ticketEnv.sb.ctx.WebSocket = wsK.WebSocketImpl;
+	ticketEnv.sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_ticket';
+	ticketEnv.sb.ctx.__ZORA_WS_USE_TICKET = true;
+	const fetchCalls = [];
+	ticketEnv.sb.ctx.fetch = (url, init) => {
+		fetchCalls.push({ url, init });
+		return Promise.resolve({
+			ok: true,
+			json: () => Promise.resolve({ ticket: 'tkt+123', expires_in: 30 })
+		});
+	};
+	const zrpcK = ticketEnv.sb.load('zora.rpc');
+	await flushMicrotasks();
+	assert.equal(fetchCalls.length, 1);
+	assert.equal(fetchCalls[0].url, 'http://router.lan/api/v1/ws-ticket');
+	assert.equal(fetchCalls[0].init.method, 'POST');
+	assert.equal(fetchCalls[0].init.headers.Authorization, 'Bearer zora_tok_ticket');
+	assert.equal(wsK.instances.length, 1);
+	assert.equal(wsK.instances[0].url, 'ws://router.lan/api/v1/ws?ticket=tkt%2B123');
+	wsK.instances[0].onopen();
+	assert.equal(wsK.instances[0].sent.length, 0, 'ticket-auth connection must not send first-frame auth');
+	assert.equal(zrpcK.getTransportStatus(), 'ubus');
+	wsK.instances[0].onmessage({ data: JSON.stringify({ type: 'auth_ok', scope: 'readonly' }) });
+	assert.equal(zrpcK.getTransportStatus(), 'ws');
+});
+
+await checkAsync('P6.36g demo/luci-shim Object.assign class extend preserves live transportStatus getter', async () => {
+	const sb = createLuciSandbox({ protoExtend: 'demo_constructor' });
+	const timers = createFakeTimers();
+	sb.ctx.setTimeout = timers.setTimeout;
+	sb.ctx.clearTimeout = timers.clearTimeout;
+	installTestEventBus(sb.ctx);
+	sb.ctx.location = { protocol: 'http:', host: 'router.lan', hostname: 'router.lan', port: '', pathname: '/panel' };
+	const ws = makeRecordingWebSocket();
+	sb.ctx.WebSocket = ws.WebSocketImpl;
+	sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_demo_shim';
+	const RpcClass = sb.load('zora.rpc');
+	assert.equal(typeof RpcClass, 'function', 'baseclass.extend returns a constructor under demo shim semantics');
+	const zrpcDemo = new RpcClass();
+	assert.equal(zrpcDemo.getTransportStatus(), 'ubus');
+	assert.equal(zrpcDemo.transportStatus, 'ubus', 'post-extend prototype getter must survive demo Object.assign');
+	ws.instances[0].onopen();
+	ws.instances[0].onmessage({ data: JSON.stringify({ type: 'auth_ok', scope: 'readonly' }) });
+	assert.equal(zrpcDemo.getTransportStatus(), 'ws');
+	assert.equal(zrpcDemo.transportStatus, 'ws', 'demo shim getter must remain live after auth_ok');
+});
+
+await checkAsync('P6.36b 1.5s auth timeout and 4001 latch permanent /ubus fallback without reconnect loop', async () => {
+	const unhandled = [];
+	const onUnhandled = (err) => unhandled.push(err);
+	process.on('unhandledRejection', onUnhandled);
+	try {
+		const t = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/panel' }, {
+			rpcHandlers: { selfcheck: () => ({ success: true, transport: 'ubus' }) }
+		});
+		const ws = makeRecordingWebSocket();
+		t.sb.ctx.WebSocket = ws.WebSocketImpl;
+		t.sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_timeout';
+		const zrpcWs = t.sb.load('zora.rpc');
+		assert.equal(ws.instances.length, 1);
+		ws.instances[0].onopen();
+		// Pre-auth telemetry must not flip status or populate snapshot.
+		ws.instances[0].onmessage({ data: JSON.stringify({ type: 'telemetry', mode: 'full', seq: 1, data: { secret: 1 } }) });
+		assert.equal(zrpcWs.getTransportStatus(), 'ubus');
+		assert.equal(zrpcWs.getTelemetrySnapshot(), null);
+		t.timers.advance(1499);
+		assert.equal(ws.instances[0].closed, false, 'must wait full 1.5s for auth_ok');
+		t.timers.advance(1);
+		assert.equal(ws.instances[0].closed, true);
+		assert.equal(ws.instances[0].onopen, null, 'onopen cleaned up on close');
+		assert.equal(ws.instances[0].onmessage, null, 'onmessage cleaned up on close');
+		assert.equal(ws.instances[0].onerror, null, 'onerror cleaned up on close');
+		assert.equal(ws.instances[0].onclose, null, 'onclose cleaned up on close');
+		assert.equal(zrpcWs.getTransportStatus(), 'ubus');
+		assert.equal(t.timers.pendingCount(), 0, 'auth timeout must latch permanent fallback, no reconnect timer');
+		t.timers.advance(60000);
+		assert.equal(ws.instances.length, 1, 'no reconnect loop after auth timeout');
+		const res = await zrpcWs.callSelfCheck();
+		assert.equal(res.transport, 'ubus');
+		await flushMicrotasks();
+		assert.equal(unhandled.length, 0, `auth timeout caused unhandled rejection: ${unhandled.map(String).join('; ')}`);
+
+		// Close code 4001 immediately latches permanent fallback (no 1s reconnect DoS).
+		const t2 = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/panel' });
+		const ws2 = makeRecordingWebSocket();
+		t2.sb.ctx.WebSocket = ws2.WebSocketImpl;
+		t2.sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_bad';
+		const zrpcB = t2.sb.load('zora.rpc');
+		ws2.instances[0].onopen();
+		ws2.instances[0].onclose({ code: 4001, reason: 'unauthorized' });
+		assert.equal(ws2.instances[0].onclose, null);
+		assert.equal(zrpcB.getTransportStatus(), 'ubus');
+		assert.equal(t2.timers.pendingCount(), 0, '4001 must clear timers and latch permanent fallback');
+		t2.timers.advance(60000);
+		assert.equal(ws2.instances.length, 1, '4001 must never reconnect');
+	} finally {
+		process.off('unhandledRejection', onUnhandled);
+	}
+});
+
+await checkAsync('P6.36c real auth_ok telemetry full/delta/resync/subscribe while all RPCs stay permanently on /ubus', async () => {
+	const ubusCalls = { selfcheck: 0, ipadd: 0 };
+	const t = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/panel' }, {
+		rpcHandlers: {
+			selfcheck: () => { ubusCalls.selfcheck += 1; return { success: true, via: 'ubus' }; },
+			ipadd: () => { ubusCalls.ipadd += 1; return { success: true }; }
+		}
+	});
+	const ws = makeRecordingWebSocket();
+	t.sb.ctx.WebSocket = ws.WebSocketImpl;
+	t.sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_real';
+	const zrpcWs = t.sb.load('zora.rpc');
+	const sock = ws.instances[0];
+	assert.equal(sock.url, 'ws://router.lan/api/v1/ws');
+	sock.onopen();
+	assert.deepEqual(JSON.parse(sock.sent[0]), { type: 'auth', token: 'zora_tok_real' });
+	sock.onmessage({ data: JSON.stringify({ type: 'auth_ok', scope: 'readonly' }) });
+	assert.equal(zrpcWs.getTransportStatus(), 'ws');
+
+	// Full telemetry frame populates the snapshot.
+	const full1 = { type: 'telemetry', ts: 1, status: { ok: true }, trafficlive: { rx: 10, tx: 2 }, ebpf: { active: false }, obsolete: { drop: true } };
+	sock.onmessage({ data: JSON.stringify({ type: 'telemetry', mode: 'full', seq: 1, data: full1 }) });
+	assert.equal(JSON.stringify(zrpcWs.getTelemetrySnapshot()), JSON.stringify(full1));
+
+	// Delta frame applies RFC 7396 merge patch.
+	sock.onmessage({
+		data: JSON.stringify({
+			type: 'telemetry',
+			mode: 'delta',
+			seq: 2,
+			base_seq: 1,
+			patch: { trafficlive: { rx: 25, tx: 5 }, extra: { a: 1 }, obsolete: null }
+		})
+	});
+	const snap2 = zrpcWs.getTelemetrySnapshot();
+	assert.equal(snap2.trafficlive.rx, 25);
+	assert.equal(snap2.trafficlive.tx, 5);
+	assert.equal(snap2.status.ok, true);
+	assert.equal(snap2.extra.a, 1);
+	assert.equal(Object.prototype.hasOwnProperty.call(snap2, 'obsolete'), false, 'null merge-patch key must be deleted');
+
+	// Gap delta requests resync and clears stale snapshot until full frame arrives.
+	sock.onmessage({
+		data: JSON.stringify({
+			type: 'telemetry',
+			mode: 'delta',
+			seq: 5,
+			base_seq: 4,
+			patch: { trafficlive: { rx: 99 } }
+		})
+	});
+	assert.equal(zrpcWs.getTelemetrySnapshot(), null, 'gap delta must not fabricate state');
+	assert.deepEqual(JSON.parse(sock.sent[sock.sent.length - 1]), { type: 'resync' });
+	assert.equal(zrpcWs.wsSubscribe({ delta: false, want_1s: true }), true);
+	assert.deepEqual(JSON.parse(sock.sent[sock.sent.length - 1]), { type: 'subscribe', delta: false, want_1s: true });
+	assert.equal(zrpcWs.wsResync(), true);
+	assert.deepEqual(JSON.parse(sock.sent[sock.sent.length - 1]), { type: 'resync' });
+
+	// ALL RPCs stay permanently on LuCI /ubus, including reads, and writes execute once.
+	const readRes = await zrpcWs.callSelfCheck();
+	assert.equal(readRes.via, 'ubus');
+	assert.equal(ubusCalls.selfcheck, 1);
+	const writeRes = await zrpcWs.callIpAdd('1.2.3.4', 'note', '', '', '', '');
+	assert.equal(writeRes.success, true);
+	assert.equal(ubusCalls.ipadd, 1, 'write RPC must execute exactly once on ubus');
+	const sentFrames = sock.sent.map((x) => {
+		try { return JSON.parse(x); } catch (_) { return {}; }
+	});
+	assert.ok(!sentFrames.some((f) => f.type === 'rpc'), 'zero invented WS RPC frames');
+	assert.ok(!sentFrames.some((f) => f.method === 'selfcheck' || f.method === 'ipadd'), 'no RPC method over WS');
+	assert.equal(ubusCalls.ipadd, 1, 'no WS write retry/double execution');
+});
+
+await checkAsync('P6.36d working WS drop reconnects with capped exponential backoff; 4001/pagehide stop cleanly', async () => {
+	const t = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/panel' });
+	const ws = makeRecordingWebSocket();
+	t.sb.ctx.WebSocket = ws.WebSocketImpl;
+	t.sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_reconnect';
+	const zrpcWs = t.sb.load('zora.rpc');
+	const first = ws.instances[0];
+	first.onopen();
+	first.onmessage({ data: JSON.stringify({ type: 'auth_ok', scope: 'readonly' }) });
+	assert.equal(zrpcWs.getTransportStatus(), 'ws');
+
+	// Authenticated socket drops -> ubus immediately + handlers cleaned + 1s backoff.
+	first.onclose({ code: 1006 });
+	assert.equal(zrpcWs.getTransportStatus(), 'ubus');
+	assert.equal(first.onopen, null);
+	assert.equal(first.onmessage, null);
+	assert.equal(first.onerror, null);
+	assert.equal(first.onclose, null);
+	assert.equal(t.timers.pendingCount(), 1);
+	// Reconnect network failures follow 1s,2s,4s,8s,16s,30s,30s cap.
+	const expectedDelays = [1000, 2000, 4000, 8000, 16000, 30000, 30000];
+	for (const delay of expectedDelays) {
+		const before = ws.instances.length;
+		t.timers.advance(delay - 1);
+		assert.equal(ws.instances.length, before, `reconnect too early before ${delay}ms`);
+		t.timers.advance(1);
+		assert.equal(ws.instances.length, before + 1, `missing reconnect after ${delay}ms`);
+		const attempt = ws.instances[ws.instances.length - 1];
+		attempt.onclose({ code: 1006 });
+	}
+	// Next reconnect after the 30s cap authenticates successfully.
+	const afterCap = ws.instances.length;
+	t.timers.advance(30000);
+	assert.equal(ws.instances.length, afterCap + 1, 'reconnect after capped 30s backoff');
+	const last = ws.instances[ws.instances.length - 1];
+	last.onopen();
+	last.onmessage({ data: JSON.stringify({ type: 'auth_ok', scope: 'readonly' }) });
+	assert.equal(zrpcWs.getTransportStatus(), 'ws');
+	// auth_ok resets backoff back to 1s.
+	last.onclose({ code: 1006 });
+	const beforeReset = ws.instances.length;
+	t.timers.advance(999);
+	assert.equal(ws.instances.length, beforeReset);
+	t.timers.advance(1);
+	assert.equal(ws.instances.length, beforeReset + 1, 'auth_ok must reset reconnect backoff to 1s');
+	// Reconnect auth timeout latches permanent fallback (no ongoing 429 DoS).
+	const authAttempt = ws.instances[ws.instances.length - 1];
+	authAttempt.onopen();
+	t.timers.advance(1500);
+	assert.equal(zrpcWs.getTransportStatus(), 'ubus');
+	assert.equal(t.timers.pendingCount(), 0, 'reconnect auth failure must not reschedule');
+	const countAfterLatch = ws.instances.length;
+	t.timers.advance(60000);
+	assert.equal(ws.instances.length, countAfterLatch);
+
+	// 4001 after a working stream also latches permanent fallback.
+	const t2 = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/panel' });
+	const ws2 = makeRecordingWebSocket();
+	t2.sb.ctx.WebSocket = ws2.WebSocketImpl;
+	t2.sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_4001';
+	const zrpc2 = t2.sb.load('zora.rpc');
+	ws2.instances[0].onopen();
+	ws2.instances[0].onmessage({ data: JSON.stringify({ type: 'auth_ok', scope: 'readonly' }) });
+	assert.equal(zrpc2.getTransportStatus(), 'ws');
+	ws2.instances[0].onclose({ code: 4001 });
+	assert.equal(zrpc2.getTransportStatus(), 'ubus');
+	assert.equal(t2.timers.pendingCount(), 0);
+	t2.timers.advance(60000);
+	assert.equal(ws2.instances.length, 1, '4001 after drop must not reconnect');
+	assert.equal(ws2.instances[0].onclose, null);
+
+	// Static single-use ?ticket= connects once and latches on drop (burned ticket must not reconnect).
+	const staticTicket = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/panel' });
+	const wsST = makeRecordingWebSocket();
+	staticTicket.sb.ctx.WebSocket = wsST.WebSocketImpl;
+	staticTicket.sb.ctx.__ZORA_WS_TICKET = 'single-use-ticket';
+	const zrpcST = staticTicket.sb.load('zora.rpc');
+	assert.equal(wsST.instances.length, 1);
+	assert.equal(wsST.instances[0].url, 'ws://router.lan/api/v1/ws?ticket=single-use-ticket');
+	wsST.instances[0].onopen();
+	wsST.instances[0].onmessage({ data: JSON.stringify({ type: 'auth_ok', scope: 'readonly' }) });
+	assert.equal(zrpcST.getTransportStatus(), 'ws');
+	wsST.instances[0].onclose({ code: 1006 });
+	assert.equal(zrpcST.getTransportStatus(), 'ubus');
+	assert.equal(staticTicket.timers.pendingCount(), 0, 'static single-use ticket must latch with zero reconnect timer');
+	staticTicket.timers.advance(120000);
+	assert.equal(wsST.instances.length, 1, 'burned static ticket must never reconnect');
+	// Explicit URL with existing ?ticket= plus __ZORA_WS_TICKET must not duplicate ticket=.
+	const noDup = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/cgi-bin/luci/admin/zora' });
+	const wsND = makeRecordingWebSocket();
+	noDup.sb.ctx.WebSocket = wsND.WebSocketImpl;
+	noDup.sb.ctx.__ZORA_WS_URL = 'ws://router.lan/api/v1/ws?ticket=already';
+	noDup.sb.ctx.__ZORA_WS_TICKET = 'ignored-dup';
+	noDup.sb.load('zora.rpc');
+	assert.equal(wsND.instances.length, 1);
+	assert.equal(wsND.instances[0].url, 'ws://router.lan/api/v1/ws?ticket=already', 'must not append duplicate ticket=');
+
+	// pagehide clears pending reconnect timers and closes the socket.
+	const t3 = makeWsSandbox({ protocol: 'http:', host: 'router.lan', pathname: '/panel' });
+	const ws3 = makeRecordingWebSocket();
+	t3.sb.ctx.WebSocket = ws3.WebSocketImpl;
+	t3.sb.ctx.__ZORA_WS_TOKEN = 'zora_tok_pagehide';
+	const zrpc3 = t3.sb.load('zora.rpc');
+	ws3.instances[0].onopen();
+	ws3.instances[0].onmessage({ data: JSON.stringify({ type: 'auth_ok', scope: 'readonly' }) });
+	ws3.instances[0].onclose({ code: 1006 });
+	assert.equal(t3.timers.pendingCount(), 1);
+	t3.bus.fire('pagehide');
+	assert.equal(t3.timers.pendingCount(), 0, 'pagehide must clear reconnect timer');
+	assert.equal(zrpc3.getTransportStatus(), 'ubus');
+	const countBeforeAdvance = ws3.instances.length;
+	t3.timers.advance(120000);
+	assert.equal(ws3.instances.length, countBeforeAdvance, 'pagehide must prevent future reconnects');
+});
+
+await checkAsync('P6.36f settings lazy tabs avoid double/async A->B->A renders, poll-changed never loads logs, and revert/destroy are safe', async () => {
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	assert.ok(settingsSrc.includes('return this.renderSection(this.section, true);'), 'revertDirtyChanges must route through renderSection');
+
+	// 1) Double-click while the same tab is loading -> one render only.
+	const required1 = [];
+	const appDef = deferred();
+	const sb1 = createLuciSandbox({
+		requireHandler: (modName) => {
+			required1.push(modName);
+			if (modName === 'zora.settings.appearance') return appDef.promise;
+			return Promise.resolve({});
+		}
+	});
+	const mod1 = sb1.load('zora.settings', ['settingsProto']);
+	const ctrl1 = mod1.exports.create({ section: 'appearance' });
+	ctrl1.hostEl = makeFakeElement('div');
+	ctrl1.bodyEl = makeFakeElement('div');
+	ctrl1.hostEl.querySelector = () => null;
+	ctrl1.bodyEl.querySelector = () => null;
+	const p1 = ctrl1.switchSection('appearance', true);
+	const p2 = ctrl1.switchSection('appearance', true);
+	await flushMicrotasks(3);
+	assert.deepEqual(required1, ['zora.settings.appearance'], 'concurrent opens share one lazy require');
+	appDef.resolve({ renderAppearance: function() { this._appRenders = (this._appRenders || 0) + 1; return 'app'; } });
+	await Promise.all([p1, p2]);
+	assert.equal(ctrl1._appRenders, 1, 'double-click must not render twice');
+
+	// 2) A -> B -> A mid-load: only the final A request renders; stale B/A resolutions ignored.
+	const required2 = [];
+	const appDef2 = deferred();
+	const guardDef2 = deferred();
+	const sb2 = createLuciSandbox({
+		requireHandler: (modName) => {
+			required2.push(modName);
+			if (modName === 'zora.settings.appearance') return appDef2.promise;
+			if (modName === 'zora.settings.guard') return guardDef2.promise;
+			return Promise.resolve({});
+		}
+	});
+	const mod2 = sb2.load('zora.settings', ['settingsProto']);
+	const ctrl2 = mod2.exports.create({ section: 'appearance' });
+	ctrl2.hostEl = makeFakeElement('div');
+	ctrl2.bodyEl = makeFakeElement('div');
+	ctrl2.hostEl.querySelector = () => null;
+	ctrl2.bodyEl.querySelector = () => null;
+	const pa = ctrl2.switchSection('appearance', true);
+	const pb = ctrl2.switchSection('guard', true);
+	const pa2 = ctrl2.switchSection('appearance', true);
+	await flushMicrotasks(3);
+	assert.deepEqual(required2, ['zora.settings.appearance', 'zora.settings.guard']);
+	guardDef2.resolve({ renderGuard: function() { this._guardRenders = (this._guardRenders || 0) + 1; return 'guard'; } });
+	await flushMicrotasks();
+	assert.equal(ctrl2._guardRenders || 0, 0, 'stale guard load must not render after A->B->A');
+	appDef2.resolve({
+		renderAppearance: function() { this._appRenders = (this._appRenders || 0) + 1; return 'app'; },
+		syncAppearanceSegments: function() { this._syncApp = (this._syncApp || 0) + 1; }
+	});
+	await Promise.all([pa, pb, pa2]);
+	assert.equal(ctrl2._appRenders, 1, 'only final A render happens');
+	assert.equal(ctrl2._guardRenders || 0, 0);
+
+	// 3) zora:poll-changed must never defeat lazy loading of logs.
+	const required3 = [];
+	const sb3 = createLuciSandbox({
+		requireHandler: (modName) => {
+			required3.push(modName);
+			return {
+				renderAppearance: function() { this._appRenders3 = (this._appRenders3 || 0) + 1; return 'appearance'; },
+				syncAppearanceSegments: function() { this._syncApp3 = (this._syncApp3 || 0) + 1; }
+			};
+		}
+	});
+	const bus3 = installTestEventBus(sb3.ctx);
+	const mod3 = sb3.load('zora.settings', ['settingsProto']);
+	const ctrl3 = mod3.exports.create({ section: 'appearance' });
+	const host3 = makeFakeElement('div');
+	host3.hidden = false;
+	host3.querySelector = () => null;
+	ctrl3.mount(host3, 'appearance');
+	await flushMicrotasks();
+	assert.deepEqual(required3, ['zora.settings.appearance']);
+	bus3.fire('zora:poll-changed', { detail: { key: 'poll_sec' } });
+	bus3.fire('zora:poll-changed', { detail: { key: 'evlog_poll_sec' } });
+	bus3.fire('zora:theme-changed');
+	await flushMicrotasks();
+	assert.deepEqual(required3, ['zora.settings.appearance'], 'poll-changed/theme-changed must not load lazy logs module');
+	assert.equal(ctrl3._syncApp3, 3, 'appearance sync runs when appearance already loaded');
+	const rendersBeforeRevert = ctrl3._appRenders3 || 0;
+	await ctrl3.revertDirtyChanges();
+	assert.equal(ctrl3._appRenders3, rendersBeforeRevert + 1, 'revertDirtyChanges must re-render via renderSection');
+	assert.equal(bus3.count('zora:open-settings'), 1);
+	ctrl3.destroy();
+	assert.equal(bus3.count('zora:open-settings'), 0, 'destroy must remove _onOpenSettings listener');
+	assert.equal(bus3.count('zora:open-logs'), 0, 'destroy must remove _onOpenLogs listener');
+	// destroyed controller never renders again.
+	const seqBefore = ctrl3._renderSeq;
+	await ctrl3.renderSection('appearance', true);
+	assert.equal(ctrl3._renderSeq, seqBefore, 'destroyed controller ignores renderSection');
+});
+
+check('P6.37 Frontend v4 wiring: lazy modules broker UI, doctor/VACUUM backup hooks, device identity hooks, logs_db metadata, jq removal and i18n parity', () => {
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const sharedSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/shared.js'), 'utf8');
+	const modulesSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/modules.js'), 'utf8');
+	const systemSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/system.js'), 'utf8');
+	const inspectorSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/overview/inspector.js'), 'utf8');
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
+
+	// 1) Lazy-loaded Settings -> Modules tab (never eagerly required)
+	assert.ok(settingsSrc.includes("modules: 'renderModules'") && /modules:\s*\[[^\]]*renderModules/.test(settingsSrc), 'settings.js must register modules in SECTION_RENDERERS and TAB_METHODS');
+	assert.ok(sharedSrc.includes("id: 'modules'") && sharedSrc.includes("'modules'"), 'settings/shared.js must expose modules section in SECTION_IDS/getSections');
+	assert.ok(!/^['"]require\s+zora\.settings\.modules['"]/m.test(settingsSrc) && !/^['"]require\s+zora\.settings\.modules['"]/m.test(sharedSrc), 'settings.js/shared.js must lazy-load settings/modules.js');
+	assert.ok(modulesSrc.includes("require zora.settings.shared as S"), 'settings/modules.js must reuse shared helpers');
+
+	// 2) Two-zone module manager (Installed + manual HTTPS Catalog), fixed broker RPCs, native config panels (no Open UI iframe viewer), unsigned warning + graceful empty/unavailable states
+	for (const method of ['module_list', 'module_status', 'module_read', 'module_write', 'module_manage']) {
+		assert.ok(rpcSrc.includes("['" + method + "'"), `rpc.js missing fixed broker RPC ${method}`);
+	}
+	for (const fn of ['callModuleList', 'callModuleStatus', 'callModuleManage']) {
+		assert.ok(modulesSrc.includes('zrpc.' + fn), `settings/modules.js must call zrpc.${fn}`);
+	}
+	assert.ok(!modulesSrc.includes('data-mod-ui') && !modulesSrc.includes('打开界面') && !modulesSrc.includes('<iframe'), 'settings/modules.js must only expose configuration panels, not an Open UI iframe viewer');
+	for (const needle of ['已安装模块', 'Installed Modules', '模块目录（可下载）', 'Module Catalog', '本地', '远程', 'catalog', 'set_catalog_url', 'upgrade', 'rollback', 'uninstall', 'purge_data']) {
+		assert.ok(modulesSrc.includes(needle), `settings/modules.js missing two-zone module manager hook: ${needle}`);
+	}
+	assert.ok(modulesSrc.includes('zora-ad-set-card') && modulesSrc.includes('zora-ext-mod-set-card') && modulesSrc.includes('BUILTIN_CONFIG_MODULES') && modulesSrc.includes('validUiModule'), 'AutoDirect builtin and dynamic ui_module loader must be wired');
+	assert.ok(!modulesSrc.includes('zora.ap.ssh') && !modulesSrc.includes('ap_ssh'), 'settings/modules.js must stay 100% plugin-agnostic');
+	assert.ok(!widgetsSrc.includes('SVG_REFRESH'), 'widgets.js must not reference undefined SVG_REFRESH');
+	assert.ok(modulesSrc.includes('未签名') && modulesSrc.includes('Unsigned') && modulesSrc.includes('Enable Unsigned Module?') && modulesSrc.includes('zConfirm'), 'unsigned module enable must require explicit confirmation warning');
+	assert.ok(modulesSrc.includes('Install Unsigned Module?') && modulesSrc.includes('allow_unsigned'), 'unsigned catalog install must require explicit confirmation warning');
+	assert.ok(modulesSrc.includes('模块 broker 暂不可用') && modulesSrc.includes('尚未安装任何 L1 / L2 模块'), 'modules tab must handle broker unavailable and empty states');
+	assert.ok(!modulesSrc.includes('清除已配置私钥？'), 'settings/modules.js must not carry stale AP SSH warnings');
+
+	// 3) Doctor panel + safe SQLite VACUUM INTO backup/restore hooks
+	assert.ok(rpcSrc.includes("callDoctor: ['doctor']") && systemSrc.includes('zrpc.callDoctor()'), 'system.js must call doctor RPC');
+	assert.ok(systemSrc.includes('zora-doctor-card') && systemSrc.includes('quick_check') && systemSrc.includes('logs_db') && systemSrc.includes('flow_offloading') && systemSrc.includes('ctnetlink') && systemSrc.includes('ebpf') && systemSrc.includes('proxy_core') && systemSrc.includes('storage_tier'), 'doctor panel must cover WAL/quick_check, logs.db, flow offloading, ctnetlink/eBPF, proxy core and tier');
+	assert.ok(systemSrc.includes('VACUUM INTO') && systemSrc.includes('zrpc.callBackupCreate') && systemSrc.includes('zrpc.callBackupRestore') && systemSrc.includes('zora-db-backup-create'), 'system.js must expose VACUUM INTO backup/restore UI hooks');
+	assert.ok(systemSrc.includes('.tar.gz') && systemSrc.includes('accept=".db,.sqlite,.sqlite3,.tar.gz,application/gzip,application/octet-stream"') && systemSrc.includes('handleDbRestoreFileChange') && systemSrc.includes('self.handleDbRestoreFileChange(dbRestoreFile, dbRestoreChip)'), 'restore UI must accept .db and .tar.gz and handle missing restore RPC cleanly');
+	assert.ok(!systemSrc.includes("raw copy" ) && !/cp history\.db/.test(systemSrc), 'backup UI must not suggest raw cp of WAL databases');
+
+	// 4) logs_db storage metadata (calibrated, no internal T4B label) + no legacy !hasSqlite branch
+	assert.ok(systemSrc.includes("logs_db: 'logs_db'") && systemSrc.includes("L('SQLite 日志库', 'SQLite Logs DB')") && !/T4B/.test(systemSrc) && !systemSrc.includes('pendingCalibration'), 'system.js must register logs_db without stale internal T4B calibration labels');
+	const startSig = '\t\t\tvar calcPolicyBudget = function(p) {';
+	const endSig = '\t\t\tvar getRouterRamMb = function() {';
+	const start = systemSrc.indexOf(startSig);
+	const end = systemSrc.indexOf(endSig, start);
+	assert.ok(start > 0 && end > start, 'calcPolicyBudget must remain extractable');
+	const fnSrc = systemSrc.slice(start, end);
+	assert.ok(!/opts\.hasSqlite/.test(fnSrc) && !/if\s*\(\s*hasSqlite\s*\)/.test(fnSrc) && !/hasSqlite\s*\?/.test(fnSrc) && !/appHrV3|appFoldV3/.test(fnSrc), 'calcPolicyBudget must not contain dead !hasSqlite legacy v3 branch');
+	const normBsec = (v) => { const n = (v != null && Number.isFinite(Number(v))) ? Number(v) : 60; return n <= 20 ? 10 : (n <= 45 ? 30 : 60); };
+	const calcPolicyBudget = new Function('normBsec', 'getBudgetCaps', `${fnSrc}\nreturn calcPolicyBudget;`)(normBsec, () => ({ hasSqlite: false, has1s: false }));
+	const budget = calcPolicyBudget({ '1m': 7, '1h': 30, '1d': 90, ld: 35, app: 7, pr: 7, dh: 30, wp: 7, kb: 256, ev: 800, dl: 2000, fl: 2000, ts2s: 5, bsec: 60, tsH: 24, tsF: 50, tsA: 0 }, { hasSqlite: false, has1s: false });
+	assert.equal(budget.hasSqlite, true);
+	assert.ok(budget.sqliteFlash > 0, 'SQLite budget must always be computed');
+
+	// 5) Device identity hooks in inspector + RPC wrappers
+	for (const needle of ['device_id', 'identity_mode', 'devicepinmode', 'devicemerge', 'devicemergeundo']) {
+		assert.ok(inspectorSrc.includes(needle) || rpcSrc.includes(needle), `device identity hook missing: ${needle}`);
+	}
+	assert.ok(rpcSrc.includes("callDevicePinMode: ['devicepinmode'") && rpcSrc.includes("callDeviceMerge: ['devicemerge'") && rpcSrc.includes("callDeviceMergeUndo: ['devicemergeundo'"), 'rpc.js must declare device identity RPCs');
+	assert.ok(inspectorSrc.includes('zrpc.callDevicePinMode') && inspectorSrc.includes('zrpc.callDeviceMerge') && inspectorSrc.includes('zrpc.callDeviceMergeUndo'), 'inspector.js must wire pin/merge/undo RPCs');
+	assert.ok(inspectorSrc.includes('confirmIdentityAction') && inspectorSrc.includes('后端 RPC 不可用'), 'inspector identity actions must confirm and handle absent RPC errors cleanly');
+
+	// 6) Obsolete +jq AutoDirect requirement copy removed
+	assert.ok(!widgetsSrc.includes('apk add jq') && !widgetsSrc.includes('no_jq') && !widgetsSrc.includes('has_jq'), 'widgets.js must not carry obsolete AutoDirect jq requirement');
+	assert.ok(!i18nSrc.includes('dep.autodirect.no_jq') && !i18nSrc.includes('+jq'), 'i18n.js must not carry obsolete AutoDirect jq requirement copy');
+
+	// 7) zh/en key parity remains exact
+	const zhKeys = Object.keys(zi18n.DICT.zh).sort();
+	const enKeys = Object.keys(zi18n.DICT.en).sort();
+	assert.deepEqual(zhKeys, enKeys, 'i18n zh/en keys must stay strictly paired');
+	assert.ok(fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8').includes("id: 'settings:modules'"), 'command palette must include settings:modules');
+});
+
+await checkAsync('P6.37b modules fail-closed unsigned, two-zone catalog, and safe AP SSH config panels', async () => {
+	const sb = createLuciSandbox();
+	const mod = sb.load('zora.settings.modules', ['moduleIsUnsigned', 'normalizeModuleList', 'buildModuleCard', 'buildCatalogCard', 'renderCatalogZoneHtml']);
+	const { moduleIsUnsigned, normalizeModuleList, buildModuleCard, buildCatalogCard, renderCatalogZoneHtml } = mod.locals;
+
+	// Fail closed: signature presence alone must NOT mark a module signed.
+	assert.equal(moduleIsUnsigned({ id: 'x', signature: 'deadbeef' }), true, 'signature string presence alone must stay unsigned');
+	assert.equal(moduleIsUnsigned({ id: 'x', manifest: { signature: 'deadbeef', signed: true, verified: true } }), true, 'manifest-level signed/verified/signature alone must stay unsigned');
+	assert.equal(moduleIsUnsigned({ id: 'x', verified: false }), true);
+	assert.equal(moduleIsUnsigned({ id: 'x', signed: false }), true);
+	assert.equal(moduleIsUnsigned({ id: 'x', verified: true }), false);
+	assert.equal(moduleIsUnsigned({ id: 'x', signed: true }), false);
+
+	assert.equal(normalizeModuleList({ ok: false, status: 'broker denied' }).error, 'broker denied', 'empty error must be replaced by non-empty status error');
+	assert.ok(normalizeModuleList({}).error.length > 0, 'empty module_list failure must carry a non-empty error');
+
+	const l1CardHtml = buildModuleCard({ id: 'zora.autodirect', kind: 'l1', scope: 'local', source: 'builtin', enabled: true, verified: true }, 0, {});
+	assert.ok((l1CardHtml.includes('本地') || l1CardHtml.includes('Local')) && (l1CardHtml.includes('内置') || l1CardHtml.includes('Built-in')), 'L1 builtin card must display local/builtin badges');
+	assert.ok(!l1CardHtml.includes('data-mod-action="uninstall"') && !l1CardHtml.includes('data-mod-versions='), 'builtin L1 module must NOT show Uninstall or Versions buttons');
+
+	const apCardHtml = buildModuleCard(
+		{ id: 'zora.ap.ssh', kind: 'l2', scope: 'remote', source: 'installed', has_prev: true, enabled: true, verified: true, version: '0.1.2', ui_module: 'zora.modules.ap_ssh', ui_entry: 'ui/index.html', read_actions: ['ap_list'], write_actions: ['ap_upsert'] },
+		0,
+		{ 'zora.ap.ssh': { id: 'zora.ap.ssh', version: '0.2.0', update_available: true, arch_supported: true, compatible: true } }
+	);
+	assert.ok(apCardHtml.includes('data-mod-config="zora.ap.ssh"'), 'zora.ap.ssh card must expose Configure button');
+	assert.ok(apCardHtml.includes('远程') || apCardHtml.includes('Remote'), 'remote module card must show remote scope badge');
+	assert.ok(apCardHtml.includes('已安装') || apCardHtml.includes('Installed'), 'installed module card must show installed source badge');
+	assert.ok(!apCardHtml.includes('data-mod-action="rollback"'), 'installed module card must NOT render bare Rollback button in card footer');
+	assert.ok(apCardHtml.includes('data-mod-versions="zora.ap.ssh"'), 'installed L2 module card must expose Versions modal button');
+	assert.ok(apCardHtml.includes('data-mod-action="uninstall"'), 'installed module card must expose Uninstall button');
+	assert.ok(apCardHtml.includes('data-cat-install="upgrade"'), 'update_available catalog entry must expose Upgrade button on installed card');
+	assert.ok(!apCardHtml.includes('data-mod-ui') && !apCardHtml.includes('打开界面') && !apCardHtml.includes('Open UI') && !apCardHtml.includes('<iframe'), 'module card must not expose Open UI button or iframe');
+
+	const catInstallHtml = buildCatalogCard({ id: 'zora.new', name: 'New Mod', version: '1.0.0', scope: 'remote', size_bytes: 2048, arch_supported: true, compatible: true }, true, '');
+	assert.ok(catInstallHtml.includes('data-cat-install="install"') && catInstallHtml.includes('2.0 KB'), 'catalog install card must show install button and formatted size');
+	const catUpgradeHtml = buildCatalogCard({ id: 'zora.ap.ssh', name: 'AP SSH', version: '0.2.0', installed_version: '0.1.0', update_available: true, arch_supported: true, compatible: true, changelog: 'fix key' }, true, '');
+	assert.ok(catUpgradeHtml.includes('data-cat-install="upgrade"') && catUpgradeHtml.includes('v0.2.0') && catUpgradeHtml.includes('fix key'), 'catalog upgrade card must show target version and changelog');
+	const catLatestHtml = buildCatalogCard({ id: 'zora.ok', name: 'OK Mod', version: '1.0.0', installed_version: '1.0.0', update_available: false, arch_supported: true, compatible: true }, true, '');
+	assert.ok((catLatestHtml.includes('已安装最新') || catLatestHtml.includes('Up to date')) && catLatestHtml.includes('disabled'), 'up-to-date catalog card must be disabled');
+	const catIncompatHtml = buildCatalogCard({ id: 'zora.bad', name: 'Bad Mod', version: '2.0.0', min_zorad_version: '9.0.0', arch_supported: true, compatible: false }, true, '');
+	assert.ok((catIncompatHtml.includes('不兼容') || catIncompatHtml.includes('Incompatible')) && catIncompatHtml.includes('disabled'), 'incompatible catalog card must be disabled');
+	const idleCatHtml = renderCatalogZoneHtml({ status: 'idle', url: 'https://example.com/index.json', modules: [] });
+	assert.ok(idleCatHtml.includes('data-cat-load="1"') && idleCatHtml.includes('data-cat-save-url="1"') && idleCatHtml.includes('https://example.com/index.json'), 'idle catalog zone must render manual load and save-url controls');
+
+	const writeCalls = [], manageCalls = [];
+	const sb2 = createLuciSandbox({
+		rpcHandlers: {
+			module_list: () => ({ success: true, modules: [{ id: 'zora.demo.ext', kind: 'l2', scope: 'remote', source: 'installed', ui_module: 'zora.modules.demo_ext', enabled: true, verified: true }] }),
+			module_status: () => ({ success: true, state: 'running', enabled: true, verified: true }),
+			module_manage: (...args) => { manageCalls.push(args); return { success: true, modules: [] }; }
+		}
+	});
+	const mod2 = sb2.load('zora.settings.modules');
+	const fakeExtMod = {
+		openConfig: (c, card) => { card.innerHTML = '<button id="zora-ext-save">Save</button>192.0.2.1'; return Promise.resolve(); },
+		closeConfig: (c, card) => { card.hidden = true; card.innerHTML = ''; }
+	};
+	sb2.ctx.window.L = { require: (name) => name === 'zora.modules.demo_ext' ? Promise.resolve(fakeExtMod) : Promise.reject(new Error('unexpected ' + name)) };
+	const ctrl = Object.create(mod2);
+	ctrl.section = 'modules';
+	ctrl.bodyEl = makeFakeElement('div');
+	await ctrl.renderModules(true);
+	assert.equal(manageCalls.length, 0, 'renderModules must NEVER auto-fetch catalog on page load');
+	const extCard = makeFakeElement('article'), adCard = makeFakeElement('article');
+	const cfgDrawer = makeFakeElement('aside'), cfgBackdrop = makeFakeElement('div');
+	extCard.hidden = true; adCard.hidden = true;
+	const elems = { 'zora-ext-mod-set-card': extCard, 'zora-ad-set-card': adCard, 'zora-mod-cfg-drawer': cfgDrawer, 'zora-mod-cfg-backdrop': cfgBackdrop };
+	sb2.ctx.document.getElementById = (id) => elems[id] || null;
+	await ctrl._openApConfig('zora.demo.ext', 'zora.modules.demo_ext');
+	assert.equal(extCard.hidden, false, 'opening dynamic ui_module config must unhide card');
+	assert.equal(cfgDrawer.classList.contains('is-open'), true, 'opening dynamic ui_module config must open right-side drawer');
+	assert.equal(cfgBackdrop.classList.contains('is-open'), true, 'opening dynamic ui_module config must open drawer backdrop');
+	assert.ok(extCard.innerHTML.includes('zora-ext-save') && extCard.innerHTML.includes('192.0.2.1'), 'dynamic ui_module config card must render');
+	assert.equal(ctrl._activeModuleConfig, 'zora.demo.ext');
+	ctrl._closeApConfig();
+	assert.equal(extCard.hidden, true);
+	assert.equal(cfgDrawer.classList.contains('is-open'), false, 'closing config must close right-side drawer');
+	assert.equal(cfgBackdrop.classList.contains('is-open'), false, 'closing config must close drawer backdrop');
+	assert.equal(writeCalls.length, 0);
+});
+
+await checkAsync('P6.37c inspector identity badges cleared on App switch and close', async () => {
+	const sb = createLuciSandbox();
+	const inspector = sb.load('zora.overview.inspector');
+	const identityEl = makeFakeElement('div');
+	sb.ctx.document.getElementById = (id) => id === 'zora-insp-identity' ? identityEl : null;
+	const ctrl = Object.create(inspector);
+	ctrl.closeIconPicker = () => {};
+	ctrl.syncInspectorBackBtn = () => {};
+	ctrl.renderAppInspector = () => {};
+	ctrl.renderDevAppInspector = () => {};
+	ctrl.renderDeviceInspector = () => {};
+	ctrl._currentInspEntry = () => null;
+	identityEl.hidden = false;
+	identityEl.innerHTML = '<span id="zora-insp-device-id">dev_abc</span>';
+	ctrl.renderInspectorEntry({ kind: 'app', app: 'YouTube' });
+	assert.equal(identityEl.innerHTML, '', 'App view must clear stale device identity badges');
+	assert.equal(identityEl.hidden, true, 'App view must hide identity container');
+	identityEl.hidden = false;
+	identityEl.innerHTML = '<span>dev</span>';
+	ctrl.drawerEl = makeFakeElement('aside');
+	ctrl.drawerEl.classList.add('is-open');
+	ctrl.closeInspector(false);
+	assert.equal(identityEl.innerHTML, '', 'closing inspector must clear identity badges');
+	assert.equal(identityEl.hidden, true, 'closing inspector must hide identity container');
+});
+
+await checkAsync('P6.37d doctor tab-switch guard and missing restore RPC reset without unhandled rejection', async () => {
+	const sb = createLuciSandbox();
+	sb.ctx.ZoraShell = { confirm: () => Promise.resolve(true), showToast: () => {} };
+	const zrpc = sb.load('zora.rpc');
+	zrpc.callBackupRestore = undefined;
+	const systemMod = sb.load('zora.settings.system');
+	const ctrl = Object.create(systemMod);
+	const dbFile = makeFakeElement('input');
+	dbFile.files = [{ name: 'snap.tar.gz', size: 1234 }];
+	dbFile.value = 'snap.tar.gz';
+	const chip = makeFakeElement('span');
+	chip.textContent = 'snap.tar.gz (1.2 KB)';
+	chip.classList.add('has-file');
+	let unhandled = null;
+	const onUnhandled = (err) => { unhandled = err; };
+	process.on('unhandledRejection', onUnhandled);
+	await ctrl.handleDbRestoreFileChange(dbFile, chip);
+	await flushMicrotasks(5);
+	process.off('unhandledRejection', onUnhandled);
+	assert.equal(unhandled, null, 'missing restore RPC must not cause unhandled rejection');
+	assert.equal(dbFile.value, '', 'missing restore RPC must reset file input');
+	assert.equal(chip.classList.contains('has-file'), false, 'missing restore RPC must reset chip state');
+	assert.notEqual(chip.textContent, 'snap.tar.gz (1.2 KB)', 'missing restore RPC must reset chip text');
+
+	const doctorDef = deferred();
+	const sbD = createLuciSandbox({ rpcHandlers: { doctor: () => doctorDef.promise } });
+	const systemD = sbD.load('zora.settings.system');
+	const ctrlD = Object.create(systemD);
+	ctrlD.section = 'appearance';
+	ctrlD._destroyed = false;
+	ctrlD.sysData = { doctor: { keep: true } };
+	let painted = 0, preserved = 0;
+	ctrlD.paintSystem = () => { painted++; };
+	ctrlD.paintPreservingScroll = (silent, fn) => { preserved++; fn(); };
+	const btn = makeFakeElement('button');
+	const p = ctrlD.refreshDoctorStatus(btn);
+	doctorDef.resolve({ ok: true, tier: 'archive' });
+	await p;
+	await flushMicrotasks(3);
+	assert.equal(painted, 0, 'switched-away tab must not paint doctor result');
+	assert.equal(preserved, 0, 'switched-away tab must not preserve-scroll paint');
+	assert.equal(ctrlD.sysData.doctor.keep, true, 'switched-away tab must not overwrite sysData.doctor');
+
+	const sbE = createLuciSandbox();
+	const zrpcE = sbE.load('zora.rpc');
+	const systemE = sbE.load('zora.settings.system');
+	const ctrlE = Object.create(systemE);
+	ctrlE.section = 'modules';
+	ctrlE._destroyed = false;
+	ctrlE.sysData = { doctor: { keep: 1 } };
+	let paintedE = 0, toastE = 0;
+	sbE.ctx.ZoraShell = { showToast: () => { toastE++; } };
+	ctrlE.paintSystem = () => { paintedE++; };
+	ctrlE.paintPreservingScroll = (silent, fn) => { fn(); };
+	zrpcE.callDoctor = () => Promise.reject(new Error('boom'));
+	await ctrlE.refreshDoctorStatus(makeFakeElement('button'));
+	await flushMicrotasks(3);
+	assert.equal(paintedE, 0, 'doctor catch must not paint after tab switch');
+	assert.equal(toastE, 0, 'doctor catch must not toast after tab switch');
+	assert.equal(ctrlE.sysData.doctor.keep, 1, 'doctor catch must not overwrite sysData after tab switch');
+	ctrlE.section = 'system';
+	zrpcE.callDoctor = () => Promise.resolve({ ok: true, tier: 'archive' });
+	await ctrlE.refreshDoctorStatus(makeFakeElement('button'));
+	assert.equal(paintedE, 1, 'active system tab must paint doctor result');
+	assert.equal(ctrlE.sysData.doctor.tier, 'archive');
+});
+
+await checkAsync('P6.37e i18n static keys used by wired frontend exist in PAIRS', async () => {
+	const files = [
+		'menu-zora.js', 'zora/settings/modules.js', 'zora/settings/system.js',
+		'zora/settings.js', 'zora/settings/shared.js', 'zora/overview/inspector.js',
+		'zora/rpc.js', 'zora/widgets.js'
+	];
+	for (const rel of files) {
+		const src = fs.readFileSync(path.join(RESOURCES_DIR, rel), 'utf8');
+		for (const m of src.matchAll(/\b(?:T|zi18n\.t|zrpc\.t)\(\s*'([^']+)'\s*(?=[,)])/g)) {
+			const key = m[1];
+			assert.ok(Object.prototype.hasOwnProperty.call(zi18n.DICT.zh, key), `${rel} uses missing zh i18n key ${key}`);
+			assert.ok(Object.prototype.hasOwnProperty.call(zi18n.DICT.en, key), `${rel} uses missing en i18n key ${key}`);
+		}
+	}
+	assert.ok(Object.prototype.hasOwnProperty.call(zi18n.DICT.zh, 'settings.modules_full') && Object.prototype.hasOwnProperty.call(zi18n.DICT.en, 'settings.modules_full'), 'settings.modules_full must exist in zh/en PAIRS');
+});
+
+await checkAsync('P6.37f v4 RPC MethodSpec param alignment and ops.rs doctor checks[] mapping', async () => {
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	for (const expected of [
+		"callModuleStatus: ['module_status', 'id']",
+		"callModuleRead: ['module_read', 'id,action,params']",
+		"callModuleWrite: ['module_write', 'id,action,params', 1]",
+		"callModuleManage: ['module_manage', 'op,id,path', 1]",
+		"callDevicePinMode: ['devicepinmode', 'id,mode', 1]",
+		"callDeviceMerge: ['devicemerge', 'src_id,dst_id', 1]",
+		"callDeviceMergeUndo: ['devicemergeundo', 'alias_key', 1]",
+		"callDoctor: ['doctor']",
+		"callBackupCreate: ['backupcreate', 'kind', 1]",
+		"callBackupRestore: ['backuprestore', 'kind,source', 1]"
+	]) {
+		assert.ok(rpcSrc.includes(expected), `rpc.js must align MethodSpec params: ${expected}`);
+	}
+
+	const sb = createLuciSandbox();
+	const systemMod = sb.load('zora.settings.system');
+	const ctrl = Object.create(systemMod);
+	const realDoctor = {
+		success: true,
+		healthy: true,
+		status: 'ok',
+		version: '4.0.0',
+		ts: 1735516800,
+		checks: [
+			{ name: 'history_db', ok: true, path: '/etc/zora/history.db', detail: 'quick_check ok' },
+			{ name: 'logs_db', ok: true, path: '/etc/zora/logs.db', detail: 'quick_check ok' },
+			{ name: 'flow_offload', ok: true, info: { software_offload: true, hardware_offload: false, offload_active: true, note: 'hw bypassed' } },
+			{ name: 'telemetry_collectors', ok: true, conntrack_source: 'ctnetlink', ebpf_active: true },
+			{ name: 'modules', ok: true, info: { l1_count: 1, l2_manifests: 0 } },
+			{ name: 'proxy_core', ok: true, engine: 'honk' },
+			{ name: 'resources', ok: true, storage_tier: 'archive', mem_total_kb: 2048000, mem_avail_kb: 1536000, state_dir: '/etc/zora', tmp_dir: '/tmp' }
+		]
+	};
+	const parts = ctrl.buildDoctorParts(realDoctor);
+	assert.equal(parts.available, true);
+	assert.ok(/Healthy|全部正常/.test(parts.summary), `expected healthy summary, got: ${parts.summary}`);
+	assert.ok(!/Not reported|未报告|Reported|已报告/.test(parts.listHtml), `all 7 ops.rs checks must map cleanly without fallback: ${parts.listHtml}`);
+	for (const needle of ['integrity OK', '完整性正常', '/etc/zora/history.db', '/etc/zora/logs.db', 'software', 'hardware', 'ctnetlink', 'eBPF', 'honk', '1.5 GB', '2.0 GB']) {
+		if (needle === 'integrity OK' || needle === '完整性正常') {
+			assert.ok(parts.listHtml.includes('integrity OK') || parts.listHtml.includes('完整性正常'), `doctor HTML missing DB integrity label: ${parts.listHtml}`);
+			continue;
+		}
+		assert.ok(parts.listHtml.includes(needle) || parts.listHtml.includes(needle === 'software' ? '软件' : needle === 'hardware' ? '硬件' : needle), `doctor HTML missing mapped detail: ${needle}`);
+	}
+	const flatParts = ctrl.buildDoctorParts({ ok: true, wal: 'ok', quick_check: 'ok', tier: 'balanced' });
+	assert.equal(flatParts.available, true);
+	assert.ok(flatParts.listHtml.includes('balanced'), 'flat backward-compatible doctor shape must still render tier');
+});
+
+await checkAsync('P6.37g 3-lane non-blocking scheduler isolates slow plugins from 1s poll and first load', async () => {
+	const ovSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const wSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const slowStart = ovSrc.indexOf('fetchSlowDashboard: function(');
+	const slowEnd = ovSrc.indexOf('getSlowPollSecSafe: function(');
+	assert.ok(slowStart > 0 && slowEnd > slowStart, 'fetchSlowDashboard must be extractable');
+	const slowBody = ovSrc.slice(slowStart, slowEnd);
+	assert.ok(!slowBody.includes('callModuleRead'), 'fetchSlowDashboard must NEVER await external/L2 module_read RPCs');
+	assert.ok(ovSrc.includes('scheduleModulePoll: function(') && ovSrc.includes('nextRetryAt') && ovSrc.includes('timeoutMs'), 'overview.js must isolate external plugins with single-flight, timeout, and backoff');
+	assert.ok(ovSrc.includes('scheduleExternalModules: function(') && ovSrc.includes('getExternalModules'), 'overview.js must dispatch external modules generically on Lane C');
+	assert.ok(!ovSrc.includes("'zora.ap.ssh'"), 'overview.js must NOT hardcode zora.ap.ssh');
+	assert.ok(ovSrc.includes('timingForScope') && ovSrc.includes('30000 : 15000') && ovSrc.includes('8000 : 4000'), 'scheduleExternalModules must pick default intervalMs/timeoutMs by scope (remote 30s/8s, local 15s/4s)');
+	assert.ok(!/Promise\.all\(\[this\.fetchFastTraffic\(\),\s*slowJob\]\)/.test(ovSrc), '1s fast poll must NEVER block on slow core dashboard refresh');
+	assert.ok(ovSrc.includes('deferMs') && ovSrc.includes('setTimeout(function()'), 'Lane C must defer outside current tick to avoid LuCI rpc.batch() head-of-line blocking');
+	assert.ok(wSrc.includes('discoverExternalModules: function(') && !wSrc.includes('zora.ap.ssh'), 'widgets.js must discover external modules dynamically via ui_module');
+});
+
+await checkAsync('P6.37h decoupled client link metadata API and plugin-agnostic Zora host UI', async () => {
+	const ovSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const wSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const cssSrc = fs.readFileSync(path.join(RESOURCES_DIR, '../zora/cascade.css'), 'utf8');
+
+	// Decoupling: Clients renderer reads normalized getClientMeta() only, zero AP plugin coupling.
+	const clStart = ovSrc.indexOf('updateClientsWidget: function(');
+	const clPatchStart = ovSrc.indexOf('_patchClientCardEl: function(');
+	const clPatchEnd = ovSrc.indexOf('updateTrendHeader: function(');
+	const patchBody = (clPatchStart > 0 && clPatchEnd > clPatchStart) ? ovSrc.slice(clPatchStart, clPatchEnd) : ovSrc.slice(clPatchStart, clPatchStart + 4500);
+	assert.ok(patchBody.includes('this.getClientMeta(d.mac)'), '_patchClientCardEl must read normalized getClientMeta(d.mac)');
+	assert.ok(patchBody.includes('viewBox="3 9.5 18 12"'), 'Wi-Fi badge SVG must use tightly centered viewBox');
+	assert.ok(!patchBody.includes('zora.ap.ssh') && !patchBody.includes('ap_stations'), 'Clients renderer must stay decoupled from AP module');
+	assert.ok(clStart > 0 && (!ovSrc.slice(clStart, clPatchStart).includes('zora.ap.ssh')));
+	assert.ok(!wSrc.includes('ap_stations') && !wSrc.includes('ap_radios') && !wSrc.includes('ap_health') && !wSrc.includes('ap_ssh'), 'widgets.js must NOT contain AP SSH plugin code');
+
+	// Functional check on setClientMeta/getClientMeta merging & clearing
+	const fnStart = ovSrc.indexOf('setClientMeta: function(');
+	const fnEnd = ovSrc.indexOf('fetchAllDashboardData: function(');
+	assert.ok(fnStart > 0 && fnEnd > fnStart, 'setClientMeta/getClientMeta block must exist');
+	const metaObj = vm.runInNewContext('({' + ovSrc.slice(fnStart, fnEnd).trim().replace(/,\s*$/, '') + '})');
+	metaObj.surface = 'overview';
+	metaObj.setClientMeta('zora.ap.ssh', { 'AA:BB:CC:DD:EE:01': { link: 'wifi', band: '5GHz', bandShort: '5G', rssi: -52, signalLevel: 4, apName: 'AP-1' } });
+	assert.equal(metaObj.getClientMeta('aa:bb:cc:dd:ee:01').bandShort, '5G');
+	metaObj.setClientMeta('zora.switch', { 'AA:BB:CC:DD:EE:02': { link: 'wired', note: 'Port 3' } });
+	assert.equal(metaObj.getClientMeta('aa:bb:cc:dd:ee:02').link, 'wired');
+	metaObj.setClientMeta('zora.ap.ssh', null);
+	assert.equal(metaObj.getClientMeta('aa:bb:cc:dd:ee:01'), null, 'clearing AP source must remove stale wireless badges');
+	assert.equal(metaObj.getClientMeta('aa:bb:cc:dd:ee:02').link, 'wired', 'clearing one source must preserve other sources');
+
+	assert.ok(cssSrc.includes('.client-link-badge') && cssSrc.includes('.zora-ap-radio-bar'), 'cascade.css must style link badges and radio load bars');
+});
+
+await checkAsync('P6.38 Standalone Web Panel (:9530): zora-panel.html, standalone-shim.js, unified uploadFile & backup download', async () => {
+	const panelHtmlPath = path.join(REPO_ROOT, 'luci-theme-zora/htdocs/zora-panel.html');
+	const shimJsPath = path.join(REPO_ROOT, 'luci-theme-zora/htdocs/luci-static/zora/standalone-shim.js');
+	assert.ok(fs.existsSync(panelHtmlPath), 'zora-panel.html must exist');
+	assert.ok(fs.existsSync(shimJsPath), 'luci-static/zora/standalone-shim.js must exist');
+
+	const panelRaw = fs.readFileSync(panelHtmlPath);
+	const shimRaw = fs.readFileSync(shimJsPath);
+	assert.equal(panelRaw.includes(13), false, 'zora-panel.html must have 0 CR bytes');
+	assert.equal(shimRaw.includes(13), false, 'standalone-shim.js must have 0 CR bytes');
+
+	const panelHtml = panelRaw.toString('utf8');
+	const shimJs = shimRaw.toString('utf8');
+	new vm.Script(shimJs, { filename: 'standalone-shim.js' });
+
+	// Pre-paint hooks before cascade.css in zora-panel.html
+	const headEnd = panelHtml.indexOf('</head>');
+	const cssIdx = panelHtml.indexOf('href="/luci-static/zora/cascade.css"');
+	assert.ok(headEnd > 0 && cssIdx > 0 && cssIdx < headEnd, 'zora-panel.html must load cascade.css in <head>');
+	for (const hook of ['window.__ZORA_CORE = true', 'data-zora-core', 'zora_lang', 'zora_wallpaper', 'zora_surface', 'zora_palette', 'zora_palette_custom', 'zora_theme_pref', 'matchMedia']) {
+		const idx = panelHtml.indexOf(hook);
+		assert.ok(idx > 0 && idx < cssIdx, `zora-panel.html pre-paint hook "${hook}" must run before cascade.css`);
+	}
+	for (const id of ['zora-host-pill', 'zora-top-nav', 'indicators', 'zora-btn-conn', 'zora-btn-update', 'zora-btn-cmd', 'zora-btn-lang-toggle', 'zora-btn-mode-toggle', 'maincontent', 'tabmenu', 'view', 'zora-dock-root', 'zora-overlays-root']) {
+		assert.ok(panelHtml.includes(`id="${id}"`), `zora-panel.html missing shell element #${id}`);
+	}
+	assert.ok(panelHtml.includes('/luci-static/zora/standalone-shim.js'), 'zora-panel.html must load standalone-shim.js');
+	assert.ok(!panelHtml.includes('cbi.js') && !panelHtml.includes('mock-data.js'), 'zora-panel.html must not load LuCI cbi.js or mock data');
+
+	// Standalone shim wires all :9530 endpoints, storage keys, LuCI core modules & command provider
+	for (const ep of ['/api/v1/health', '/api/v1/rpc/', '/api/v1/upload/', '/api/v1/backup/download/', '/api/v1/ws-ticket', '/api/v1/ws']) {
+		assert.ok(shimJs.includes(ep), `standalone-shim.js missing endpoint wiring: ${ep}`);
+	}
+	for (const hook of ['zora_standalone_nodes', 'zora_standalone_active', 'window.__ZORA_STANDALONE', '__ZORA_WS_URL', '__ZORA_WS_TOKEN', '__ZORA_WS_USE_TICKET', '__ZORA_WS_TICKET_ENDPOINT', 'registerCommandProvider', 'Standalone mode']) {
+		assert.ok(shimJs.includes(hook), `standalone-shim.js missing hook: ${hook}`);
+	}
+
+	// Unified zrpc.uploadFile & zrpc.downloadBackup + zero hardcoded /cgi-bin/zora-upload in settings/system.js & feeds.js
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	const sysSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/system.js'), 'utf8');
+	const feedsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/feeds.js'), 'utf8');
+	const cssSrc = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	assert.ok(rpcSrc.includes('function uploadFile(') && rpcSrc.includes('function downloadBackup('), 'rpc.js must define uploadFile and downloadBackup');
+	assert.equal(typeof zrpc.uploadFile, 'function', 'zrpc.uploadFile must be exported');
+	assert.equal(typeof zrpc.downloadBackup, 'function', 'zrpc.downloadBackup must be exported');
+	assert.ok(!sysSrc.includes('/cgi-bin/zora-upload'), 'settings/system.js must not hardcode /cgi-bin/zora-upload');
+	assert.ok(!feedsSrc.includes('/cgi-bin/zora-upload'), 'settings/feeds.js must not hardcode /cgi-bin/zora-upload');
+	assert.ok(sysSrc.includes("zrpc.uploadFile('backup'") && sysSrc.includes("zrpc.uploadFile('config'") && feedsSrc.includes("zrpc.uploadFile('feed'"), 'all 3 upload call sites must delegate through zrpc.uploadFile');
+	assert.ok(sysSrc.includes('zrpc.downloadBackup(') && sysSrc.includes('zora-db-backup-dl'), 'settings/system.js must offer standalone backup download button');
+	assert.ok(cssSrc.includes('.zora-sa-modal') && cssSrc.includes('.zora-sa-conn-btn') && cssSrc.includes('.zora-sa-node'), 'cascade.css must define .zora-sa-* standalone modal styles');
+
+	// Runtime delegation check for zrpc.uploadFile & zrpc.downloadBackup
+	const sbSa = createLuciSandbox();
+	const upCalls = [];
+	const dlCalls = [];
+	sbSa.ctx.__ZORA_STANDALONE = {
+		active: true,
+		upload: (kind, name, file) => { upCalls.push({ kind, name, file }); return Promise.resolve({ ok: true, path: '/etc/zora/uploads/' + name, bytes: 12 }); },
+		downloadBackup: (file) => { dlCalls.push(file); return Promise.resolve({ ok: true, file }); }
+	};
+	const zrpcSa = sbSa.load('zora.rpc');
+	const upRes = await zrpcSa.uploadFile('feed', 'list.txt', 'data');
+	assert.equal(upRes.path, '/etc/zora/uploads/list.txt');
+	assert.equal(upCalls.length, 1);
+	assert.equal(upCalls[0].kind, 'feed');
+	const dlRes = await zrpcSa.downloadBackup('zora-backup-1.tar.gz');
+	assert.equal(dlRes.ok, true);
+	assert.deepEqual(dlCalls, ['zora-backup-1.tar.gz']);
+});
+
+await checkAsync('P6.39 Modules UI: top compact catalog strip, right config drawer, Version History modal, and multi-source manager', async () => {
+	const modulesSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/modules.js'), 'utf8');
+	const cssSrc = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	for (const op of ['catalog_sources', 'catalog_add_source', 'catalog_remove_source', 'catalog_toggle_source']) {
+		assert.ok(modulesSrc.includes("'" + op + "'"), `settings/modules.js must wire multi-source RPC ${op}`);
+	}
+	for (const cls of ['.zora-mod-card', '.zora-mod-perms-fold', '.zora-mod-cat-grid', '.zora-cat-src-panel', '.zora-mod-drawer', '.zora-mod-drawer-backdrop', '.zora-mod-skel', '.zora-mod-ver-modal']) {
+		assert.ok(cssSrc.includes(cls), `cascade.css must style ${cls}`);
+	}
+	assert.ok(/\.zora-mod-drawer\.is-open\s*\{[^}]*transform:\s*translateX\(0\)[^}]*320ms cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/.test(cssSrc), 'config drawer must animate with 320ms cubic-bezier(0.22, 1, 0.36, 1) translateX(0)');
+	assert.ok(modulesSrc.includes("addEventListener('pointerenter'") && modulesSrc.includes('renderModSkelHtml()'), 'modules.js must preload ui_module on pointerenter and render 3-bar skeleton shimmer');
+
+	const sb = createLuciSandbox();
+	const mod = sb.load('zora.settings.modules', ['buildModuleCard', 'buildCatalogCard', 'renderCatalogZoneHtml', 'buildVersionModalHtml']);
+	const { buildModuleCard, buildCatalogCard, renderCatalogZoneHtml, buildVersionModalHtml } = mod.locals;
+
+	const cardHtml = buildModuleCard(
+		{
+			id: 'zora.demo.mod',
+			name: 'Demo Mod',
+			kind: 'l2',
+			scope: 'remote',
+			source: 'installed',
+			has_prev: true,
+			enabled: true,
+			verified: true,
+			version: '4.4.0',
+			read_actions: ['list_items'],
+			write_actions: ['save_item'],
+			limits: { mem_mb: 32, rpc_timeout_ms: 2000, job_timeout_ms: 10000 }
+		},
+		0,
+		{}
+	);
+	assert.ok(!cardHtml.includes('grid-column:1 / -1') && !cardHtml.includes('grid-column: 1 / -1'), 'buildModuleCard must NOT hardcode grid-column:1 / -1');
+	assert.ok(cardHtml.includes('zora-mod-card') && cardHtml.includes('zora-mod-card-foot'), 'buildModuleCard must render .zora-mod-card and footer bar');
+	assert.ok(cardHtml.includes('<details class="zora-mod-perms-fold">') && !cardHtml.includes('<details class="zora-mod-perms-fold" open'), 'buildModuleCard must fold permissions inside collapsed <details class="zora-mod-perms-fold">');
+	assert.ok(cardHtml.includes('list_items') && cardHtml.includes('save_item'), 'folded permissions must preserve read/write action pills');
+	assert.ok(!cardHtml.includes('data-mod-action="rollback"') && cardHtml.includes('data-mod-versions="zora.demo.mod"'), 'installed L2 card must replace bare rollback with data-mod-versions button');
+
+	// Compact idle catalog strip: single header row, no redundant second Load Catalog banner
+	const compactIdleHtml = renderCatalogZoneHtml({ status: 'idle', url: 'https://official.example/index.json', modules: [], sourcesOpen: false });
+	assert.ok(compactIdleHtml.includes('is-compact') && compactIdleHtml.includes('is-compact-empty'), 'idle catalog strip with closed sources must render compact class');
+	assert.equal((compactIdleHtml.match(/data-cat-load="1"/g) || []).length, 1, 'compact idle catalog strip must have only 1 catalog load button (no redundant banner)');
+
+	// Version History Modal: current version, local .prev snapshot, unloaded catalog prompt, and loaded catalog historical versions
+	const verIdleHtml = buildVersionModalHtml(
+		{ id: 'zora.demo.mod', name: 'Demo Mod', version: '0.1.2', has_prev: true, prev_version: '0.1.1', verified: true },
+		null,
+		{ status: 'idle', modules: [] }
+	);
+	assert.ok(verIdleHtml.includes('v0.1.2') && verIdleHtml.includes('v0.1.1') && verIdleHtml.includes('data-mod-action="rollback"') && verIdleHtml.includes('data-mod-ver-load-cat="1"'), 'version modal must render current version, local .prev rollback button, and catalog load CTA when idle');
+
+	const verLoadedHtml = buildVersionModalHtml(
+		{ id: 'zora.demo.mod', name: 'Demo Mod', version: '0.1.2', has_prev: true, prev_version: '0.1.1', verified: true },
+		{
+			id: 'zora.demo.mod',
+			version: '0.2.0',
+			source_id: 'official',
+			verified: true,
+			changelog: 'new dashboard hooks',
+			size_bytes: 4096,
+			versions: [
+				{ version: '0.1.2', changelog: 'current build', size_bytes: 3072 },
+				{ version: '0.1.0', changelog: 'initial release', size_bytes: 2048 }
+			]
+		},
+		{ status: 'loaded', verified: true, modules: [] }
+	);
+	assert.ok(verLoadedHtml.includes('data-mod-ver-install="upgrade"') && verLoadedHtml.includes('data-cat-version="0.2.0"') && verLoadedHtml.includes('data-cat-version="0.1.0"') && verLoadedHtml.includes('initial release'), 'loaded version modal must render catalog latest + historical versions with versioned install actions');
+
+	const multiSources = [
+		{ id: 'official', name: 'Official', url: 'https://official.example/index.json', enabled: true, official: true },
+		{ id: 'src_comm', name: 'Community', url: 'https://community.example/index.json', enabled: true, official: false, pubkey_hex: 'a'.repeat(64) }
+	];
+	const multiMods = [
+		{ id: 'zora.m1', name: 'Mod One', version: '1.0.0', scope: 'local', source_id: 'official', source_name: 'Official', source_official: true, verified: true, arch_supported: true, compatible: true, versions: [{ version: '0.9.0', changelog: 'prev' }] },
+		{ id: 'zora.m2', name: 'Mod Two', version: '2.0.0', scope: 'remote', source_id: 'src_comm', source_name: 'Community', source_official: false, verified: false, arch_supported: true, compatible: true }
+	];
+	const loadedCatHtml = renderCatalogZoneHtml({
+		status: 'loaded',
+		url: 'https://official.example/index.json',
+		verified: true,
+		modules: multiMods,
+		sources: multiSources,
+		source_results: [
+			{ source_id: 'official', ok: true, count: 1 },
+			{ source_id: 'src_comm', ok: false, error: 'timeout', count: 1 }
+		],
+		activeSource: 'all',
+		sourcesOpen: false
+	});
+	assert.ok(loadedCatHtml.includes('class="zora-mod-cat-grid"'), 'loaded catalog must render 2-column .zora-mod-cat-grid');
+	assert.ok(
+		loadedCatHtml.includes('data-cat-toggle-sources="1"') &&
+		loadedCatHtml.includes('class="zora-collapse zora-cat-src-collapse" id="zora-cat-src-collapse" aria-hidden="true" inert>') &&
+		loadedCatHtml.includes('id="zora-cat-src-panel"'),
+		'source manager drawer must be collapsed by default via .zora-collapse with aria-hidden="true" inert'
+	);
+	assert.ok(loadedCatHtml.includes('data-cat-filter-src="all"') && loadedCatHtml.includes('data-cat-filter-src="official"') && loadedCatHtml.includes('data-cat-filter-src="src_comm"'), 'multi-source catalog must render source filter pills');
+	assert.ok(loadedCatHtml.includes('zora-cat-dot is-ok') && loadedCatHtml.includes('zora-cat-dot is-err'), 'source filter pills must reflect ok/error dots from source_results');
+	assert.ok(loadedCatHtml.includes('id="zora-cat-src-name"') && loadedCatHtml.includes('id="zora-cat-src-url"') && loadedCatHtml.includes('id="zora-cat-src-pubkey"') && loadedCatHtml.includes('data-cat-add-src="1"'), 'source manager must expose add-source inputs and button');
+	assert.ok(loadedCatHtml.includes('data-cat-toggle-src="official"') && loadedCatHtml.includes('data-cat-remove-src="src_comm"') && !loadedCatHtml.includes('data-cat-remove-src="official"'), 'official source must be toggleable without delete button; custom source must expose remove');
+
+	const filteredCatHtml = renderCatalogZoneHtml({
+		status: 'loaded',
+		url: 'https://official.example/index.json',
+		verified: true,
+		modules: multiMods,
+		sources: multiSources,
+		activeSource: 'src_comm',
+		sourcesOpen: true
+	});
+	assert.ok(!filteredCatHtml.includes('data-catalog-card="zora.m1"') && filteredCatHtml.includes('data-catalog-card="zora.m2"'), 'activeSource filter must narrow catalog grid to selected source');
+	assert.ok(
+		filteredCatHtml.includes('class="zora-collapse zora-cat-src-collapse is-open" id="zora-cat-src-collapse" aria-hidden="false">') &&
+		filteredCatHtml.includes('id="zora-cat-src-panel">'),
+		'sourcesOpen=true must open #zora-cat-src-collapse with is-open and aria-hidden="false"'
+	);
+
+	const catCardWithSrc = buildCatalogCard(multiMods[1], true, '');
+	assert.ok(catCardWithSrc.includes('data-cat-source-id="src_comm"') && catCardWithSrc.includes('Community'), 'catalog card must tag source_id and source_name');
+
+	// Runtime RPC delegation for layout order, multi-source CRUD, drawer slots, version modal, and versioned install
+	const manageCalls = [];
+	const sbRun = createLuciSandbox({
+		rpcHandlers: {
+			module_list: () => ({ success: true, modules: [{ id: 'zora.m1', name: 'Mod One', kind: 'l2', scope: 'local', source: 'installed', version: '1.0.0', has_prev: true, enabled: true, verified: true }] }),
+			module_status: () => ({ success: true, state: 'running', enabled: true, verified: true }),
+			module_manage: (op, id, arg) => {
+				manageCalls.push({ op, id, arg });
+				if (op === 'catalog_sources') return { success: true, sources: multiSources };
+				if (op === 'catalog_add_source') return { success: true, sources: multiSources.concat([{ id: 'src_new', name: 'Mirror', url: 'https://mirror.example/index.json', enabled: true, official: false }]) };
+				if (op === 'catalog_toggle_source') return { success: true, sources: multiSources.map((s) => s.id === id ? Object.assign({}, s, { enabled: false }) : s) };
+				if (op === 'catalog_remove_source') return { success: true, sources: [multiSources[0]] };
+				return { success: true, modules: multiMods, sources: multiSources, verified: true };
+			}
+		}
+	});
+	sbRun.ctx.ZoraShell = { confirm: () => Promise.resolve(true), showToast: () => {} };
+	const modRun = sbRun.load('zora.settings.modules');
+	const ctrl = Object.create(modRun);
+	ctrl.section = 'modules';
+	ctrl.bodyEl = makeFakeElement('div');
+	ctrl.modulesData = { available: true, modules: [{ id: 'zora.m1', name: 'Mod One', kind: 'l2', scope: 'local', source: 'installed', version: '1.0.0', has_prev: true, enabled: true, verified: true }], error: '' };
+	ctrl.paintModules();
+	const paintedHtml = ctrl.bodyEl.innerHTML;
+	const catIdx = paintedHtml.indexOf('id="zora-mod-catalog-card"');
+	const instHeadIdx = Math.max(paintedHtml.indexOf('已安装模块'), paintedHtml.indexOf('Installed Modules'));
+	const drawerIdx = paintedHtml.indexOf('id="zora-mod-cfg-drawer"');
+	const adSlotIdx = paintedHtml.indexOf('id="zora-ad-set-card"');
+	const extSlotIdx = paintedHtml.indexOf('id="zora-ext-mod-set-card"');
+	assert.ok(catIdx >= 0 && instHeadIdx > catIdx, 'paintModules must render #zora-mod-catalog-card BEFORE Installed Modules');
+	assert.ok(drawerIdx > instHeadIdx && adSlotIdx > drawerIdx && extSlotIdx > drawerIdx, '#zora-ad-set-card and #zora-ext-mod-set-card must live inside #zora-mod-cfg-drawer');
+
+	const fakeColEl = makeFakeElement('div'), fakeSrcPanel = makeFakeElement('div');
+	fakeColEl.setAttribute('aria-hidden', 'true');
+	fakeColEl.setAttribute('inert', '');
+	const prevGetById = sbRun.ctx.document.getElementById;
+	sbRun.ctx.document.getElementById = (id) => (id === 'zora-cat-src-collapse' ? fakeColEl : (id === 'zora-cat-src-panel' ? fakeSrcPanel : prevGetById(id)));
+	let paintCallsOnToggle = 0;
+	const origPaintModules = ctrl.paintModules;
+	ctrl.paintModules = function() { paintCallsOnToggle++; return origPaintModules.apply(this, arguments); };
+	await ctrl.toggleCatalogSources();
+	assert.equal(manageCalls[0].op, 'catalog_sources', 'opening source manager must fetch catalog_sources');
+	assert.equal(paintCallsOnToggle, 0, 'toggleCatalogSources must animate #zora-cat-src-collapse via setCollapseOpen without tearing down paintModules() when mounted');
+	assert.equal(fakeColEl.classList.contains('is-open'), true, 'toggleCatalogSources(open) must add is-open to #zora-cat-src-collapse');
+	assert.equal(fakeColEl.getAttribute('aria-hidden'), 'false', 'toggleCatalogSources(open) must set aria-hidden="false"');
+	await ctrl.toggleCatalogSources();
+	assert.equal(paintCallsOnToggle, 0, 'closing mounted #zora-cat-src-collapse must not call paintModules()');
+	assert.equal(fakeColEl.classList.contains('is-open'), false, 'toggleCatalogSources(close) must remove is-open from #zora-cat-src-collapse');
+	assert.equal(fakeColEl.getAttribute('aria-hidden'), 'true', 'toggleCatalogSources(close) must set aria-hidden="true"');
+	ctrl.paintModules = origPaintModules;
+	sbRun.ctx.document.getElementById = prevGetById;
+
+	const fakeVerModal = makeFakeElement('div'), fakeVerBackdrop = makeFakeElement('div');
+	const fakeInputs = {
+		'zora-cat-src-name': { value: 'Mirror' },
+		'zora-cat-src-url': { value: 'https://mirror.example/index.json' },
+		'zora-cat-src-pubkey': { value: 'b'.repeat(64) },
+		'zora-mod-ver-modal': fakeVerModal,
+		'zora-mod-ver-backdrop': fakeVerBackdrop
+	};
+	sbRun.ctx.document.getElementById = (id) => fakeInputs[id] || null;
+	await ctrl.addCatalogSource();
+	const addCall = manageCalls.find((c) => c.op === 'catalog_add_source');
+	assert.ok(addCall, 'addCatalogSource must invoke catalog_add_source');
+	assert.deepEqual(JSON.parse(addCall.arg), { name: 'Mirror', url: 'https://mirror.example/index.json', pubkey_hex: 'b'.repeat(64) });
+
+	await ctrl.toggleCatalogSource('src_comm', false);
+	const togCall = manageCalls.find((c) => c.op === 'catalog_toggle_source');
+	assert.ok(togCall && togCall.id === 'src_comm' && JSON.parse(togCall.arg).enabled === false, 'toggleCatalogSource must invoke catalog_toggle_source');
+
+	await ctrl.removeCatalogSource('src_comm');
+	const rmCall = manageCalls.find((c) => c.op === 'catalog_remove_source');
+	assert.ok(rmCall && rmCall.id === 'src_comm', 'removeCatalogSource must invoke catalog_remove_source');
+
+	ctrl.catalogData = Object.assign({}, ctrl.catalogData, { status: 'loaded', verified: true, modules: multiMods });
+	ctrl.openModuleVersions('zora.m1');
+	assert.equal(fakeVerModal.classList.contains('is-open'), true, 'openModuleVersions must open #zora-mod-ver-modal');
+	assert.ok(fakeVerModal.innerHTML.includes('data-mod-action="rollback"') && fakeVerModal.innerHTML.includes('data-cat-version="0.9.0"'), 'openModuleVersions must populate local rollback and historical catalog versions');
+	ctrl.closeModuleVersions();
+	assert.equal(fakeVerModal.classList.contains('is-open'), false, 'closeModuleVersions must close #zora-mod-ver-modal');
+
+	await ctrl.handleCatalogInstall('install', 'zora.m1', 'official');
+	const instCall = manageCalls.find((c) => c.op === 'install');
+	assert.ok(instCall && instCall.id === 'zora.m1', 'handleCatalogInstall must invoke install');
+	assert.deepEqual(JSON.parse(instCall.arg), { allow_unsigned: false, source_id: 'official' }, 'install must forward source_id in path JSON');
+
+	await ctrl.handleCatalogInstall('upgrade', 'zora.m1', 'official', '0.9.0');
+	const verInstCall = manageCalls.find((c) => c.op === 'upgrade');
+	assert.ok(verInstCall && verInstCall.id === 'zora.m1', 'versioned handleCatalogInstall must invoke upgrade');
+	assert.deepEqual(JSON.parse(verInstCall.arg), { allow_unsigned: false, source_id: 'official', version: '0.9.0' }, 'versioned install must forward version + source_id + allow_unsigned');
+
+	// Verify settings.js TAB_METHODS.modules exposes all multi-source, drawer, and version-modal methods for lazy delegation
+	const settingsShellSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	for (const fnName of ['_ensureCatalogState', 'toggleCatalogSources', 'setCatalogSourceFilter', 'loadCatalogSources', 'addCatalogSource', 'removeCatalogSource', 'toggleCatalogSource', '_syncModOverlayKey', '_openConfigDrawer', '_closeConfigDrawer', '_paintModuleVersionsModal', 'openModuleVersions', 'closeModuleVersions']) {
+		assert.ok(settingsShellSrc.includes("'" + fnName + "'"), `settings.js TAB_METHODS.modules missing lazy proxy for ${fnName}`);
+	}
+});
+
+check('P6.40 Live-Chart 3-pill single-line desktop header and unblocked fine-pointer hover-to-hide', () => {
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	const liveSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/live_chart.js'), 'utf8');
+
+	// 3 inline pills (3m | 24h | cal) + 1h & 7d selectable in calendar popover + cal button active on 1h/7d/30d/custom
+	assert.ok(liveSrc.includes("['3m', '24h'].map") && !liveSrc.includes("['3m', '1h', '24h']"), 'live_chart.js must render 3 inline range pills (3m | 24h | cal)');
+	assert.ok(liveSrc.includes("var quickKeys = ['3m', '24h'];"), 'live_chart.js _syncHeader must treat 1h/7d/30d/custom as active on .zora-lc-cal-btn');
+	assert.ok(liveSrc.includes("{ k: '1h', zh: '1h', en: '1h' }") && liveSrc.includes("{ k: '7d', zh: '7d', en: '7d' }"), 'live_chart.js calendar popover must include 1h and 7d presets');
+
+	// Strictly single-line desktop header with shrinkable detail bar
+	const baseHeadMatch = css.match(/^\.zora-lc-chart-head\s*\{([^}]*)\}/m);
+	assert.ok(baseHeadMatch && /flex-wrap:\s*nowrap/.test(baseHeadMatch[1]) && /height:\s*28px/.test(baseHeadMatch[1]) && /min-height:\s*28px/.test(baseHeadMatch[1]), '.zora-lc-chart-head must stay strictly 1-line (28px nowrap) on desktop');
+	const baseDetailMatch = css.match(/^\.zora-lc-detail\s*\{([^}]*)\}/m);
+	assert.ok(baseDetailMatch, 'base .zora-lc-detail rule missing');
+	assert.ok(!/flex-shrink:\s*0/.test(baseDetailMatch[1]), '.zora-lc-detail must not contain stray flex-shrink: 0 that clips .zora-lc-ranges');
+	assert.ok(/flex:\s*1 1 auto/.test(baseDetailMatch[1]) && /min-width:\s*0/.test(baseDetailMatch[1]) && /overflow:\s*hidden/.test(baseDetailMatch[1]) && /white-space:\s*nowrap/.test(baseDetailMatch[1]), '.zora-lc-detail must stay shrinkable single-line');
+
+	// No desktop 2-row wrapping overrides and ZERO inline-flex hover-to-hide blockers
+	assert.ok(!/\.zora-lc-wrap\.is-w4\s+\.zora-lc-chart-head/.test(css), '.is-w4 2-row wrap override must be removed');
+	assert.ok(!/@media \(max-width: 1360px\) and \(min-width: 761px\)\s*\{[\s\S]*?\.bento-w-6\.bento-widget-live_chart\s+\.zora-lc-chart-head/.test(css), '761..1360px 2-row wrap override must be removed');
+	assert.ok(!/\.is-hovering\s*>\s*\.zora-lc-ranges\s*\{[^}]*display:\s*inline-flex/.test(css), 'all .is-hovering > .zora-lc-ranges { display: inline-flex; } overrides must be removed');
+	assert.ok(/@media \(hover: hover\) and \(pointer: fine\)\s*\{\s*\.zora-lc-chart-head\.is-hovering\s*>\s*\.zora-lc-ranges,\s*\.zora-wp-chart-head\.is-hovering\s*>\s*\.zora-wp-ranges\s*\{\s*display:\s*none;\s*\}/.test(css), 'fine-pointer hover-to-hide rule must remain active');
+
+	// Mobile <=680px wrap rule preserved after coarse-pointer 36px rule (without blocking hover-to-hide)
+	const coarseIdx = css.indexOf('.zora-lc-chart-head, .zora-lc-detail { height: 36px;');
+	const mobileWrapMatch = /@media \(max-width: 680px\)\s*\{\s*\.zora-lc-chart-head\s*\{[^}]*height:\s*auto[^}]*max-height:\s*none[^}]*flex-wrap:\s*wrap[\s\S]*?\.zora-lc-ranges\s*\{[^}]*margin-left:\s*auto/.exec(css);
+	assert.ok(coarseIdx >= 0 && mobileWrapMatch && mobileWrapMatch.index > coarseIdx, '<=680px .zora-lc-chart-head wrap override must remain after coarse-pointer 36px rule');
+});
+
+check('P6.41 Symmetric 3-pill Latency range bar + Scheme B 4-way proto tags/filters + L1 Liquid Glass rails + drawer card reset', () => {
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	const rules = parseCssRules(css);
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const inspFlowsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/overview/inspector_flows_history.js'), 'utf8');
+	const logsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/logs.js'), 'utf8');
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
+	const modulesSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/modules.js'), 'utf8');
+
+	// Latency 3-pill range bar: 15m | 24h | cal, keeping 7d valid in WP_SPANS and 1-click accessible in popover
+	assert.ok(widgetsSrc.includes("var WP_SPANS = ['15m', '24h', '7d'];"), 'widgets.js must preserve WP_SPANS including 7d');
+	assert.ok(widgetsSrc.includes("var WP_INLINE_SPANS = ['15m', '24h'];"), 'widgets.js must define WP_INLINE_SPANS = [15m, 24h]');
+	assert.ok(widgetsSrc.includes('WP_INLINE_SPANS.map(') && !widgetsSrc.includes('WP_SPANS.map('), 'widgets.js must render 3 inline Latency range pills (15m | 24h | cal)');
+	assert.ok(widgetsSrc.includes("var calActive = (span === '7d' && !this._wpZoom) || span === 'custom';") && widgetsSrc.includes("(calActive ? ' is-active' : '')"), 'widgets.js [data-wp-cal] must highlight on 7d and custom');
+	assert.ok(widgetsSrc.includes("'class': 'zora-lc-cal-presets'") && widgetsSrc.includes("'data-wp-span-preset': '7d'") && widgetsSrc.includes("self._setWpSpan('7d')") && widgetsSrc.includes("'Last 7d'") && widgetsSrc.includes("'近 7 天'"), 'widgets.js _openWpCalPopover must render 7d quick-preset pill row');
+
+	// Scheme B unified borderless compact tonal micro-pills for TCP / UDP / QUIC / OTHER (zero hue, distinct neutral surface + weight)
+	const protoBase = css.match(/^\.zora-proto-tag\s*\{([^}]*)\}/m);
+	const protoTcp = css.match(/^\.zora-proto-tag\.is-tcp\s*\{([^}]*)\}/m);
+	const protoTcpDark = css.match(/^html\[data-zora-mode="dark"\]\s+\.zora-proto-tag\.is-tcp[^{]*\{([^}]*)\}/m);
+	const protoUdp = css.match(/^\.zora-proto-tag\.is-udp\s*\{([^}]*)\}/m);
+	const protoUdpDark = css.match(/^html\[data-zora-mode="dark"\]\s+\.zora-proto-tag\.is-udp[^{]*\{([^}]*)\}/m);
+	const protoQuic = css.match(/^\.zora-proto-tag\.is-quic\s*\{([^}]*)\}/m);
+	const protoQuicDark = css.match(/^html\[data-zora-mode="dark"\]\s+\.zora-proto-tag\.is-quic[^{]*\{([^}]*)\}/m);
+	const protoOther = css.match(/^\.zora-proto-tag\.is-other\s*\{([^}]*)\}/m);
+	const protoOtherDark = css.match(/^html\[data-zora-mode="dark"\]\s+\.zora-proto-tag\.is-other[^{]*\{([^}]*)\}/m);
+	const protoLf = css.match(/^\.zora-lf-meta\s*>\s*\.zora-proto-tag\s*\{([^}]*)\}/m);
+	const dfProto = css.match(/^\.zora-df-proto\s*\{([^}]*)\}/m);
+	assert.ok(protoBase && /font-family:\s*var\(--font-mono\)/.test(protoBase[1]) && /border:\s*0/.test(protoBase[1]) && /border-radius:\s*5px/.test(protoBase[1]) && /flex-shrink:\s*0/.test(protoBase[1]), '.zora-proto-tag base rule must define borderless 5px micro-pill geometry');
+	assert.ok(protoTcp && /font-weight:\s*500/.test(protoTcp[1]) && /color:\s*var\(--ink-muted\)/.test(protoTcp[1]) && /background:\s*rgba\(15,\s*23,\s*42,\s*0\.05\)/.test(protoTcp[1]), '.zora-proto-tag.is-tcp must use light neutral tonal surface + weight 500');
+	assert.ok(protoUdp && /font-weight:\s*600/.test(protoUdp[1]) && /color:\s*var\(--ink-primary\)/.test(protoUdp[1]) && /background:\s*rgba\(15,\s*23,\s*42,\s*0\.12\)/.test(protoUdp[1]), '.zora-proto-tag.is-udp must use deeper neutral tonal surface + weight 600');
+	assert.ok(protoQuic && /font-weight:\s*600/.test(protoQuic[1]) && /color:\s*var\(--ink-primary\)/.test(protoQuic[1]) && /background:\s*rgba\(15,\s*23,\s*42,\s*0\.16\)/.test(protoQuic[1]), '.zora-proto-tag.is-quic must use strongest neutral tonal surface + weight 600');
+	assert.ok(protoOther && /font-weight:\s*500/.test(protoOther[1]) && /color:\s*var\(--ink-secondary\)/.test(protoOther[1]) && /background:\s*rgba\(15,\s*23,\s*42,\s*0\.08\)/.test(protoOther[1]), '.zora-proto-tag.is-other must use mid neutral tonal surface + weight 500');
+	assert.ok(protoTcpDark && /rgba\(255,\s*255,\s*255,\s*0\.06\)/.test(protoTcpDark[1]) && protoUdpDark && /rgba\(255,\s*255,\s*255,\s*0\.15\)/.test(protoUdpDark[1]) && protoQuicDark && /rgba\(255,\s*255,\s*255,\s*0\.20\)/.test(protoQuicDark[1]) && protoOtherDark && /rgba\(255,\s*255,\s*255,\s*0\.10\)/.test(protoOtherDark[1]), 'dark mode TCP/UDP/QUIC/OTHER tags must use distinct neutral white alpha surfaces');
+	assert.ok(!/--accent|--ok|--warn|--danger|--proxy|--direct/i.test(protoBase[1] + protoTcp[1] + protoUdp[1] + protoQuic[1] + protoOther[1] + protoTcpDark[1] + protoUdpDark[1] + protoQuicDark[1] + protoOtherDark[1]), '.zora-proto-tag rules must use zero accent/semantic colors');
+	assert.ok(protoLf && /overflow:\s*visible/.test(protoLf[1]) && /flex-shrink:\s*0/.test(protoLf[1]), '.zora-lf-meta > .zora-proto-tag must prevent pill clipping');
+	assert.ok(dfProto && !/\b(color|border|padding)\s*:/.test(dfProto[1]), '.zora-df-proto must not override .zora-proto-tag color/border/padding');
+
+	// Live Flows (widgets.js), Device Inspector Flows (inspector_flows_history.js), and Flow Log (settings/logs.js) emit 4-way .zora-proto-tag with QUIC (UDP/443) + protocol filter selects
+	for (const [name, src] of [['widgets.js', widgetsSrc], ['inspector_flows_history.js', inspFlowsSrc], ['settings/logs.js', logsSrc]]) {
+		assert.ok(src.includes("var proto = isQuic ? 'QUIC' : rawProto.toUpperCase();"), `${name} must label UDP/443 as QUIC`);
+		assert.ok(src.includes("var protoCls = isQuic ? 'is-quic' : (rawProto === 'udp' ? 'is-udp' : (rawProto === 'tcp' ? 'is-tcp' : 'is-other'));"), `${name} must emit 4-way proto classes is-quic/is-udp/is-tcp/is-other`);
+		assert.ok(src.includes('title="QUIC (UDP/443)"'), `${name} must expose QUIC (UDP/443) tooltip`);
+	}
+	assert.ok(widgetsSrc.includes('<span class="zora-proto-tag \' + protoCls + \' mono"\' + protoTitle + \'>'), 'widgets.js updateLiveFlows must emit .zora-proto-tag with protoCls');
+	assert.ok(widgetsSrc.includes("'class': 'micro-pill zora-sort-select zora-lf-proto-sel', id: 'zora-lf-proto'") && widgetsSrc.includes("zrpc.callLiveFlows('30', this.flowsMode || 'all', '', protoParam)"), 'widgets.js must render #zora-lf-proto as micro-pill zora-sort-select and pass proto to callLiveFlows');
+	assert.ok(widgetsSrc.includes("{ k: 'all', l: L('全部', 'All') }") && widgetsSrc.includes("var protoLabels = { all: en ? 'All' : '全部'"), 'widgets.js #zora-lf-proto must label all option as 全部 / All');
+	assert.ok(inspFlowsSrc.includes('<span class="zora-df-proto zora-proto-tag \' + protoCls + \' mono"\' + protoTitle + \'>'), 'inspector_flows_history.js must emit .zora-df-proto.zora-proto-tag with protoCls');
+	assert.ok(inspFlowsSrc.includes('class="micro-pill zora-sort-select zora-df-proto-sel is-hidden" data-df-proto="1"') && inspFlowsSrc.includes("zrpc.callLiveFlows('20', 'all', ip, protoParam)"), 'inspector_flows_history.js must render [data-df-proto] as micro-pill zora-sort-select and pass proto to callLiveFlows');
+	assert.ok(inspFlowsSrc.includes("{ k: 'all', l: Ltxt('全部', 'All') }") && inspFlowsSrc.includes("var pLabels = { all: enP ? 'All' : '全部'"), 'inspector_flows_history.js [data-df-proto] must label all option as 全部 / All');
+	const adRouteIdx = widgetsSrc.indexOf('_openAdRouteMenu:');
+	const adRouteEnd = adRouteIdx >= 0 ? widgetsSrc.indexOf('handleAutoDirectDryRun:', adRouteIdx) : -1;
+	const adRouteSlice = (adRouteIdx >= 0 && adRouteEnd > adRouteIdx) ? widgetsSrc.slice(adRouteIdx, adRouteEnd) : '';
+	assert.ok(adRouteSlice.includes("document.addEventListener('scroll', onScroll, { capture: true, passive: true })") && adRouteSlice.includes("document.removeEventListener('scroll', onScroll, true)") && adRouteSlice.includes("window.addEventListener('resize', closePop, { passive: true })") && adRouteSlice.includes("window.removeEventListener('resize', closePop)") && adRouteSlice.includes('if (ev && ev.target && pop.contains(ev.target)) return;'), '_openAdRouteMenu must register and clean up capture-scroll and resize close guards while allowing inner popover scroll');
+	const wpCalIdx = widgetsSrc.indexOf('_openWpCalPopover:');
+	const wpCalEnd = wpCalIdx >= 0 ? widgetsSrc.indexOf('_startWpStageBrush:', wpCalIdx) : -1;
+	const wpCalSlice = (wpCalIdx >= 0 && wpCalEnd > wpCalIdx) ? widgetsSrc.slice(wpCalIdx, wpCalEnd) : '';
+	assert.ok(wpCalSlice.includes("document.addEventListener('scroll', onScroll, { capture: true, passive: true })") && wpCalSlice.includes("document.removeEventListener('scroll', onScroll, true)") && wpCalSlice.includes("window.addEventListener('resize', closePop, { passive: true })"), '_openWpCalPopover must register and clean up capture-scroll and resize close guards');
+	assert.ok(logsSrc.includes('<span class="zora-proto-tag \' + protoCls + \' mono"\' + protoTitle + \'>'), 'settings/logs.js must emit .zora-proto-tag with protoCls');
+	assert.ok(logsSrc.includes('id="zora-flowlog-proto"') && logsSrc.includes("proto: (st.proto && st.proto !== 'all') ? st.proto : ''"), 'settings/logs.js must render #zora-flowlog-proto select and pass proto to callFlowLog');
+	assert.ok(settingsSrc.includes("'zora-flowlog-proto': 1"), 'settings.js SKIP_DIRTY must include zora-flowlog-proto');
+	assert.ok(rpcSrc.includes("callLiveFlows: ['liveflows', 'limit,mode,ip,proto']"), 'rpc.js callLiveFlows must include proto param');
+	assert.ok(rpcSrc.includes("method: 'flowlog', params: ['q', 'client', 'mode', 'app', 'offset', 'limit', 'proto']"), 'rpc.js callFlowLog must include proto param');
+
+	// Floating/sticky rail blur & L1 Liquid Glass optical chrome (refractive --glass-blur-2, pointer sheen, no dock isolation)
+	const rootRule = rules.find((r) => !r.media && r.selectors.includes(':root') && r.decls['--rail-backdrop']);
+	const liquidLight = rules.find((r) => !r.media && r.selectors.includes('html[data-zora-surface="liquid"]'));
+	const liquidDark = rules.find((r) => !r.media && r.selectors.includes('html[data-zora-mode="dark"][data-zora-surface="liquid"]'));
+	const rtLight = rules.find((r) => /prefers-reduced-transparency:\s*reduce/i.test(r.media) && r.selectors.includes('html[data-zora-surface="liquid"]'));
+	assert.ok(rootRule && rootRule.decls['--rail-backdrop'] === 'var(--glass-blur-2)' && rootRule.decls['--card-backdrop'] === 'none', ':root must set --rail-backdrop: var(--glass-blur-2) and keep --card-backdrop: none');
+	assert.ok(liquidLight && liquidLight.decls['--rail-backdrop'] === 'var(--glass-blur-2)' && liquidDark && liquidDark.decls['--rail-backdrop'] === 'var(--glass-blur-2)', 'liquid light/dark must set --rail-backdrop: var(--glass-blur-2)');
+	assert.ok(liquidLight && /blur\(\d+px\)\s+saturate\(\d+%\)\s+brightness\([\d.]+\)/.test(liquidLight.decls['--glass-blur-2'] || ''), 'liquid light --glass-blur-2 must define refractive blur + saturate + brightness');
+	assert.ok(liquidDark && /blur\(\d+px\)\s+saturate\(\d+%\)\s+brightness\([\d.]+\)/.test(liquidDark.decls['--glass-blur-2'] || ''), 'liquid dark --glass-blur-2 must define refractive blur + saturate + brightness');
+	assert.ok(rtLight && rtLight.decls['--rail-backdrop'] === 'none', 'prefers-reduced-transparency must keep --rail-backdrop: none');
+	assert.ok(!/initLiquidRailSheen/.test(menuSrc) && !menuSrc.includes('--lg-x') && !menuSrc.includes('--lg-y') && !menuSrc.includes('--lg-o'), 'menu-zora.js must not retain initLiquidRailSheen or --lg-* spotlight variables');
+	assert.ok(!css.includes('--lg-x') && !css.includes('--lg-y') && !css.includes('--lg-o'), 'cascade.css must not retain --lg-* pointer-tracking spotlight rules');
+	assert.ok(
+		liquidLight.decls['--rail-shadow'].includes('inset 0 1px 0.75px rgba(255, 255, 255, 0.82)') &&
+		liquidLight.decls['--rail-shadow'].includes('inset 0 -1px 0.75px rgba(255, 255, 255, 0.82)') &&
+		!liquidLight.decls['--rail-shadow'].includes('inset 0 12px 16px') &&
+		!liquidLight.decls['--rail-shadow'].includes('inset 1px 1px 0'),
+		'Light liquid --rail-shadow must use symmetrical top/bottom highlights without top fog or top-left skew'
+	);
+	assert.ok(
+		liquidDark.decls['--dock-shadow'].includes('inset 0 1px 0.75px rgba(255, 255, 255, 0.26)') &&
+		liquidDark.decls['--dock-shadow'].includes('inset 0 -1px 0.75px rgba(255, 255, 255, 0.26)') &&
+		!liquidDark.decls['--dock-shadow'].includes('inset 0 12px 16px') &&
+		!liquidDark.decls['--dock-shadow'].includes('inset 1px 1px 0'),
+		'Dark liquid --dock-shadow must use symmetrical top/bottom highlights without top fog or top-left skew'
+	);
+
+	const dirtyBarRule = css.match(/^\.zora-dirty-bar\s*\{([^}]*)\}/m);
+	assert.ok(dirtyBarRule && /backdrop-filter:\s*var\(--glass-blur-2\)/.test(dirtyBarRule[1]), '.zora-dirty-bar must apply backdrop-filter: var(--glass-blur-2)');
+
+	const bottomDockRule = css.match(/^\.zora-bottom-dock\s*\{([^}]*)\}/m);
+	assert.ok(bottomDockRule && !/\bisolation\s*:\s*isolate\b/.test(bottomDockRule[1]), '.zora-bottom-dock must not set isolation: isolate (Backdrop Root blocks ::after backdrop-filter)');
+
+	// Module config drawer card reset & inner title hiding, plus no bento-card on drawer slots
+	const drawerCardReset = css.match(/^#zora-mod-cfg-drawer\s+\.zora-mod-drawer-card\s*\{([^}]*)\}/m);
+	assert.ok(drawerCardReset && /box-shadow:\s*none/.test(drawerCardReset[1]) && /border-radius:\s*0/.test(drawerCardReset[1]), '#zora-mod-cfg-drawer .zora-mod-drawer-card must reset box-shadow and border-radius');
+	assert.ok(/#zora-mod-cfg-drawer\s+\.zora-mod-drawer-card\s*>\s*\.card-head\s+\.card-title[\s\S]*?display:\s*none/.test(css), '#zora-mod-cfg-drawer .zora-mod-drawer-card must hide inner .card-title');
+	assert.ok(modulesSrc.includes('<article class="zora-set-card zora-mod-drawer-card" id="zora-ad-set-card" hidden></article>'), '#zora-ad-set-card must not carry bento-card');
+	assert.ok(modulesSrc.includes('<article class="zora-set-card zora-mod-drawer-card" id="zora-ext-mod-set-card" hidden></article>'), '#zora-ext-mod-set-card must not carry bento-card');
+});
+
+check('P6.42 Permanent invariant: every settings/<tab>.js method registered in settings.js TAB_METHODS + drawer error fallbacks', () => {
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+	const tabMatch = settingsSrc.match(/var\s+TAB_METHODS\s*=\s*(\{[\s\S]*?\n\});/);
+	assert.ok(tabMatch, 'settings.js must define TAB_METHODS');
+	const tabMethods = new Function('return (' + tabMatch[1] + ');')();
+
+	for (const [tab, registered] of Object.entries(tabMethods)) {
+		const tabPath = path.join(RESOURCES_DIR, 'zora/settings', tab + '.js');
+		const tabSrc = fs.readFileSync(tabPath, 'utf8');
+		const extIdx = tabSrc.lastIndexOf('return baseclass.extend({');
+		assert.ok(extIdx >= 0, `settings/${tab}.js must export via return baseclass.extend({`);
+		const body = tabSrc.slice(extIdx);
+		const exportedMethods = [];
+		for (const m of body.matchAll(/^\t([A-Za-z0-9_$]+)\s*:\s*function\s*\(/gm)) {
+			exportedMethods.push(m[1]);
+		}
+		assert.ok(exportedMethods.length > 0, `settings/${tab}.js must define at least one method`);
+		const missing = exportedMethods.filter((name) => !registered.includes(name));
+		assert.deepEqual(missing, [], `settings.js TAB_METHODS.${tab} is missing lazy delegates for: ${missing.join(', ')}`);
+	}
+
+	const modulesSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/modules.js'), 'utf8');
+	assert.ok(
+		modulesSrc.includes("throw new Error('Module UI missing openConfig: ' + reqPath);"),
+		'_openApConfig must throw when lazy module lacks openConfig so drawer renders an error instead of skeleton'
+	);
+	const adOpenIdx = modulesSrc.indexOf('_openAutoDirectConfig: function()');
+	const adPaintIdx = modulesSrc.indexOf('_paintAutoDirectConfigCard: function(', adOpenIdx);
+	const adOpenSlice = (adOpenIdx >= 0 && adPaintIdx > adOpenIdx) ? modulesSrc.slice(adOpenIdx, adPaintIdx) : '';
+	assert.ok(
+		adOpenSlice.includes('.catch(function(err)') && adOpenSlice.includes('card.innerHTML = \'<div class="zora-empty">\''),
+		'_openAutoDirectConfig must catch errors and render an error message instead of hanging on skeleton'
+	);
+});
+
+check('P6.43 Centered SVG icon buttons, in-place QoS sig-pane patching, and unified smooth details selectors', () => {
+	const timeSliceSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/overview/time_slice.js'), 'utf8');
+	const uiControlsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/ui_controls.js'), 'utf8');
+	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
+	const inspAppsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/overview/inspector_apps.js'), 'utf8');
+	const qosSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/qos.js'), 'utf8');
+
+	// 1. All 7 icon-only buttons render inline <svg viewBox="0 0 24 24"> instead of Unicode ←/→/−/+/× glyphs
+	const prevBtnLine = timeSliceSrc.match(/id="zora-ts-prev"[^\n]+/);
+	const nextBtnLine = timeSliceSrc.match(/id="zora-ts-next"[^\n]+/);
+	assert.ok(prevBtnLine && prevBtnLine[0].includes('<svg ') && !prevBtnLine[0].includes('>←<'), '#zora-ts-prev must render inline <svg> instead of ←');
+	assert.ok(nextBtnLine && nextBtnLine[0].includes('<svg ') && !nextBtnLine[0].includes('>→<'), '#zora-ts-next must render inline <svg> instead of →');
+
+	const decBtnLine = uiControlsSrc.match(/data-st-dir="-1"[^\n]+/);
+	const incBtnLine = uiControlsSrc.match(/data-st-dir="1"[^\n]+/);
+	assert.ok(decBtnLine && decBtnLine[0].includes('<svg ') && !decBtnLine[0].includes('>−<'), '.zora-stepper-btn[data-st-dir="-1"] must render inline <svg> instead of −');
+	assert.ok(incBtnLine && incBtnLine[0].includes('<svg ') && !incBtnLine[0].includes('>+<'), '.zora-stepper-btn[data-st-dir="1"] must render inline <svg> instead of +');
+
+	const cselectClearLine = menuSrc.match(/zora-cselect-search-clear[^\n]+/);
+	assert.ok(cselectClearLine && cselectClearLine[0].includes('<svg ') && !cselectClearLine[0].includes('&times;'), '.zora-cselect-search-clear must render inline <svg> instead of &times;');
+
+	const toastIdx = menuSrc.indexOf("class': 'zora-toast-x'");
+	const toastSlice = toastIdx >= 0 ? menuSrc.slice(toastIdx, toastIdx + 320) : '';
+	assert.ok(toastSlice.includes('closeBtn.innerHTML = \'<svg ') && !toastSlice.includes("'×'"), '.zora-toast-x must render inline <svg> via innerHTML instead of ×');
+
+	const scopeCloseLine = inspAppsSrc.match(/zora-da-scope-close[^\n]+/);
+	assert.ok(scopeCloseLine && scopeCloseLine[0].includes('<svg ') && !scopeCloseLine[0].includes('>×<'), '.zora-da-scope-close must render inline <svg> instead of ×');
+
+	// 2. qos.js patches [data-sig-pane-body] in-place without unmounting .zora-sig-pane-head
+	const patchIdx = qosSrc.indexOf('var patchSigDetailPaneBody = function(');
+	const renderIdx = qosSrc.indexOf('var renderSigDetailPane = function(', patchIdx);
+	const patchSlice = (patchIdx >= 0 && renderIdx > patchIdx) ? qosSrc.slice(patchIdx, renderIdx) : '';
+	assert.ok(
+		patchSlice.includes("sigDetailPaneEl.querySelector('[data-sig-pane-body]')") &&
+		patchSlice.includes('bodyEl.innerHTML = buildSigPaneBodyHtml(') &&
+		!patchSlice.includes('sigDetailPaneEl.innerHTML'),
+		'qos.js patchSigDetailPaneBody must patch [data-sig-pane-body] in-place without replacing sigDetailPaneEl or unmounting .zora-sig-pane-head'
+	);
+	const renderEnd = qosSrc.indexOf('var ensureSigLoaded = function(', renderIdx);
+	const renderSlice = (renderIdx >= 0 && renderEnd > renderIdx) ? qosSrc.slice(renderIdx, renderEnd) : '';
+	assert.ok(
+		renderSlice.includes("var existingBody = sigDetailPaneEl.querySelector('[data-sig-pane-body]')") &&
+		renderSlice.includes('patchSigDetailPaneBody(appObj)') &&
+		renderSlice.includes('<div class="zora-sig-pane-head">') &&
+		renderSlice.includes('data-sig-pane-body="1"'),
+		'qos.js renderSigDetailPane must reuse mounted .zora-sig-pane-head and delegate updates to patchSigDetailPaneBody'
+	);
+
+	// 3. menu-zora.js DET_SEL includes zora-mod-perms-fold and zora-insp-id-fold
+	const detSelLine = menuSrc.match(/var\s+DET_SEL\s*=\s*[^\n]+/);
+	assert.ok(
+		detSelLine && detSelLine[0].includes('details.zora-mod-perms-fold') && detSelLine[0].includes('details.zora-insp-id-fold'),
+		'menu-zora.js DET_SEL must include details.zora-mod-perms-fold and details.zora-insp-id-fold'
+	);
+});
+
+check('P6.44 Trend Drawer pure helpers, close/cal/race/filter contracts, and CSS/settings polish invariants', () => {
+	const tdSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/overview/trend_drawer.js'), 'utf8');
+	const uiCtrlSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/ui_controls.js'), 'utf8');
+	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	const modulesSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/modules.js'), 'utf8');
+
+	// 1) Execute trend_drawer.js pure helpers in VM sandbox
+	const appStatsCalls = [];
+	const sb = createLuciSandbox({
+		rpcHandlers: {
+			appstats: (range, start, end) => {
+				appStatsCalls.push({ range, start, end });
+				return { success: true, apps: [] };
+			}
+		}
+	});
+	const { locals } = sb.load('zora.overview.trend_drawer', [
+		'normalizeCustomBound',
+		'hasCustomHourBounds',
+		'ledgerRangeOf',
+		'appStatsCallFor',
+		'rangeTitle'
+	]);
+	const { normalizeCustomBound, hasCustomHourBounds, ledgerRangeOf, appStatsCallFor, rangeTitle } = locals;
+	assert.equal(typeof normalizeCustomBound, 'function', 'normalizeCustomBound must be exposed');
+	assert.equal(typeof hasCustomHourBounds, 'function', 'hasCustomHourBounds must be exposed');
+	assert.equal(typeof ledgerRangeOf, 'function', 'ledgerRangeOf must be exposed');
+	assert.equal(typeof appStatsCallFor, 'function', 'appStatsCallFor must be exposed');
+	assert.equal(typeof rangeTitle, 'function', 'rangeTitle must be exposed');
+
+	// normalizeCustomBound: valid dates/hours & rejection of impossible dates/hours
+	assert.equal(normalizeCustomBound('2026-04-01'), '2026-04-01');
+	assert.equal(normalizeCustomBound('  2026-04-01   09  '), '2026-04-01 09');
+	assert.equal(normalizeCustomBound('2026-02-28 23'), '2026-02-28 23');
+	assert.equal(normalizeCustomBound('2024-02-29 00'), '2024-02-29 00');
+	assert.equal(normalizeCustomBound('2026-02-30'), '', 'impossible Feb 30 must be rejected');
+	assert.equal(normalizeCustomBound('2026-13-01'), '', 'month 13 must be rejected');
+	assert.equal(normalizeCustomBound('2026-04-01 25'), '', 'hour 25 must be rejected');
+	assert.equal(normalizeCustomBound(''), '', 'empty bound must be rejected');
+	assert.equal(normalizeCustomBound(null), '', 'null bound must be rejected');
+
+	// hasCustomHourBounds
+	assert.equal(hasCustomHourBounds({ kind: 'range', range: 'custom', cs: '2026-04-01 08', ce: '2026-04-01 18' }), true);
+	assert.equal(hasCustomHourBounds({ kind: 'range', range: 'custom', cs: '2026-04-01 08', ce: '2026-04-02' }), true);
+	assert.equal(hasCustomHourBounds({ kind: 'range', range: 'custom', cs: '2026-04-01', ce: '2026-04-02 20' }), true);
+	assert.equal(hasCustomHourBounds({ kind: 'range', range: 'custom', cs: '2026-04-01', ce: '2026-04-02' }), false);
+	assert.equal(hasCustomHourBounds({ kind: 'range', range: 'today', cs: '2026-04-01 08', ce: '2026-04-01 18' }), false);
+	assert.equal(hasCustomHourBounds({ kind: 'bar', range: 'custom', cs: '2026-04-01 08', ce: '2026-04-01 18' }), false);
+	assert.equal(hasCustomHourBounds(null), false);
+
+	// ledgerRangeOf
+	assert.equal(ledgerRangeOf({ kind: 'range', range: 'all' }), 'total');
+	assert.equal(ledgerRangeOf({ kind: 'range', range: 'this_week' }), 'this_week');
+	assert.equal(ledgerRangeOf({ kind: 'range', range: '30d' }), '30d');
+	assert.equal(ledgerRangeOf({ kind: 'range', range: 'week' }), '7d');
+	assert.equal(ledgerRangeOf({ kind: 'range', range: 'custom', cs: '2026-04-05', ce: '2026-04-05' }), '2026-04-05');
+	assert.equal(ledgerRangeOf({ kind: 'range', range: 'custom', cs: '2026-04-01 08', ce: '2026-04-05 18' }), '2026-04-01..2026-04-05');
+	assert.equal(ledgerRangeOf({ kind: 'range', range: 'custom', cs: '2026-04-09', ce: '2026-04-03' }), '2026-04-03..2026-04-09', 'reversed custom dates must be normalized');
+	assert.equal(ledgerRangeOf({ kind: 'range', range: 'custom', cs: '2026-02-30', ce: '2026-04-05' }), 'today', 'invalid custom bound must fall back to today, never total');
+	assert.equal(ledgerRangeOf({ kind: 'range', range: 'custom', cs: '', ce: '' }), 'today', 'empty custom bounds must fall back to today, never total');
+	assert.equal(ledgerRangeOf({ kind: 'bar', key: '2026-04-05 14' }), '2026-04-05');
+	assert.equal(ledgerRangeOf({ kind: 'bar', key: '2026-04-05' }), '2026-04-05');
+
+	// appStatsCallFor
+	appStatsCalls.length = 0;
+	appStatsCallFor({ kind: 'range', range: 'all' });
+	appStatsCallFor({ kind: 'range', range: 'this_week' });
+	appStatsCallFor({ kind: 'range', range: '30d' });
+	appStatsCallFor({ kind: 'range', range: 'custom', cs: '2026-04-01 08', ce: '2026-04-02 20' });
+	appStatsCallFor({ kind: 'range', range: 'custom', cs: '2026-04-03 18', ce: '2026-04-01 06' });
+	appStatsCallFor({ kind: 'range', range: 'custom', cs: '2026-02-30', ce: '2026-04-01' });
+	appStatsCallFor({ kind: 'range', range: 'custom', cs: '', ce: '' });
+	assert.deepEqual(appStatsCalls.map((c) => [c.range, c.start, c.end]), [
+		['all', undefined, undefined],
+		['this_week', undefined, undefined],
+		['30d', undefined, undefined],
+		['custom', '2026-04-01 08', '2026-04-02 20'],
+		['custom', '2026-04-01 06', '2026-04-03 18'],
+		['today', undefined, undefined],
+		['today', undefined, undefined]
+	], 'appStatsCallFor must pass presets, normalized custom hour bounds, and safe today fallback');
+
+	// rangeTitle
+	assert.equal(rangeTitle('custom', '2026-04-01 08', '2026-04-01 18'), '2026-04-01 08 ~ 2026-04-01 18');
+	assert.ok(rangeTitle('all').length > 0 && rangeTitle('this_week').length > 0 && rangeTitle('30d').length > 0 && rangeTitle('unknown').length > 0);
+
+	// 2) Structural/contract assertions on trend_drawer.js & ui_controls.js
+	const bindStaticStart = tdSrc.indexOf('var bindStaticEvents = function()');
+	const bindStaticEnd = tdSrc.indexOf('var langKey =', bindStaticStart);
+	assert.ok(bindStaticStart > 0 && bindStaticEnd > bindStaticStart, 'bindStaticEvents block must exist');
+	const bindStaticSlice = tdSrc.slice(bindStaticStart, bindStaticEnd);
+	assert.ok(
+		bindStaticSlice.includes("if (target.closest('#zora-td-close'))") &&
+		bindStaticSlice.includes('self.closeTrendDrawer(true)') &&
+		!/byId\(['"]zora-td-close['"]\)\s*\.addEventListener/.test(tdSrc),
+		'#zora-td-close must be handled via delegated click handler without one-shot addEventListener'
+	);
+
+	const toggleCalStart = tdSrc.indexOf('var toggleCalBox = function(forceOpen)');
+	const toggleCalEnd = tdSrc.indexOf('var bindStaticEvents = function()', toggleCalStart);
+	const toggleCalSlice = (toggleCalStart > 0 && toggleCalEnd > toggleCalStart) ? tdSrc.slice(toggleCalStart, toggleCalEnd) : '';
+	assert.ok(
+		toggleCalSlice.includes("if (!nextOpen)") &&
+		toggleCalSlice.includes("if (typeof calHost._zoraCalDestroy === 'function') calHost._zoraCalDestroy();"),
+		'toggleCalBox(false) must invoke _zoraCalDestroy()'
+	);
+	const closeDrawerStart = tdSrc.indexOf('closeTrendDrawer: function(alsoCloseScrim)');
+	const closeDrawerSlice = closeDrawerStart > 0 ? tdSrc.slice(closeDrawerStart) : '';
+	assert.ok(
+		closeDrawerSlice.includes("if (calHost && typeof calHost._zoraCalDestroy === 'function') calHost._zoraCalDestroy();"),
+		'closeTrendDrawer() must invoke _zoraCalDestroy()'
+	);
+
+	const renderListStart = tdSrc.indexOf('_renderTrendDrawerList: function(resetScroll)');
+	const renderListEnd = tdSrc.indexOf('closeTrendDrawer: function(', renderListStart);
+	const renderListSlice = (renderListStart > 0 && renderListEnd > renderListStart) ? tdSrc.slice(renderListStart, renderListEnd) : '';
+	assert.ok(
+		renderListSlice.includes('if (!listEl || !comp || !data || data.loading) return;'),
+		'_renderTrendDrawerList must guard on data.loading'
+	);
+	const pUnavailIdx = renderListSlice.indexOf('if (pRes.available === false)');
+	const pUnavailSlice = pUnavailIdx > 0 ? renderListSlice.slice(pUnavailIdx, pUnavailIdx + 360) : '';
+	assert.ok(
+		pUnavailSlice.includes("listEl.style.opacity = '';"),
+		'pRes.available === false branch must reset listEl.style.opacity'
+	);
+	assert.ok(
+		renderListSlice.includes('hasCustomHourBounds(data.scope)') &&
+		renderListSlice.includes('<div class="ztd-note">') &&
+		renderListSlice.includes('hour bounds ignored'),
+		'Proxy tab must render honest daily-only .ztd-note when hasCustomHourBounds(data.scope)'
+	);
+	assert.ok(
+		tdSrc.includes('devSumDirect: devSumDirect') &&
+		tdSrc.includes('devSumProxy: devSumProxy') &&
+		renderListSlice.includes('comp.devSumProxy > 0 ? comp.devSumProxy : comp.sumProxy') &&
+		renderListSlice.includes('comp.devSumDirect > 0 ? comp.devSumDirect : comp.sumDirect') &&
+		tdSrc.includes("'data-td-sort': o[0], hidden: o[0] === 'proxy' && !honkOn") &&
+		tdSrc.includes("if (sk === 'proxy') b.hidden = !honkOn;") &&
+		renderListSlice.includes("var fallbackSeg = honkOn ? '<span class=\"seg-pd\" style=\"width:100%\"></span>' : '<span class=\"seg-dd\" style=\"width:100%\"></span>';"),
+		'trend_drawer.js must use devSumProxy/devSumDirect, hide [data-td-sort="proxy"] when !honkOn, and use .seg-dd fallback on apps when !honkOn'
+	);
+
+	assert.ok(
+		/if\s*\(state\.startYmd\s*&&\s*state\.endYmd\s*&&\s*state\.startYmd\s*>\s*state\.endYmd\)\s*\{[\s\S]{0,180}state\.startHour\s*=\s*state\.endHour;\s*state\.endHour\s*=\s*th;/.test(uiCtrlSrc) &&
+		/if\s*\(state\.startYmd\s*&&\s*state\.startYmd\s*===\s*state\.endYmd\s*&&\s*state\.startHour\s*>\s*state\.endHour\)\s*\{[\s\S]{0,140}state\.startHour\s*=\s*state\.endHour;\s*state\.endHour\s*=\s*sh;/.test(uiCtrlSrc) &&
+		/if\s*\(sY\s*===\s*eY\s*&&\s*sHr\s*>\s*eHr\)\s*\{[\s\S]{0,100}sHr\s*=\s*eHr;\s*eHr\s*=\s*hx;/.test(uiCtrlSrc),
+		'ui_controls.js must swap startHour/endHour when startYmd > endYmd and clamp same-day startHour > endHour'
+	);
+
+	// 3) Structural assertions on CSS/settings fixes
+	const tdContentRule = css.match(/^\.zora-td-content\s*\{([^}]*)\}/m);
+	assert.ok(
+		tdContentRule && /overflow-y:\s*auto/.test(tdContentRule[1]) && /overflow-x:\s*hidden/.test(tdContentRule[1]),
+		'.zora-td-content must scroll vertically (overflow-y: auto) with overflow-x: hidden'
+	);
+	assert.ok(
+		/@media \(pointer: coarse\)\s*\{[\s\S]*?\.zora-evlog-toolbar\s*>\s*\.seg-control[\s\S]*?\.zora-dg-compact-field\s+\.seg-control[\s\S]*?\.zora-sch-mode-seg\.seg-control\s*\{[^}]*height:\s*auto/.test(css),
+		'@media (pointer: coarse) must allow fixed-height .seg-control tracks to expand via height: auto'
+	);
+	assert.ok(
+		/^\.zora-stepper:focus-within\s*\{[^}]*border-color:\s*var\(--accent\)[^}]*box-shadow:/m.test(css) &&
+		css.includes('#maincontent input:not(.zora-bare-input):not(.cmd-input):not(.zora-menu-filter-input):not(.zora-stepper-inp):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not(:where(.oc *)):focus') &&
+		css.includes('#maincontent input[type="number"]:not(.zora-input):not(.zora-stepper-inp):not(:where(.oc *))') &&
+		css.includes('.modal input[type="number"]:not(.zora-stepper-inp):not(:where(.oc *))'),
+		'cascade.css must define .zora-stepper:focus-within and exclude .zora-stepper-inp from generic input/focus rules'
+	);
+
+	const uiModCalls = modulesSrc.match(/\bmoduleUiModule\([A-Za-z0-9_$]+\)/g) || [];
+	// 1 definition + 5 call sites = 6 matches
+	assert.equal(uiModCalls.length, 6, 'modules.js must define moduleUiModule and use it across all 5 sites');
+	assert.ok(
+		modulesSrc.includes("querySelector('details.zora-cat-legacy-details')") &&
+		modulesSrc.includes("findCatEl(ctrl, 'zora-cat-url')") &&
+		modulesSrc.includes('if (legDet2 && legacyOpen) legDet2.open = true;') &&
+		modulesSrc.includes('if (legUrlEl2 && hasLegacyUrl) legUrlEl2.value = draftLegacyUrl;'),
+		'modules.js patchCatalogSourcesPanel must preserve zora-cat-legacy-details open state and #zora-cat-url draft'
+	);
+});
+
+check('P6.45 Smooth details collapse without snap-back and unclipped Device Inspector active-flow app pills', () => {
+	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
+	const cssSrc = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+
+	const closeIdx = menuSrc.indexOf('var closeAnim = det.animate(');
+	assert.ok(closeIdx > 0, 'closeAnim missing in menu-zora.js');
+	const closeSlice = menuSrc.slice(closeIdx, closeIdx + 1200);
+	assert.ok(closeSlice.includes("{ duration: 290, easing: EASE, fill: 'forwards' }"), 'closeAnim and closeBodies must use fill: forwards to prevent 1-frame snap-back');
+	const openFalseIdx = closeSlice.indexOf('det.open = false;');
+	const cancelIdx = closeSlice.indexOf('cancelAnims(det);');
+	assert.ok(openFalseIdx > 0 && cancelIdx > openFalseIdx, 'closeAnim.onfinish must call cancelAnims(det) after det.open = false');
+
+	assert.ok(
+		cssSrc.includes('.zora-ts-app[open]:not(.is-closing), .zora-ts-app-dev[open]:not(.is-closing)'),
+		'Time-Slice open styling must exclude .is-closing so collapse transitions cleanly'
+	);
+	assert.ok(
+		!/\.zora-ts-app\[open\]\s*>\s*summary\s*[,{]/.test(cssSrc),
+		'Time-Slice summary padding must stay constant between closed and open to prevent horizontal jump on collapse'
+	);
+
+	const dfAppLine = cssSrc.match(/^\.zora-df-app\s*\{[^\n]+/m);
+	const dfLine2 = cssSrc.match(/^\.zora-df-line2\s*\{[^\n]+/m);
+	assert.ok(dfAppLine && dfAppLine[0].includes('padding: 3px 9px 3px 5px') && !dfAppLine[0].includes('height: 18px'), '.zora-df-app must match .zora-da-live-pill padding without cramped 18px height');
+	assert.ok(dfLine2 && dfLine2[0].includes('overflow: visible'), '.zora-df-line2 must not vertically clip .zora-df-app pill border/shadow');
+});
+
+check('P6.46 Strict SI (1000/GB) vs IEC (1024/GiB) byte-unit preference across formatters and Settings UI', () => {
+	const prevUnit = zrpc.getByteUnitMode();
+	try {
+		zrpc.setByteUnitMode('si', true);
+		assert.equal(zrpc.getByteUnitMode(), 'si');
+		assert.equal(zrpc.fmtBytes(1000), '1.0 KB');
+		assert.equal(zrpc.fmtBytes(13348016226), '13.3 GB');
+		assert.equal(zrpc.fmtRate(1500), '1.5 KB/s');
+		assert.equal(zrpc.fmtRate(2500000), '2.50 MB/s');
+
+		zrpc.setByteUnitMode('iec', true);
+		assert.equal(zrpc.getByteUnitMode(), 'iec');
+		assert.equal(zrpc.fmtBytes(1000), '1000 B');
+		assert.equal(zrpc.fmtBytes(1024), '1.0 KiB');
+		assert.equal(zrpc.fmtBytes(13348016226), '12.4 GiB');
+		assert.equal(zrpc.fmtRate(1024), '1.0 KiB/s');
+		assert.equal(zrpc.fmtRate(1048576), '1.00 MiB/s');
+	} finally {
+		zrpc.setByteUnitMode(prevUnit, true);
+	}
+
+	const appSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/appearance.js'), 'utf8');
+	const fmtSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/overview/format.js'), 'utf8');
+	const lcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/live_chart.js'), 'utf8');
+	const cfgRs = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/rpc_write_config.rs'), 'utf8');
+	assert.ok(appSrc.includes('data-set-byte-unit') && appSrc.includes("zi18n.t('unit.label')"), 'appearance.js must expose SI/IEC byte-unit segmented control');
+	assert.ok(fmtSrc.includes("['B', 'Ki', 'Mi', 'Gi', 'Ti']") && fmtSrc.includes("['B', 'K', 'M', 'G', 'T']"), 'overview/format.js fmtBytesCompact must distinguish SI and IEC suffixes');
+	assert.ok(lcSrc.includes('zora:byte-unit-changed') && lcSrc.includes("iec ? 'Gi' : 'G'"), 'live_chart.js must honor IEC/SI unit switches and repaint live');
+	assert.ok(cfgRs.includes('"byte_unit"') && cfgRs.includes('matches!(s, "si" | "iec")'), 'rpc_write_config.rs must whitelist and validate byte_unit in prefsset');
 });
 
 // ============================================================================

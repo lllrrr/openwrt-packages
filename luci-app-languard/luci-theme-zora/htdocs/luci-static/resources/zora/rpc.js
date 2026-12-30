@@ -17,6 +17,414 @@ function unwrapWrite(fn) {
 	};
 }
 
+// ---------------------------------------------------------------------------
+// Real authenticated telemetry WebSocket stream (permanent /ubus RPC fallback)
+// ---------------------------------------------------------------------------
+// All RPC calls (reads AND writes) stay permanently on LuCI rpc.declare /ubus.
+// WebSocket is used ONLY as the real zora-api telemetry push stream:
+//   client:  ?ticket=<30s single-use ticket> OR first frame {"type":"auth","token":"zora_tok_..."}
+//   server:  {"type":"auth_ok","scope":"readonly"|"admin"}
+//            {"type":"telemetry","mode":"full","seq":N,"data":{...}}
+//            {"type":"telemetry","mode":"delta","seq":N,"base_seq":M,"patch":{...}}
+//   client:  {"type":"resync"} / {"type":"subscribe","delta":true,"want_1s":true}
+// The socket is opened ONLY when explicitly configured:
+//   window.__ZORA_WS_URL (same-origin wss:// on HTTPS; ws:// refused on HTTPS)
+//   OR standalone page with window.__ZORA_WS_TOKEN (first-frame auth) or
+//   window.__ZORA_WS_TICKET / __ZORA_WS_USE_TICKET=true / __ZORA_WS_TICKET_ENDPOINT.
+// Stock LuCI uhttpd pages never probe any implicit WS endpoint.
+var _wsTransportStatus = 'ubus';
+var _wsInitAttempted = false;
+var _wsPermanentlyFailed = false;
+var _wsSocket = null;
+var _wsUrl = null;
+var _wsConfig = null;
+var _wsOpened = false;
+var _wsAuthenticated = false;
+var _wsEverAuthenticated = false;
+var _wsAuthTimer = null;
+var _wsReconnectTimer = null;
+var _wsReconnectDelay = 1000;
+var _wsProbeTimeoutMs = 1500;
+var _wsTelemetrySnapshot = null;
+var _wsTelemetrySeq = null;
+var _wsAuthScope = '';
+var _wsPageHideBound = false;
+
+function _wsSetTimeout(fn, ms) {
+	if (typeof window !== 'undefined' && window && typeof window.setTimeout === 'function') return window.setTimeout(fn, ms);
+	return setTimeout(fn, ms);
+}
+function _wsClearTimeout(id) {
+	if (id === null || id === undefined) return;
+	if (typeof window !== 'undefined' && window && typeof window.clearTimeout === 'function') window.clearTimeout(id);
+	else clearTimeout(id);
+}
+function _wsLoc() {
+	if (typeof window !== 'undefined' && window && window.location) return window.location;
+	if (typeof location !== 'undefined') return location;
+	return {};
+}
+function _wsIsStandalone(loc) {
+	var path = String((loc && loc.pathname) || '');
+	return !(path === '/luci' || path.indexOf('/luci/') === 0 || path.indexOf('/cgi-bin/luci') === 0);
+}
+function _wsHost(loc) {
+	if (loc && loc.host) return String(loc.host);
+	var hn = (loc && loc.hostname) ? String(loc.hostname) : '';
+	if (!hn) return '';
+	return (loc && loc.port) ? (hn + ':' + String(loc.port)) : hn;
+}
+function _wsUrlHost(url) {
+	var m = /^wss?:\/\/([^\/?#]+)/i.exec(String(url || ''));
+	return m ? m[1] : '';
+}
+function _wsBuildConfig() {
+	if (typeof window === 'undefined' || !window || typeof window.WebSocket !== 'function') return null;
+	var loc = _wsLoc();
+	var pageProto = String((loc && loc.protocol) || 'http:').toLowerCase();
+	if (pageProto === 'file:') return null;
+	var host = _wsHost(loc);
+	if (!host) return null;
+	var standalone = _wsIsStandalone(loc);
+	var urlOverride = (typeof window.__ZORA_WS_URL === 'string') ? window.__ZORA_WS_URL.trim() : '';
+	var token = (typeof window.__ZORA_WS_TOKEN === 'string') ? window.__ZORA_WS_TOKEN.trim() : '';
+	var ticket = (typeof window.__ZORA_WS_TICKET === 'string') ? window.__ZORA_WS_TICKET.trim() : '';
+	if (!urlOverride && !(standalone && (token || ticket))) return null;
+	var url;
+	if (urlOverride) {
+		if (!/^wss?:\/\//i.test(urlOverride)) return null;
+		if (pageProto === 'https:' && /^ws:\/\//i.test(urlOverride)) return null;
+		var allowCrossOrigin = !!(window.__ZORA_STANDALONE && window.__ZORA_STANDALONE.active === true);
+		if (!allowCrossOrigin && _wsUrlHost(urlOverride).toLowerCase() !== host.toLowerCase()) return null;
+		if (/[?&]token=/i.test(urlOverride)) return null; // zora-api rejects permanent token in query
+		url = urlOverride;
+	} else {
+		var scheme = (pageProto === 'https:') ? 'wss://' : 'ws://';
+		url = scheme + host + '/api/v1/ws';
+	}
+	if (ticket && !/[?&]ticket=/i.test(url)) url += (url.indexOf('?') >= 0 ? '&' : '?') + 'ticket=' + encodeURIComponent(ticket);
+	var hasTicketQuery = /[?&]ticket=/i.test(url);
+	var ticketEndpoint = (typeof window.__ZORA_WS_TICKET_ENDPOINT === 'string' && window.__ZORA_WS_TICKET_ENDPOINT.trim())
+		? window.__ZORA_WS_TICKET_ENDPOINT.trim() : '/api/v1/ws-ticket';
+	var useTicketFetch = !hasTicketQuery && !!token
+		&& (window.__ZORA_WS_USE_TICKET === true || typeof window.__ZORA_WS_TICKET_ENDPOINT === 'string');
+	return {
+		url: url,
+		token: token,
+		hasTicketQuery: hasTicketQuery,
+		useTicketFetch: useTicketFetch,
+		ticketEndpoint: ticketEndpoint
+	};
+}
+function _wsEmitStatus() {
+	if (typeof window !== 'undefined' && window && typeof window.dispatchEvent === 'function' && typeof window.CustomEvent === 'function') {
+		try {
+			window.dispatchEvent(new window.CustomEvent('zora:transport-changed', { detail: { status: _wsTransportStatus, url: _wsUrl } }));
+		} catch (e) {}
+	}
+}
+function _wsSetStatus(status) {
+	var next = (status === 'ws') ? 'ws' : 'ubus';
+	if (_wsTransportStatus === next) return;
+	_wsTransportStatus = next;
+	_wsEmitStatus();
+}
+function getTransportStatus() { return _wsTransportStatus; }
+function getTransport() { return _wsTransportStatus; }
+function isWsTransportActive() { return _wsTransportStatus === 'ws'; }
+function _wsDetachSocket(ws) {
+	if (!ws) return;
+	try {
+		ws.onopen = null;
+		ws.onmessage = null;
+		ws.onerror = null;
+		ws.onclose = null;
+	} catch (e) {}
+	try {
+		if (typeof ws.close === 'function' && ws.readyState !== 3) ws.close();
+	} catch (e) {}
+}
+function _wsClearTimers() {
+	if (_wsAuthTimer !== null) { _wsClearTimeout(_wsAuthTimer); _wsAuthTimer = null; }
+	if (_wsReconnectTimer !== null) { _wsClearTimeout(_wsReconnectTimer); _wsReconnectTimer = null; }
+}
+function _wsLatchPermanent() {
+	_wsPermanentlyFailed = true;
+	_wsClearTimers();
+	if (_wsSocket) {
+		var ws = _wsSocket;
+		_wsSocket = null;
+		_wsDetachSocket(ws);
+	}
+	_wsOpened = false;
+	_wsAuthenticated = false;
+	_wsSetStatus('ubus');
+}
+function _wsParseMessage(ev) {
+	var raw = ev && (ev.data !== undefined ? ev.data : ev);
+	if (typeof raw !== 'string') return null;
+	try {
+		var msg = JSON.parse(raw);
+		return (msg && typeof msg === 'object') ? msg : null;
+	} catch (e) { return null; }
+}
+function _wsClone(v) {
+	if (Array.isArray(v)) return v.map(_wsClone);
+	if (v && typeof v === 'object') {
+		var out = {};
+		Object.keys(v).forEach(function(k) { out[k] = _wsClone(v[k]); });
+		return out;
+	}
+	return v;
+}
+function _wsApplyMergePatch(base, patch) {
+	if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return _wsClone(patch);
+	var out = (base && typeof base === 'object' && !Array.isArray(base)) ? _wsClone(base) : {};
+	Object.keys(patch).forEach(function(k) {
+		var v = patch[k];
+		if (v === null) delete out[k];
+		else if (v && typeof v === 'object' && !Array.isArray(v)) out[k] = _wsApplyMergePatch(out[k], v);
+		else out[k] = _wsClone(v);
+	});
+	return out;
+}
+function _wsDispatchTelemetry(msg) {
+	if (typeof window !== 'undefined' && window && typeof window.dispatchEvent === 'function' && typeof window.CustomEvent === 'function') {
+		try {
+			window.dispatchEvent(new window.CustomEvent('zora:telemetry', {
+				detail: {
+					seq: msg.seq,
+					mode: msg.mode,
+					snapshot: _wsTelemetrySnapshot
+				}
+			}));
+		} catch (e) {}
+	}
+}
+function _wsSendControl(payload) {
+	if (!_wsSocket || !_wsOpened || !_wsAuthenticated || typeof _wsSocket.send !== 'function') return false;
+	try {
+		_wsSocket.send(JSON.stringify(payload));
+		return true;
+	} catch (e) { return false; }
+}
+function wsResync() { return _wsSendControl({ type: 'resync' }); }
+function wsSubscribe(opts) {
+	var o = (opts && typeof opts === 'object') ? opts : {};
+	var msg = { type: 'subscribe' };
+	if (typeof o.delta === 'boolean') msg.delta = o.delta;
+	if (typeof o.want_1s === 'boolean') msg.want_1s = o.want_1s;
+	if (o.interval !== undefined) msg.interval = o.interval;
+	if (o.poll_sec !== undefined) msg.poll_sec = o.poll_sec;
+	if (o.sample_sec !== undefined) msg.sample_sec = o.sample_sec;
+	return _wsSendControl(msg);
+}
+function getTelemetrySnapshot() { return _wsTelemetrySnapshot === null ? null : _wsClone(_wsTelemetrySnapshot); }
+function _wsHandleTelemetry(ev) {
+	var msg = _wsParseMessage(ev);
+	if (!msg) return;
+	if (msg.type !== 'telemetry') return;
+	if (msg.mode === 'full') {
+		_wsTelemetrySnapshot = _wsClone(msg.data);
+		_wsTelemetrySeq = msg.seq;
+		_wsDispatchTelemetry(msg);
+	} else if (msg.mode === 'delta') {
+		var baseOk = _wsTelemetrySnapshot !== null && (msg.base_seq === undefined || msg.base_seq === _wsTelemetrySeq);
+		if (baseOk) {
+			_wsTelemetrySnapshot = _wsApplyMergePatch(_wsTelemetrySnapshot, msg.patch);
+		} else {
+			_wsTelemetrySnapshot = null;
+			_wsSendControl({ type: 'resync' });
+		}
+		_wsTelemetrySeq = msg.seq;
+		_wsDispatchTelemetry(msg);
+	}
+}
+function _wsIsStaticTicketConfig(cfg) {
+	return !!(cfg && cfg.hasTicketQuery && !cfg.useTicketFetch);
+}
+function _wsScheduleReconnect() {
+	if (_wsPermanentlyFailed || !_wsEverAuthenticated || _wsReconnectTimer !== null) return;
+	if (_wsIsStaticTicketConfig(_wsConfig)) { _wsLatchPermanent(); return; }
+	var delay = _wsReconnectDelay;
+	_wsReconnectDelay = Math.min(_wsReconnectDelay * 2, 30000);
+	_wsReconnectTimer = _wsSetTimeout(function() {
+		_wsReconnectTimer = null;
+		if (_wsPermanentlyFailed) return;
+		_wsConnect(true);
+	}, delay);
+}
+function _wsHandleSocketClosed(ws, ev, isReconnect, wasAuthenticated, authFailure) {
+	if (ws !== _wsSocket) return;
+	var code = (ev && typeof ev.code === 'number') ? ev.code : 0;
+	_wsSocket = null;
+	_wsDetachSocket(ws);
+	_wsOpened = false;
+	_wsAuthenticated = false;
+	if (_wsAuthTimer !== null) { _wsClearTimeout(_wsAuthTimer); _wsAuthTimer = null; }
+	var staticTicket = _wsIsStaticTicketConfig(_wsConfig);
+	if (!wasAuthenticated) {
+		// Never retry auth failures (4001 / auth timeout / initial bad upgrade):
+		// latch permanent /ubus fallback to avoid AuthRateLimiter 429 DoS.
+		// Static single-use ?ticket= is burned after first use and must never reconnect.
+		if (authFailure || code === 4001 || !isReconnect || staticTicket) { _wsLatchPermanent(); return; }
+		_wsSetStatus('ubus');
+		_wsScheduleReconnect();
+		return;
+	}
+	if (code === 4001 || staticTicket) { _wsLatchPermanent(); return; }
+	_wsSetStatus('ubus');
+	_wsScheduleReconnect();
+}
+function _wsOpenSocket(url, cfg, sendTokenFrame, isReconnect) {
+	_wsUrl = url;
+	var ws;
+	try {
+		ws = new window.WebSocket(url);
+	} catch (e) {
+		if (isReconnect && _wsEverAuthenticated) _wsScheduleReconnect();
+		else _wsLatchPermanent();
+		return;
+	}
+	_wsSocket = ws;
+	_wsOpened = false;
+	_wsAuthenticated = false;
+	var authSettled = false;
+	_wsAuthTimer = _wsSetTimeout(function() {
+		if (ws !== _wsSocket || authSettled) return;
+		authSettled = true;
+		_wsHandleSocketClosed(ws, { code: 0 }, isReconnect, false, true);
+	}, _wsProbeTimeoutMs);
+	ws.onopen = function() {
+		if (ws !== _wsSocket || authSettled) return;
+		_wsOpened = true;
+		if (sendTokenFrame && cfg.token) {
+			try {
+				ws.send(JSON.stringify({ type: 'auth', token: cfg.token }));
+			} catch (e) {
+				authSettled = true;
+				_wsHandleSocketClosed(ws, { code: 0 }, isReconnect, false, true);
+			}
+		}
+	};
+	ws.onmessage = function(ev) {
+		if (ws !== _wsSocket) return;
+		if (!authSettled) {
+			var msg = _wsParseMessage(ev);
+			if (!msg || msg.type !== 'auth_ok') return; // require real auth_ok before transportStatus=ws
+			authSettled = true;
+			if (_wsAuthTimer !== null) { _wsClearTimeout(_wsAuthTimer); _wsAuthTimer = null; }
+			_wsAuthenticated = true;
+			_wsEverAuthenticated = true;
+			_wsReconnectDelay = 1000; // reset backoff only after authenticated
+			_wsAuthScope = typeof msg.scope === 'string' ? msg.scope : '';
+			_wsSetStatus('ws');
+			return;
+		}
+		_wsHandleTelemetry(ev);
+	};
+	ws.onerror = function() {
+		if (ws !== _wsSocket) return;
+		if (_wsAuthenticated) _wsHandleSocketClosed(ws, { code: 0 }, isReconnect, true, false);
+		// Before auth: wait for onclose (4001/1006) or the 1.5s auth timer.
+	};
+	ws.onclose = function(ev) {
+		if (ws !== _wsSocket) return;
+		var wasAuthenticated = _wsAuthenticated;
+		var wasSettled = authSettled;
+		if (!wasSettled) authSettled = true;
+		var evt = ev || { code: 0 };
+		_wsHandleSocketClosed(ws, evt, isReconnect, wasAuthenticated, evt && evt.code === 4001);
+	};
+}
+function _wsFetchTicket(cfg) {
+	if (typeof window === 'undefined' || !window || typeof window.fetch !== 'function')
+		return Promise.reject(new Error('fetch unavailable'));
+	var loc = _wsLoc();
+	var endpoint = String(cfg.ticketEndpoint || '/api/v1/ws-ticket');
+	if (!/^https?:\/\//i.test(endpoint)) {
+		var proto = String((loc && loc.protocol) || 'http:');
+		var host = _wsHost(loc);
+		if (proto !== 'http:' && proto !== 'https:') return Promise.reject(new Error('invalid page scheme'));
+		if (!host) return Promise.reject(new Error('missing host'));
+		if (endpoint.charAt(0) !== '/') endpoint = '/' + endpoint;
+		endpoint = proto + '//' + host + endpoint;
+	}
+	return window.fetch(endpoint, {
+		method: 'POST',
+		headers: { 'Authorization': 'Bearer ' + cfg.token },
+		credentials: 'omit'
+	}).then(function(resp) {
+		if (!resp || !resp.ok) throw new Error('ticket request failed');
+		return resp.json();
+	}).then(function(doc) {
+		if (!doc || typeof doc.ticket !== 'string' || !doc.ticket) throw new Error('missing ticket');
+		return doc.ticket;
+	});
+}
+function _wsConnect(isReconnect) {
+	if (_wsPermanentlyFailed) return;
+	var cfg = _wsConfig || _wsBuildConfig();
+	if (!cfg) { _wsLatchPermanent(); return; }
+	_wsConfig = cfg;
+	if (isReconnect && _wsIsStaticTicketConfig(cfg)) { _wsLatchPermanent(); return; }
+	if (cfg.useTicketFetch) {
+		var ticketSettled = false;
+		_wsAuthTimer = _wsSetTimeout(function() {
+			if (ticketSettled) return;
+			ticketSettled = true;
+			_wsLatchPermanent();
+		}, _wsProbeTimeoutMs);
+		_wsFetchTicket(cfg).then(function(ticket) {
+			if (ticketSettled || _wsPermanentlyFailed) return;
+			ticketSettled = true;
+			if (_wsAuthTimer !== null) { _wsClearTimeout(_wsAuthTimer); _wsAuthTimer = null; }
+			var sep = (cfg.url.indexOf('?') >= 0) ? '&' : '?';
+			_wsOpenSocket(cfg.url + sep + 'ticket=' + encodeURIComponent(ticket), cfg, false, isReconnect);
+		}).catch(function() {
+			if (ticketSettled) return;
+			ticketSettled = true;
+			_wsLatchPermanent();
+		});
+		return;
+	}
+	var sendTokenFrame = !cfg.hasTicketQuery && !!cfg.token;
+	_wsOpenSocket(cfg.url, cfg, sendTokenFrame, isReconnect);
+}
+function _wsRegisterPageHide() {
+	if (_wsPageHideBound || typeof window === 'undefined' || !window || typeof window.addEventListener !== 'function') return;
+	_wsPageHideBound = true;
+	var stop = function() {
+		_wsPermanentlyFailed = true;
+		_wsClearTimers();
+		if (_wsSocket) {
+			var ws = _wsSocket;
+			_wsSocket = null;
+			_wsDetachSocket(ws);
+		}
+		_wsOpened = false;
+		_wsAuthenticated = false;
+		_wsSetStatus('ubus');
+	};
+	try {
+		window.addEventListener('pagehide', stop);
+		window.addEventListener('beforeunload', stop);
+	} catch (e) {}
+}
+function _initWsTransport() {
+	if (_wsInitAttempted) return;
+	_wsInitAttempted = true;
+	_wsRegisterPageHide();
+	var cfg = _wsBuildConfig();
+	if (!cfg) {
+		_wsSetStatus('ubus');
+		return;
+	}
+	_wsConfig = cfg;
+	_wsConnect(false);
+}
+function getWsAuthScope() { return _wsAuthScope; }
+
 // [ubusMethod, csvParamsOrNull, isWrite] ('' => params:[], null/omitted => no params)
 var RPC_DEFS = {
 	callList: ['list', 'probe'], callKnownList: ['knownlist'], callKnownAdd: ['knownadd', 'mac', 1],
@@ -60,7 +468,7 @@ var RPC_DEFS = {
 	callAppSeed: ['appseed', '', 1], callCapabilities: ['capabilities'], callModulesSnapshot: ['modules_snapshot', 'wants'],
 	callProxyLedger: ['proxyledger', 'range,show_stale'], callProxyLedgerPrune: ['proxyledgerprune', 'mode', 1],
 	callProxyMap: ['proxymap'], callDeviceTimeline: ['devicetimeline'], callDeviceTraffic: ['devicetraffic', 'ip,day'],
-	callAutoDirectView: ['autodirectview'], callAutoDirectStatus: ['autodirectstatus', '', 1], callLiveFlows: ['liveflows', 'limit,mode,ip'], callWanPulse: ['wanpulse'],
+	callAutoDirectView: ['autodirectview'], callAutoDirectStatus: ['autodirectstatus', '', 1], callLiveFlows: ['liveflows', 'limit,mode,ip,proto'], callWanPulse: ['wanpulse'],
 	callWanPulseSeries: ['wanpulseseries', 'span,start_ts,end_ts,max_points'],
 	callIngressRadar: ['ingressradar'], callDnsRadar: ['dnsradar', 'range'], callGroupList: ['grouplist'],
 	callPortList: ['portlist'], callPortPresets: ['portpresets'], callDomainHits: ['domainhits', 'limit,range'],
@@ -81,7 +489,13 @@ var RPC_DEFS = {
 	callDomainPause: ['domainpause', 'seconds', 1], callAdguardStatus: ['adguardstatus'], callFeedPresets: ['feedpresets'],
 	callFeaturesGet: ['featuresget'], callFeaturesSet: ['featuresset', 'payload', 1],
 	callGeoipStatus: ['geoipstatus'], callGeoipSet: ['geoipset', 'payload', 1],
-	callGeoipDownload: ['geoipdownload', 'id,url', 1], callGeoipDel: ['geoipdel', 'target', 1]
+	callGeoipDownload: ['geoipdownload', 'id,url', 1], callGeoipDel: ['geoipdel', 'target', 1],
+	callModuleList: ['module_list'], callModuleStatus: ['module_status', 'id'],
+	callModuleRead: ['module_read', 'id,action,params'], callModuleWrite: ['module_write', 'id,action,params', 1],
+	callModuleManage: ['module_manage', 'op,id,path', 1],
+	callDevicePinMode: ['devicepinmode', 'id,mode', 1], callDeviceMerge: ['devicemerge', 'src_id,dst_id', 1],
+	callDeviceMergeUndo: ['devicemergeundo', 'alias_key', 1],
+	callDoctor: ['doctor'], callBackupCreate: ['backupcreate', 'kind', 1], callBackupRestore: ['backuprestore', 'kind,source', 1]
 };
 
 function declareMap(defs) {
@@ -125,16 +539,19 @@ function callDnsLog(opts) {
 		o.limit != null ? String(o.limit) : '50'
 	);
 }
-var _callFlowLog = rpc.declare({ object: 'zora.core', method: 'flowlog', params: ['q', 'client', 'mode', 'app', 'offset', 'limit'] });
+var _callFlowLog = rpc.declare({ object: 'zora.core', method: 'flowlog', params: ['q', 'client', 'mode', 'app', 'offset', 'limit', 'proto'] });
 function callFlowLog(opts) {
 	var o = (opts && typeof opts === 'object') ? opts : {};
+	var proto = o.proto != null ? String(o.proto).trim() : '';
+	if (proto.toLowerCase() === 'all') proto = '';
 	return _callFlowLog(
 		o.q != null ? String(o.q) : '',
 		o.client != null ? String(o.client) : '',
 		o.mode != null ? String(o.mode) : '',
 		o.app != null ? String(o.app) : '',
 		o.offset != null ? String(o.offset) : '0',
-		o.limit != null ? String(o.limit) : '50'
+		o.limit != null ? String(o.limit) : '50',
+		proto
 	);
 }
 
@@ -145,6 +562,7 @@ var POLL_STORAGE_KEY = 'zora_poll_sec', SLOW_POLL_STORAGE_KEY = 'zora_slow_poll_
 	SITE_PROBE_STORAGE_KEY = 'zora_site_probe_sec', SITE_PROBES_STORAGE_KEY = 'zora_site_probes', EVLOG_POLL_STORAGE_KEY = 'zora_evlog_poll_sec',
 	WALLPAPER_STORAGE_KEY = 'zora_wallpaper', WALLPAPER_URL_STORAGE_KEY = 'zora_wallpaper_url',
 	STORAGE_SURFACE = 'zora_surface',
+	BYTE_UNIT_STORAGE_KEY = 'zora_byte_unit',
 	PALETTE_STORAGE_KEY = 'zora_palette', PALETTE_CUSTOM_STORAGE_KEY = 'zora_palette_custom', IFACE_COLORS_STORAGE_KEY = 'zora_iface_colors';
 var STUN_SERVERS_STORAGE_KEY = 'zora_stun_servers';
 var VALID_WIDTHS = [4, 6, 8, 12], VALID_HEIGHTS = [1, 2, 3];
@@ -159,7 +577,8 @@ var WIDGET_DEFS = [
 	{ id: 'autodirect', defW: 6, defH: 2, defVisible: true, requiresCap: 'proxy' },
 	{ id: 'events', defW: 4, defH: 2, defVisible: true }, { id: 'dns_radar', defW: 4, defH: 2, defVisible: true },
 	{ id: 'groups_curfew', defW: 4, defH: 2, defVisible: true },
-	{ id: 'qos', defW: 6, defH: 2, defVisible: false, requiresCap: 'qosmate' }
+	{ id: 'qos', defW: 6, defH: 2, defVisible: false, requiresCap: 'qosmate' },
+	{ id: 'aps', defW: 6, defH: 2, defVisible: false }
 ];
 
 var WIDGET_CATALOG = WIDGET_DEFS.map(function(w) {
@@ -185,17 +604,58 @@ function getWidgetMeta(id) {
 function getWidgetCatalog() { return WIDGET_DEFS.map(snapshotWidgetMeta); }
 function safeCall(promise) { return promise.catch(function() { return {}; }); }
 
+var _byteUnitMode = null;
+function normalizeByteUnit(v) {
+	return String(v || '').trim().toLowerCase() === 'iec' ? 'iec' : 'si';
+}
+function getByteUnitMode() {
+	if (_byteUnitMode === 'si' || _byteUnitMode === 'iec') return _byteUnitMode;
+	try {
+		var saved = localStorage.getItem(BYTE_UNIT_STORAGE_KEY);
+		if (saved === 'si' || saved === 'iec') { _byteUnitMode = saved; return saved; }
+	} catch (e) {}
+	_byteUnitMode = 'si';
+	return 'si';
+}
+function applyByteUnitMode(mode) {
+	var m = normalizeByteUnit(mode);
+	var changed = (_byteUnitMode !== null && _byteUnitMode !== m);
+	_byteUnitMode = m;
+	try { localStorage.setItem(BYTE_UNIT_STORAGE_KEY, m); } catch (e) {}
+	if (changed && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+		try { window.dispatchEvent(new CustomEvent('zora:byte-unit-changed', { detail: { byte_unit: m } })); } catch (e) {}
+	}
+	return m;
+}
+function setByteUnitMode(mode, skipRemote) {
+	var m = normalizeByteUnit(mode);
+	var prev = getByteUnitMode();
+	_byteUnitMode = m;
+	try { localStorage.setItem(BYTE_UNIT_STORAGE_KEY, m); } catch (e) {}
+	if (prev !== m && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+		try { window.dispatchEvent(new CustomEvent('zora:byte-unit-changed', { detail: { byte_unit: m } })); } catch (e) {}
+	}
+	if (!skipRemote) syncRemotePrefs({ byte_unit: m }, true);
+	return m;
+}
+
 function fmtBytes(n) {
 	n = Number(n) || 0;
-	var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
-	while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+	var iec = getByteUnitMode() === 'iec';
+	var base = iec ? 1024 : 1000;
+	var u = iec ? ['B', 'KiB', 'MiB', 'GiB', 'TiB'] : ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
+	while (Math.abs(n) >= base && i < u.length - 1) { n /= base; i++; }
 	return (i === 0 ? n.toFixed(0) : n.toFixed(1)) + ' ' + u[i];
 }
 function fmtRate(bytesPerSec) {
 	var v = Number(bytesPerSec) || 0;
-	if (v < 1024) return v.toFixed(0) + ' B/s';
-	if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB/s';
-	return (v / (1024 * 1024)).toFixed(2) + ' MB/s';
+	var iec = getByteUnitMode() === 'iec';
+	var base = iec ? 1024 : 1000;
+	var kU = iec ? ' KiB/s' : ' KB/s';
+	var mU = iec ? ' MiB/s' : ' MB/s';
+	if (Math.abs(v) < base) return v.toFixed(0) + ' B/s';
+	if (Math.abs(v) < base * base) return (v / base).toFixed(1) + kU;
+	return (v / (base * base)).toFixed(2) + mU;
 }
 function fmtMbps(bytesPerSec) {
 	var mbps = ((Number(bytesPerSec) || 0) * 8) / 1000000;
@@ -442,6 +902,9 @@ function hydrateRemotePrefs() {
 			if (p.surface === 'flat' || p.surface === 'liquid') {
 				applySurfaceMode(p.surface);
 			}
+			if (p.byte_unit === 'si' || p.byte_unit === 'iec') {
+				applyByteUnitMode(p.byte_unit);
+			}
 			if (p.iface_colors !== undefined && p.iface_colors !== null) {
 				var ic = zpalette.normalizeIfaceColors(p.iface_colors);
 				if (ic !== null) setIfaceColors(ic, true);
@@ -672,6 +1135,28 @@ function uploadCustomWallpaper(base64Str) {
 	for (var j = 1; j < parts.length; j++) (function(idx, data) { p = p.then(function() { return rpcApi.callWallpaperUpload('chunk', data, idx); }); })(j, parts[j]);
 	return p.then(function() { return rpcApi.callWallpaperUpload('commit', '', parts.length); });
 }
+function uploadFile(kind, name, file) {
+	if (typeof window !== 'undefined' && window.__ZORA_STANDALONE && typeof window.__ZORA_STANDALONE.upload === 'function') {
+		return window.__ZORA_STANDALONE.upload(kind, name, file);
+	}
+	var sid = (typeof window !== 'undefined' && window.L && window.L.env && window.L.env.sessionid) ? window.L.env.sessionid : '';
+	var upUrl = '/cgi-bin/zora-upload?name=' + encodeURIComponent(name) + (sid ? ('&token=' + encodeURIComponent(sid)) : '');
+	return fetch(upUrl, {
+		method: 'POST',
+		body: file,
+		headers: sid ? { 'X-Zora-Token': sid } : {},
+		credentials: 'same-origin'
+	}).then(function(r) {
+		if (!r.ok) throw new Error(zi18n.isEn() ? ('Upload failed (HTTP ' + r.status + ')') : ('文件上传失败 (HTTP ' + r.status + ')'));
+		return r.json().catch(function() { return { ok: true, path: '/etc/zora/uploads/' + name }; });
+	});
+}
+function downloadBackup(file) {
+	if (typeof window !== 'undefined' && window.__ZORA_STANDALONE && typeof window.__ZORA_STANDALONE.downloadBackup === 'function') {
+		return window.__ZORA_STANDALONE.downloadBackup(file);
+	}
+	return Promise.reject(new Error(zi18n.isEn() ? 'Direct backup download is only available in Standalone mode' : '直接下载快照仅在独立面板模式可用'));
+}
 function _paletteCssProps(keys) {
 	var el = (typeof document !== 'undefined') ? document.documentElement : null;
 	if (!el || !el.style) return;
@@ -833,7 +1318,15 @@ function syncLuciLang(pref) {
 
 var extras = {
 	hasZoraCore: hasZoraCore,
+	getTransportStatus: getTransportStatus,
+	getTransport: getTransport,
+	isWsTransportActive: isWsTransportActive,
+	wsResync: wsResync,
+	wsSubscribe: wsSubscribe,
+	getTelemetrySnapshot: getTelemetrySnapshot,
+	getWsAuthScope: getWsAuthScope,
 	callTrafficLive: callTrafficLive, callDnsLog: callDnsLog, callFlowLog: callFlowLog, uploadCustomWallpaper: uploadCustomWallpaper,
+	uploadFile: uploadFile, downloadBackup: downloadBackup,
 	i18n: zi18n, t: zi18n.t, isEn: zi18n.isEn, getLang: zi18n.getLang, getLangPref: zi18n.getLangPref, syncLuciLang: syncLuciLang,
 	setLang: function(v, skipRemote) {
 		var pref = (typeof zi18n.normalizeLangPref === 'function') ? zi18n.normalizeLangPref(v) : ((v === 'zh' || v === 'en' || v === 'auto') ? v : 'auto');
@@ -870,6 +1363,8 @@ var extras = {
 	getWallpaperMode: getWallpaperMode, setWallpaperMode: setWallpaperMode,
 	STORAGE_SURFACE: STORAGE_SURFACE, normalizeSurfaceMode: normalizeSurfaceMode,
 	getSurfaceMode: getSurfaceMode, applySurfaceMode: applySurfaceMode, setSurfaceMode: setSurfaceMode,
+	BYTE_UNIT_STORAGE_KEY: BYTE_UNIT_STORAGE_KEY, normalizeByteUnit: normalizeByteUnit,
+	getByteUnitMode: getByteUnitMode, applyByteUnitMode: applyByteUnitMode, setByteUnitMode: setByteUnitMode,
 	getCustomWallpaperUrl: getCustomWallpaperUrl, setCustomWallpaperUrl: setCustomWallpaperUrl,
 	isSafeWallpaperUrl: isSafeWallpaperUrl,
 	getPalette: getPalette, setPalette: setPalette, getPaletteCustom: getPaletteCustom, setPaletteCustom: setPaletteCustom,
@@ -878,4 +1373,12 @@ var extras = {
 };
 Object.keys(extras).forEach(function(k) { rpcApi[k] = extras[k]; });
 
-return baseclass.extend(rpcApi);
+_initWsTransport();
+
+var rpcModule = baseclass.extend(rpcApi);
+try {
+	var transportStatusGetter = { enumerable: false, configurable: true, get: function() { return _wsTransportStatus; } };
+	Object.defineProperty(rpcModule, 'transportStatus', transportStatusGetter);
+	if (rpcModule && rpcModule.prototype) Object.defineProperty(rpcModule.prototype, 'transportStatus', transportStatusGetter);
+} catch (e) {}
+return rpcModule;

@@ -43,14 +43,32 @@ Zora (`zora-core` / `zorad` + `luci-theme-zora`) is a decoupled router console f
 
 ---
 
+## Three Decoupled Components
+
+Zora is split into three clean, independently deployable layers:
+
+| Component | Role | Standalone? | Key Properties |
+|---|---|---|---|
+| **`luci-theme-zora`** (Theme &amp; UI shell) | Zero-build OpenWrt LuCI theme (ucode + Vanilla JS + CSS) | **Yes** (`--theme-only`, **zero backend deps**) | Dark / Light / Auto, Flat / Liquid Glass optical rails, mobile bottom-sheets; gracefully renders stock LuCI pages without `zorad` |
+| **`zorad`** (Core backend daemon) | 11-package pure-Rust + CO-RE eBPF static `musl` binary | Runs headless (`ubus` + `:9530` API) | Zero Lua, zero `jq`; atomic standalone `nftables` tables, dual SQLite WAL (`history.db` + `logs.db`), 177 RPCs, 3-lane non-blocking scheduler |
+| [**`zora-modules`**](https://github.com/rheatin/zora-modules) (Signed plugin ecosystem) | Standalone L2 hot-loadable module catalog &amp; CI | Installed on demand, decoupled from core upgrades | Separate process + UDS isolation, Ed25519 signature verification, multi-source `index.json` catalog, same-package `luci/*.js` native card hot-delivery |
+
+> **How modules work (L1 / L2)**:
+> - **L1 built-in modules**: e.g. `zora.autodirect`, compiled into `zorad` for zero-copy scheduling.
+> - **L2 external modules**: e.g. `zora.ap.ssh` (QCA/RD08 &amp; `iw` AP SSH telemetry), running as isolated processes communicating over UDS (`SO_PEERCRED`), **signed-only by default** (Ed25519 fail-closed), keeping user `data/` on uninstall.
+> - **Plugin-agnostic host**: `rheatin/Zora` contains **zero hardcoded plugin code**; modules declare `ui_module` in `manifest.json`, and `zorad` verifies and hot-delivers signed `luci/*.js` assets to `/www/luci-static/resources/zora/modules/` for lazy loading.
+
+---
+
 ## Highlights
 
-- **Zero-build Liquid Glass shell** — Native ucode + Vanilla JS with Dark / Light / Auto themes, optional Flat / Liquid Glass surface mode, solid or wallpaper backgrounds, live ZH/EN sync, and mobile bottom-sheets.
-- **Pure-Rust + CO-RE eBPF daemon (`zorad`)** — Single `6.2 MB` static `musl` binary with 0-relocation TCX on Linux `6.6+`, coexisting cleanly with `honk`.
-- **4-way telemetry & Time Slice** — Mirrored direct/proxy × up/down waveform, offline world topology, 24h presence timeline, and click-to-inspect device/app/flow/DNS slices.
-- **Zero-disruption firewall reconciliation** — Standalone `nftables` tables (`inet zora_block` / `zora_limit` / `zora_tag`) and `dnsmasq SIGHUP` reloads — never calls `fw4 reload`.
-- **Graceful degradation & instant rollback** — Runs cleanly without proxy engines, `qosmate`, or `tcpdump`; instant `luci-theme-bootstrap` fallback and `/etc/init.d/zorad rollback` to v3 Lua.
-- **External Panel API** — Built-in `:9530` HTTP/WS API with 155 external RPCs, scoped tokens, and `1 Hz` RFC 7396 JSON Merge Patch deltas.
+- **Decoupled, standalone OpenWrt theme** — `luci-theme-zora` is completely separated from `zorad` with **zero backend dependencies**; users who only want a modern OpenWrt LuCI UI can install the theme package standalone (`--theme-only` or `luci-theme-zora_*.apk`) without touching router services.
+- **Zero-build L1 optical glass shell** — Native ucode + Vanilla JS with Dark / Light / Auto themes, optional Flat / Liquid Glass (L1 optical glass rails) surface mode, solid or wallpaper backgrounds, live ZH/EN sync, tuned mobile input proportions, and mobile bottom-sheets.
+- **Pure-Rust + CO-RE eBPF daemon (`zorad`)** — 11-package pure-Rust workspace compiled into a static `musl` binary with zero Lua runtime, zero `jq`, and zero shell `zora-update`/`zora-autodirect` scripts; 0-relocation TCX on Linux `6.6+` coexisting cleanly with `honk`, plus pure-Rust `AF_PACKET` cBPF / `ctnetlink` (with Software Flow Offloading detection & procfs fallback).
+- **4-way telemetry & 3-lane non-blocking scheduler** — Mirrored direct/proxy × up/down waveform, offline world topology, 24h presence timeline, and click-to-inspect device/app/flow/DNS slices; **Lane A/B/C scheduling** defers external plugin polls outside the tick to bypass LuCI `rpc.batch()` head-of-line blocking and keep `1s` sampling rock-solid.
+- **Zero-disruption firewall reconciliation** — Standalone `nftables` tables (`inet zora_block` / `zora_limit` / `zora_tag`), atomic `nft -c -f -` validated batches, and `dnsmasq SIGHUP` reloads — never calls `fw4 reload`.
+- **Two-repo decoupled signed module ecosystem** — Host core **`rheatin/Zora`** and plugin center [**`rheatin/zora-modules`**](https://github.com/rheatin/zora-modules) are 100% physically separated (**zero hardcoded plugin code** in the host UI); supports **multi-source `index.json` catalogs**, targeted version-history install/rollback (`prev_version`), uninstall preserving `data/` by default, and **official-signature-only `luci/*.js` same-package hot-delivery**.
+- **External Panel API & standalone `:9530` shell** — Built-in `:9530` HTTP/WS API (OpenAPI 3.1.0, **11 live `/api/v1/*` routes** plus optional `/` zero-duplication standalone panel shell with native upload/backup download, **177 RPCs**: `72` read-only + `95` admin write = `167` external RPCs, `10` internal-only blocked), scoped tokens, `auth_ok` / single-use ticket auth, and `1 Hz` RFC 7396 deltas; runs cleanly without proxy engines, `qosmate`, or `tcpdump` with instant `luci-theme-bootstrap` fallback and `zorad doctor`.
 
 ---
 
@@ -97,17 +115,27 @@ Zora (`zora-core` / `zorad` + `luci-theme-zora`) is a decoupled router console f
 
 One-line installer (auto-detects `apk` / `opkg` and verifies SHA-256):
 
+#### Full install (`zorad` backend + `luci-theme-zora` theme)
+
 ```sh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)"
 ```
 
-<sub>Swap `curl -fsSL` for `wget -qO-` if needed. Flags: `--theme-only -y` (zero backend deps), `--full --mirror https://ghfast.top/ -y` (mirror), `--uninstall -y` (remove and restore Bootstrap).</sub>
+#### Theme only (standalone package, zero backend deps)
+
+If you only want the modern OpenWrt LuCI theme without the `zorad` telemetry/control backend:
+
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)" -- --theme-only -y
+```
+
+<sub>Or download just `luci-theme-zora_*.apk` from Releases and run `apk add --allow-untrusted luci-theme-zora_*.apk`. Swap `curl -fsSL` for `wget -qO-` if needed; supports `--mirror https://ghfast.top/` and `--uninstall -y` (restores Bootstrap).</sub>
 
 <details>
-<summary><strong>Other install methods, upgrade, rollback &amp; uninstall</strong></summary>
+<summary><strong>Other install methods, upgrade, diagnostics &amp; uninstall</strong></summary>
 
 #### Native `.apk` (OpenWrt 25.12+)
-Download the matching package (`x86_64` or `aarch64_cortex-a53`) from [GitHub Releases](https://github.com/rheatin/Zora/releases/latest) to `/tmp`:
+`zora-core` is an arch-specific package (`LUCI_PKGARCH:=$(ARCH_PACKAGES)`) bundling `/usr/sbin/zorad` with zero Lua dependency. Download the matching package (`x86_64` or `aarch64_cortex-a53`) from [GitHub Releases](https://github.com/rheatin/Zora/releases/latest) to `/tmp`:
 
 ```sh
 apk add --allow-untrusted /tmp/zora-core_*.apk /tmp/luci-theme-zora_*.apk
@@ -120,7 +148,7 @@ uci set luci.main.mediaurlbase='/luci-static/zora' && uci commit luci
 ```sh
 sha256sum -c zora-*.tar.gz.sha256
 tar -xzf zora-*.tar.gz && cd zora-*
-sh install.sh   # optional: --theme-only | --v4 | --v3
+sh install.sh   # optional: --theme-only | --no-start
 uci set luci.main.mediaurlbase='/luci-static/zora' && uci commit luci
 ```
 
@@ -131,8 +159,9 @@ uci set luci.main.mediaurlbase='/luci-static/zora' && uci commit luci
 ubus call zora.core updatecheck '{"force":true}'
 ubus call zora.core updateapply
 
-# Instant rollback to v3 Lua (100% config compatible)
-/etc/init.d/zorad rollback
+# Service status & diagnostics
+/etc/init.d/zorad status_detail
+ubus call zora.core selfcheck
 
 # Fall back to luci-theme-bootstrap
 uci set luci.main.mediaurlbase='/luci-static/bootstrap' && uci commit luci
@@ -153,45 +182,46 @@ apk del luci-theme-zora zora-core   # or run sh uninstall.sh in the tarball dire
 
 | Area | Requirement | Fallback |
 |---|---|---|
-| **Arch** | `x86_64` / `aarch64` static `musl` binary | `install.sh --v3` or `--theme-only` |
+| **Arch** | `x86_64` / `aarch64` static `musl` binary (zero Lua) | Use `--theme-only` on other arches |
 | **OpenWrt** | `25.12+` (`apk`) primary, `23.05 / 24.10` (`opkg`) supported | Auto-detected by installer |
-| **Kernel / eBPF** | Linux `6.6+` enables `zora_tcx.bpf.o` (0 CO-RE relocations) | `< 6.6` uses `conntrack` + `dnsmasq` / `tcpdump` |
-| **Memory** | Auto-scales domain cap (`15k–150k`) &amp; RSS watermarks (`96–160 / 128–256 MiB`) | Tunable in Settings → System |
+| **Kernel / eBPF** | Linux `6.6+` enables `zora_tcx.bpf.o` (0 CO-RE relocations) | `< 6.6` / `--no-ebpf` falls back to pure-Rust `AF_PACKET` cBPF + `conntrack` / dnsmasq |
+| **Memory / storage** | Adaptive `tiny / balanced / archive` tiers, domain cap &amp; RSS watermarks | Tunable in Settings → System |
 | **Base** | `nftables`, `dnsmasq`, `rpcd`, `uhttpd-mod-ubus`, `curl`, `ca-bundle` | Theme-only needs just `luci-base` |
 
 ```sh
 # OpenWrt 25.12+ (apk) — optional extras
-apk add jq tcpdump wireguard-tools
+apk add tcpdump wireguard-tools
 
 # OpenWrt 23.05 / 24.10 (opkg) — optional extras
-opkg install jq tcpdump wireguard-tools
+opkg install tcpdump wireguard-tools
 ```
 
 </details>
 
 <details>
-<summary><strong>Feature matrix (14 Bento cards · 7 drawers · 8 settings tabs)</strong></summary>
+<summary><strong>Feature matrix (15 Bento cards · 7 drawers · 9 settings tabs)</strong></summary>
 
-**Dashboard cards (13 visible by default; `QoS` is opt-in when `qosmate` is present)**
+**Dashboard cards (13 visible by default; `QoS` and `APs` are opt-in)**
 
 | Card | Summary | Prerequisites / Fallback |
 |---|---|---|
-| `Clients` | 4-way split, search, sort, synced range, Client Inspector | Direct-only without proxy |
+| `Clients` | 4-way split, stable `device_id`, decoupled link-badge registry (`setClientMeta`, Wi-Fi `6G/5G/2.4G` & wired `LAN` pills), safe single-IP blocking & merge/undo | Direct-only without proxy; hides link pills without a provider module |
 | `Gateway` | CPU/RAM/conntrack/disk, GeoIP, STUN NAT, 4 quick actions | Skips GeoIP without `.xdb` |
 | `Real-Time` | Mirrored SVG waveform, `3m–All` + calendar, zoom, Time Slice | Direct-only without proxy |
 | `Topology` | Offline world map, Egress/Ingress/Ledger views, node switcher | Hides proxy arcs without proxy |
 | `Activity` | 24h transition-only online/offline timeline (`Exact / 5m / 1h`) | Stops cleanly if disabled |
-| `History` | 4-way stacked bars, click any bucket for client breakdown | Direct-only without proxy |
+| `History` | 4-way stacked bars with click-to-drill bucket view &amp; **4-dim Rankings Drawer** (`Clients / Apps / Proxy / Direct` × `Today / Week / Month / All / Custom`) | Direct-only without proxy |
 | `Latency` | Browser HTTP probes + Proxy/WAN/DNS RTT + Split-Routing check | Hides Proxy RTT without `honk` |
 | `Apps` | Passive AppID (`Today / 7d / Custom`), By App / By Device | Hostname/IP only, never port-only |
-| `Flows` | Live 4-tuple flows, freeze, inline classify, Block Host/IP | Conntrack-only without proxy |
-| `Auto-Direct` | Fallback discovery, direct probing, group routing | Writes need `honk` + `jq`; read-only otherwise |
-| `Security` | Login audit, unknown device inbox, 24h WAN attack GeoIP | Real IP behind proxy needs `zora-realip` |
+| `Flows` | Live 4-tuple flows, protocol filter (`TCP / UDP / QUIC / ICMP`) &amp; `QUIC` badge, freeze, inline classify, Block Host/IP | Conntrack-only without proxy |
+| `Auto-Direct` | Built-in L1 module (`zora.autodirect`) fallback discovery, direct probing, group routing | Writes need `honk` or compatible rule sets; read-only otherwise |
+| `Security` | Login audit, unknown device inbox, 24h WAN attack GeoIP | Real IP behind proxy needs `zorad realip-patch` |
 | `Domains` | DNSSEC, passive DNS samples, blocked hits (`1h–All`) | Samples need eBPF / `logqueries` / `tcpdump` |
 | `Curfew` | Groups, 3 isolation scopes, permanent/scheduled blocks | `inet zora_block` OOB |
 | `QoS` *(opt-in)* | 5-tier HFSC/CAKE share, DSCP marked flows, direct rules | Needs `qosmate`; direct flows only |
+| `APs` *(opt-in)* | UniFi-style AP health KPIs, per-radio load share bars, collapsed-by-default station details, `List \| Flow` topology, publishes wireless badges to `Clients` | Install `zora.ap.ssh` from `rheatin/zora-modules` (hot-delivers signed `luci/ap_ssh.js`) |
 
-**7 drawers &amp; global UX**: Client/App/Dev-App Inspector, Time-Slice (4-tier fallback), Bucket Breakdown, Topology Node Details, Split-Routing IP Check, Group &amp; Port Rules, Classify/Widget/WG-QR/Update modals, `⌘K` Command Palette, and 8-tab Settings Hub (`Appearance`, `Guard`, `Feeds`, `QoS`, `Tunnel`, `Alerts`, `System`, `Logs`).
+**7 drawers &amp; global UX**: Client/App/Dev-App Inspector (with device merge/undo & identity mode pinning), Time-Slice (4-tier fallback), Bucket Breakdown, Topology Node Details, Split-Routing IP Check, Group &amp; Port Rules, Classify/Widget/WG-QR/Update modals, `⌘K` Command Palette, and **9-tab Settings Hub** (`Appearance`, `Guard`, `Feeds`, `QoS`, `Tunnel (WG)`, `Notify`, `Modules`, `System`, `Logs`; tabs lazy-load via `L.require('zora.settings.<tab>')`, `Modules` provides a two-zone Installed/Catalog manager in signed-only default mode with dynamic `ui_module` config panels).
 
 </details>
 
@@ -200,11 +230,13 @@ opkg install jq tcpdump wireguard-tools
 
 ```mermaid
 flowchart LR
-    UI["luci-theme-zora<br/>Zero-Build JS / CSS"] <-->|"ubus / :9530 WS"| D["zorad (Rust)<br/>165 RPCs · Tokio"]
-    D <--> STORE["/etc/zora/*.json<br/>1h .jsonl.gz · tmpfs"]
+    MOD["rheatin/zora-modules<br/>Ed25519 Signed Pkg (bin + luci/*.js)"] -->|"HTTPS index.json · hot-delivery"| D["zorad (Rust)<br/>177 RPCs · Tokio · Module Broker"]
+    MOD -.->|"0644 luci/*.js lazy require"| UI["luci-theme-zora<br/>Plugin-Agnostic Zero-Build UI"]
+    UI <-->|"ubus RPC (permanent) / optional :9530 WS telemetry"| D
+    D <--> STORE["/etc/zora/*.json<br/>history.db + logs.db + timeslice-blobs.db + tmpfs"]
     D <--> PROXY["honk / OpenClash / sing-box"]
     D -->|"SIGHUP"| DNS["dnsmasq (2.93+)"]
-    D -->|"nft reconcile"| K["eBPF TCX → zora_block → zora_limit → zora_tag (-160) → qosmate (-150)"]
+    D -->|"atomic nft batch"| K["eBPF TCX → zora_block → zora_limit → zora_tag (-160) → qosmate (-150)"]
 ```
 
 | DSCP | HFSC Class | Typical Traffic |
@@ -220,17 +252,19 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>Live benchmarks (v4.4.0)</strong></summary>
+<summary><strong>Live benchmarks (PVE CT 102 / VM 200 measured)</strong></summary>
 
-Measured on `OpenWrt 25.12.7 · Linux 6.12.122 · x86_64 · 2 GB RAM` with `113,086` blocked domains and `2,361` blocked IPs:
+Measured on `PVE CT 102 / VM 200` (stripped static `musl` builds with live dual SQLite WAL):
 
-| Metric | Measured |
+| Metric | PVE Measured |
 |---|---|
-| Binary size | `6.2 MB` (embedded `zora_tcx.bpf.o` `80 KB`) |
-| Memory | `VmRSS ~55.3 MiB` · `VmHWM ~70.7 MiB` (watermarks `158 / 238 MiB`) |
-| `modules_snapshot` (9 modules) | `7 ms` |
-| `appstats` / `dnsradar` / `snapshotslice` | `11 ms` / `10 ms` / `2 ms` |
-| Flash wear | ~95% write reduction via 1h `.jsonl.gz` ringlog + tmpfs |
+| Stripped static `musl` binaries | `zorad-x86_64-musl` `~8.2 MiB` (`8.17 MiB`) · `zorad-aarch64-musl` `~6.4 MiB` |
+| Live VM 200 idle `VmRSS` | `~8.1–8.9 MiB` |
+| `history.db` steady `VmRSS` | `~3.65 MiB` (`Tiny`, `cache_size=-512`) / `~4.2–4.4 MiB` (`Balanced`/`Archive`, `cache_size=-2000`) |
+| `logs.db` steady `VmRSS` | `~2.1–2.4 MiB` (capped `<3.8 MiB` at 50k rows) |
+| SQLite-only `history.db` Flash (steady) | `Tiny (3d)` `1.91 MiB` · `Default (7d)` `3.57 MiB` · `Balanced (30d)` `10.08 MiB` · `Half-Year (180d)` `34.82 MiB` · `Year (365d)` `51.56 MiB` (90d hourly → daily fold) |
+| Allocator &amp; procd guardrails (data-driven) | Retain `musl mallocng` (returns **92.3%** freed ring RSS vs `mimalloc` **0%** returned); tier-adaptive SQLite `cache_size` (`-512` Tiny / `-2000` Balanced·Archive); `ZORAD_NICE=5` via procd + `ZORAD_OOM_SCORE_ADJ=300` self-applied via `/proc/self/oom_score_adj` at startup |
+| Flash wear protection | `history.db` 900s batched WAL + dedicated `logs.db` &amp; `timeslice-blobs.db` (`Tiny` places `/tmp/zora-logs.db` on tmpfs) |
 
 </details>
 
@@ -238,16 +272,16 @@ Measured on `OpenWrt 25.12.7 · Linux 6.12.122 · x86_64 · 2 GB RAM` with `113,
 <summary><strong>Diagnostics &amp; tests</strong></summary>
 
 ```sh
-zorad status_detail
+/etc/init.d/zorad status_detail
 ubus call zora.core selfcheck
 ubus call zora.core syshealth
 nft list table inet zora_block
 nft list table inet zora_tag
 
-# Automated test suites
-cargo test --workspace
+# Automated test suites (run from repo root; cargo lives under zorad/)
+(cd zorad && cargo test --workspace)
+node test/check_openapi.mjs
 node test/pbt_js.mjs
-lua5.1 test/run_tests.lua
 ```
 
 </details>
@@ -256,8 +290,11 @@ lua5.1 test/run_tests.lua
 
 ## Docs &amp; License
 
-- [`docs/api.md`](docs/api.md) — Complete 165-RPC reference (`ubus` + `:9530` External Panel API)
-- [`docs/v4-architecture.md`](docs/v4-architecture.md) — v4 Rust + CO-RE eBPF architecture &amp; security model
+- [`docs/api.md`](docs/api.md) — Complete 177-RPC reference (`ubus` + `:9530` External Panel API, 11 live `/api/v1/*` routes)
+- [`docs/openapi-v4.yaml`](docs/openapi-v4.yaml) — Canonical OpenAPI 3.1.0 External Panel API contract (11 live `/api/v1/*` routes including module broker &amp; CSP static UI)
+- [`docs/v4-architecture.md`](docs/v4-architecture.md) — v4 Rust + CO-RE eBPF architecture, dual-DB storage &amp; security model
+- [`docs/module-sdk.md`](docs/module-sdk.md) — L1 / L2 module SDK, signed catalog (`index.json`), `luci/*.js` hot-delivery &amp; dynamic `ui_module` guide
+- [`rheatin/zora-modules`](https://github.com/rheatin/zora-modules) — Official standalone L2 module catalog (Ed25519-signed releases including `zora.ap.ssh`)
 - [`demo/README.md`](demo/README.md) — Live demo &amp; local static build guide
 - [`AGENTS.md`](AGENTS.md) — Live router constraints &amp; verification recipes
 - [`GLOSSARY.md`](GLOSSARY.md) — Domain terminology

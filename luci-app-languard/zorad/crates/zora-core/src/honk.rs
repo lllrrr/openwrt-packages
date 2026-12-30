@@ -1900,7 +1900,7 @@ fn inspect_engine_file_meta(path: &Path) -> (Option<(u64, u32, u64)>, bool) {
     let fresh = SystemTime::now()
         .duration_since(mtime)
         .map(|age| age <= ENGINE_FILE_MAX_AGE)
-        .unwrap_or(true);
+        .unwrap_or(false);
     (sig, fresh)
 }
 

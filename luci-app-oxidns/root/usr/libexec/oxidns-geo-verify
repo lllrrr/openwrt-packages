@@ -9,8 +9,8 @@
 # has already loaded -- the previous good file stays in place.
 #
 # Environment overrides exist for offline tests only:
-#   OXIDNS_GEO_STAGING_DIR   (default /var/lib/oxidns/geo-staging)
-#   OXIDNS_GEO_LIVE_DIR      (default /usr/share/v2ray)
+# OXIDNS_GEO_STAGING_DIR   (default /var/lib/oxidns/geo-staging)
+# OXIDNS_GEO_LIVE_DIR      (default /usr/share/v2ray)
 #
 # Exit status: 0 = all staged pairs verified and installed, 1 = at least one
 # pair was rejected (installed copies unchanged for that name).

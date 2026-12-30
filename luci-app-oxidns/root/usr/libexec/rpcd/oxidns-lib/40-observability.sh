@@ -1329,9 +1329,8 @@ emit_plugin_api() {
 					case "$PA_RTYPE" in ''|*[!A-Za-z0-9_]*) PA_RTYPE="" ;; esac
 					case "$PA_RSTATUS" in ''|positive|negative) ;; *) PA_RSTATUS="" ;; esac
 					case "$PA_EXPIRED" in true|false) ;; *) PA_EXPIRED="" ;; esac
-					# type/status/expired are forwarded for forward compatibility. Cores
-					# that do not support them ignore the extra keys; the UI still applies
-					# them locally and labels their scope honestly.
+					# Forward type/status/expired filters; cores that do not support a
+					# key ignore it while the UI applies it locally.
 					PA_QUERY="$(metrics_query_build limit "$PA_LIMIT" cursor "$PA_CURSOR" qname "$PA_QNAME" answer_ip "$PA_ANSWER_IP" record_type "$PA_RTYPE" status "$PA_RSTATUS" include_expired "$PA_EXPIRED")"
 					PA_PATH="/api/plugins/$PA_TAG/entries" ;;
 				*)
@@ -1401,9 +1400,9 @@ emit_plugin_api() {
 					PA_PATH="/api/plugins/$PA_TAG/entries/$PA_SUB" ;;
 				cache_delete_filter)
 					# Two modes, both safe and exact:
-					#   ids=<comma-separated entry ids>  -> {"ids":[...]}  (delete exactly the
-					#     rows the user can see after type/status/expired filtering)
-					#   qname/answer_ip                 -> {"filter":{...}} (server-side match)
+					# ids=<comma-separated entry ids>  -> {"ids":[...]}  (delete exactly the
+					# rows the user can see after type/status/expired filtering)
+					# qname/answer_ip                 -> {"filter":{...}} (server-side match)
 					# The core entries API has no type/status server filter, so the UI passes
 					# the visible ids for those filters; accepting them here keeps the delete
 					# scope identical to what was shown in the confirmation dialog.
@@ -1459,10 +1458,8 @@ emit_plugin_api() {
 					fi
 					PA_PATH="/api/plugins/$PA_TAG/entries/delete" ;;
 				cache_flush)
-					# OxiDNS core exposes only GET /flush (no POST variant),
-					# so keep GET here to stay compatible. This is a local
-					# management action behind a write ACL, not a cacheable
-					# public resource.
+					# Core exposes GET /flush for cache invalidation. This is a local
+					# management action behind a write ACL, not a cacheable resource.
 					PA_METHOD="GET"
 					PA_PATH="/api/plugins/$PA_TAG/flush" ;;
 				*)
@@ -1479,15 +1476,10 @@ emit_plugin_api() {
 }
 
 # ---------------------------------------------------------------------------
-# stats_summary (P3-3 + P3-4): server-side口径 aggregation.
-#
-# The browser used to parse the raw Prometheus text AND fold two costly口径
-# on every client: (1) cache instances, folding cache_warm into the abroad
-# tier; (2) region shares over the recorder class tags. Both are now computed
-# once here, behind the same 5s cache, and returned as one JSON model. The
-# browser still calls metrics_snapshot/recorder_stats for panels that are not
-# migrated yet, so this is an additive, per-口径 migration rather than a
-# one-shot rewrite.
+# stats_summary: server-side aggregation of Prometheus metrics and recorder
+# class tags into one JSON model, cached for 5s. Cache instances are folded
+# into logical tiers (warm into abroad) and region shares are computed here
+# rather than in the browser.
 #
 # Aggregation helpers are pure awk over files so they can be unit-tested with
 # fixtures without a running core (see scripts/check.sh). No jq dependency:
@@ -1566,11 +1558,10 @@ stats_summary_tiers_json() {
 	END {
 		load_sizes(cfg)
 		order["cache_cn"]=0; order["cache_abroad"]=1; order["cache_other"]=2; order["cache_warm"]=3; order["cache_main"]=9
-		# Legacy single cache with no plugin_tag label: fold every unlabelled
-		# counter into cache_main (matches frontend metricSum without a tag).
-		legacy = 0
-		for (t in seen) { if (t == "cache") { legacy = 1; break } }
-		if (legacy) { sum["cache_main","lookup"] += sum["cache","lookup"]; sum["cache_main","fresh"] += sum["cache","fresh"]
+		# Fold counters without a plugin_tag label into cache_main.
+		unlabelled = 0
+		for (t in seen) { if (t == "cache") { unlabelled = 1; break } }
+		if (unlabelled) { sum["cache_main","lookup"] += sum["cache","lookup"]; sum["cache_main","fresh"] += sum["cache","fresh"]
 			sum["cache_main","stale"] += sum["cache","stale"]; sum["cache_main","miss"] += sum["cache","miss"]
 			sum["cache_main","entries"] += sum["cache","entries"]; seen["cache_main"] = 1; delete seen["cache"] }
 		# tags come from config first, then live Prometheus labels.
@@ -1663,7 +1654,7 @@ stats_summary_region_json() {
 }
 
 # stats_summary_counters_json <prom-file> <stats-body-file>
-# O6: the remaining Prometheus-derived口径s used by the dashboard (plain
+# the remaining Prometheus-derived口径s used by the dashboard (plain
 # cumulative counters, the blackhole ads/security split and per-upstream
 # success/latency) are folded here instead of in the browser. Together with
 # tiers + region, one summary call now carries every shared dashboard口径.

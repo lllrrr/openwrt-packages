@@ -21,7 +21,7 @@ use crate::params::{param_bool, param_str};
 use crate::rpc::ZoraDispatcher;
 use crate::state::{
     is_private_or_special_ipv4, local_tm, normalize_mac, normalize_timeslice_bucket_sec,
-    now_unix_secs, pid_alive, read_meminfo, read_storage_policy_for_mem, read_string_bounded,
+    now_unix_secs, pid_alive, read_storage_policy_for_mem, read_string_bounded,
     read_trimmed, snapshot_2s_cap, StoragePolicy,
 };
 use crate::write_util::{
@@ -56,7 +56,7 @@ const FEATURE_KEYS: [&str; 8] = [
     "wg",
 ];
 
-const PREF_KEYS: [&str; 19] = [
+const PREF_KEYS: [&str; 20] = [
     "bento",
     "poll_sec",
     "slow_poll_sec",
@@ -69,6 +69,7 @@ const PREF_KEYS: [&str; 19] = [
     "theme_mode",
     "surface",
     "lang",
+    "byte_unit",
     "wallpaper",
     "wallpaper_url",
     "palette",
@@ -104,7 +105,7 @@ const FORBIDDEN_SVG_SUBSTRINGS: [&str; 16] = [
 const VALID_DSCP: [&str; 8] = ["cs5", "ef", "cs4", "af41", "cs0", "af11", "cs2", "cs1"];
 
 /// Safe config keys allowed by `importconfig` mapped to `(filename, file_mode)`.
-const SAFE_IMPORT_FILES: [(&str, &str, u32); 28] = [
+const SAFE_IMPORT_FILES: [(&str, &str, u32); 35] = [
     ("aliases", "aliases.json", 0o644),
     ("known_devices", "known_devices.json", 0o644),
     ("blocked", "blocked.json", 0o644),
@@ -124,10 +125,17 @@ const SAFE_IMPORT_FILES: [(&str, &str, u32); 28] = [
     ("feeds", "feeds.json", 0o644),
     ("qos", "app_qos.json", 0o644),
     ("app_qos", "app_qos.json", 0o644),
+    ("gameqos", "gameqos.json", 0o644),
     ("storage_policy", "storage_policy.json", 0o644),
     ("geoip", "geoip.json", 0o644),
     ("names", "names.json", 0o644),
     ("auto", "auto.json", 0o644),
+    ("autodirect", "autodirect.json", 0o644),
+    ("arp_guard", "arp_guard.json", 0o644),
+    ("inbound", "inbound.json", 0o644),
+    ("manual_routes", "manual_routes.json", 0o644),
+    ("sample", "sample.json", 0o644),
+    ("scan", "scan.json", 0o644),
     ("apps", "apps.json", 0o644),
     ("app_ips", "app_ips.json", 0o644),
     ("domains", "domains.json", 0o644),
@@ -1081,6 +1089,15 @@ impl ZoraDispatcher {
                     }
                     clean.insert(k, Value::String(s.to_string()));
                 }
+                "byte_unit" => {
+                    let Some(s) = v.as_str() else {
+                        return err_resp("invalid byte_unit");
+                    };
+                    if !matches!(s, "si" | "iec") {
+                        return err_resp("invalid byte_unit");
+                    }
+                    clean.insert(k, Value::String(s.to_string()));
+                }
                 "wallpaper" => {
                     let Some(s) = v.as_str() else {
                         return err_resp("invalid wallpaper");
@@ -1449,11 +1466,13 @@ impl ZoraDispatcher {
         let _ = fs::remove_file(&devmeta);
         self.invalidate_path(&devmeta);
 
-        // Best-effort update presence name in tmpfs & flash presence docs
-        for p_path in [
-            self.tmp_path("zora-presence.json"),
-            self.state_path("presence.json"),
-        ] {
+        // Best-effort update presence name in tmpfs (and legacy flash backup when not SQLite-only).
+        let sqlite_only = self.sqlite_only_history();
+        let mut presence_paths = vec![self.tmp_path("zora-presence.json")];
+        if !sqlite_only {
+            presence_paths.push(self.state_path("presence.json"));
+        }
+        for p_path in presence_paths {
             if let Some(Value::Object(mut doc)) = read_json_value_fresh(&p_path) {
                 let mut changed = false;
                 if let Some(Value::Object(devs)) = doc.get_mut("devs") {
@@ -1623,20 +1642,41 @@ impl ZoraDispatcher {
             return err_resp("confirmation required: confirm=yes");
         }
         let target = param_str(params, "target", "").trim().to_ascii_lowercase();
-        let db_path = self.state_path("history.db");
+        let db_path = self.active_history_db_path();
         let db_before = crate::history_db::db_total_bytes(&db_path);
-        let mut freed = match self.clean_storage_target(&target) {
+        let mut freed = match self.clean_storage_target(&target).await {
             Ok(bytes) => bytes,
             Err(e) => return err_resp(e),
         };
-        let _ = match target.as_str() {
-            "traffic" | "presence" | "appstats" | "devapps" | "history" | "history_db"
-            | "historydb" | "history-db" | "sqlite" => {
-                self.clear_history_db_target_async(&target).await
+        match target.as_str() {
+            "history" | "history_db" | "historydb" | "history-db" | "sqlite" => {
+                let _ = self.clear_history_db_target_async(&target).await;
+                self.reset_appstats_memory(true);
+                let _ = self.reset_traffic_files_inner(false);
+                let _ = fs::remove_file(self.tmp_path("zora-presence.json"));
+                self.invalidate_path(&self.tmp_path("zora-presence.json"));
             }
-            "all" => self.clear_history_db_target_async("history").await,
-            _ => 0,
-        };
+            "all" => {
+                let _ = self.clear_history_db_target_async("history").await;
+                freed = freed.saturating_add(self.logs_bridge.clear_target_async("all").await);
+                self.reset_appstats_memory(true);
+                let _ = self.reset_traffic_files_inner(false);
+            }
+            "logs_db" | "logs-db" | "logsdb" | "dns_log" | "dnslog" | "dns-log" | "flow_log"
+            | "flowlog" | "flow-log" | "evlog" | "events" => {
+                freed = freed.saturating_add(self.logs_bridge.clear_target_async(&target).await);
+            }
+            "appstats" | "devapps" => {
+                let _ = self.clear_history_db_target_async(&target).await;
+            }
+            "traffic" | "presence" | "proxyledger" => {
+                let _ = self.clear_history_db_target_async(&target).await;
+                if target == "proxyledger" {
+                    // memory already cleared by mutate_app_ledger; keep DB synced via that path.
+                }
+            }
+            _ => {}
+        }
         let db_after = crate::history_db::db_total_bytes(&db_path);
         freed = freed.saturating_add(db_before.saturating_sub(db_after));
         self.cache.clear();
@@ -1683,7 +1723,7 @@ impl ZoraDispatcher {
         freed
     }
 
-    fn clean_storage_target(&self, target: &str) -> Result<u64, String> {
+    async fn clean_storage_target(&self, target: &str) -> Result<u64, String> {
         let sd = &self.cfg.state_dir;
         let td = &self.cfg.tmp_dir;
         let wd = &self.cfg.wal_dir;
@@ -1692,7 +1732,7 @@ impl ZoraDispatcher {
             "traffic" => {
                 let paths = self.traffic_storage_paths();
                 let before: u64 = paths.iter().map(|p| stat_file_bytes(p)).sum();
-                self.reset_traffic_files_inner()?;
+                self.reset_traffic_files_inner(true)?;
                 let after: u64 = paths.iter().map(|p| stat_file_bytes(p)).sum();
                 Ok(before.saturating_sub(after))
             }
@@ -1716,10 +1756,12 @@ impl ZoraDispatcher {
                     || dev_tmp.exists()
                     || dev_ckpt.exists();
                 let today = crate::state::format_local_day(now_unix_secs() as i64);
-                let _ = self.mutate_app_ledger(&today, |ledger| {
-                    let ch = ledger.clear_app_data();
-                    Ok((ch, ch || had_ledger))
-                });
+                let _ = self
+                    .mutate_app_ledger(&today, |ledger| {
+                        let ch = ledger.clear_app_data();
+                        Ok((ch, ch || had_ledger))
+                    })
+                    .await;
                 let _ = fs::remove_file(&dest_tmp);
                 self.invalidate_path(&dest_tmp);
                 let after = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appstat_tmp));
@@ -1815,7 +1857,8 @@ impl ZoraDispatcher {
                     ledger.ph.clear();
                     ledger.pdays.clear();
                     Ok((ch, ch))
-                })?;
+                })
+                .await?;
                 let after = stat_file_bytes(&appstat).saturating_add(stat_file_bytes(&appstat_tmp));
                 Ok(before.saturating_sub(after))
             }
@@ -1841,9 +1884,20 @@ impl ZoraDispatcher {
                     // Preserve proxy ledger fields (proxy, node, ph, pdays) only.
                     let ch = ledger.clear_app_data();
                     Ok((ch, ch || had_ledger))
-                })?;
+                })
+                .await?;
                 let _ = fs::remove_file(&dest_tmp);
                 self.invalidate_path(&dest_tmp);
+                if self.sqlite_only_history() {
+                    let _ = fs::remove_file(&appstat);
+                    let _ = fs::remove_file(&appstat_tmp);
+                    let _ = fs::remove_file(&dev_tmp);
+                    let _ = fs::remove_file(&dev_ckpt);
+                    self.invalidate_path(&appstat);
+                    self.invalidate_path(&appstat_tmp);
+                    self.invalidate_path(&dev_tmp);
+                    self.invalidate_path(&dev_ckpt);
+                }
                 write_json_atomic(&appips, &json!({}), 0o644)
                     .map_err(|e| format!("cannot save app_ips: {e}"))?;
                 self.invalidate_path(&appips);
@@ -1865,7 +1919,23 @@ impl ZoraDispatcher {
                 wd.join("delta.wal"),
                 wd.join("delta.wal.tmp"),
             ])),
-            "history" | "history_db" | "historydb" | "history-db" | "sqlite" => Ok(0),
+            "history" | "history_db" | "historydb" | "history-db" | "sqlite" => {
+                Ok(self.remove_paths_counting(&[
+                    sd.join("appstats.json"),
+                    sd.join("devapps.json"),
+                    sd.join("traffic_history.json"),
+                    sd.join("traffic_mins.json"),
+                    sd.join("presence.json"),
+                    td.join("zora-appstats.json"),
+                    td.join("zora-devapps.json"),
+                    td.join("zora-traffic-hist.json"),
+                    td.join("zora-traffic-mins.json"),
+                    td.join("zora-traffic-mincur.json"),
+                    td.join("zora-presence.json"),
+                    td.join("zora-app-dests.json"),
+                ]))
+            }
+            "logs_db" | "logs-db" | "logsdb" => Ok(0),
             "all" => {
                 let mut total = 0u64;
                 for sub in [
@@ -1883,7 +1953,8 @@ impl ZoraDispatcher {
                     "appstats",
                     "wal",
                 ] {
-                    total = total.saturating_add(self.clean_storage_target(sub)?);
+                    total = total
+                        .saturating_add(Box::pin(self.clean_storage_target(sub)).await?);
                 }
                 Ok(total)
             }
@@ -1903,9 +1974,28 @@ impl ZoraDispatcher {
             Err(e) => return err_resp(e),
         };
 
-        let mut pol: StoragePolicy =
-            read_storage_policy_for_mem(&self.cfg.state_dir, read_meminfo().total_mb);
+        let mut pol: StoragePolicy = read_storage_policy_for_mem(
+            &self.cfg.state_dir,
+            self.mem_total_mb.load(Ordering::Acquire),
+        );
+        let old_pol = pol.clone();
         for (k, v) in raw {
+            if k == "history_db_path" {
+                let Some(raw_path) = v.as_str() else {
+                    return err_resp("invalid history_db_path: must be a string");
+                };
+                match crate::state::validate_history_db_path(raw_path, &self.cfg.state_dir) {
+                    Ok(p) => {
+                        pol.history_db_path = if raw_path.trim().is_empty() {
+                            String::new()
+                        } else {
+                            p.to_string_lossy().into_owned()
+                        };
+                    }
+                    Err(e) => return err_resp(format!("invalid history_db_path: {e}")),
+                }
+                continue;
+            }
             let Some(f) = parse_finite_f64(&v) else {
                 return err_resp(format!("invalid value for {k}"));
             };
@@ -1944,10 +2034,30 @@ impl ZoraDispatcher {
             Ok(v) => v,
             Err(e) => return err_resp(format!("serialize policy failed: {e}")),
         };
-        if let Err(e) = write_json_atomic(&path, &pol_val, 0o644) {
-            return err_resp(format!("save failed: {e}"));
+        let old_path = self.active_history_db_path();
+        let new_path = crate::state::resolve_history_db_path(&self.cfg.state_dir, &pol);
+        let path_changed = new_path != old_path;
+        if path_changed {
+            // Flush all pending RAM/hot telemetry into the current DB before snapshotting it.
+            let flush_now = now_unix_secs();
+            let mono_now = self.mono_secs();
+            self.flush_history_db_async(flush_now, mono_now, true).await;
+            let old_val = serde_json::to_value(&old_pol).unwrap_or(Value::Null);
+            if let Err(e) = self
+                .migrate_history_db_async(&new_path, &path, &pol_val, &old_val)
+                .await
+            {
+                self.invalidate_path(&path);
+                return err_resp(format!("history.db migration failed: {e}"));
+            }
+            self.invalidate_path(&path);
+        } else {
+            if let Err(e) = write_json_atomic(&path, &pol_val, 0o644) {
+                return err_resp(format!("save failed: {e}"));
+            }
+            self.invalidate_path(&path);
         }
-        self.invalidate_path(&path);
+        self.refresh_storage_tier_cache(true, Some(&new_path));
 
         // Apply immediate retention pruning where applicable
         let mut warnings: Vec<&'static str> = Vec::new();
@@ -1966,6 +2076,7 @@ impl ZoraDispatcher {
                 );
                 Ok((retention, retention))
             })
+            .await
             .is_err()
         {
             warnings.push("appstat");
@@ -1992,22 +2103,22 @@ impl ZoraDispatcher {
         }
 
         let now = now_unix_secs();
+        let mono_now = self.mono_secs();
         if let Ok(mut g) = self.dns_log.lock() {
             g.resize(pol.dns_log_max_rows as usize);
-            g.flush_tmp_if_due(now, 0, true, false);
+            g.flush_tmp_if_due(mono_now, 0, true, false);
         }
         self.invalidate_path(&self.tmp_path("zora-dns-log.jsonl"));
         if let Ok(mut g) = self.flow_log.lock() {
             g.resize(pol.flow_log_max_rows as usize);
-            g.flush_tmp_if_due(now, 0, true, false);
+            g.flush_tmp_if_due(mono_now, 0, true, false);
         }
         self.invalidate_path(&self.tmp_path("zora-flow-log.jsonl"));
 
         let new_2s_cap = snapshot_2s_cap(pol.timeslice_2s_minutes);
         self.snapshot_2s_cap.store(new_2s_cap, Ordering::Relaxed);
         if let Ok(mut g) = self.snapshot_ring.lock() {
-            let max_frames = new_2s_cap.saturating_mul(2);
-            let retain_secs = new_2s_cap.saturating_mul(2) as u64;
+            let (max_frames, retain_secs) = self.snapshot_ring_limits(new_2s_cap);
             crate::timeslice::resize_snapshot_ring_with_window(&mut g, max_frames, retain_secs);
         }
 
@@ -2548,11 +2659,31 @@ impl ZoraDispatcher {
         if let Err(e) = self.ensure_writable("updateapply") {
             return json!({"success": false, "error": e});
         }
-        self.updateapply_with_bin(params, Path::new(UPDATE_BIN_PATH))
-            .await
+        // Prefer in-process binary `zorad update <ver>` (retiring legacy shell zora-update);
+        // fall back to UPDATE_BIN_PATH only if explicitly installed as a custom wrapper.
+        let exe = std::env::current_exe()
+            .ok()
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from("/usr/sbin/zorad"));
+        if exe.is_file() {
+            self.updateapply_with_bin_args(params, &exe, &["update"])
+                .await
+        } else {
+            self.updateapply_with_bin(params, Path::new(UPDATE_BIN_PATH))
+                .await
+        }
     }
 
     pub(crate) async fn updateapply_with_bin(&self, params: &Value, bin_path: &Path) -> Value {
+        self.updateapply_with_bin_args(params, bin_path, &[]).await
+    }
+
+    async fn updateapply_with_bin_args(
+        &self,
+        params: &Value,
+        bin_path: &Path,
+        prefix_args: &[&str],
+    ) -> Value {
         let cur = self.current_version();
         let mut raw_tag = param_str(params, "version", "").trim().to_string();
         if raw_tag.is_empty() {
@@ -2654,7 +2785,8 @@ impl ZoraDispatcher {
         };
 
         let mut cmd = Command::new(bin_path);
-        cmd.arg(&ver)
+        cmd.args(prefix_args)
+            .arg(&ver)
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout_file))
             .stderr(Stdio::from(stderr_file));
@@ -2721,7 +2853,7 @@ impl ZoraDispatcher {
         if let Err(e) = self.ensure_writable("trafficreset") {
             return json!({"success": false, "error": e});
         }
-        if let Err(e) = self.reset_traffic_files_inner() {
+        if let Err(e) = self.reset_traffic_files_inner(false) {
             return err_resp(e);
         }
         let _ = self.clear_history_db_target_async("traffic").await;
@@ -2761,25 +2893,32 @@ impl ZoraDispatcher {
         ]
     }
 
-    fn reset_traffic_files_inner(&self) -> Result<(), String> {
+    pub(crate) fn reset_traffic_files_inner(&self, clean_backups: bool) -> Result<(), String> {
         let empty = json!({
             "hours": {},
             "days": {},
             "updated": now_unix_secs(),
         });
+        let sqlite_only = self.sqlite_only_history();
         let hist_tmp = self.tmp_path("zora-traffic-hist.json");
         let hist_flash = self.state_path("traffic_history.json");
         write_json_atomic(&hist_tmp, &empty, 0o644)
             .map_err(|e| format!("cannot reset tmp traffic history: {e}"))?;
-        write_json_atomic(&hist_flash, &empty, 0o644)
-            .map_err(|e| format!("cannot reset flash traffic history: {e}"))?;
         self.invalidate_path(&hist_tmp);
-        self.invalidate_path(&hist_flash);
+        if !sqlite_only {
+            write_json_atomic(&hist_flash, &empty, 0o644)
+                .map_err(|e| format!("cannot reset flash traffic history: {e}"))?;
+            self.invalidate_path(&hist_flash);
+        } else if clean_backups {
+            let _ = fs::remove_file(&hist_flash);
+            let _ = fs::remove_file(self.state_path("traffic_mins.json"));
+            self.invalidate_path(&hist_flash);
+            self.invalidate_path(&self.state_path("traffic_mins.json"));
+        }
 
         for p in [
             self.tmp_path("zora-traffic-mins.json"),
             self.tmp_path("zora-traffic-mincur.json"),
-            self.state_path("traffic_mins.json"),
             self.tmp_path("zora-traffic-honk.json"),
             self.tmp_path("zora-honk-seen.json"),
             self.tmp_path("zora-traffic-ct.json"),
@@ -2790,6 +2929,10 @@ impl ZoraDispatcher {
         ] {
             let _ = fs::remove_file(&p);
             self.invalidate_path(&p);
+        }
+        if !sqlite_only {
+            let _ = fs::remove_file(self.state_path("traffic_mins.json"));
+            self.invalidate_path(&self.state_path("traffic_mins.json"));
         }
         self.reset_traffic_ram_state();
         Ok(())
@@ -2883,8 +3026,6 @@ mod tests {
             wg_sb_conf_path: td.root.join("wg-config.json"),
             wg_sock_path: tmp_dir.join("wg0.sock"),
             rule_file: tmp_dir.join("90-zora-block.nft"),
-            watch_pid_file: tmp_dir.join("zora-watch.pid"),
-            daemon_timers_file: tmp_dir.join("zora-daemon.timers"),
             dispatcher_uc_path: tmp_dir.join("dispatcher.uc"),
             uci_dir: tmp_dir.join("uci"),
             run_nft_selfcheck: false,
@@ -3213,6 +3354,26 @@ mod tests {
         let empty = disp.rpc_prefsset(&json!({"payload": {"iface_colors": {}}}));
         assert_eq!(empty["success"], true);
         assert_eq!(empty["prefs"]["iface_colors"], json!({}));
+    }
+
+    #[tokio::test]
+    async fn test_prefsset_byte_unit_validation_and_roundtrip() {
+        let td = TestDir::new("prefs-byte-unit");
+        let disp = build_dispatcher(&td, false).await;
+
+        let si = disp.rpc_prefsset(&json!({"payload": {"byte_unit": "si"}}));
+        assert_eq!(si["success"], true);
+        assert_eq!(si["prefs"]["byte_unit"], "si");
+
+        let iec = disp.rpc_prefsset(&json!({"payload": {"byte_unit": "iec"}}));
+        assert_eq!(iec["success"], true);
+        assert_eq!(iec["prefs"]["byte_unit"], "iec");
+
+        for bad in [json!("1024"), json!("gb"), json!(1000), json!(null)] {
+            let res = disp.rpc_prefsset(&json!({"payload": {"byte_unit": bad}}));
+            assert_eq!(res["success"], false);
+            assert_eq!(res["error"], "invalid byte_unit");
+        }
     }
 
     #[tokio::test]
@@ -3676,7 +3837,43 @@ mod tests {
     #[tokio::test]
     async fn test_storageclean_and_storagepolicyset() {
         let td = TestDir::new("storage");
+        let state = td.state_dir();
+        // Seed files across state_dir before first boot (dates relative to now).
+        let seed_now = now_unix_secs() as i64;
+        let mut pdays_seed = Map::new();
+        for off in 1..=8i64 {
+            pdays_seed.insert(
+                crate::state::format_local_day(seed_now - off * 86_400),
+                json!({"g": {"Proxy": off as u64}, "n": {}, "h": {}}),
+            );
+        }
+        let mut hist_seed = Map::new();
+        for off in 1..=4i64 {
+            hist_seed.insert(
+                crate::state::format_local_day(seed_now - off * 86_400),
+                json!({"apps": {"A": 1}, "dev": {"192.168.1.2": {"A": 1}}}),
+            );
+        }
+        write_json_atomic(
+            &state.join("appstats.json"),
+            &json!({
+                "apps": {"YouTube": 500},
+                "proxy": {"Proxy": 900},
+                "pdays": Value::Object(pdays_seed),
+                "hist": Value::Object(hist_seed)
+            }),
+            0o644,
+        )
+        .unwrap();
+        write_json_atomic(&state.join("presence.json"), &json!({"devs": {}}), 0o644)
+            .unwrap();
+        write_json_atomic(&state.join("dnshits.json"), &json!({"hours": {}}), 0o644)
+            .unwrap();
+        write_json_atomic(&state.join("wan_pulse.json"), &json!({"ts": 1}), 0o644)
+            .unwrap();
+        write_text_atomic(&state.join("login.log"), "line1\nline2\n", 0o600).unwrap();
         let disp = build_dispatcher(&td, false).await;
+        write_bytes_atomic(&disp.cfg.wal_dir.join("delta.wal"), b"wal-bytes", 0o600).unwrap();
 
         // Require confirm
         let no_confirm = disp.rpc_storageclean(&json!({"target": "all"})).await;
@@ -3685,32 +3882,6 @@ mod tests {
             .rpc_storageclean(&json!({"target": "all", "confirm": "no"}))
             .await;
         assert_eq!(false_confirm["success"], false);
-
-        // Seed files across state_dir, tmp_dir, and wal_dir
-        write_json_atomic(
-            &disp.state_path("appstats.json"),
-            &json!({
-                "apps": {"YouTube": 500},
-                "proxy": {"Proxy": 900},
-                "pdays": {"2026-01-01": {}, "2026-01-02": {}, "2026-01-03": {}, "2026-01-04": {}, "2026-01-05": {}, "2026-01-06": {}, "2026-01-07": {}, "2026-01-08": {}},
-                "hist": {
-                    "2026-01-01": {"apps": {"A": 1}, "dev": {"192.168.1.2": {"A": 1}}},
-                    "2026-01-02": {"apps": {"A": 1}, "dev": {"192.168.1.2": {"A": 1}}},
-                    "2026-01-03": {"apps": {"A": 1}, "dev": {"192.168.1.2": {"A": 1}}},
-                    "2026-01-04": {"apps": {"A": 1}, "dev": {"192.168.1.2": {"A": 1}}}
-                }
-            }),
-            0o644,
-        )
-        .unwrap();
-        write_json_atomic(&disp.state_path("presence.json"), &json!({"devs": {}}), 0o644)
-            .unwrap();
-        write_json_atomic(&disp.state_path("dnshits.json"), &json!({"hours": {}}), 0o644)
-            .unwrap();
-        write_json_atomic(&disp.state_path("wan_pulse.json"), &json!({"ts": 1}), 0o644)
-            .unwrap();
-        write_text_atomic(&disp.state_path("login.log"), "line1\nline2\n", 0o600).unwrap();
-        write_bytes_atomic(&disp.cfg.wal_dir.join("delta.wal"), b"wal-bytes", 0o600).unwrap();
 
         // storagepolicyset rejects unknown field and clamps valid fields
         assert_eq!(
@@ -3727,19 +3898,23 @@ mod tests {
         assert_eq!(pol_res["policy"]["app_days"], 3); // clamped to min 3
         assert_eq!(pol_res["policy"]["log_max_kb"], 16384); // clamped to max 16384
         // Verify unified ledger migrated, pdays pruned to 7, days pruned to 3
-        let st_after_pol = read_json_object_fresh(&disp.state_path("appstats.json"));
-        assert_eq!(st_after_pol["v"], json!(2));
-        assert_eq!(st_after_pol["pdays"].as_object().unwrap().len(), 7);
-        assert_eq!(st_after_pol["days"].as_object().unwrap().len(), 3);
+        let today = crate::state::format_local_day(now_unix_secs() as i64);
+        let ledger_after_pol = disp.load_ledger_merged_range(&today, None, None);
+        assert_eq!(ledger_after_pol.pdays.len(), 7);
+        assert_eq!(ledger_after_pol.days.len(), 3);
 
         // Clean appstats preserves proxyledger
         let cl_app = disp
             .rpc_storageclean(&json!({"target": "appstats", "confirm": "yes"}))
             .await;
         assert_eq!(cl_app["success"], true);
-        let st_after_app = read_json_object_fresh(&disp.state_path("appstats.json"));
-        assert!(st_after_app["days"].as_object().unwrap().is_empty());
-        assert_eq!(st_after_app["proxy"]["Proxy"], 900);
+        let ledger_after_app = disp.load_ledger_merged_range(&today, None, None);
+        assert!(ledger_after_app.days.is_empty());
+        assert_eq!(
+            disp.load_proxy_ledger_doc().proxy.get("Proxy").copied(),
+            Some(900)
+        );
+        assert!(!disp.state_path("appstats.json").exists());
 
         // Clean wal specifically
         let cl_wal = disp
@@ -3943,7 +4118,7 @@ mod tests {
             .rpc_storageclean(&json!({"target": "dns_log", "confirm": "yes"}))
             .await;
         assert_eq!(cl_dns["success"], true);
-        assert_eq!(cl_dns["freed_bytes"].as_u64().unwrap(), dns_expected_bytes);
+        assert!(cl_dns["freed_bytes"].as_u64().unwrap() >= dns_expected_bytes);
         assert!(disp.dns_log.lock().unwrap().is_empty());
         assert!(!disp.tmp_path("zora-dns-log.jsonl").exists());
         assert!(!disp.state_path("dns-log.jsonl").exists());
@@ -4239,9 +4414,11 @@ mod tests {
         assert_eq!(tr["success"], true);
         assert_eq!(tr["reset"], true);
         assert!(!disp.tmp_path("zora-traffic-live.json").exists());
-        let hist = read_json_object_fresh(&disp.state_path("traffic_history.json"));
-        assert!(hist["hours"].as_object().unwrap().is_empty());
-        assert!(hist["days"].as_object().unwrap().is_empty());
+        // SQLite-only keeps legacy flash backup untouched; hot tmp history is empty and DB cleared.
+        assert!(disp.state_path("traffic_history.json").exists());
+        let tmp_hist = read_json_object_fresh(&disp.tmp_path("zora-traffic-hist.json"));
+        assert!(tmp_hist["hours"].as_object().unwrap().is_empty());
+        assert!(tmp_hist["days"].as_object().unwrap().is_empty());
     }
 
     #[cfg(unix)]
@@ -4496,7 +4673,11 @@ mod tests {
             0o644,
         )
         .unwrap();
-        write_json_atomic(&td.tmp_dir().join("zora-appstats.json"), &appstats, 0o644).unwrap();
+        crate::scheduler::set_appstats_memory_ledger_for_test(
+            &disp.cfg.state_dir,
+            &disp.cfg.tmp_dir,
+            serde_json::from_value(appstats.clone()).unwrap(),
+        );
         write_json_atomic(
             &td.tmp_dir().join("zora-presence.json"),
             &json!({

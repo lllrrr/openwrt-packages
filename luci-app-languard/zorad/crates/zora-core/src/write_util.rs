@@ -738,7 +738,7 @@ pub async fn run_cmd_bounded(
     args: &[&str],
     timeout_secs: u64,
 ) -> Result<(i32, String, String), String> {
-    let fut = Command::new(prog).args(args).output();
+    let fut = Command::new(prog).args(args).kill_on_drop(true).output();
     match timeout(Duration::from_secs(timeout_secs.max(1)), fut).await {
         Ok(Ok(out)) => Ok((
             out.status.code().unwrap_or(-1),

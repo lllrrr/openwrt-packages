@@ -1,0 +1,11 @@
+[package]
+name = "zora-module-example"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Minimal low-privilege L2 reference module for the Zora v4 module SDK"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+zora-module = { path = "../zora-module" }

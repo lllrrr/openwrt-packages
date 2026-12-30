@@ -1,25 +1,30 @@
 #!/bin/sh /etc/rc.common
 # Procd init script for zorad (Zora v4 pure-Rust + CO-RE eBPF daemon).
-# Start before rpcd (START=12) so primary mode claims zora.core before rpcd scans /usr/libexec/rpcd/.
+# Start before rpcd (START=12) so primary mode claims zora.core cleanly on boot.
 
 START=11
 STOP=85
 USE_PROCD=1
 
-EXTRA_COMMANDS="rollback status_detail"
-EXTRA_HELP="	rollback	Stop/disable zorad and restore v3 Lua (zora-daemon/rpcd + zora-watch)
-	status_detail	Show zorad PID, mode, ubus registration, and VmRSS/VmHWM"
+EXTRA_COMMANDS="status_detail doctor"
+EXTRA_HELP="	status_detail	Show zorad PID, mode, ubus registration, and VmRSS/VmHWM
+	doctor		Run zorad self-diagnostics (WAL, logs.db, offload, modules)"
 
 load_zorad_conf() {
 	ZORAD_BIN="/usr/sbin/zorad"
 	ZORAD_MODE="primary"
 	ZORAD_HTTP="1"
 	ZORAD_HTTP_BIND="127.0.0.1:9530"
+	ZORAD_WEB_DIR=""
+	ZORAD_NICE="5"
+	ZORAD_OOM_SCORE_ADJ="300"
 	ZORAD_EXTRA_ARGS=""
 	[ -r /etc/zora/zorad.conf ] && . /etc/zora/zorad.conf
 	: "${ZORAD_BIN:=/usr/sbin/zorad}"
 	: "${ZORAD_MODE:=primary}"
 	: "${ZORAD_HTTP:=1}"
+	: "${ZORAD_NICE:=5}"
+	: "${ZORAD_OOM_SCORE_ADJ:=300}"
 }
 
 find_zorad_pid() {
@@ -44,81 +49,6 @@ find_zorad_pid() {
 	return 1
 }
 
-zora_daemon_ready() {
-	[ -x /usr/bin/ucode ] \
-		&& [ -f /usr/lib/ucode/lua.so ] \
-		&& [ -f /usr/lib/ucode/ubus.so ] \
-		&& [ -f /usr/lib/ucode/uloop.so ] \
-		&& [ -f /usr/lib/ucode/fs.so ] \
-		&& [ -f /usr/sbin/zora-daemon ] \
-		&& [ -x /etc/init.d/zora-daemon ] \
-		&& /usr/bin/ucode -c /usr/sbin/zora-daemon >/dev/null 2>&1
-}
-
-zora_daemon_is_running() {
-	if [ -x /etc/init.d/zora-daemon ] && /etc/init.d/zora-daemon running >/dev/null 2>&1; then
-		return 0
-	fi
-	local _dp _pid _cmd
-	for _dp in /proc/[0-9]*/cmdline; do
-		[ -r "$_dp" ] || continue
-		_pid=${_dp#/proc/}
-		_pid=${_pid%/cmdline}
-		case "$_pid" in
-			''|*[!0-9]*) continue ;;
-		esac
-		[ "$_pid" = "$$" ] && continue
-		[ -n "${PPID:-}" ] && [ "$_pid" = "$PPID" ] && continue
-		_cmd=$({ tr '\0' ' ' < "$_dp"; } 2>/dev/null)
-		case "$_cmd" in
-			"/usr/bin/ucode /usr/sbin/zora-daemon"|"ucode /usr/sbin/zora-daemon"|"/usr/bin/ucode /usr/sbin/zora-daemon "*|"ucode /usr/sbin/zora-daemon "*)
-				return 0
-				;;
-		esac
-	done
-	return 1
-}
-
-handoff_primary_ubus() {
-	local _i _stopped_daemon=0
-
-	# Only stop v3 zora-daemon if actually running: calling `zora-daemon stop`
-	# when already stopped still triggers service_stopped(), which chmod 755s
-	# /usr/libexec/rpcd/zora.core and fires an async `rpcd reload` race.
-	if [ -x /etc/init.d/zora-daemon ] && zora_daemon_is_running; then
-		/etc/init.d/zora-daemon stop 2>/dev/null || true
-		_stopped_daemon=1
-		if zora_daemon_is_running; then
-			sleep 1
-		fi
-	fi
-	if [ -x /etc/init.d/zora-watch ] && /etc/init.d/zora-watch running >/dev/null 2>&1; then
-		/etc/init.d/zora-watch stop 2>/dev/null || true
-	fi
-
-	# Always strip +x on rpcd's exec plugin AFTER stopping zora-daemon so rpcd
-	# cannot re-register zora.core while zorad owns it.
-	if [ -f /usr/libexec/rpcd/zora.core ]; then
-		chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
-	fi
-
-	# If zora.core is still held on ubus (by rpcd, NOT a running zorad), or if
-	# stopping zora-daemon just fired an async rpcd reload, restart rpcd
-	# synchronously (never touches LAN/fw4/dnsmasq) and wait up to 2s until
-	# zora.core clears so zorad claims it immediately without backoff.
-	if ! find_zorad_pid >/dev/null 2>&1; then
-		if [ "$_stopped_daemon" -eq 1 ] || ubus list zora.core >/dev/null 2>&1; then
-			/etc/init.d/rpcd restart 2>/dev/null || true
-			_i=0
-			while [ "$_i" -lt 2 ]; do
-				ubus list zora.core >/dev/null 2>&1 || break
-				sleep 1
-				_i=$((_i + 1))
-			done
-		fi
-	fi
-}
-
 start_service() {
 	load_zorad_conf
 	[ -x "$ZORAD_BIN" ] || return 1
@@ -130,7 +60,6 @@ start_service() {
 			;;
 		primary)
 			_ubus_obj="zora.core"
-			handoff_primary_ubus
 			;;
 		*)
 			echo "zorad: unknown ZORAD_MODE '$ZORAD_MODE' (expected primary or shadow)" >&2
@@ -147,6 +76,9 @@ start_service() {
 		procd_append_param command --no-http
 	else
 		procd_append_param command --http-bind "$ZORAD_HTTP_BIND"
+		if [ -n "$ZORAD_WEB_DIR" ]; then
+			procd_append_param command --web-dir "$ZORAD_WEB_DIR"
+		fi
 	fi
 	if [ -n "$ZORAD_EXTRA_ARGS" ]; then
 		# shellcheck disable=SC2086
@@ -156,60 +88,30 @@ start_service() {
 	procd_set_param term_timeout 10
 	procd_set_param stdout 1
 	procd_set_param stderr 1
-	procd_set_param limits nofile="4096 4096"
+	procd_set_param limits nofile="4096 4096" core="0 0"
+	# Stability guardrails: keep telemetry below routing/DNS priority (positive nice)
+	# and prefer sacrificing zorad over honk/dnsmasq/uhttpd under OOM (positive oom_score_adj).
+	if [ -n "$ZORAD_NICE" ]; then
+		procd_set_param nice "$ZORAD_NICE" 2>/dev/null || true
+	fi
+	if [ -n "$ZORAD_OOM_SCORE_ADJ" ]; then
+		procd_set_param env ZORAD_OOM_SCORE_ADJ="${ZORAD_OOM_SCORE_ADJ}"
+		if grep -qs 'oom_score_adj' /lib/functions/procd.sh 2>/dev/null; then
+			procd_set_param oom_score_adj "$ZORAD_OOM_SCORE_ADJ" 2>/dev/null || true
+		fi
+	fi
 	procd_close_instance
+}
+
+doctor() {
+	load_zorad_conf
+	[ -x "$ZORAD_BIN" ] || { echo "zorad binary not found: $ZORAD_BIN" >&2; return 1; }
+	"$ZORAD_BIN" doctor
 }
 
 reload_service() {
 	stop
 	start
-}
-
-rollback() {
-	load_zorad_conf
-	echo "zorad: rolling back to v3 Lua runtime..."
-
-	stop 2>/dev/null || true
-	local _i=0
-	while [ "$_i" -lt 10 ]; do
-		find_zorad_pid >/dev/null 2>&1 || break
-		sleep 1
-		_i=$((_i + 1))
-	done
-	disable 2>/dev/null || true
-
-	if zora_daemon_ready; then
-		[ -f /usr/libexec/rpcd/zora.core ] && chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
-		/etc/init.d/rpcd reload 2>/dev/null || true
-		/etc/init.d/zora-daemon enable 2>/dev/null || true
-		/etc/init.d/zora-daemon start 2>/dev/null || true
-	else
-		if [ -x /etc/init.d/zora-daemon ]; then
-			/etc/init.d/zora-daemon stop 2>/dev/null || true
-			/etc/init.d/zora-daemon disable 2>/dev/null || true
-		fi
-		[ -f /usr/libexec/rpcd/zora.core ] && chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
-		/etc/init.d/rpcd reload 2>/dev/null || /etc/init.d/rpcd restart 2>/dev/null || true
-		ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart 2>/dev/null || true
-	fi
-
-	if [ -x /etc/init.d/zora-watch ]; then
-		/etc/init.d/zora-watch enable 2>/dev/null || true
-		/etc/init.d/zora-watch start 2>/dev/null || true
-	fi
-
-	_i=0
-	while [ "$_i" -lt 5 ]; do
-		if ubus -S call zora.core status >/dev/null 2>&1; then
-			echo "zorad: rollback complete — v3 zora.core is answering on ubus"
-			return 0
-		fi
-		sleep 1
-		_i=$((_i + 1))
-	done
-
-	echo "zorad: rollback warning — zora.core did not answer ubus status within 5s" >&2
-	return 1
 }
 
 status_detail() {

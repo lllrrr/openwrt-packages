@@ -2015,10 +2015,14 @@ impl ZoraDispatcher {
 
         let (dns_learn_active, dns_learn_reason) = if !self.feature_enabled(&feat, "dns_learn") {
             (false, "被动 DNS 学习已在功能模块中关闭")
-        } else if self.ebpf.is_active() || dns_ips_path.exists() {
+        } else if self.ebpf.is_active()
+            || self.dns_fallback_active()
+            || dns_ips_path.exists()
+            || (dh.get("enabled").and_then(Value::as_bool).unwrap_or(false) && self.logread_alive())
+        {
             (true, "")
         } else {
-            (false, "被动 DNS 学习进程未运行")
+            (false, "被动 DNS 学习未运行")
         };
 
         let hit_count = dh
@@ -2539,8 +2543,6 @@ mod tests {
             wg_sb_conf_path: state.join("wg-config.json"),
             wg_sock_path: tmp.join("wg0.sock"),
             rule_file: tmp.join("90-zora-block.nft"),
-            watch_pid_file: tmp.join("zora-watch.pid"),
-            daemon_timers_file: tmp.join("zora-daemon.timers"),
             dispatcher_uc_path: tmp.join("dispatcher.uc"),
             uci_dir: tmp.join("uci"),
             run_nft_selfcheck: false,

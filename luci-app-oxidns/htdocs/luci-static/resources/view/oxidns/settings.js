@@ -2,9 +2,8 @@
 'require view.oxidns.shell as shell';
 'require view.oxidns.parts.settings as panel';
 
-// Compatibility shim: the panel logic lives in parts/settings.js so it can
-// be embedded in a consolidated tab container. Keeping this path lets old
-// bookmarks and direct URLs continue to work.
+// Direct view route for the settings panel; the implementation lives in
+// parts/settings.js so the same panel can be embedded in the consolidated view.
 return view.extend({
 	load: function() {
 		return panel.load();

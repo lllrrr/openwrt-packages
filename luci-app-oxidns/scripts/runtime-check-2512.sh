@@ -8,8 +8,8 @@
 # Usage: runtime-check-2512.sh [unpacked-rootfs-dir]
 #
 # With no argument the rootfs is located automatically from OPENWRT_DIR:
-#   1. an unpacked build tree root (staging_dir/target-*/root-*)
-#   2. an image tarball (bin/targets/*/*/rootfs.tar.gz), unpacked to a temp dir
+# 1. an unpacked build tree root (staging_dir/target-*/root-*)
+# 2. an image tarball (bin/targets/*/*/rootfs.tar.gz), unpacked to a temp dir
 # Exit codes: 0 pass, 1 assertion failed, 2 no rootfs available to test.
 set -u
 

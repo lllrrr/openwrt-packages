@@ -373,10 +373,10 @@ function healthChip(name, ok) {
  * local/TCP/UDP/upstream every 5s and does NOT run a warm cycle until all four
  * pass; the first full pass publishes prewarm_pool and starts the first warm
  * pass.
- *   - CHECKING  boot polling in progress; the UI polls until READY
- *   - DOWN      local resolver probe failed (core not answering yet)
- *   - DEGRADED  only part of local/TCP/UDP/upstream is up
- *   - READY     all four checks passed, warming active */
+ * - CHECKING  boot polling in progress; the UI polls until READY
+ * - DOWN      local resolver probe failed (core not answering yet)
+ * - DEGRADED  only part of local/TCP/UDP/upstream is up
+ * - READY     all four checks passed, warming active */
 function warmHealthReason(status) {
 	function flag(v) { return v === true || v === 1; }
 	var health = (status && status.health) || 'DOWN';

@@ -11,7 +11,7 @@ PERSIST_DIR="/etc/oxidns/core"
 PERSIST_BIN="$PERSIST_DIR/oxidns"
 PERSIST_WEBUI="$PERSIST_DIR/webui"
 TARGETS_FILE="${OXIDNS_TARGETS_FILE:-/usr/share/oxidns/targets.json}"
-# T1: runtime trust root for the core binary. Geo data is a separate data
+# runtime trust root for the core binary. Geo data is a separate data
 # channel: it follows the newest published release and is deliberately not
 # pinned here.
 RUNTIME_PINS_FILE="${OXIDNS_RUNTIME_PINS_FILE:-/usr/share/oxidns/runtime-pins.json}"
@@ -43,11 +43,9 @@ load_api_credentials() {
 }
 [ -r "$AUTH_LIB" ] && . "$AUTH_LIB"
 
-# Shared YAML derivation (audit fix O1): the listener/lazy detection used to
-# be a private copy of the awk state machine that oxidns-prewarm and
-# oxidns-warm-keeper also carry; one library now owns them. Fail-closed
-# fallbacks mean a missing library degrades to "listener not found", never
-# to a wrong port.
+# Shared config.yaml derivation from oxidns-config-lib, the single source for
+# listener and lazy-cache detection across rpcd, oxidns-prewarm and warm-keeper.
+# Fail-closed fallbacks report "listener not found" rather than a wrong port.
 CONFIG_LIB="${OXIDNS_CONFIG_LIB:-/usr/libexec/oxidns-config-lib}"
 config_detect_listener_port() { return 1; }
 config_detect_listener_server() { return 1; }
@@ -103,27 +101,24 @@ DOWNLOAD_MAX_BYTES=268435456	# 256 MiB upper bound for downloaded artifacts
 DOWNLOAD_RETRIES=3				# attempts per download (with backoff)
 BUILD_INFO_CACHE_TTL=60			# seconds to reuse build-info output
 UCI_LOCK_DIR="$CORE_PROGRESS_DIR/uci-operation.lock"
-ALLOW_CORE_UPLOAD_DEFAULT=0		# S2: uploaded cores are opt-in (UCI allow_core_upload)
+ALLOW_CORE_UPLOAD_DEFAULT=0		# uploaded cores are opt-in (UCI allow_core_upload)
 
-# T1: runtime trust root. A firmware ships a read-only pin manifest built from
+# runtime trust root. A firmware ships a read-only pin manifest built from
 # the same fixed hashes used at build time (see pins/runtime-pins.json in the
 # downstream firmware kit). When present, core updates resolve the fixed tag
 # and require the asset hash to match the pin; GitHub's own asset digest is no
 # longer the sole trust root. When absent, updates fail closed unless the
 # operator explicitly opts in to unpinned latest via UCI. Geo data follows a
 # separate, unpinned data channel driven by the core's download executor.
-ALLOW_UNPINNED_RELEASE_DEFAULT=0	# T1: unpinned core updates need explicit opt-in
+ALLOW_UNPINNED_RELEASE_DEFAULT=0	# unpinned core updates need explicit opt-in
 
-# C3: fail with a structured JSON error instead of an empty ubus reply when a
-# required command is missing.
-
-# Global state that used to sit between function definitions; gathered here
-# so every domain library contains only function definitions (C8).
+# Global state shared by the domain libraries, declared here so each library
+# contains only function definitions.
 CORE_ROLLBACK_DIR=""
 CORE_CONFIG_WAS_INSTALLED=0
 UPLOAD_PREFIX="/tmp/oxidns-core-upload-"
 
-# RPCD domain libraries (C8): pure function definitions loaded before dispatch.
+# RPCD domain libraries: pure function definitions loaded before dispatch.
 # Oxidns-auth / oxidns-config-lib above follow the same sourced-library pattern.
 RPCD_LIB_DIR="${OXIDNS_RPCD_LIB_DIR:-/usr/libexec/rpcd/oxidns-lib}"
 for _rpc_domain_lib in 00-common 10-config 20-core 30-prewarm 40-observability; do

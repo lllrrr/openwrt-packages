@@ -15,7 +15,7 @@ PREWARM_RETRIES="${PREWARM_RETRIES:-1}"
 TMP_ROOT="${TMPDIR:-/tmp}"
 CONFIG_PATH="${OXIDNS_CONFIG:-/etc/oxidns/config.yaml}"
 
-# Single-flight lock shared with warm-keeper (audit fix P1-3). Fail-open when
+# Single-flight lock shared with warm-keeper . Fail-open when
 # the library is missing: warming without a lock is the historical behaviour
 # and must never be blocked by a partial upgrade.
 PREWARM_LOCK_LIB="${PREWARM_LOCK_LIB:-/usr/libexec/oxidns-prewarm-lock}"
@@ -23,9 +23,8 @@ prewarm_lock_acquire() { return 0; }
 prewarm_lock_release() { return 0; }
 [ -r "$PREWARM_LOCK_LIB" ] && . "$PREWARM_LOCK_LIB"
 
-# Shared YAML derivation (audit fix O1): the listener detection below used to
-# be a private copy of the awk state machine that rpcd and warm-keeper also
-# carry; one library now owns it. Fallbacks fail closed (no listener found).
+# Shared config.yaml derivation: listener detection comes from oxidns-config-lib,
+# the single source used by rpcd and warm-keeper. Fallbacks fail closed.
 CONFIG_LIB="${OXIDNS_CONFIG_LIB:-/usr/libexec/oxidns-config-lib}"
 config_detect_listener_port() { return 1; }
 config_detect_listener_server() { return 1; }
@@ -72,8 +71,8 @@ fi
 
 # Startup readiness gate. Firing the first pass before the resolver/network is
 # ready burns a full list on 2s timeouts and warms nothing. Gate is two-stage:
-#   stage 1: the OxiDNS listener we actually use answers a DNS probe
-#   stage 2: an HTTPS HEAD probe through the current route answers
+# stage 1: the OxiDNS listener we actually use answers a DNS probe
+# stage 2: an HTTPS HEAD probe through the current route answers
 # No process-presence check: a process being up is not proof of a working path,
 # and a working cached/upstream path does not require that process.
 # Only the very first pass of a process is gated. Periodic INTERVAL passes and
@@ -428,7 +427,7 @@ run_query_job() {
 		>/dev/null 2>"$err_file"
 }
 
-# P3/P4: one worker per bounded queue. A slow domain only blocks its own
+# /P4: one worker per bounded queue. A slow domain only blocks its own
 # worker instead of holding up the whole batch, and only one aggregate line is
 # logged per pass.
 run_worker() {

@@ -117,6 +117,7 @@ function mountRangeCalendar(container, opts) {
 		{ k: 'yesterday', zh: '昨天', en: 'Yesterday' },
 		{ k: 'this_week', zh: '本周', en: 'This Week' },
 		{ k: 'this_month', zh: '本月', en: 'This Month' },
+		{ k: 'all', zh: '全部', en: 'All' },
 		{ k: 'custom', zh: '自定义', en: 'Custom' }
 	];
 
@@ -133,7 +134,13 @@ function mountRangeCalendar(container, opts) {
 		viewYear: initEndDt.getFullYear(),
 		viewMonth: initEndDt.getMonth()
 	};
-	if (state.startYmd > state.endYmd) { var t = state.startYmd; state.startYmd = state.endYmd; state.endYmd = t; }
+	if (state.startYmd && state.endYmd && state.startYmd > state.endYmd) {
+		var t = state.startYmd; state.startYmd = state.endYmd; state.endYmd = t;
+		var th = state.startHour; state.startHour = state.endHour; state.endHour = th;
+	}
+	if (state.startYmd && state.startYmd === state.endYmd && state.startHour > state.endHour) {
+		var sh = state.startHour; state.startHour = state.endHour; state.endHour = sh;
+	}
 
 	var hourOpts = function(sel) {
 		var out = '';
@@ -630,9 +637,9 @@ function buildStepperHtml(opts) {
 	var val = opts.value != null ? opts.value : min;
 	var idAttr = opts.id ? (' id="' + esc(opts.id) + '"') : '';
 	return '<div class="zora-stepper" data-stepper="1" data-st-min="' + min + '" data-st-max="' + max + '" data-st-step="' + step + '">' +
-		'<button type="button" class="zora-stepper-btn" data-st-dir="-1" aria-label="' + esc(L('减少', 'Decrease')) + '">−</button>' +
+		'<button type="button" class="zora-stepper-btn" data-st-dir="-1" aria-label="' + esc(L('减少', 'Decrease')) + '"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>' +
 		'<input type="number" class="zora-stepper-inp mono tabular"' + idAttr + ' min="' + min + '" max="' + max + '" step="' + step + '" value="' + esc(String(val)) + '">' +
-		'<button type="button" class="zora-stepper-btn" data-st-dir="1" aria-label="' + esc(L('增加', 'Increase')) + '">+</button>' +
+		'<button type="button" class="zora-stepper-btn" data-st-dir="1" aria-label="' + esc(L('增加', 'Increase')) + '"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button>' +
 	'</div>';
 }
 

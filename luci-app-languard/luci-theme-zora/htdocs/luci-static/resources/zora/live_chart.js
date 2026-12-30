@@ -31,28 +31,35 @@ var SPAN_OPTIONS = [
 function normalizeSpan(span) { return SPAN_SECONDS[span] ? span : '3m'; }
 function normalizeMode(mode) { return (mode === '4way' || mode === 'proxy' || mode === 'direct') ? mode : '4way'; }
 
+function isIecUnit() {
+	return typeof zrpc.getByteUnitMode === 'function' && zrpc.getByteUnitMode() === 'iec';
+}
+
 function fmtAxisRate(bytesPerSec) {
 	var v = Number(bytesPerSec) || 0;
 	if (v <= 0) return '0';
-	if (v < 1024) return Math.round(v) + 'B';
-	if (v < 1048576) { var kb = v / 1024; return (kb >= 100 ? Math.round(kb) : kb.toFixed(1).replace(/\.0$/, '')) + 'K'; }
-	if (v < 1073741824) { var mb = v / 1048576; return (mb >= 100 ? Math.round(mb) : mb.toFixed(1)) + 'M'; }
-	return (v / 1073741824).toFixed(1) + 'G';
+	var iec = isIecUnit(), base = iec ? 1024 : 1000, b2 = base * base, b3 = b2 * base;
+	if (v < base) return Math.round(v) + 'B';
+	if (v < b2) { var kb = v / base; return (kb >= 100 ? Math.round(kb) : kb.toFixed(1).replace(/\.0$/, '')) + (iec ? 'Ki' : 'K'); }
+	if (v < b3) { var mb = v / b2; return (mb >= 100 ? Math.round(mb) : mb.toFixed(1)) + (iec ? 'Mi' : 'M'); }
+	return (v / b3).toFixed(1) + (iec ? 'Gi' : 'G');
 }
 
 function fmtRateCompact(bytesPerSec) {
 	var v = Number(bytesPerSec) || 0;
 	if (v <= 0) return '0B';
-	if (v < 1024) return Math.round(v) + 'B';
-	if (v < 1048576) { var kb = v / 1024; return (kb >= 100 ? Math.round(kb) : kb.toFixed(1).replace(/\.0$/, '')) + 'K'; }
-	if (v < 1073741824) { var mb = v / 1048576; return (mb >= 100 ? Math.round(mb) : (mb >= 10 ? mb.toFixed(1) : mb.toFixed(2))) + 'M'; }
-	return (v / 1073741824).toFixed(2) + 'G';
+	var iec = isIecUnit(), base = iec ? 1024 : 1000, b2 = base * base, b3 = b2 * base;
+	if (v < base) return Math.round(v) + 'B';
+	if (v < b2) { var kb = v / base; return (kb >= 100 ? Math.round(kb) : kb.toFixed(1).replace(/\.0$/, '')) + (iec ? 'Ki' : 'K'); }
+	if (v < b3) { var mb = v / b2; return (mb >= 100 ? Math.round(mb) : (mb >= 10 ? mb.toFixed(1) : mb.toFixed(2))) + (iec ? 'Mi' : 'M'); }
+	return (v / b3).toFixed(2) + (iec ? 'Gi' : 'G');
 }
 
 function fmtBytesCompact(bytes) {
 	var v = Number(bytes) || 0;
 	if (!isFinite(v) || v <= 0) return '0B';
-	if (v >= 1099511627776) return (v / 1099511627776).toFixed(1).replace(/\.0$/, '') + 'T';
+	var iec = isIecUnit(), tBase = iec ? 1099511627776 : 1e12;
+	if (v >= tBase) return (v / tBase).toFixed(1).replace(/\.0$/, '') + (iec ? 'Ti' : 'T');
 	return fmtRateCompact(v);
 }
 
@@ -283,6 +290,7 @@ return baseclass.extend({
 		if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
 			window.addEventListener('zora:poll-changed', inst._onPollChanged);
 			window.addEventListener('zora:palette-changed', inst._onPaletteChanged);
+			window.addEventListener('zora:byte-unit-changed', inst._onPaletteChanged);
 		}
 		return inst;
 	},
@@ -340,6 +348,7 @@ return baseclass.extend({
 		}
 		if (this._onPaletteChanged && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
 			window.removeEventListener('zora:palette-changed', this._onPaletteChanged);
+			window.removeEventListener('zora:byte-unit-changed', this._onPaletteChanged);
 			this._onPaletteChanged = null;
 		}
 	},
@@ -393,6 +402,8 @@ return baseclass.extend({
 		var overlays = document.getElementById('zora-overlays-root') || document.body;
 		var pop = E('div', { id: 'zora-lc-cal-pop', 'class': 'glass-popover zora-range-popover glass-overlay-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': en ? 'Custom chart date range' : '自定义实时图表区间' });
 		var presetDefs = [
+			{ k: '1h', zh: '1h', en: '1h' },
+			{ k: '7d', zh: '7d', en: '7d' },
 			{ k: '30d', zh: '30d', en: '30d' },
 			{ k: '90d', zh: '90d', en: '90d' },
 			{ k: '180d', zh: '半年', en: '180d' },
@@ -636,7 +647,7 @@ return baseclass.extend({
 
 		var rangesEl = byId(ov, 'zora-lc-ranges');
 		if (rangesEl) {
-			var quickKeys = ['3m', '1h', '24h', '7d'];
+			var quickKeys = ['3m', '24h'];
 			var activeKey = (!this.zoomWindow && quickKeys.indexOf(this.span) !== -1) ? this.span : '';
 			rangesEl.querySelectorAll('[data-lc-range]').forEach(function(btn) {
 				var k = btn.getAttribute('data-lc-range');
@@ -765,7 +776,7 @@ return baseclass.extend({
 	},
 
 	_ensureSkeleton: function(box, cfg) {
-		var stageH = this._getStageHeight(cfg), w = Number(cfg && cfg.w) || 6, h = Number(cfg && cfg.h) || 2, lang = zi18n.getLang(), en = (lang === 'en');
+		var self = this, stageH = this._getStageHeight(cfg), w = Number(cfg && cfg.w) || 6, h = Number(cfg && cfg.h) || 2, lang = zi18n.getLang(), en = (lang === 'en');
 		var existingStage = byId(this.ov, 'zora-lc-stage');
 		var keepCustomBar = byId(this.ov, 'zora-lc-custom-bar');
 		if (existingStage && box.contains(existingStage) && this._renderedH === h && this._renderedW === w && this._renderedLang === lang) {
@@ -798,11 +809,11 @@ return baseclass.extend({
 				'<div class="zora-lc-chart-head">' +
 					'<div class="zora-lc-detail tabular" id="zora-lc-detail"></div>' +
 					'<div class="zora-wp-ranges zora-lc-ranges" id="zora-lc-ranges" role="tablist" aria-label="' + esc(en ? 'Chart range' : '图表时间范围') + '">' +
-						['3m', '1h', '24h', '7d'].map(function(k) {
+						['3m', '24h'].map(function(k) {
 							var act = !self.zoomWindow && self.span === k;
 							return '<button type="button" class="zora-wp-range-btn' + (act ? ' is-active' : '') + '" data-lc-range="' + k + '" role="tab" aria-selected="' + (act ? 'true' : 'false') + '" title="' + esc(en ? ('Range ' + k) : ('时间范围 ' + k)) + '">' + k + '</button>';
 						}).join('') +
-						'<button type="button" class="zora-wp-range-btn zora-wp-cal-btn zora-lc-cal-btn' + ((!self.zoomWindow && ['3m', '1h', '24h', '7d'].indexOf(self.span) !== -1) ? '' : ' is-active') + '" data-lc-range="cal" title="' + esc(en ? 'More ranges & custom dates' : '更多区间与自定义日期') + '" aria-label="' + esc(en ? 'More ranges & custom dates' : '更多区间与自定义日期') + '">' + SVG_CALENDAR + '</button>' +
+						'<button type="button" class="zora-wp-range-btn zora-wp-cal-btn zora-lc-cal-btn' + ((!self.zoomWindow && ['3m', '24h'].indexOf(self.span) !== -1) ? '' : ' is-active') + '" data-lc-range="cal" title="' + esc(en ? 'More ranges & custom dates' : '更多区间与自定义日期') + '" aria-label="' + esc(en ? 'More ranges & custom dates' : '更多区间与自定义日期') + '">' + SVG_CALENDAR + '</button>' +
 					'</div>' +
 				'</div>' +
 				'<div class="zora-chart-zoombar" id="zora-lc-zoombar" hidden>' +

@@ -281,8 +281,7 @@ function build() {
 	}
 
 	function cacheBlock(p) {
-		/* 统计页只展示缓存汇总，不提供条目浏览或清空；这里如实说明当前入口，
-		 * 避免把用户指向已删除的「指标 → 域名」页面。 */
+		/* 统计页展示缓存命中与条目数汇总；此处引导用户前往统计页查看。 */
 		var box = E('div', { 'class': 'oxidns-cp-row' }, [
 			E('span', { 'class': 'oxidns-cp-name' }, p.tag),
 			E('span', { 'class': 'oxidns-cp-meta' },

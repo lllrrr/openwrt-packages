@@ -15,8 +15,27 @@ use std::marker::PhantomData;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+static MONO_ORIGIN: OnceLock<Instant> = OnceLock::new();
+
+/// Process-monotonic milliseconds since first call, strictly `>= 1` so `0` remains
+/// a safe "never recorded" sentinel immune to NTP / RTC wall-clock jumps.
+pub fn monotonic_ms() -> u64 {
+    let origin = MONO_ORIGIN.get_or_init(Instant::now);
+    origin
+        .elapsed()
+        .as_millis()
+        .min((u64::MAX - 1) as u128) as u64
+        + 1
+}
+
+/// Process-monotonic seconds since first call, strictly `>= 1`.
+pub fn monotonic_secs() -> u64 {
+    let origin = MONO_ORIGIN.get_or_init(Instant::now);
+    origin.elapsed().as_secs().saturating_add(1)
+}
 
 /// Maximum JSON file size eligible for in-memory DOM caching (128 KiB to keep VmRSS tiny).
 pub const MAX_CACHE_BYTES: u64 = 128 * 1024;
@@ -750,6 +769,8 @@ pub(crate) struct TrafficBaseline {
     pub tx: u64,
     #[serde(default, deserialize_with = "de_u64_lenient")]
     pub ts: u64,
+    #[serde(default)]
+    pub dev: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -867,7 +888,7 @@ impl TrafficLiveSlim {
     /// Validate a disk-seeded live snapshot against the same 120s freshness guard used
     /// on startup and normalize legacy `dt`/`dt_ms` units.
     pub(crate) fn normalize_fresh_seed(mut self, now_sec: u64) -> Option<Self> {
-        if self.ts == 0 || now_sec.saturating_sub(self.ts) > 120 {
+        if self.ts == 0 || now_sec.abs_diff(self.ts) > 120 {
             return None;
         }
         if self.dt_ms == 0 {
@@ -2113,6 +2134,169 @@ pub fn default_timeslice_for_mem(mem_mb: u64) -> (u64, u64) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StorageTier {
+    Tiny,
+    Balanced,
+    Archive,
+}
+
+impl StorageTier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tiny => "tiny",
+            Self::Balanced => "balanced",
+            Self::Archive => "archive",
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "tiny" => Self::Tiny,
+            "archive" => Self::Archive,
+            _ => Self::Balanced,
+        }
+    }
+}
+
+/// Adaptive router tier from total RAM and free flash (`history.db` mount):
+/// tiny `<384 MB RAM` or `<32 MB free`; balanced `<1 GB RAM` or `<256 MB free`;
+/// archive `>=1 GB RAM` and `>=256 MB free`.
+pub fn classify_storage_tier(mem_mb: u64, free_mb: u64) -> StorageTier {
+    if (mem_mb > 0 && mem_mb < 384) || free_mb < 32 {
+        StorageTier::Tiny
+    } else if (mem_mb > 0 && mem_mb < 1024) || free_mb < 256 {
+        StorageTier::Balanced
+    } else {
+        StorageTier::Archive
+    }
+}
+
+pub fn free_mb_for_path(path: &Path) -> u64 {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let probe = if dir.exists() {
+        dir.to_path_buf()
+    } else {
+        let mut cur = dir.to_path_buf();
+        while let Some(parent) = cur.parent() {
+            if parent.exists() {
+                cur = parent.to_path_buf();
+                break;
+            }
+            if !cur.pop() {
+                break;
+            }
+        }
+        cur
+    };
+    statvfs_storage(&probe.to_string_lossy())
+        .map(|s| s.avail_kb / 1024)
+        .unwrap_or(0)
+}
+
+/// Lean tier-aware defaults used when `storage_policy.json` omits fields.
+pub fn default_storage_policy_for_tier(tier: StorageTier, mem_mb: u64) -> StoragePolicy {
+    let (ts_hours, ts_flows) = default_timeslice_for_mem(mem_mb);
+    let mut pol = StoragePolicy {
+        timeslice_1m_hours: ts_hours,
+        timeslice_1m_max_flows: ts_flows,
+        ..StoragePolicy::default()
+    };
+    if tier == StorageTier::Tiny {
+        pol.traffic_1m_days = 3;
+        pol.traffic_1h_days = 14;
+        pol.traffic_1d_days = 60;
+        pol.ledger_days = 14;
+        pol.app_days = 3;
+        pol.presence_days = 3;
+        pol.dnshits_days = 14;
+        pol.wan_pulse_days = 3;
+        pol.timeslice_1m_hours = ts_hours.min(6);
+        pol.timeslice_1m_max_flows = ts_flows.min(20);
+    }
+    pol
+}
+
+/// Validate an optional external `history_db_path` value. Rejects relative paths,
+/// `..` traversal, control chars, quotes/backslashes, symlink targets, missing/non-writable
+/// parent directories, and directory/non-regular targets.
+pub fn validate_history_db_path(raw: &str, state_dir: &Path) -> Result<PathBuf, String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(state_dir.join("history.db"));
+    }
+    if t.chars().any(|c| c.is_control()) {
+        return Err("history_db_path contains control characters".to_string());
+    }
+    if t.contains('\\') || t.contains('"') || t.contains('\'') {
+        return Err("history_db_path contains forbidden quote/backslash".to_string());
+    }
+    if t.contains("..") && t.split('/').any(|c| c == "..") {
+        return Err("history_db_path must not contain '..'".to_string());
+    }
+    let p = PathBuf::from(t);
+    if !p.is_absolute() {
+        return Err("history_db_path must be an absolute path".to_string());
+    }
+    let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+        return Err("history_db_path must name a file".to_string());
+    };
+    if name.is_empty() || name == "." || name == ".." {
+        return Err("history_db_path must name a file".to_string());
+    }
+    let Some(parent) = p.parent() else {
+        return Err("history_db_path parent directory missing".to_string());
+    };
+    // Walk every ancestor component of the parent and reject symlinked parent dirs.
+    // Well-known OS root aliases (/var, /tmp, /etc on macOS) are allowed because the
+    // platform temp dir itself lives through them; any user-controlled symlink is rejected.
+    for anc in parent.ancestors() {
+        if let Ok(meta) = fs::symlink_metadata(anc) {
+            if meta.file_type().is_symlink()
+                && !matches!(
+                    anc.to_str(),
+                    Some("/var" | "/tmp" | "/etc" | "/private/tmp" | "/private/var" | "/private/etc")
+                )
+            {
+                return Err("history_db_path parent directory must not contain symlinks".to_string());
+            }
+        }
+    }
+    let parent_meta = fs::metadata(parent)
+        .map_err(|_| "history_db_path parent directory does not exist".to_string())?;
+    if !parent_meta.is_dir() {
+        return Err("history_db_path parent is not a directory".to_string());
+    }
+    if parent_meta.permissions().readonly() {
+        return Err("history_db_path parent directory is not writable".to_string());
+    }
+    let c_parent = CString::new(parent.to_string_lossy().as_bytes())
+        .map_err(|_| "history_db_path parent contains NUL".to_string())?;
+    let writable = unsafe { libc::access(c_parent.as_ptr(), libc::W_OK) } == 0;
+    if !writable {
+        return Err("history_db_path parent directory is not writable".to_string());
+    }
+    if let Ok(meta) = fs::symlink_metadata(&p) {
+        if meta.file_type().is_symlink() {
+            return Err("history_db_path target must not be a symlink".to_string());
+        }
+        if meta.is_dir() {
+            return Err("history_db_path target must not be a directory".to_string());
+        }
+        if !meta.is_file() {
+            return Err("history_db_path target must be a regular file".to_string());
+        }
+    }
+    Ok(p)
+}
+
+pub fn resolve_history_db_path(state_dir: &Path, policy: &StoragePolicy) -> PathBuf {
+    validate_history_db_path(&policy.history_db_path, state_dir)
+        .unwrap_or_else(|_| state_dir.join("history.db"))
+}
+
 /// Retention and log-size policy matching v3 `zora/json.lua` (`storage_policy.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoragePolicy {
@@ -2140,6 +2324,8 @@ pub struct StoragePolicy {
     pub timeslice_2s_minutes: u32,
     #[serde(default = "default_timeslice_bucket_sec")]
     pub timeslice_bucket_sec: u32,
+    #[serde(default)]
+    pub history_db_path: String,
 }
 
 impl Default for StoragePolicy {
@@ -2162,6 +2348,7 @@ impl Default for StoragePolicy {
             timeslice_archive_days: 0,
             timeslice_2s_minutes: 5,
             timeslice_bucket_sec: 60,
+            history_db_path: String::new(),
         }
     }
 }
@@ -2202,17 +2389,18 @@ struct RawStoragePolicy {
     timeslice_2s_minutes: Option<u64>,
     #[serde(default, deserialize_with = "de_opt_u64_lenient")]
     timeslice_bucket_sec: Option<u64>,
+    #[serde(default)]
+    history_db_path: String,
 }
 
 /// Read `<state_dir>/storage_policy.json` (if present), filling missing `timeslice_1m_*`
 /// fields using `default_timeslice_for_mem(mem_mb)` and clamping every field to safe bounds.
 pub fn read_storage_policy_for_mem(state_dir: &Path, mem_mb: u64) -> StoragePolicy {
-    let (def_ts_hours, def_ts_flows) = default_timeslice_for_mem(mem_mb);
-    let def = StoragePolicy {
-        timeslice_1m_hours: def_ts_hours,
-        timeslice_1m_max_flows: def_ts_flows,
-        ..Default::default()
-    };
+    let tier = classify_storage_tier(
+        mem_mb,
+        free_mb_for_path(&state_dir.join("history.db")),
+    );
+    let def = default_storage_policy_for_tier(tier, mem_mb);
     let Some(raw) = read_json_typed::<RawStoragePolicy>(&state_dir.join("storage_policy.json"))
     else {
         return def;
@@ -2260,6 +2448,9 @@ pub fn read_storage_policy_for_mem(state_dir: &Path, mem_mb: u64) -> StoragePoli
                 .map(|v| v.min(u32::MAX as u64) as u32)
                 .unwrap_or(def.timeslice_bucket_sec),
         ),
+        history_db_path: validate_history_db_path(&raw.history_db_path, state_dir)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
     }
 }
 
@@ -4149,4 +4340,60 @@ DISTRIB_DESCRIPTION='OpenWrt 25.12.6 r29000-abcdef'
             (160 * 1024, 256 * 1024)
         );
     }
+
+    #[test]
+    fn test_storage_tier_classification_and_tiny_defaults() {
+        assert_eq!(classify_storage_tier(256, 512), StorageTier::Tiny);
+        assert_eq!(classify_storage_tier(2048, 16), StorageTier::Tiny);
+        assert_eq!(classify_storage_tier(512, 512), StorageTier::Balanced);
+        assert_eq!(classify_storage_tier(2048, 100), StorageTier::Balanced);
+        assert_eq!(classify_storage_tier(2048, 512), StorageTier::Archive);
+        assert_eq!(StorageTier::Tiny.as_str(), "tiny");
+        assert_eq!(StorageTier::Balanced.as_str(), "balanced");
+        assert_eq!(StorageTier::Archive.as_str(), "archive");
+        let tiny = default_storage_policy_for_tier(StorageTier::Tiny, 256);
+        assert_eq!(tiny.traffic_1m_days, 3);
+        assert_eq!(tiny.app_days, 3);
+        assert_eq!(tiny.timeslice_1m_hours, 6);
+        assert_eq!(tiny.timeslice_1m_max_flows, 20);
+        assert_eq!(
+            default_storage_policy_for_tier(StorageTier::Balanced, 2048),
+            StoragePolicy::default()
+        );
+    }
+
+    #[test]
+    fn test_validate_history_db_path_rules() {
+        let dir = temp_dir("history-path-validate");
+        let base = dir.to_str().unwrap();
+        assert!(validate_history_db_path("", &dir).is_ok());
+        assert!(validate_history_db_path("rel/history.db", &dir).is_err());
+        assert!(validate_history_db_path("/tmp/../etc/history.db", &dir).is_err());
+        assert!(validate_history_db_path("/tmp/bad\"quote.db", &dir).is_err());
+        assert!(validate_history_db_path("/tmp/bad\\slash.db", &dir).is_err());
+        assert!(validate_history_db_path("/tmp/bad\nnewline.db", &dir).is_err());
+        assert!(validate_history_db_path("/nonexistent-zora-parent-xyz/h.db", &dir).is_err());
+        let good = format!("{base}/external.db");
+        assert_eq!(
+            validate_history_db_path(&good, &dir).unwrap(),
+            PathBuf::from(&good)
+        );
+        let target = dir.join("target.db");
+        fs::write(&target, b"x").unwrap();
+        let link = dir.join("link.db");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(validate_history_db_path(link.to_str().unwrap(), &dir).is_err());
+        assert!(validate_history_db_path(dir.to_str().unwrap(), &dir).is_err());
+        // Symlinked parent directory must be rejected too.
+        let real_parent = dir.join("real_parent");
+        fs::create_dir_all(&real_parent).unwrap();
+        let link_parent = dir.join("link_parent");
+        std::os::unix::fs::symlink(&real_parent, &link_parent).unwrap();
+        let nested = link_parent.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let nested_db = nested.join("history.db");
+        assert!(validate_history_db_path(nested_db.to_str().unwrap(), &dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
 }

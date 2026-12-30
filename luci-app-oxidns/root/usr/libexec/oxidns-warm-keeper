@@ -3,18 +3,18 @@
 #
 # Phase 1 (oxidns-prewarm) keeps a user-managed fixed list fresh on a short
 # interval. This keeper adds automatic domain discovery and tiered warming:
-#   M1/M2  discover high-frequency domains from the query recorder, count them
-#          with A5 semantics (out-of-pool new domains only), and exclude
-#          domestic domains using OxiDNS's own routing verdict.
-#   M3/M4  promote stable hot domains, expire cold ones, schedule by TTL tier
-#          with priority P = H x T; long-TTL domains refresh before expiry.
-#   M6     health gate (local listener + TCP HEAD + UDP DNS + end-to-end
-#          forward_abroad business probe), four-state reporting.
-#   M7/M8  bounded concurrency, single-flight, on-disk state and metrics.
-#   2026-12-21 warm-pool: a 4th cache instance (cache_warm) with a long lazy
-#           holds prewarm-listed domains in a permanent stale window; each
-#           instance keeps its OWN lazy (option B). `--rebuild` flushes that
-#           pool and re-warms it fully — for the daily low-traffic rebuild.
+# /M2  discover high-frequency domains from the query recorder, count them
+# with A5 semantics (out-of-pool new domains only), and exclude
+# domestic domains using OxiDNS's own routing verdict.
+# /M4  promote stable hot domains, expire cold ones, schedule by TTL tier
+# with priority P = H x T; long-TTL domains refresh before expiry.
+# health gate (local listener + TCP HEAD + UDP DNS + end-to-end
+# forward_abroad business probe), four-state reporting.
+# /M8  bounded concurrency, single-flight, on-disk state and metrics.
+# a 4th cache instance (cache_warm) with a long lazy
+# holds prewarm-listed domains in a permanent stale window; each
+# instance keeps its OWN lazy (option B). `--rebuild` flushes that
+# pool and re-warms it fully — for the daily low-traffic rebuild.
 #
 # Shared state lives only under /var/lib/oxidns/warm-keeper/. The phase-1
 # prewarm.txt is never written here. Both feed the same OxiDNS listener.
@@ -23,10 +23,9 @@ set -u
 TMP_ROOT="${TMPDIR:-/tmp}"
 CONFIG_PATH="${OXIDNS_CONFIG:-/etc/oxidns/config.yaml}"
 STATE_DIR="${WK_STATE_DIR:-/var/lib/oxidns/warm-keeper}"
-# Cache instances to read for the pre-expiry refresh. Defaults to the
-# four-instance layout (warm-pool added 2026-12-21); override to "cache_main"
-# for a legacy single cache. The warm instance carries a long lazy so its
-# entries always live in a stale window; see detect_lazy_ttls for per-tag lazy.
+# Cache instances to read for the pre-expiry refresh: the four-instance
+# layout (cn, abroad, other, warm). The warm instance carries a long lazy so
+# its entries always live in a stale window; see detect_lazy_ttls for per-tag lazy.
 CACHE_TAGS="${WK_CACHE_TAGS:-cache_cn cache_abroad cache_other cache_warm}"
 REBUILD_TAG="${WK_REBUILD_TAG:-cache_warm}"  # instance flushed by --rebuild
 POOL_TAG="${WK_POOL_TAG:-prewarm_pool}"  # dynamic set routing digs to cache_warm
@@ -44,17 +43,16 @@ VERDICT_CACHE_FILE="$STATE_DIR/verdict.cache"   # name<TAB>verdict<TAB>epoch
 VERDICT_PENDING_FILE="$STATE_DIR/verdict.pending" # same shape, merged each cycle
 METRICS_FILE="$STATE_DIR/metrics.json"
 AUTH_LIB="${OXIDNS_AUTH_LIB:-/usr/libexec/oxidns-auth}"
-# Single-flight lock shared with phase-1 prewarm (audit fix P1-3). Fail-open
-# when the library is missing — an unavailable lock restores the historical
-# concurrency, it must never stop cycles from running.
+# Single-flight lock shared with phase-1 prewarm. Fail-open when the library
+# is unavailable so cycles keep running.
 LOCK_LIB="${PREWARM_LOCK_LIB:-/usr/libexec/oxidns-prewarm-lock}"
 prewarm_lock_acquire() { return 0; }
 prewarm_lock_release() { return 0; }
 [ -r "$LOCK_LIB" ] && . "$LOCK_LIB"
 
-# Shared YAML derivation (audit fix O1): the lazy-map and listener detection
-# below used to be private copies of the awk state machine that rpcd and
-# oxidns-prewarm also carry; one library now owns them. Fallbacks fail closed.
+# Shared config.yaml derivation from oxidns-config-lib (listener and lazy-map
+# detection), the single source used across rpcd and oxidns-prewarm.
+# Fallbacks fail closed.
 CONFIG_LIB="${OXIDNS_CONFIG_LIB:-/usr/libexec/oxidns-config-lib}"
 config_detect_listener_port() { return 1; }
 config_detect_listener_server() { return 1; }
@@ -68,7 +66,7 @@ FIXED_POOL_FILE="${WK_FIXED_POOL:-/etc/oxidns/prewarm.txt}"
 FIXED_POOL_DEFAULT="${WK_FIXED_POOL_DEFAULT:-/usr/share/oxidns/prewarm.default.txt}"
 
 HEAT_WINDOW="${WK_HEAT_WINDOW:-1800}"    # heat counts only the last 30 min
-DISCOVER_LIMIT="${WK_DISCOVER_LIMIT:-500}"  # audit fix: bounded by default; 0 = no cap
+DISCOVER_LIMIT="${WK_DISCOVER_LIMIT:-500}"  # bounded by default; 0 = no cap
 PROMOTE_HOT_DAYS="${WK_PROMOTE_HOT_DAYS:-3}"
 EXPIRE_COLD_DAYS="${WK_EXPIRE_COLD_DAYS:-15}"
 HEAT_MIN="${WK_HEAT_MIN:-3}"             # 0.5*n0 + 0.3*n1 + 0.2*n2 >= this
@@ -139,14 +137,14 @@ HEALTH_PROBE_TIMEOUT="$(sanitize_wk_int "$HEALTH_PROBE_TIMEOUT" 3 1 30)"
 HEAT_HISTORY_DAYS="$(sanitize_wk_int "$HEAT_HISTORY_DAYS" 30 1 3650)"
 [ "$HEAT_HISTORY_DAYS" -ge "$PROMOTE_HOT_DAYS" ] || HEAT_HISTORY_DAYS="$PROMOTE_HOT_DAYS"
 PREFLUSH_TTL_FRAC="$(sanitize_wk_int "$PREFLUSH_TTL_FRAC" 80 1 99)"
-# Verdict cache (audit fix P2-3): definitive foreign/domestic classifications
+# Verdict cache : definitive foreign/domestic classifications
 # persist this long, so a stable pool stops costing 2 HTTP calls per domain
 # every INTERVAL. Unknown is never cached — a transient core/API failure must
 # retry on the next cycle.
 VERDICT_CACHE_TTL="${WK_VERDICT_TTL:-86400}"
 VERDICT_CACHE_TTL="$(sanitize_wk_int "$VERDICT_CACHE_TTL" 86400 60 604800)"
 VERDICT_CACHE_CAP="${WK_VERDICT_CAP:-5000}"
-# Cold-hole guard (audit fix): after a preflush delete, a dig that fails on
+# Cold-hole guard : after a preflush delete, a dig that fails on
 # every retry leaves the entry deleted until the next cycle re-resolves it.
 # 3 attempts with a 1s backoff covers transient upstream blips; survivors are
 # counted as cold_hole in metrics.json instead of disappearing silently.
@@ -187,21 +185,17 @@ write_cycle_heartbeat() {  # $1 = stage (warm|health|discover|build|lock), $2 = 
 # there is NO stale window, so the only safe refresh is a pre-expiry delete.
 #
 # Two accessors:
-#   detect_lazy_ttl()  -> single scalar (legacy). WK_LAZY_TTL override wins,
-#                        else the first cache instance's lazy. Kept for any
-#                        caller that only needs one value.
-#   detect_lazy_ttls() -> "tag<TAB>lazy" per cache instance (option B). Used by
-#                        plan_refresh so each entry uses its OWN instance's lazy
-#                        (warm pool 86700 vs the other three at 900), instead of
-#                        one global value that would misjudge the stale window.
+# detect_lazy_ttl()  -> single scalar (WK_LAZY_TTL override or first instance).
+# detect_lazy_ttls() -> "tag<TAB>lazy" per cache instance, used by plan_refresh
+# so each entry uses its own instance's lazy (warm pool
+# 86700 vs the other three at 900) to judge the stale window.
 detect_lazy_ttl() {
 	[ -n "$LAZY_TTL" ] && { printf '%s\n' "$LAZY_TTL"; return 0; }
 	detect_lazy_ttls | awk -F'\t' 'NR==1{print $2; exit}'
 }
 
 detect_lazy_ttls() {
-	# Explicit WK_LAZY_TTL is a deliberate global override (legacy option A):
-	# apply it to every configured tag so behaviour stays predictable.
+	# WK_LAZY_TTL overrides lazy for every configured cache tag.
 	if [ -n "$LAZY_TTL" ]; then
 		for t in $CACHE_TAGS; do printf '%s\t%s\n' "$t" "$LAZY_TTL"; done
 		return 0
@@ -266,10 +260,9 @@ api_setup() {
 	return 0
 }
 
-# Shared core API transport. Plain `curl -sS` exits 0 even on HTTP 401/404/500,
-# which used to make callers treat an error JSON body as a valid page or a
-# successful flush/delete. Capture %{http_code} via a body buffer and return 0
-# ONLY on 2xx; the body reaches stdout only when the status is 2xx.
+# Shared core API transport. Capture %{http_code} via a body buffer and return 0
+# only on 2xx so HTTP error bodies are never mistaken for valid responses; the
+# body reaches stdout only when the status is 2xx.
 # WK_API_FIXTURE_STATUS simulates an HTTP status for offline fixture tests.
 WK_API_FIXTURE_STATUS="${WK_API_FIXTURE_STATUS:-}"
 api_check_fixture_status() {  # $1 = endpoint label
@@ -318,7 +311,7 @@ api_get() {  # $1 = path with query string; writes body to stdout on 2xx only
 # Delete one cache entry by its base64url id, forcing a cold re-resolve on the
 # next dig. Used only for the long-TTL pre-expiry refresh. In test mode it is a
 # no-op (recorded to WK_DELETE_LOG) so fixtures stay independent.
-api_delete_entry() {  # $1 = "tag:id" (new) or plain id (legacy)
+api_delete_entry() {  # $1 = "tag:id" or plain id (cache_main)
 	spec="$1"
 	[ -n "$spec" ] || return 1
 	tag="cache_main"; id="$spec"
@@ -406,10 +399,10 @@ api_clear_probe_cache() {  # $1 = qname
 # checks cn_all BEFORE prewarm_pool; publishing them only wastes pool slots and
 # makes the cache_warm ("Prewarm") metrics card disagree with the actual warming.
 # Uses classify_recent() (recorder verdict, no extra dig, cached in verdict.cache):
-#   0 = domestic/blocked/internal -> exclude
-#   1 = explicit abroad           -> include
-#   2 = unknown                   -> include, because seq_resolve's fallback for
-#       an unclassified name is cache_abroad, so keeping it matches the core.
+# 0 = domestic/blocked/internal -> exclude
+# 1 = explicit abroad           -> include
+# 2 = unknown                   -> include, because seq_resolve's fallback for
+# an unclassified name is cache_abroad, so keeping it matches the core.
 fixed_pool_routable() {
 	src="$1"
 	[ -s "$src" ] || return 0
@@ -620,9 +613,9 @@ pool_domains() {  # combined fixed + promoted + health probes, one per line
 }
 
 # ---------------------------------------------------------------------------
-# M1/M2 discovery. records body shape (confirmed against frontend + fixtures):
-#   {"ok":true,"next_cursor":"<ts:id>","records":[
-#      {"id":N,"created_at_ms":EPOCHMS,"questions_json":[{"name":"x.com.","qtype":"A"}]}]}
+# /M2 discovery. records body shape (confirmed against frontend + fixtures):
+# {"ok":true,"next_cursor":"<ts:id>","records":[
+# {"id":N,"created_at_ms":EPOCHMS,"questions_json":[{"name":"x.com.","qtype":"A"}]}]}
 # Page size 200 (ubus 1 MiB ceiling). A5: pool domains are excluded from heat
 # accounting entirely (they self-pollute via phase-1 prewarm queries).
 # ---------------------------------------------------------------------------
@@ -816,8 +809,8 @@ discover() {
 # one query per candidate every cycle, we issue ONE dig then read back that
 # record's detail and inspect steps[].tag.
 # Domestic tags: log_cn_geo_req / log_cn_learned_req / log_cache_cn /
-#                log_outbound2cn. Anything else (log_abroad_req / cache_abroad)
-#                is abroad and eligible.
+# log_outbound2cn. Anything else (log_abroad_req / cache_abroad)
+# is abroad and eligible.
 # ---------------------------------------------------------------------------
 # Caller must have called api_setup once (setup is expensive; do not repeat it
 # per domain). Returns 0 = domestic, 1 = abroad, 2 = unknown.
@@ -836,9 +829,9 @@ discover() {
 # which classified every domain as abroad.
 #
 # Verdict from one recorder record detail's steps[].tag list:
-#   0 = NOT warmable: domestic, ads/security blocked, no-wanted, internal hop
-#   1 = warmable: an explicit abroad verdict
-#   2 = unknown -> fail closed, never warm on an ambiguous verdict
+# 0 = NOT warmable: domestic, ads/security blocked, no-wanted, internal hop
+# 1 = warmable: an explicit abroad verdict
+# 2 = unknown -> fail closed, never warm on an ambiguous verdict
 # Blocked tags are checked FIRST: a domain the resolver black-holed for ads
 # must never land in the prewarm pool even if an earlier step logged abroad.
 detail_verdict() {
@@ -865,7 +858,7 @@ detail_verdict() {
 # Fetch the newest recorder record for a domain and classify it WITHOUT a dig.
 # Used by discover(): every A5-hot candidate already has a recent recorder
 # entry, so issuing a fresh query there would only self-pollute the heat pool.
-# --- Verdict cache (audit fix P2-3) -------------------------------------------
+# --- Verdict cache  -------------------------------------------
 # is_domestic costs 1 dig + 2 HTTP calls per domain and classify_recent 2 more;
 # every cycle re-classified every candidate, so a stable pool of N domains cost
 # N*2 API hits per INTERVAL forever. Definitive verdicts (0 = skip, 1 = warm)
@@ -965,7 +958,7 @@ is_domestic_uncached() {
 }
 
 # ---------------------------------------------------------------------------
-# M3 cold expiry. A5 excludes promoted domains from heat, so "absent from heat"
+# cold expiry. A5 excludes promoted domains from heat, so "absent from heat"
 # can't signal coldness for them. Instead: once per day, for each promoted
 # domain, look at the last 24h of recorder queries and ignore any query within
 # QUIET_WINDOW seconds of a keeper warm stamp (that is self-pollution). If no
@@ -1084,18 +1077,18 @@ observe_expiry() {
 }
 
 # ---------------------------------------------------------------------------
-# M3/M4 promotion, expiry, tiering and active-set build.
-#   promote: candidate with days >= PROMOTE_HOT_DAYS -> promoted.txt
-#   expire : see observe_expiry() above
-#   active : promoted domains + top-N candidates, abroad-only, deduped
+# /M4 promotion, expiry, tiering and active-set build.
+# promote: candidate with days >= PROMOTE_HOT_DAYS -> promoted.txt
+# expire : see observe_expiry() above
+# active : promoted domains + top-N candidates, abroad-only, deduped
 # ---------------------------------------------------------------------------
 build_active() {
 	TODAY="$(date +%Y-%m-%d 2>/dev/null || printf 'x')"
 	port="$LISTENER_PORT"; [ -n "$port" ] || port="$(detect_listener_port 2>/dev/null || printf '5335')"
 	DIG_PORT="$port"
 	# Promotion: hot candidates observed on >= PROMOTE_HOT_DAYS distinct days.
-	# heat-days.tsv carries distinct calendar dates; heat.tsv column 5 is kept
-	# as a legacy fallback for state written by the previous release.
+	# heat-days.tsv carries distinct calendar dates; heat.tsv column 5 is the
+	# compact day-count source when no dated history is available.
 	awk -v daysfile="$HEAT_DAYS_FILE" -v days="$PROMOTE_HOT_DAYS" -v thr="$HEAT_MIN" '
 		FILENAME == daysfile {
 			split($0, f, "\t"); if (f[1] != "") seen[f[1]] = f[2]+0
@@ -1197,7 +1190,7 @@ health_probe_upstream() {
 }
 
 # ---------------------------------------------------------------------------
-# M6 boot health gate. After a restart the keeper polls this every
+# boot health gate. After a restart the keeper polls this every
 # HEALTH_POLL_INTERVAL (5s) and does NOT run a warm cycle until all four
 # probes pass once. No two-round latch: the first full pass publishes the pool
 # and starts the first warm pass immediately, so boot warming is deterministic.
@@ -1205,8 +1198,8 @@ health_probe_upstream() {
 health_check() {
 	state="DOWN"
 	# Offline test hook (unset in production): "local tcp udp upstream" as 0/1
-	# flags, e.g. WK_HEALTH_RESULT="1 1 1" simulates a full pass (upstream
-	# defaults to 1 for backward compatibility with existing fixtures).
+	# flags, e.g. WK_HEALTH_RESULT="1 1 1" simulates a full pass (the fourth
+	# upstream flag defaults to 1 when omitted).
 	if [ -n "${WK_HEALTH_RESULT:-}" ]; then
 		set -- $WK_HEALTH_RESULT
 		local_ok="${1:-0}"; tcp_ok="${2:-0}"; udp_ok="${3:-0}"; upstream_ok="${4:-1}"
@@ -1268,13 +1261,13 @@ health_check() {
 }
 
 # ---------------------------------------------------------------------------
-# M4 tiering + pre-expiry refresh.
+# tiering + pre-expiry refresh.
 #
 # Reads each configured cache instance's /entries (paginated, limit=200) into an index keyed by
 # "domain|qtype" -> "ttl remaining fresh stale id". The entries response is:
-#   {"ok":true,"entries":[{"domain":"x.com","record_type":"A","ttl":51,
-#     "remaining_ttl":850,"fresh":true,"stale":false,"id":"<base64url>"}],
-#     "next_cursor":"<n>","total_entries":N}
+# {"ok":true,"entries":[{"domain":"x.com","record_type":"A","ttl":51,
+# "remaining_ttl":850,"fresh":true,"stale":false,"id":"<base64url>"}],
+# "next_cursor":"<n>","total_entries":N}
 # NOTE: remaining_ttl is in SECONDS (core divides expire_at_ms-now by 1000),
 # while ttl is also seconds. "fresh" is authoritative from the resolver, so we
 # never recompute the lifetime axis ourselves.
@@ -1343,23 +1336,21 @@ ttl_tier() {
 }
 
 # Build the refresh plan. One line per query, five tab-separated fields:
-#   priority  qtype  domain  action  id
+# priority  qtype  domain  action  id
 # action = "dig" (stale/missing; no cache is deleted) | "preflush" (fresh AND
 # no stale window because TTL >= lazy_cache_ttl, so delete near expiry first).
 # Hybrid policy: TTL < lazy_cache_ttl leaves a valid fresh cache untouched and
 # refreshes only after it turns stale; TTL >= lazy_cache_ttl has no stale phase
 # and needs the pre-expiry delete to avoid a cold gap.
-# Single-pass join (audit fix O(N^2) -> O(N)): heat, the per-instance lazy map
-# and the cache index load into awk hashes ONCE; every active domain|qtype
-# resolves by hash lookup instead of forking one awk scan per entry (3N forks
-# for a pool of N domains — a busybox fork storm on large pools). Priority
-# P = tier * heat is computed inline; one sort produces the final order.
+# Single-pass join: heat, the per-instance lazy map and the cache index load
+# into awk hashes once, so every active domain|qtype resolves by hash lookup
+# without per-entry awk forks. Priority P = tier * heat is computed inline and
+# one sort produces the final order.
 plan_refresh() {  # $1 = cache index file, $2 = plan output
 	cache_idx="$1"; plan_out="$2"
-	# Option B: one lazy per cache instance. Load a "tag<TAB>lazy" map and a
-	# fallback scalar (first instance / WK_LAZY_TTL) for legacy rows without a
-	# ctag column (single cache_main). Each entry below then uses its own
-	# instance's lazy to decide whether a stale window exists.
+	# Load a "tag<TAB>lazy" map plus a default scalar for rows without a ctag
+	# column. Each entry uses its own instance's lazy to decide whether a stale
+	# window exists.
 	lazy_map_file="$plan_out.lazymap"
 	detect_lazy_ttls > "$lazy_map_file" 2>/dev/null || : > "$lazy_map_file"
 	cache_lazy="$(detect_lazy_ttl 2>/dev/null || printf '900')"
@@ -1436,7 +1427,7 @@ plan_refresh() {  # $1 = cache index file, $2 = plan output
 }
 
 # ---------------------------------------------------------------------------
-# M7 warming with bounded concurrency. Consumes the M4 plan: "dig" queries are
+# warming with bounded concurrency. Consumes the M4 plan: "dig" queries are
 # issued directly; "preflush" queries first delete the near-expired cache entry
 # so the dig re-resolves upstream instead of hitting the still-fresh cache.
 # ---------------------------------------------------------------------------
@@ -1446,7 +1437,7 @@ warm_active() {
 	[ -n "$WORK" ] || return 1
 	mkdir -p "$WORK/out" 2>/dev/null || true
 
-	# M4: load cache state, then build a priority-sorted refresh plan. A failure
+	# load cache state, then build a priority-sorted refresh plan. A failure
 	# to read cache state falls back to the plain "warm everything" behavior so
 	# warming never silently stops just because the cache API is unavailable.
 	IDX="$WORK/cache.idx"; PLAN="$WORK/plan.tsv"
@@ -1538,11 +1529,11 @@ warm_active() {
 	return 0
 }
 
-# Single-flight wrapper (audit fix P1-3): a keeper cycle, a phase-1 pass and
+# Single-flight wrapper : a keeper cycle, a phase-1 pass and
 # the daily rebuild all warm the same listener; concurrent execution doubles
 # upstream queries and races on the state files. Busy -> skip this cycle and
 # leave a heartbeat so the status panel shows why. Return codes:
-#   0 = a full cycle ran, 1 = cycle failed, 2 = single-flight lock busy
+# 0 = a full cycle ran, 1 = cycle failed, 2 = single-flight lock busy
 run_cycle() {
 	ensure_state_dir || { log "cannot init state dir"; return 1; }
 	if ! prewarm_lock_acquire "warm-keeper-cycle"; then

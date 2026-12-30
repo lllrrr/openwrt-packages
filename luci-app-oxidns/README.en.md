@@ -56,7 +56,7 @@ The UI has four workspaces, with navigation in the LuCI sidebar:
    ```
 
    The management API listens on loopback by default: the template uses `127.0.0.1:9199`; when generating the first default config, the LAN IPv4 address is probed and written as `<LAN_IP>:9199`, falling back to `127.0.0.1:9199` on failure rather than a wildcard bind. Basic Auth sends credentials as Base64, not encryption; use TLS or a VPN before exposing the API remotely.
-3. In `Configuration -> Config File`, edit `config.yaml`: `Validate` only checks the editor content, `Save` only writes the file (the running core keeps its current config), `Save & Restart` writes and applies it (prefers the core's `/api/reload` in-place reload, falling back to a full restart if the API is unreachable), and `Reload from device` replaces the editor with the file on the device. Every save creates a backup.
+3. In `Configuration -> Config File`, edit `config.yaml`: `Validate` only checks the editor content, `Save` only writes the file (the running core keeps its current config), `Save & Restart` writes the file, performs a hard restart and waits for the API to become ready (so startup-only settings such as `log.level` take effect), `Save & Reload` writes and calls `/api/reload` for an in-place reload without dropping DNS, and `Reload from device` replaces the editor with the file on the device. Every save creates a backup.
 4. Open `Runtime`, start the service and enable it at boot.
 5. Open `Configuration -> Prewarm`, confirm the current target matches the listener in `config.yaml`, and optionally click `Run now`.
 6. Open `Diagnostics -> Core probe (full)` to probe every upstream from `config.yaml` with the core's `oxidns probe upstream` (applying each `dial_addr`, `bootstrap` and the entered `outbound` profile; DoQ and DoH3 included). `Upstream probe` below uses the `dig` route.
@@ -147,7 +147,7 @@ git clone https://github.com/NetForgeCN/luci-app-oxidns.git
 cd luci-app-oxidns
 
 # App only; install the core later from LuCI
-./scripts/build-luci-package.sh 0.5.7 dist
+./scripts/build-luci-package.sh 0.5.9 dist
 
 # App with embedded core (pick the asset for your CPU)
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
@@ -155,7 +155,7 @@ cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
 EOF
 sha256sum -c sha256sums.txt
-./scripts/build-luci-package.sh 0.5.7 dist-embedded \
+./scripts/build-luci-package.sh 0.5.9 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
 	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
@@ -181,8 +181,8 @@ Released `.apk` files are OpenWrt 25.12 **native ADB packages** (`ADBd` header, 
 One-command release (local validation → commit and push `main` → push the `vX.Y.Z` tag to trigger CI → wait for the result):
 
 ```sh
-./scripts/release-trigger.sh            # next patch version, e.g. 0.3.7 -> 0.3.8
-./scripts/release-trigger.sh 0.5.5      # or an explicit version
+./scripts/release-trigger.sh            # next patch version, e.g. 0.5.9 -> 0.5.10
+./scripts/release-trigger.sh 0.5.10     # or an explicit version
 ./scripts/release-trigger.sh --dry-run  # show the plan only
 ```
 
@@ -215,7 +215,7 @@ checks still run.
 
 - The core and WebUI live in `/etc/oxidns/core/`; `/usr/bin/oxidns` and `/usr/share/oxidns/webui` are symlinks to them, restored at boot if missing.
 - LuCI views, the rpcd backend and `/etc/init.d/oxidns` are installed under `/usr` and replaced by sysupgrade; configuration, the rule working copy and the core stay in `/etc`.
-- `/etc/oxidns` and `/etc/config/oxidns` are added to `/etc/sysupgrade.conf` and `/lib/upgrade/keep.d/luci-app-oxidns`. After a keep-settings firmware upgrade, reinstall the app once to restore the `/usr` files.
+- Explicit items under `/etc/oxidns` (`config.yaml`, `prewarm.txt`, `rules`, `api-auth.env`, `core`) plus `/etc/config/oxidns` are added to `/etc/sysupgrade.conf` and `/lib/upgrade/keep.d/luci-app-oxidns`. The query recorder lives on tmpfs (`/tmp/oxidns-query.sqlite`), so audit history never fills flash or enters sysupgrade backups and is cleared on reboot or upgrade. After a keep-settings firmware upgrade, reinstall the app once to restore the `/usr` files.
 - Upgrade the core with `Core -> Check Update`; Geo data is refreshed by `geo_download` + cron in the config. On service start, the `webui` directory inside the core's working directory is linked to `/usr/share/oxidns/webui` (only when `api.http.webui.root` points at that managed path), so an in-app core upgrade updates the pages actually served.
 
 ## Default paths

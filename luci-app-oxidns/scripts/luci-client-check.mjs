@@ -9,8 +9,8 @@
 // credential dialogs and asserts the DOM that the browser actually gets.
 //
 // Usage:
-//   LUCI_RES=/path/to/openwrt/feeds/luci/modules/luci-base/htdocs/luci-static/resources \
-//     node scripts/luci-client-check.mjs
+// LUCI_RES=/path/to/openwrt/feeds/luci/modules/luci-base/htdocs/luci-static/resources \
+// node scripts/luci-client-check.mjs
 //
 // Without jsdom or LUCI_RES the script exits 2 (skipped, not failed), so a
 // machine without the harness cannot fake a pass.
@@ -136,7 +136,7 @@ let RECORDER_FAIL = false;
 // LuCI's expect handling would turn that into '' if the view asked for a
 // `body` key, hiding the cause behind "empty or unparseable response".
 let RECORDER_TOP_FAIL = false;
-// P3-4: when set, stats_summary returns this server-side口径 document so the
+// when set, stats_summary returns this server-side口径 document so the
 // test can assert the browser renders the backend's numbers. When null, the
 // mock returns {ok:true} and the frontend must fall back to local parsing.
 let SUMMARY_FIXTURE = null;

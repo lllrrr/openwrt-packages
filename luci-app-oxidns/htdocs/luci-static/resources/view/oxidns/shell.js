@@ -12,11 +12,11 @@
  * theme, and renders the mockup-aligned page heading.
  *
  * Navigation stays two-layer, matching LuCI's native habit:
- *   1. Framework layer - the LuCI theme's top menu + the side menu built from
- *      menu.d (Runtime / Metrics / Diagnostics / Configuration). Owned by the
- *      theme; views cannot and must not replace it.
- *   2. View layer - the in-page tabs built by tabs.js (Overview / Domains /
- *      Plugins / All Metrics, etc.).
+ * 1. Framework layer - the LuCI theme's top menu + the side menu built from
+ * menu.d (Runtime / Metrics / Diagnostics / Configuration). Owned by the
+ * theme; views cannot and must not replace it.
+ * 2. View layer - the in-page tabs built by tabs.js (Overview / Domains /
+ * Plugins / All Metrics, etc.).
  *
  * `active` selects the page heading (title + description) from PAGE_META so
  * every view presents the same .ox-page-head block defined in the approved

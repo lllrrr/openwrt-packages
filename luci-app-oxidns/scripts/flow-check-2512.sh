@@ -1,12 +1,11 @@
 #!/bin/sh
 # Post-install flow test for OxiDNS on a real OpenWrt rootfs.
 #
-# Covers the four things a user does right after installing the package, and
-# the four that used to take DNS down when they broke:
-#   1. generate credentials   (Settings -> API credentials -> Generate)
-#   2. save them              (the "save these now" dialog -> credentials_set)
-#   3. read them back         (credentials_status / credentials_reveal)
-#   4. replace the config     (config_read -> edit -> config_save)
+# Covers the core post-install flows on a real OpenWrt rootfs:
+# 1. generate credentials   (Settings -> API credentials -> Generate)
+# 2. save them              (the "save these now" dialog -> credentials_set)
+# 3. read them back         (credentials_status / credentials_reveal)
+# 4. replace the config     (config_read -> edit -> config_save)
 # plus prewarm read/save/run.
 #
 # It must run *inside* the target rootfs (chroot / booted device) as root, so
@@ -15,7 +14,7 @@
 # which is expected to fail without a listener and is asserted as such.
 #
 # Usage: flow-check-2512.sh [--keep]
-#   --keep   leave the generated credentials and replaced config in place
+# --keep   leave the generated credentials and replaced config in place
 # Exit codes: 0 pass, 1 failure, 2 prerequisites missing.
 
 set -u

@@ -31,7 +31,7 @@
 	/* Realistic household traffic curve (0.18 at 04:00 -> 1.35 at 21:00). */
 	function diurnal(hour) {
 		var h = ((Number(hour) % 24) + 24) % 24;
-		if (h >= 1 && h <= 6) return 0.16 + 0.04 * Math.sin(h);
+		if (h >= 0 && h <= 6) return 0.16 + 0.04 * Math.sin(h);
 		if (h <= 9) return 0.25 + (h - 6) * 0.16;
 		if (h <= 12) return 0.72 + 0.12 * Math.sin((h - 9) / 1.5);
 		if (h <= 14) return 0.92;
@@ -86,7 +86,7 @@
 		'微信': { cls: 'social', group: 'direct', node: '', hosts: [['res.wx.example.cn', ['203.0.113.88'], 0.48], ['szextshort.wx.example.cn', ['203.0.113.89'], 0.28], ['mmbiz.wx.example.cn', ['203.0.113.90'], 0.14], ['file.wx.example.cn', ['203.0.113.91'], 0.10]], sigs: ['weixin.qq.com', 'qpic.cn'], learned: ['203.0.113.88', '203.0.113.89'] },
 		'Bilibili': { cls: 'streaming', group: 'direct', node: '', hosts: [['upos-sz.example-bili.cn', ['203.0.113.10'], 0.60], ['api.bili.example.cn', ['203.0.113.11'], 0.24], ['i0.hdslb.example.cn', ['203.0.113.12'], 0.16]], sigs: ['bilibili.com', 'hdslb.com'], learned: ['203.0.113.10'] },
 		'ChatGPT': { cls: 'ai', group: 'AI', node: 'Los Angeles 01', hosts: [['chatgpt.example.com', ['198.51.100.60'], 0.56], ['api.openai.example.com', ['198.51.100.61'], 0.28], ['cdn.oaistatic.example.com', ['198.51.100.62'], 0.16]], sigs: ['openai.com', 'chatgpt.com'], learned: ['198.51.100.60'] },
-		'Google': { cls: 'search', group: 'Dev', node: 'Tokyo 01', hosts: [['www.google.example.com', ['198.51.100.41'], 0.46], ['clients2.exampleusercontent.com', ['198.51.100.42'], 0.30], ['fonts.exampleapis.com', ['198.51.100.43'], 0.14], ['safebrowsing.exampleapis.com', ['198.51.100.44'], 0.10]], sigs: ['google.com', 'gstatic.com'], learned: ['198.51.100.41'] },
+		'Google': { cls: 'search', group: 'Google', node: 'Tokyo 01', hosts: [['www.google.example.com', ['198.51.100.41'], 0.46], ['clients2.exampleusercontent.com', ['198.51.100.42'], 0.30], ['fonts.exampleapis.com', ['198.51.100.43'], 0.14], ['safebrowsing.exampleapis.com', ['198.51.100.44'], 0.10]], sigs: ['google.com', 'gstatic.com'], learned: ['198.51.100.41'] },
 		'Docker': { cls: 'dev', group: 'Dev', node: 'Tokyo 02', hosts: [['registry.example-docker.io', ['198.51.100.110'], 0.72], ['auth.example-docker.io', ['198.51.100.111'], 0.28]], sigs: ['docker.io', 'docker.com'], learned: ['198.51.100.110'] },
 		'Zoom': { cls: 'video', group: 'direct', node: '', hosts: [['meet.zoom.example.cn', ['203.0.113.71'], 0.68], ['us05web.example-zoom.us', ['198.51.100.77'], 0.32]], sigs: ['zoom.us', 'zoom.cn'], learned: ['203.0.113.71'] },
 		'Spotify': { cls: 'music', group: 'Social', node: 'Hong Kong 01', hosts: [['audio-ak.example-sp.com', ['198.51.100.120'], 0.74], ['spclient.example-sp.com', ['198.51.100.121'], 0.26]], sigs: ['spotify.com', 'scdn.co'], learned: ['198.51.100.120'] }
@@ -472,16 +472,36 @@
 		} else if (range === '7d') {
 			series = daily.slice(0, 7).reverse().map(function (d) { return { label: d.day.slice(5), key: d.day, ts: d.ts, dd: d.dd, du: d.du, pd: d.pd, pu: d.pu }; });
 			devScale = 6.6;
-		} else if (range === '30d') {
+		} else if (range === 'this_week') {
+			var wday = new Date().getDay();
+			var isoW = wday === 0 ? 7 : wday;
+			series = daily.slice(0, isoW).reverse().map(function (d) { return { label: d.day.slice(5), key: d.day, ts: d.ts, dd: d.dd, du: d.du, pd: d.pd, pu: d.pu }; });
+			devScale = Math.max(1, isoW);
+		} else if (range === 'this_month') {
+			var mday = Math.min(daily.length, new Date().getDate());
+			series = daily.slice(0, Math.max(1, mday)).reverse().map(function (d) { return { label: d.day.slice(5), key: d.day, ts: d.ts, dd: d.dd, du: d.du, pd: d.pd, pu: d.pu }; });
+			devScale = Math.max(1, mday);
+		} else if (range === '30d' || range === 'all') {
 			series = daily.slice().reverse().map(function (d) { return { label: d.day.slice(5), key: d.day, ts: d.ts, dd: d.dd, du: d.du, pd: d.pd, pu: d.pu }; });
-			devScale = 27.4;
+			devScale = range === 'all' ? 30 : 27.4;
 		} else if (range === 'day' && p.day) {
 			var dp = String(p.day).split('-');
 			var dts = dp.length === 3 ? Math.floor(new Date(Number(dp[0]), Number(dp[1]) - 1, Number(dp[2])).getTime() / 1000) : todayStart;
 			series = buildDayBuckets(dts, dts >= todayStart ? new Date().getHours() : 23);
 			devScale = 0.92;
-		} else if (range === 'custom' && p.start_ts && p.end_ts) {
-			var st = Number(p.start_ts), et = Number(p.end_ts);
+		} else if (range === 'custom' && (p.start_ts && p.end_ts || p.start_at || p.end_at)) {
+			var parseDemoBound = function (raw, isEnd) {
+				var s = String(raw || '').trim();
+				var m = /^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}))?$/.exec(s);
+				if (!m) return 0;
+				var hr = m[4] != null ? Number(m[4]) : (isEnd ? 23 : 0);
+				var mn = (m[4] != null && isEnd) ? 59 : (isEnd ? 59 : 0);
+				return Math.floor(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hr, mn, isEnd ? 59 : 0).getTime() / 1000);
+			};
+			var st = p.start_ts ? Number(p.start_ts) : parseDemoBound(p.start_at || p.end_at, false);
+			var et = p.end_ts ? Number(p.end_ts) : parseDemoBound(p.end_at || p.start_at, true);
+			if (!st || !et) { st = todayStart; et = NOW(); }
+			if (st > et) { var tmp = st; st = et; et = tmp; }
 			if (et - st <= 86400 * 2) {
 				var base = Math.floor(st / 3600) * 3600;
 				for (var t = base; t <= et; t += 3600) {
@@ -1068,7 +1088,38 @@
 			case 'trafficseries': return buildTrafficSeries(p);
 			case 'snapshotslice': return buildSnapshotSlice(p);
 			case 'proxymap': return buildProxyMap();
-			case 'proxyledger': return { success: true, running: true, range: p.range || 'today', total_bytes: PROXY_NODES.reduce(function (s, n) { return s + n.bytes_total; }, 0), nodes: PROXY_NODES };
+			case 'proxyledger': {
+				var lr = String(p.range || 'total');
+				var lm = lr === 'today' ? 0.35 : (lr === 'yesterday' ? 0.31 : (lr === 'this_week' || lr === '7d' ? 1.8 : (lr === 'month' || lr === 'this_month' ? 5.2 : (lr === '30d' ? 5.2 : (lr === 'total' || lr === 'all' ? 12.4 : 0.45)))));
+				if (/^\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2}$/.test(lr)) {
+					var sp = lr.split('..'), dA = new Date(sp[0]).getTime(), dB = new Date(sp[1]).getTime();
+					var spanDays = Math.max(1, Math.min(60, Math.round(Math.abs(dB - dA) / 86400000) + 1));
+					lm = spanDays * 0.36;
+				}
+				var buildTopHostsFor = function (pred, totalB) {
+					var list = [];
+					Object.keys(APP_HOSTS).forEach(function (ak) {
+						var ah = APP_HOSTS[ak];
+						if (!ah || ah.group === 'direct' || !pred(ah)) return;
+						(ah.hosts || []).forEach(function (h) { list.push({ host: h[0], w: Number(h[2]) || 0.1 }); });
+					});
+					var wSum = list.reduce(function (s, x) { return s + x.w; }, 0) || 1;
+					return list.slice(0, 3).map(function (x) { return { host: x.host, bytes: Math.max(1024, Math.round(totalB * (x.w / wSum) * 0.85)) }; });
+				};
+				var lNodes = PROXY_NODES.map(function (n) {
+					var b = Math.round(n.bytes_total * lm);
+					var th = buildTopHostsFor(function (ah) { return ah.node === n.name || (n.groups || []).indexOf(ah.group) >= 0; }, b);
+					return Object.assign({}, n, { bytes: b, effective_bytes: b, mult: 1, top_hosts: th });
+				});
+				var grpMap = {};
+				lNodes.forEach(function (n) { (n.groups || []).forEach(function (g) { grpMap[g] = (grpMap[g] || 0) + Math.round(n.bytes / Math.max(1, n.groups.length)); }); });
+				var lGroups = Object.keys(grpMap).map(function (g) {
+					var b = grpMap[g];
+					var th = buildTopHostsFor(function (ah) { return ah.group === g || g === 'Final' || g === 'Auto' || g === 'Backup'; }, b);
+					return { name: g, bytes: b, effective_bytes: b, mult: 1, top_hosts: th };
+				}).sort(function (a, b) { return b.bytes - a.bytes; });
+				return { success: true, running: true, available: true, range: lr, total_bytes: lNodes.reduce(function (s, n) { return s + n.bytes; }, 0), groups: lGroups, nodes: lNodes };
+			}
 			case 'devicetimeline': return buildDeviceTimeline();
 			case 'devicetraffic': return buildDeviceTraffic(p);
 			case 'trend': return buildTrafficLive({ range: p.range || 'today' });
@@ -1076,11 +1127,70 @@
 			case 'wanpulseseries': return buildWanPulseSeries(p);
 			case 'liveflows': return buildLiveFlows(p);
 			case 'flows': return buildLiveFlows(p);
-			case 'appstats':
-				var ar = String(p.range || 'today'), am = ar === '7d' ? 6.4 : (ar === 'custom' ? 3.2 : 1.0);
-				var scaledApps = APPS.map(function (a) { return Object.assign({}, a, { bytes: Math.round(a.bytes * am), direct: Math.round(a.direct * am), proxy: Math.round(a.proxy * am), dd: Math.round(a.dd * am), du: Math.round(a.du * am), pd: Math.round(a.pd * am), pu: Math.round(a.pu * am), dn_bytes: Math.round(a.dn_bytes * am), up_bytes: Math.round(a.up_bytes * am), hits: Math.round(a.hits * am), mins: Math.round(a.mins * (ar === '7d' ? 5.2 : 1)) }); });
+			case 'appstats': {
+				var ar = String(p.range || 'today');
+				var am = ar === '7d' || ar === 'week' ? 6.4 : (ar === 'this_week' ? 4.2 : (ar === 'this_month' || ar === '30d' ? 14.5 : (ar === 'all' ? 28.0 : (ar === 'custom' ? 3.2 : (ar === 'yesterday' ? 0.9 : 1.0)))));
+				var scaledApps = APPS.map(function (a) {
+					var dd = Math.round(a.dd * am), du = Math.round(a.du * am), pd = Math.round(a.pd * am), pu = Math.round(a.pu * am);
+					var b = dd + du + pd + pu;
+					return Object.assign({}, a, { bytes: b, direct: dd + du, proxy: pd + pu, dd: dd, du: du, pd: pd, pu: pu, dd_bytes: dd, du_bytes: du, pd_bytes: pd, pu_bytes: pu, dn_bytes: dd + pd, up_bytes: du + pu, hits: Math.round(a.hits * am), mins: Math.round(a.mins * (ar === '7d' || ar === 'week' ? 5.2 : (ar === 'all' ? 18 : 1))) });
+				});
+				var perAppMap = {}, devBuckets = {};
+				var appDevWeights = {
+					'YouTube': [[0, 0.34], [1, 0.22], [2, 0.32], [5, 0.12]],
+					'Apple': [[0, 0.36], [1, 0.28], [2, 0.16], [5, 0.12], [6, 0.08]],
+					'Netflix': [[2, 0.72], [0, 0.18], [5, 0.10]],
+					'GitHub': [[0, 0.68], [3, 0.32]],
+					'Steam': [[4, 0.76], [0, 0.24]],
+					'微信': [[1, 0.56], [0, 0.30], [5, 0.14]],
+					'Bilibili': [[1, 0.42], [2, 0.36], [0, 0.22]],
+					'ChatGPT': [[0, 0.72], [1, 0.28]],
+					'Google': [[0, 0.46], [1, 0.28], [2, 0.14], [5, 0.12]],
+					'Docker': [[3, 0.64], [0, 0.36]],
+					'Zoom': [[0, 0.70], [1, 0.30]],
+					'Spotify': [[1, 0.44], [6, 0.36], [0, 0.20]]
+				};
+				scaledApps.forEach(function (a) {
+					var dist = appDevWeights[a.name] || [[0, 0.5], [1, 0.5]];
+					var pa = [];
+					dist.forEach(function (pair) {
+						var dv = DEVICES[pair[0]], w = pair[1];
+						if (!dv) return;
+						var dd = Math.round(a.dd_bytes * w), du = Math.round(a.du_bytes * w), pd = Math.round(a.pd_bytes * w), pu = Math.round(a.pu_bytes * w);
+						var b = dd + du + pd + pu;
+						if (b <= 0) return;
+						pa.push({ ip: dv.ip, bytes: b });
+						var slot = devBuckets[dv.ip] || (devBuckets[dv.ip] = { ip: dv.ip, mac: dv.mac, name: dv.host, vendor: dv.vendor, bytes: 0, up_bytes: 0, dn_bytes: 0, dd_bytes: 0, du_bytes: 0, pd_bytes: 0, pu_bytes: 0, apps: [] });
+						slot.bytes += b; slot.dd_bytes += dd; slot.du_bytes += du; slot.pd_bytes += pd; slot.pu_bytes += pu;
+						slot.dn_bytes += dd + pd; slot.up_bytes += du + pu;
+						slot.apps.push({ name: a.name, class: a.class || '', bytes: b });
+					});
+					pa.sort(function (x, y) { return y.bytes - x.bytes; });
+					perAppMap[a.name] = pa;
+				});
+				var devListOut = Object.keys(devBuckets).map(function (k) {
+					var s = devBuckets[k];
+					s.apps.sort(function (x, y) { return y.bytes - x.bytes; });
+					return s;
+				}).sort(function (x, y) { return y.bytes - x.bytes; });
+				var totalB = scaledApps.reduce(function (s, a) { return s + a.bytes; }, 0);
+				var totalDn = scaledApps.reduce(function (s, a) { return s + a.dn_bytes; }, 0);
+				var totalUp = scaledApps.reduce(function (s, a) { return s + a.up_bytes; }, 0);
+				var proxyTot = scaledApps.reduce(function (s, a) { return s + a.proxy; }, 0);
 				var availDays = []; for (var di = 0; di < 14; di++) availDays.push(fmtYmd(new Date(Date.now() - di * 86400000)));
-				return { success: true, running: true, range: ar, apps: scaledApps, total: scaledApps.reduce(function (a, b) { return a + b.bytes; }, 0), avail_days: availDays };
+				var todayStr = fmtYmd(new Date());
+				return {
+					success: true, running: true, range: ar, day: todayStr,
+					requested_start: p.start || todayStr, requested_end: p.end || todayStr,
+					granularity: ar === 'all' || ar === 'this_month' || ar === '30d' ? 'daily' : 'hourly',
+					hourly_available: ar !== 'all' && ar !== 'this_month' && ar !== '30d',
+					hourly_days: 7, fallback_daily_only: false,
+					apps: scaledApps, dev: devListOut, per_app: perAppMap,
+					proxy: [], proxy_total: proxyTot,
+					total: totalB, total_bytes: totalB, total_dn_bytes: totalDn, total_up_bytes: totalUp,
+					avail_days: availDays
+				};
+			}
 			case 'applist': return { success: true, running: true, apps: APPS };
 			case 'devapps': return buildDevApps(p);
 			case 'appendpoints': return buildAppEndpoints(p);
@@ -1119,7 +1229,7 @@
 				return { success: true };
 			case 'featuresget': return { success: true, features: Object.assign({}, FEATURES) };
 			case 'selfcheck': return { success: true, ok: true, running: true, checks: [{ id: 'nftset', ok: true, detail: 'synced' }, { id: 'demo', ok: true, msg: 'Demo mode active' }] };
-			case 'updatecheck': return { success: true, current: '4.4.0', latest: '4.4.0', has_update: false };
+			case 'updatecheck': return { success: true, current: '4.5.1', latest: '4.5.1', has_update: false };
 			case 'updatestatus': return { success: true, state: 'idle' };
 			case 'wgget': return { success: true, running: true, enabled: true, listen_port: 51820, address: '10.66.0.1/24', peers: [{ name: 'Demo-Laptop', pubkey: 'DEMO_PUBKEY_PLACEHOLDER', allowed_ips: '10.66.0.2/32', online: true }, { name: 'Demo-Phone', pubkey: 'DEMO_PUBKEY_PLACEHOLDER_2', allowed_ips: '10.66.0.3/32', online: false }] };
 			case 'tunnelsget': return { success: true, running: true, tunnels: [{ id: 'wg-home', name: 'wg-home', kind: 'wireguard', online: true, peers: 2 }] };
@@ -1181,6 +1291,64 @@
 			case 'unblock':
 				DEVICES.forEach(function (d) { if (d.mac === p.mac) d.blocked = false; });
 				return { success: true };
+			case 'module_list':
+				return {
+					success: true,
+					modules: [
+						{ id: 'zora.autodirect', name: 'AutoDirect', kind: 'l1', scope: 'local', source: 'builtin', version: '4.5.1', enabled: true, state: 'running', verified: true, description: 'Built-in L1 passive direct-routing engine (Demo)', read_actions: ['autodirect_status', 'autodirect_view'], write_actions: ['autodirect_set', 'autodirect_run'], limits: { max_rss_mb: 32, rpc_timeout_ms: 2000, task_timeout_ms: 10000 } },
+						{ id: 'zora.ap.ssh', name: 'AP SSH', kind: 'l2', scope: 'remote', source: 'installed', version: '0.1.2', enabled: true, state: 'running', verified: true, ui_module: 'zora.modules.ap_ssh', ui_entry: 'ui/index.html', description: 'Read-only AP health, radio, MLO and client telemetry over SSH (Demo)', read_actions: ['ap_list', 'ap_health', 'ap_radios', 'ap_stations'], write_actions: ['ap_upsert', 'ap_remove', 'sta_kick', 'led_set'], limits: { max_rss_mb: 32, rpc_timeout_ms: 5000, task_timeout_ms: 15000 } }
+					]
+				};
+			case 'module_status':
+				return { success: true, id: String(p.id || 'zora.ap.ssh'), state: 'running', enabled: true, verified: true };
+			case 'module_read': {
+				var mid = String(p.id || ''), act = String(p.action || '');
+				if (mid === 'zora.ap.ssh') {
+					var demoAps = [
+						{ id: 'ap-office', name: 'Office-AP-Pro', host: '192.0.2.10', port: 22, user: 'root', driver: 'qca_wlanconfig', enabled: true, readonly: true },
+						{ id: 'ap-living', name: 'Living-AP-Lite', host: '192.0.2.11', port: 22, user: 'root', driver: 'iw_nl80211', enabled: true, readonly: true }
+					];
+					var data = {};
+					if (act === 'ap_list') {
+						data = { aps: demoAps, fixture_mode: true, errors: [] };
+					} else if (act === 'ap_health') {
+						data = {
+							fixture_mode: true, errors: [],
+							health: [
+								{ ap_id: 'ap-office', status: 'online', uptime_s: 86400 * 14 + 7200, load_1m: 0.24, mem_used_pct: 42, max_temp_c: 56 },
+								{ ap_id: 'ap-living', status: 'online', uptime_s: 86400 * 9 + 1800, load_1m: 0.12, mem_used_pct: 36, max_temp_c: 49 }
+							]
+						};
+					} else if (act === 'ap_radios') {
+						data = {
+							fixture_mode: true, errors: [],
+							radios: [
+								{ ap_id: 'ap-office', iface: 'ath0', band: '2.4GHz', ssid: 'Zora-Home', channel: 6, width_mhz: 20, txpower_dbm: 18, mode: 'AP' },
+								{ ap_id: 'ap-office', iface: 'ath1', band: '5GHz', ssid: 'Zora-Home-5G', channel: 36, width_mhz: 160, txpower_dbm: 23, mode: 'AP', mlo: true },
+								{ ap_id: 'ap-living', iface: 'wlan0', band: '2.4GHz', ssid: 'Zora-Home', channel: 11, width_mhz: 20, txpower_dbm: 17, mode: 'AP' },
+								{ ap_id: 'ap-living', iface: 'wlan1', band: '5GHz', ssid: 'Zora-Home-5G', channel: 149, width_mhz: 80, txpower_dbm: 21, mode: 'AP' }
+							]
+						};
+					} else if (act === 'ap_stations') {
+						data = {
+							fixture_mode: true, errors: [],
+							stations: [
+								{ ap_id: 'ap-office', iface: 'ath1', mac: '02:11:22:33:44:01', hostname: 'Studio-MacBook', ip: '192.168.10.11', band: '5GHz', rssi: -46, snr: 49, txrate_mbps: 2401, rxrate_mbps: 2161, mode: '11be EHT', rxnss: 2, txnss: 2, assoc_s: 14200 },
+								{ ap_id: 'ap-office', iface: 'ath1', mac: '02:11:22:33:44:02', hostname: 'iPhone-16-Pro', ip: '192.168.10.12', band: '5GHz', rssi: -54, snr: 41, txrate_mbps: 1200, rxrate_mbps: 1080, mode: '11ax HE', rxnss: 2, txnss: 2, assoc_s: 9800 },
+								{ ap_id: 'ap-office', iface: 'ath0', mac: '02:11:22:33:44:08', hostname: 'Desk-Camera', ip: '192.168.10.61', band: '2.4GHz', rssi: -68, snr: 26, txrate_mbps: 144, rxrate_mbps: 130, mode: '11ax HE', rxnss: 1, txnss: 1, assoc_s: 43200 },
+								{ ap_id: 'ap-living', iface: 'wlan1', mac: '02:11:22:33:44:03', hostname: 'Apple-TV-4K', ip: '192.168.10.20', band: '5GHz', rssi: -51, snr: 44, txrate_mbps: 1200, rxrate_mbps: 1200, mode: '11ax HE', rxnss: 2, txnss: 2, assoc_s: 86400 },
+								{ ap_id: 'ap-living', iface: 'wlan0', mac: '02:11:22:33:44:07', hostname: 'HomePod-Mini', ip: '192.168.10.55', band: '2.4GHz', rssi: -59, snr: 35, txrate_mbps: 72, rxrate_mbps: 65, mode: '11n HT', rxnss: 1, txnss: 1, assoc_s: 61200 }
+							]
+						};
+					}
+					return { success: true, id: mid, action: act, data: data };
+				}
+				return { success: true, id: mid, action: act, data: {} };
+			}
+			case 'module_write':
+				return { success: true, demo: true, message: 'Demo mode: changes are simulated in memory.' };
+			case 'module_manage':
+				return { success: true, demo: true, modules: [] };
 			case 'rename':
 				DEVICES.forEach(function (d) { if (d.mac === p.mac && p.name) d.host = String(p.name); });
 				return { success: true };

@@ -441,8 +441,15 @@ impl DnsCache {
         for ip in parsed
             .ipv4
             .iter()
+            .filter(|ip| !ip.is_unspecified())
             .map(ToString::to_string)
-            .chain(parsed.ipv6.iter().map(ToString::to_string))
+            .chain(
+                parsed
+                    .ipv6
+                    .iter()
+                    .filter(|ip| !ip.is_unspecified())
+                    .map(ToString::to_string),
+            )
         {
             if !self.entries.contains_key(&ip) && self.entries.len() >= self.max_entries {
                 self.purge_expired(now);
@@ -472,6 +479,13 @@ impl DnsCache {
 
     fn insert_sample(&mut self, sample: DnsSample, now: u64) {
         if sample.ip.is_empty() || sample.host.is_empty() {
+            return;
+        }
+        if sample
+            .ip
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_unspecified())
+        {
             return;
         }
         if now.saturating_sub(sample.ts) > self.ttl_secs {
@@ -1543,6 +1557,39 @@ config interface 'wan2'
             overflow.last().unwrap().domain,
             format!("q{}.example.com", DNS_QUERY_QUEUE_MAX + 7)
         );
+    }
+
+    #[test]
+    fn dns_cache_insert_parsed_filters_unspecified_sinkhole_answers() {
+        let mut cache = DnsCache::new(16, 60);
+        let parsed = DnsParsed {
+            txid: 7,
+            qname: "ads.example.com".to_string(),
+            cnames: vec![],
+            ipv4: vec![Ipv4Addr::new(0, 0, 0, 0), Ipv4Addr::new(1, 2, 3, 4)],
+            ipv6: vec![
+                "::".parse::<Ipv6Addr>().unwrap(),
+                "2001:db8::1".parse::<Ipv6Addr>().unwrap(),
+            ],
+        };
+        cache.insert_parsed(9, &parsed, 100);
+        assert!(cache.lookup("0.0.0.0", 100).is_none());
+        assert!(cache.lookup("::", 100).is_none());
+        assert!(cache.lookup("1.2.3.4", 100).is_some());
+        assert!(cache.lookup("2001:db8::1", 100).is_some());
+
+        // WAL replay path must also ignore unspecified sinkhole strings.
+        cache.insert_sample(
+            DnsSample {
+                ip: "0.0.0.0".to_string(),
+                host: "ads.example.com".to_string(),
+                cnames: vec![],
+                ts: 101,
+                ifindex: 9,
+            },
+            101,
+        );
+        assert!(cache.lookup("0.0.0.0", 101).is_none());
     }
 
     #[cfg(target_os = "linux")]

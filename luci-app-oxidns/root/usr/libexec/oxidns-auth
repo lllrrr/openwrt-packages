@@ -5,8 +5,8 @@
 # Callers may set OXIDNS_AUTH_FILE to override the path for tests. The file
 # uses two quoted assignments, so no shell evaluation is needed:
 #
-#   OXIDNS_API_USER='admin'
-#   OXIDNS_API_PASS='...'
+# OXIDNS_API_USER='admin'
+# OXIDNS_API_PASS='...'
 #
 # load_api_credentials sets API_USER / API_PASS and the diagnostic variables
 # AUTH_FILE_PRESENT, AUTH_FILE_SAFE and AUTH_FILE_MODE. This file is the ONLY

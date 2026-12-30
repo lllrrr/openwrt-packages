@@ -3,7 +3,7 @@
 # Quick (non-buildroot) packaging for luci-app-oxidns and its translation.
 #
 # Usage:
-#   scripts/build-luci-package.sh [VERSION [OUT_DIR [CORE_ARCHIVE [CORE_SHA256]]]]
+# scripts/build-luci-package.sh [VERSION [OUT_DIR [CORE_ARCHIVE [CORE_SHA256]]]]
 #
 # VERSION defaults to PKG_VERSION from the root Makefile; PKG_RELEASE,
 # MAINTAINER and LICENSE are also read from there so the local package agrees
@@ -259,15 +259,14 @@ create_ipk() {
 	cp "$ipk_control_tar" "$ipk_dir/control.tar.gz"
 	normalize_tree "$ipk_dir"
 	# ipk is an ar archive (debian-binary + control/data tarballs), matching
-	# OpenWrt's opkg/ipkg tools. The tar.gz used here used to be rejected by
-	# opkg and by apk's indexer.
+	# OpenWrt's opkg/ipkg tools.
 	node scripts/write-ar-archive.mjs "$ipk_out" \
 		"debian-binary=$ipk_dir/debian-binary" \
 		"control.tar.gz=$ipk_control_tar" \
 		"data.tar.gz=$ipk_data_tar"
 }
 
-create_apk_legacy() {
+create_apk_gzip_segments() {
 	apk_out="$1"
 	apk_control_dir="$2"
 	apk_data_dir="$3"
@@ -295,11 +294,9 @@ create_apk_legacy() {
 	cat "$apk_control_tar" "$apk_data_tar" > "$apk_out"
 }
 
-# Build an OpenWrt 25.12 native ADB .apk (ADBd header) via apk mkpkg, the same
-# tool include/package-pack.mk uses and the format dae publishes. Activated
-# when APK_TOOL points at a host apk-tools binary (e.g. a freshly built
-# OpenWrt staging_dir/host/bin/apk); without it we fall back to the legacy
-# gzip-tar concatenation so local/no-SDK builds keep working.
+# Build an OpenWrt 25.12 native ADB .apk (ADBd header) via apk mkpkg when
+# APK_TOOL points at a host apk-tools binary (e.g. staging_dir/host/bin/apk);
+# otherwise assemble gzip-segment apk locally without requiring the SDK.
 create_apk() {
 	apk_out="$1"
 	apk_control_dir="$2"
@@ -309,8 +306,8 @@ create_apk() {
 			printf 'APK_TOOL is not executable: %s\n' "$APK_TOOL" >&2
 			exit 1
 		}
-		# Read identity fields back from the .PKGINFO we already generated so
-		# metadata stays single-sourced with the legacy path and the Makefile.
+		# Read identity fields back from the generated .PKGINFO so metadata
+		# stays single-sourced with the local path and the Makefile.
 		apk_pkgname="$(sed -n 's/^pkgname = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
 		apk_pkgver="$(sed -n 's/^pkgver = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
 		apk_arch="$(sed -n 's/^arch = //p' "$apk_control_dir/.PKGINFO" | head -n1)"
@@ -327,7 +324,7 @@ create_apk() {
 			"$apk_origin" "$apk_packager" "$apk_depends" \
 			"$apk_data_dir" "$apk_control_dir"
 	else
-		create_apk_legacy "$apk_out" "$apk_control_dir" "$apk_data_dir"
+		create_apk_gzip_segments "$apk_out" "$apk_control_dir" "$apk_data_dir"
 	fi
 }
 
@@ -335,8 +332,7 @@ write_rpcd_restart_script() {
 	out="$1"
 	# Single source of truth: the buildroot postinst lives in the Makefile.
 	# Reuse that exact body (unescaping $$ for make) and insert the quick-only
-	# embedded-core unpack step right before the final exit 0, so the quick
-	# package keeps every upgrade migration buildroot already performs.
+	# embedded-core unpack step before the final exit 0.
 	{
 		awk '
 			/^define Package\/luci-app-oxidns\/postinst[[:space:]]*$/ { inblk = 1; next }

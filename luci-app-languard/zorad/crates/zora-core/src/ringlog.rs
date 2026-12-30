@@ -438,6 +438,25 @@ fn matches_client(client_ip: &str, client_name: &str, client_raw: &str, client_l
     client_ip == client_raw || (!client_name.is_empty() && client_name.to_lowercase().contains(client_lc))
 }
 
+/// Match a flow's transport protocol + destination port against a protocol filter token
+/// (`""` / `"all"`, `"tcp"`, `"udp"`, `"quic"`, `"icmp"`, `"other"`, or an explicit protocol name).
+#[inline]
+pub(crate) fn matches_proto_filter(proto: &str, dst_port: u16, filter: &str) -> bool {
+    let f = filter.trim().to_ascii_lowercase();
+    if f.is_empty() || f == "all" {
+        return true;
+    }
+    let p = proto.trim().to_ascii_lowercase();
+    match f.as_str() {
+        "tcp" => p == "tcp",
+        "udp" => p == "udp",
+        "quic" => p == "udp" && dst_port == 443,
+        "icmp" => p == "icmp" || p == "icmpv6",
+        "other" => !matches!(p.as_str(), "tcp" | "udp" | "icmp" | "icmpv6"),
+        other => p == other,
+    }
+}
+
 /// Server-side search, filter, summary stats, and pagination for the DNS Query Log (`dnslog`).
 pub fn query_dns_log(
     log: &PersistentRingLog<DnsLogEntry>,
@@ -525,12 +544,14 @@ pub fn query_dns_log(
 }
 
 /// Server-side search, filter, summary stats, and pagination for the Flow History Log (`flowlog`).
+#[allow(clippy::too_many_arguments)]
 pub fn query_flow_log(
     log: &PersistentRingLog<FlowLogEntry>,
     q: &str,
     client: &str,
     mode: &str,
     app: &str,
+    proto: &str,
     offset: usize,
     limit: usize,
 ) -> Value {
@@ -539,8 +560,10 @@ pub fn query_flow_log(
     let client_lc = client_raw.to_lowercase();
     let mode_lc = mode.trim().to_ascii_lowercase();
     let app_lc = app.trim().to_lowercase();
+    let proto_lc = proto.trim().to_ascii_lowercase();
     let filter_mode = !mode_lc.is_empty() && mode_lc != "all";
     let filter_app = !app_lc.is_empty() && app_lc != "all";
+    let filter_proto = !proto_lc.is_empty() && proto_lc != "all";
     let eff_limit = normalize_limit(limit);
 
     let total = log.len();
@@ -562,6 +585,9 @@ pub fn query_flow_log(
         if filter_mode && !entry.mode.eq_ignore_ascii_case(&mode_lc) {
             continue;
         }
+        if filter_proto && !matches_proto_filter(&entry.proto, entry.dst_port, &proto_lc) {
+            continue;
+        }
         if filter_app && !entry.app.to_lowercase().contains(&app_lc) {
             continue;
         }
@@ -575,7 +601,12 @@ pub fn query_flow_log(
                 || entry.client_name.to_lowercase().contains(&q_lc)
                 || entry.app.to_lowercase().contains(&q_lc)
                 || entry.outbound.to_lowercase().contains(&q_lc)
-                || entry.node.to_lowercase().contains(&q_lc);
+                || entry.node.to_lowercase().contains(&q_lc)
+                || entry.proto.to_ascii_lowercase().contains(&q_lc)
+                || (entry.proto.eq_ignore_ascii_case("udp")
+                    && entry.dst_port == 443
+                    && "quic".contains(&q_lc))
+                || entry.dst_port.to_string().contains(&q_lc);
             if !hit_q {
                 continue;
             }
@@ -978,7 +1009,7 @@ mod tests {
         ]);
 
         // Filter mode=proxy, app=github, client=MacBook, paginate limit=1
-        let p1 = query_flow_log(&log, "github", "macbook", "proxy", "github", 0, 1);
+        let p1 = query_flow_log(&log, "github", "macbook", "proxy", "github", "", 0, 1);
         assert_eq!(p1["success"], true);
         assert_eq!(p1["running"], true);
         assert_eq!(p1["total"], 4);
@@ -992,16 +1023,195 @@ mod tests {
         assert_eq!(rows1[0]["ts"], 300);
 
         // Next page
-        let p2 = query_flow_log(&log, "github", "192.168.1.10", "proxy", "GitHub", 1, 500);
+        let p2 = query_flow_log(&log, "github", "192.168.1.10", "proxy", "GitHub", "all", 1, 500);
         assert_eq!(p2["limit"], 200); // clamped to MAX_QUERY_LIMIT
         let rows2 = p2["entries"].as_array().unwrap();
         assert_eq!(rows2.len(), 1);
         assert_eq!(rows2[0]["ts"], 100);
 
         // Filter mode=direct by dst_ip in `q`
-        let p3 = query_flow_log(&log, "103.10.124", "", "direct", "all", 0, 50);
+        let p3 = query_flow_log(&log, "103.10.124", "", "direct", "all", "", 0, 50);
         assert_eq!(p3["matched"], 1);
         assert_eq!(p3["entries"][0]["app"], "PlayStation");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_matches_proto_filter_variants() {
+        // "" and "all" match everything regardless of case/whitespace.
+        for f in ["", "all", " ALL ", "All"] {
+            assert!(matches_proto_filter("tcp", 443, f));
+            assert!(matches_proto_filter("udp", 53, f));
+            assert!(matches_proto_filter("udp", 443, f));
+            assert!(matches_proto_filter("icmp", 0, f));
+            assert!(matches_proto_filter("gre", 0, f));
+        }
+
+        // tcp
+        assert!(matches_proto_filter("tcp", 443, "tcp"));
+        assert!(matches_proto_filter(" TCP ", 80, "TCP"));
+        assert!(!matches_proto_filter("udp", 443, "tcp"));
+
+        // udp (includes QUIC udp:443 as well as udp:53)
+        assert!(matches_proto_filter("udp", 53, "udp"));
+        assert!(matches_proto_filter("udp", 443, "udp"));
+        assert!(matches_proto_filter("UDP", 443, " UDP "));
+        assert!(!matches_proto_filter("tcp", 53, "udp"));
+
+        // quic (strictly udp + port 443)
+        assert!(matches_proto_filter("udp", 443, "quic"));
+        assert!(matches_proto_filter("UDP", 443, " QUIC "));
+        assert!(!matches_proto_filter("udp", 53, "quic"));
+        assert!(!matches_proto_filter("tcp", 443, "quic"));
+
+        // icmp (v4 and v6)
+        assert!(matches_proto_filter("icmp", 0, "icmp"));
+        assert!(matches_proto_filter("ICMPv6", 0, "icmp"));
+        assert!(!matches_proto_filter("tcp", 0, "icmp"));
+        assert!(!matches_proto_filter("udp", 0, "icmp"));
+
+        // other (anything besides tcp/udp/icmp/icmpv6)
+        assert!(matches_proto_filter("gre", 0, "other"));
+        assert!(matches_proto_filter("esp", 0, "other"));
+        assert!(matches_proto_filter("proto47", 0, "other"));
+        assert!(!matches_proto_filter("tcp", 443, "other"));
+        assert!(!matches_proto_filter("udp", 53, "other"));
+        assert!(!matches_proto_filter("icmp", 0, "other"));
+        assert!(!matches_proto_filter("icmpv6", 0, "other"));
+
+        // explicit fallback token
+        assert!(matches_proto_filter("GRE", 0, "gre"));
+        assert!(!matches_proto_filter("esp", 0, "gre"));
+    }
+
+    #[test]
+    fn test_query_flow_log_proto_filter_and_quic_search() {
+        let dir = temp_dir("query-flow-proto");
+        let mut log: PersistentRingLog<FlowLogEntry> = PersistentRingLog::open(
+            dir.join("tmp-flow.jsonl"),
+            dir.join("flash-flow.jsonl"),
+            500,
+        );
+
+        let mut f_tcp = make_flow(
+            100,
+            "192.168.1.10",
+            "MacBook",
+            "github.com",
+            "140.82.112.4",
+            "GitHub",
+            "Proxy",
+            "HK-01",
+            "proxy",
+            1000,
+        );
+        f_tcp.proto = "tcp".to_string();
+        f_tcp.dst_port = 443;
+
+        let mut f_dns_udp = make_flow(
+            200,
+            "192.168.1.10",
+            "MacBook",
+            "dns.google",
+            "8.8.8.8",
+            "DNS",
+            "DIRECT",
+            "",
+            "direct",
+            200,
+        );
+        f_dns_udp.proto = "udp".to_string();
+        f_dns_udp.dst_port = 53;
+
+        let mut f_quic = make_flow(
+            300,
+            "192.168.1.11",
+            "iPhone",
+            "youtube.com",
+            "142.250.1.1",
+            "YouTube",
+            "Proxy",
+            "JP-01",
+            "proxy",
+            5000,
+        );
+        f_quic.proto = "udp".to_string();
+        f_quic.dst_port = 443;
+
+        let mut f_icmp = make_flow(
+            400,
+            "192.168.1.12",
+            "NAS",
+            "",
+            "1.1.1.1",
+            "",
+            "DIRECT",
+            "",
+            "direct",
+            128,
+        );
+        f_icmp.proto = "icmp".to_string();
+        f_icmp.dst_port = 0;
+
+        let mut f_other = make_flow(
+            500,
+            "192.168.1.12",
+            "NAS",
+            "",
+            "198.51.100.2",
+            "",
+            "DIRECT",
+            "",
+            "direct",
+            256,
+        );
+        f_other.proto = "gre".to_string();
+        f_other.dst_port = 0;
+
+        log.extend([f_tcp, f_dns_udp, f_quic, f_icmp, f_other]);
+
+        // proto="quic" matches only udp:443 (preserves ring-wide stats)
+        let r_quic = query_flow_log(&log, "", "", "", "", "quic", 0, 50);
+        assert_eq!(r_quic["total"], 5);
+        assert_eq!(r_quic["matched"], 1);
+        assert_eq!(r_quic["stats"]["proxy"], 2);
+        assert_eq!(r_quic["stats"]["direct"], 3);
+        assert_eq!(r_quic["entries"][0]["ts"], 300);
+
+        // proto="udp" matches both udp:443 (QUIC) and udp:53 (DNS)
+        let r_udp = query_flow_log(&log, "", "", "", "", "udp", 0, 50);
+        assert_eq!(r_udp["matched"], 2);
+        let udp_ts: Vec<u64> = r_udp["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["ts"].as_u64().unwrap())
+            .collect();
+        assert_eq!(udp_ts, vec![300, 200]);
+
+        // proto="icmp" and proto="other"
+        let r_icmp = query_flow_log(&log, "", "", "", "", "icmp", 0, 50);
+        assert_eq!(r_icmp["matched"], 1);
+        assert_eq!(r_icmp["entries"][0]["ts"], 400);
+
+        let r_other = query_flow_log(&log, "", "", "", "", "other", 0, 50);
+        assert_eq!(r_other["matched"], 1);
+        assert_eq!(r_other["entries"][0]["ts"], 500);
+
+        // q="quic" matches udp:443 only (not tcp:443 or udp:53)
+        let r_q_quic = query_flow_log(&log, "quic", "", "", "", "", 0, 50);
+        assert_eq!(r_q_quic["matched"], 1);
+        assert_eq!(r_q_quic["entries"][0]["ts"], 300);
+
+        // q="53" matches dst_port 53; q="gre" matches proto "gre"
+        let r_q_port = query_flow_log(&log, "53", "", "", "", "", 0, 50);
+        assert_eq!(r_q_port["matched"], 1);
+        assert_eq!(r_q_port["entries"][0]["ts"], 200);
+
+        let r_q_gre = query_flow_log(&log, "gre", "", "", "", "", 0, 50);
+        assert_eq!(r_q_gre["matched"], 1);
+        assert_eq!(r_q_gre["entries"][0]["ts"], 500);
 
         let _ = fs::remove_dir_all(&dir);
     }

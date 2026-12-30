@@ -1,0 +1,2076 @@
+//! RPC dispatcher, [`ZoraConfig`], [`ZoraDispatcher`], and domain sub-modules.
+
+mod devices;
+mod dispatch;
+mod helpers;
+mod system;
+mod telemetry;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use serde_json::{json, Value};
+use tracing::{debug, info, warn};
+use zora_ebpf::{DnsSample, EbpfRuntime, EbpfStatsSnapshot};
+use zora_geoip::GeoIpManager;
+use zora_ubus::MethodSpec;
+
+use crate::honk::HonkClient;
+use crate::ringlog::{DnsLogEntry, FlowLogEntry, PersistentRingLog};
+use crate::snapshot::SnapshotHub;
+use crate::state::{
+    adaptive_memory_limits_kb, format_local_day, memory_pressure_label_for_limits, now_unix_secs,
+    read_json_typed, read_meminfo, read_proc_self_memory_kb, read_storage_policy_for_mem,
+    read_trimmed, snapshot_2s_cap, JsonFileCache, MemoryCredibility, SummaryCache,
+    TelemetryTruncation, TrafficLiveSlim, TrafficRamState,
+};
+use crate::ubus_method_specs;
+use crate::wal::{
+    WalConfig, WalDnsSample, WalIpSample, WalStatus, WalStore, WAL_COMPACT_BYTES,
+};
+use crate::write_util::{append_evlog, write_json_atomic};
+
+pub(crate) use helpers::{
+    build_ip_to_mac, check_dnssec_proxy, flow_4tuple_key, is_non_proxy_ob, is_yyyy_mm_dd,
+    json_id_opt, resolve_alias_mac, top_hosts_json, val_u64, ActiveFlowMeta, BlockedDomainsCache,
+    BlockedDomainsSnapshot, CompactDomainSet, DeviceRow, DnsHitsMem, FinalWatchMem, FlowRate2s,
+    FlowRateTracker, HonkPendingFlow, LanInfo, PendingDnsHit, TrafficHistHoursSlim,
+};
+
+/// How long a 1s sampling demand stays active after the last subscriber request.
+pub(crate) const LIVE_1S_DEMAND_TTL_MS: u64 = 15_000;
+
+/// Runtime path configuration for [`ZoraDispatcher`].
+#[derive(Debug, Clone)]
+pub struct ZoraConfig {
+    pub state_dir: PathBuf,
+    pub tmp_dir: PathBuf,
+    pub wal_dir: PathBuf,
+    pub wal_flush_secs: u64,
+    pub leases_path: PathBuf,
+    pub dhcp_uci_path: PathBuf,
+    pub arp_path: PathBuf,
+    pub conntrack_path: PathBuf,
+    pub wg_conf_path: PathBuf,
+    pub wg_sb_conf_path: PathBuf,
+    pub wg_sock_path: PathBuf,
+    pub rule_file: PathBuf,
+    pub dispatcher_uc_path: PathBuf,
+    pub uci_dir: PathBuf,
+    pub run_nft_selfcheck: bool,
+    /// When `true` (`--read-only`), all mutating write RPCs reject cleanly with 403/permission-denied.
+    pub read_only: bool,
+}
+
+impl Default for ZoraConfig {
+    fn default() -> Self {
+        Self {
+            state_dir: PathBuf::from("/etc/zora"),
+            tmp_dir: PathBuf::from("/tmp"),
+            wal_dir: PathBuf::from("/tmp/zora-v4-wal"),
+            wal_flush_secs: 120,
+            leases_path: PathBuf::from("/tmp/dhcp.leases"),
+            dhcp_uci_path: PathBuf::from("/etc/config/dhcp"),
+            arp_path: PathBuf::from("/proc/net/arp"),
+            conntrack_path: PathBuf::from("/proc/net/nf_conntrack"),
+            wg_conf_path: PathBuf::from("/etc/wg-home/wg0.conf"),
+            wg_sb_conf_path: PathBuf::from("/etc/wg-home/config.json"),
+            wg_sock_path: PathBuf::from("/var/run/wireguard/wg0.sock"),
+            rule_file: PathBuf::from("/usr/share/nftables.d/ruleset-post/90-zora-block.nft"),
+            dispatcher_uc_path: PathBuf::from("/usr/share/ucode/luci/dispatcher.uc"),
+            uci_dir: PathBuf::from("/etc/config"),
+            run_nft_selfcheck: true,
+            read_only: false,
+        }
+    }
+}
+
+/// Core M1 read-only RPC dispatcher serving both `zora-ubus` (`zora.v4`) and `zora-api` (`:9530`).
+pub struct ZoraDispatcher {
+    pub(crate) cfg: ZoraConfig,
+    pub(crate) cache: JsonFileCache,
+    pub(crate) summaries: SummaryCache,
+    pub(crate) honk: HonkClient,
+    pub(crate) geoip: Arc<GeoIpManager>,
+    pub(crate) ebpf: Arc<EbpfRuntime>,
+    pub(crate) wal: WalStore,
+    pub(crate) snapshots: SnapshotHub,
+    pub(crate) flow_rates: FlowRateTracker,
+    pub(crate) flow_rates_2s: Mutex<HashMap<String, FlowRate2s>>,
+    pub(crate) stun_cache: Mutex<Option<(Instant, Value)>>,
+    pub(crate) update_cache: Mutex<Option<(Instant, Value)>>,
+    pub(crate) cpu_prev: Mutex<Option<(u64, u64, f64)>>,
+    pub(crate) scheduler_running: Arc<AtomicBool>,
+    pub(crate) logread_alive: Arc<AtomicBool>,
+    pub(crate) dns_fallback_active: Arc<AtomicBool>,
+    pub(crate) autodirect_inflight: Arc<AtomicBool>,
+    pub(crate) geoip_dl_inflight: Arc<AtomicBool>,
+    pub(crate) final_watch_mem: Mutex<FinalWatchMem>,
+    pub(crate) dns_log: Arc<Mutex<PersistentRingLog<DnsLogEntry>>>,
+    pub(crate) flow_log: Arc<Mutex<PersistentRingLog<FlowLogEntry>>>,
+    pub(crate) active_flows_meta: Mutex<HashMap<String, ActiveFlowMeta>>,
+    pub snapshot_ring: Arc<Mutex<VecDeque<crate::timeslice::TickSnapshot>>>,
+    pub(crate) snapshot_2s_cap: AtomicUsize,
+    pub(crate) minute_slice_ring: Arc<Mutex<crate::timeslice::MinuteSliceRing>>,
+    pub(crate) blocked_domains_cache: Mutex<BlockedDomainsCache>,
+    pub(crate) dnshits_mem: Mutex<DnsHitsMem>,
+    pub(crate) honk_pending_mem: Mutex<HashMap<String, HonkPendingFlow>>,
+    pub(crate) last_watermark_evict_ts: AtomicU64,
+    pub(crate) last_timeslice_archive_ts: AtomicU64,
+    pub(crate) last_presence_sample_mono: AtomicU64,
+    pub(crate) last_presence_ckpt_mono: AtomicU64,
+    pub(crate) last_wan_pulse_mono: AtomicU64,
+    pub(crate) last_wan_pulse_ckpt_mono: AtomicU64,
+    pub(crate) last_wan_pulse_mins_ckpt_mono: AtomicU64,
+    pub(crate) last_login_log_ckpt_mono: AtomicU64,
+    pub(crate) last_tick_ok_mono: AtomicU64,
+    pub(crate) ckpt_flush_mono: Mutex<HashMap<String, u64>>,
+    pub(crate) alert_cooldown_mono: Mutex<HashMap<String, u64>>,
+    pub(crate) presence_seen_mono: Mutex<HashMap<String, u64>>,
+    pub(crate) bruteforce_hits_mono: Mutex<VecDeque<(u64, String)>>,
+    pub(crate) feed_err_backoff_mono: Mutex<HashMap<String, u64>>,
+    /// In-process monotonic deadlines (`mono_secs`) guarding pre-NTP temporary bans
+    /// and adblock pauses against premature expiry when NTP jumps wall clock +56 years.
+    pub(crate) temp_ban_mono_until: Mutex<HashMap<String, u64>>,
+    pub(crate) adblock_pause_mono_until: AtomicU64,
+    pub(crate) honk_pending_legacy_cleaned: AtomicBool,
+    /// Pure-RAM honkpoll state: seen/ct/wan baselines + live rates/ring.
+    pub(crate) traffic_ram: Mutex<TrafficRamState>,
+    /// Long-term SQLite WAL history engine (None in --read-only when no DB exists).
+    pub(crate) history_db: Arc<Mutex<Option<crate::history_db::HistoryDb>>>,
+    /// Monotonic epoch seconds of the last history.db batched checkpoint.
+    pub(crate) last_history_db_flush_ts: AtomicU64,
+    /// Active history.db path (default `<state_dir>/history.db` or policy override).
+    pub(crate) history_db_path: std::sync::RwLock<PathBuf>,
+    /// True once `history.db` imported legacy JSON (`meta.json_imported_v1=1`): JSON history dual-writes stop.
+    pub(crate) sqlite_only_history: AtomicBool,
+    /// Cached total RAM MB sampled once at startup (never re-read on hot paths).
+    pub(crate) mem_total_mb: AtomicU64,
+    /// Cached adaptive StorageTier code (0=tiny, 1=balanced, 2=archive).
+    pub(crate) storage_tier_code: AtomicU8,
+    /// Cached supports-on-demand-1s flag derived from tier + read_only.
+    pub(crate) supports_1s_cached: AtomicBool,
+    /// Monotonic seconds of the last storage-tier refresh.
+    pub(crate) last_tier_refresh_ts: AtomicU64,
+    /// Async serializer preventing overlapping `rpc_honkpoll` executions from racing on RAM baselines.
+    pub(crate) honkpoll_lock: tokio::sync::Mutex<()>,
+    /// Monotonic milliseconds of the last active 1s live-sampling demand.
+    pub(crate) last_1s_demand_ms: AtomicU64,
+    /// Monotonic anchor for sub-second sample dt and demand TTL math.
+    pub(crate) started_at: Instant,
+    /// High-churn SQLite logs.db + BlobStore bridge (tier-aware).
+    pub(crate) logs_bridge: Arc<crate::logs_bridge::LogsBridge>,
+    /// Opaque device identity, shared-MAC detector, and reversible merge resolver.
+    pub(crate) device_resolver: Mutex<zora_device_id::DeviceResolver>,
+    /// Linux ctnetlink primary flow counter collector with graceful procfs fallback.
+    pub(crate) ctnetlink: Mutex<crate::ctnetlink_bridge::CtNetlinkBridge>,
+    /// Fixed module broker hosting built-in L1 modules (AutoDirect) and supervised L2 UDS modules.
+    pub(crate) module_broker: Arc<crate::module_broker::ModuleBroker>,
+}
+
+impl ZoraDispatcher {
+    pub fn new(cfg: ZoraConfig, geoip: Arc<GeoIpManager>, ebpf: Arc<EbpfRuntime>) -> Self {
+        let cache = JsonFileCache::new();
+        let summaries = SummaryCache::new();
+        let honk = HonkClient::new(cfg.state_dir.clone(), cfg.tmp_dir.clone(), cache.clone());
+        let (wal, replay) = WalStore::open(WalConfig {
+            dir: cfg.wal_dir.clone(),
+            flush_secs: cfg.wal_flush_secs,
+            compact_bytes: WAL_COMPACT_BYTES,
+        });
+        let restored_dns = replay.dns_entries.len();
+        for rec in replay.dns_entries {
+            ebpf.restore_dns_sample(DnsSample {
+                ip: rec.ip,
+                host: rec.host,
+                cnames: rec.cnames,
+                ts: rec.ts,
+                ifindex: rec.ifindex,
+            });
+        }
+        if replay.recovered_records > 0 || replay.truncated_tail_bytes > 0 {
+            info!(
+                dir = %cfg.wal_dir.display(),
+                recovered_records = replay.recovered_records,
+                restored_dns,
+                truncated_tail_bytes = replay.truncated_tail_bytes,
+                "replayed crash-safe Delta WAL on startup"
+            );
+        }
+        let mem_mb = read_meminfo().total_mb;
+        let sp = read_storage_policy_for_mem(&cfg.state_dir, mem_mb);
+        let dns_log = Arc::new(Mutex::new(PersistentRingLog::open(
+            cfg.tmp_dir.join("zora-dns-log.jsonl"),
+            cfg.state_dir.join("dns-log.jsonl"),
+            sp.dns_log_max_rows as usize,
+        )));
+        let flow_log = Arc::new(Mutex::new(PersistentRingLog::open(
+            cfg.tmp_dir.join("zora-flow-log.jsonl"),
+            cfg.state_dir.join("flow-log.jsonl"),
+            sp.flow_log_max_rows as usize,
+        )));
+        let snap_2s_cap = snapshot_2s_cap(sp.timeslice_2s_minutes);
+        let minute_slice_ring = Arc::new(Mutex::new(
+            crate::timeslice::MinuteSliceRing::load_tmpfs_with_bucket(
+                &cfg.tmp_dir.join("zora-timeslice-1m.json"),
+                crate::timeslice::effective_minute_ring_cap_for_bucket(
+                    sp.timeslice_1m_hours as u32,
+                    sp.timeslice_archive_days as u32,
+                    sp.timeslice_bucket_sec,
+                ),
+                sp.timeslice_1m_max_flows as usize,
+                sp.timeslice_bucket_sec,
+            ),
+        ));
+        let mut traffic_ram = TrafficRamState::default();
+        let now_sec = now_unix_secs();
+        if let Some(live) =
+            read_json_typed::<TrafficLiveSlim>(&cfg.tmp_dir.join("zora-traffic-live.json"))
+                .and_then(|l| l.normalize_fresh_seed(now_sec))
+        {
+            traffic_ram.live = live;
+        }
+        let mut history_db = None;
+        let history_path = crate::state::resolve_history_db_path(&cfg.state_dir, &sp);
+        let startup_tier = crate::state::classify_storage_tier(
+            mem_mb,
+            crate::state::free_mb_for_path(&history_path),
+        );
+        if !cfg.read_only {
+            match crate::history_db::HistoryDb::open_writable_for_tier(&history_path, startup_tier) {
+                Ok(mut db) => {
+                    if let Err(e) = db.import_json_if_needed(&cfg.state_dir, &cfg.tmp_dir, now_sec)
+                    {
+                        warn!(error = %e, "history.db JSON import failed");
+                    }
+                    if let Err(e) = db.apply_retention(now_sec, &sp) {
+                        warn!(error = %e, "history.db startup retention failed");
+                    }
+                    history_db = Some(db);
+                }
+                Err(e) => warn!(error = %e, "history.db open failed"),
+            }
+        } else if history_path.is_file() {
+            history_db = crate::history_db::HistoryDb::open_read_only_existing(&history_path);
+        }
+        let sqlite_only = history_db
+            .as_ref()
+            .map(|db| db.sqlite_only_enabled())
+            .unwrap_or(false);
+        let startup_supports_1s =
+            !cfg.read_only && startup_tier != crate::state::StorageTier::Tiny;
+        let startup_tier_code = Self::encode_storage_tier(startup_tier);
+        let history_dir = history_path
+            .parent()
+            .unwrap_or(&cfg.state_dir)
+            .to_path_buf();
+        let logs_bridge = Arc::new(crate::logs_bridge::LogsBridge::open(
+            startup_tier,
+            &history_dir,
+            &cfg.tmp_dir,
+            cfg.read_only,
+        ));
+        let mut device_resolver = zora_device_id::DeviceResolver::new();
+        if let Some(ref db) = history_db {
+            let aliases = db.load_device_aliases();
+            crate::device_id_bridge::hydrate_aliases(&mut device_resolver, &aliases);
+        }
+        let ctnetlink = crate::ctnetlink_bridge::CtNetlinkBridge::new(
+            cfg.run_nft_selfcheck && cfg.conntrack_path == Path::new("/proc/net/nf_conntrack"),
+        );
+        let module_broker = Arc::new(crate::module_broker::ModuleBroker::new(
+            cfg.state_dir.clone(),
+            cfg.tmp_dir.clone(),
+            cfg.read_only,
+        ));
+        let disp = Self {
+            cfg,
+            cache,
+            summaries,
+            honk,
+            geoip,
+            ebpf,
+            wal,
+            snapshots: SnapshotHub::new(),
+            flow_rates: FlowRateTracker::default(),
+            flow_rates_2s: Mutex::new(HashMap::new()),
+            stun_cache: Mutex::new(None),
+            update_cache: Mutex::new(None),
+            cpu_prev: Mutex::new(None),
+            scheduler_running: Arc::new(AtomicBool::new(false)),
+            logread_alive: Arc::new(AtomicBool::new(false)),
+            dns_fallback_active: Arc::new(AtomicBool::new(false)),
+            autodirect_inflight: Arc::new(AtomicBool::new(false)),
+            geoip_dl_inflight: Arc::new(AtomicBool::new(false)),
+            final_watch_mem: Mutex::new(FinalWatchMem::default()),
+            dns_log,
+            flow_log,
+            active_flows_meta: Mutex::new(HashMap::new()),
+            snapshot_ring: Arc::new(Mutex::new(VecDeque::with_capacity(snap_2s_cap.min(256)))),
+            snapshot_2s_cap: AtomicUsize::new(snap_2s_cap),
+            minute_slice_ring,
+            blocked_domains_cache: Mutex::new(BlockedDomainsCache::default()),
+            dnshits_mem: Mutex::new(DnsHitsMem::default()),
+            honk_pending_mem: Mutex::new(HashMap::new()),
+            last_watermark_evict_ts: AtomicU64::new(0),
+            last_timeslice_archive_ts: AtomicU64::new(0),
+            last_presence_sample_mono: AtomicU64::new(0),
+            last_presence_ckpt_mono: AtomicU64::new(0),
+            last_wan_pulse_mono: AtomicU64::new(0),
+            last_wan_pulse_ckpt_mono: AtomicU64::new(0),
+            last_wan_pulse_mins_ckpt_mono: AtomicU64::new(0),
+            last_login_log_ckpt_mono: AtomicU64::new(0),
+            last_tick_ok_mono: AtomicU64::new(0),
+            ckpt_flush_mono: Mutex::new(HashMap::new()),
+            alert_cooldown_mono: Mutex::new(HashMap::new()),
+            presence_seen_mono: Mutex::new(HashMap::new()),
+            bruteforce_hits_mono: Mutex::new(VecDeque::new()),
+            feed_err_backoff_mono: Mutex::new(HashMap::new()),
+            temp_ban_mono_until: Mutex::new(HashMap::new()),
+            adblock_pause_mono_until: AtomicU64::new(0),
+            honk_pending_legacy_cleaned: AtomicBool::new(false),
+            traffic_ram: Mutex::new(traffic_ram),
+            history_db: Arc::new(Mutex::new(history_db)),
+            last_history_db_flush_ts: AtomicU64::new(1),
+            history_db_path: std::sync::RwLock::new(history_path),
+            sqlite_only_history: AtomicBool::new(sqlite_only),
+            mem_total_mb: AtomicU64::new(mem_mb),
+            storage_tier_code: AtomicU8::new(startup_tier_code),
+            supports_1s_cached: AtomicBool::new(startup_supports_1s),
+            last_tier_refresh_ts: AtomicU64::new(1),
+            honkpoll_lock: tokio::sync::Mutex::new(()),
+            last_1s_demand_ms: AtomicU64::new(0),
+            started_at: Instant::now(),
+            logs_bridge,
+            device_resolver: Mutex::new(device_resolver),
+            ctnetlink: Mutex::new(ctnetlink),
+            module_broker,
+        };
+        if sqlite_only && !disp.cfg.read_only {
+            disp.restore_sqlite_only_hot_state(now_sec);
+        }
+        disp
+    }
+
+    pub(crate) fn sqlite_only_history(&self) -> bool {
+        self.sqlite_only_history.load(Ordering::Acquire)
+    }
+
+    /// Active history.db path currently opened by this dispatcher.
+    pub(crate) fn active_history_db_path(&self) -> PathBuf {
+        self.history_db_path
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Effective configured history.db path (policy override validated, else state default).
+    pub(crate) fn configured_history_db_path(&self) -> PathBuf {
+        let pol = crate::state::read_storage_policy(&self.cfg.state_dir);
+        crate::state::resolve_history_db_path(&self.cfg.state_dir, &pol)
+    }
+
+    fn decode_storage_tier(code: u8) -> crate::state::StorageTier {
+        match code {
+            0 => crate::state::StorageTier::Tiny,
+            2 => crate::state::StorageTier::Archive,
+            _ => crate::state::StorageTier::Balanced,
+        }
+    }
+
+    fn encode_storage_tier(tier: crate::state::StorageTier) -> u8 {
+        match tier {
+            crate::state::StorageTier::Tiny => 0,
+            crate::state::StorageTier::Balanced => 1,
+            crate::state::StorageTier::Archive => 2,
+        }
+    }
+
+    /// Store a refreshed adaptive tier and derived 1s-sampling capability.
+    pub(crate) fn set_storage_tier_cached(&self, tier: crate::state::StorageTier) {
+        self.storage_tier_code
+            .store(Self::encode_storage_tier(tier), Ordering::Release);
+        self.supports_1s_cached.store(
+            !self.cfg.read_only && tier != crate::state::StorageTier::Tiny,
+            Ordering::Release,
+        );
+        self.last_tier_refresh_ts
+            .store(self.mono_secs(), Ordering::Release);
+    }
+
+    /// Refresh tier cache at most once per 60s monotonic (or immediately when `force` is true).
+    pub(crate) fn refresh_storage_tier_cache(&self, force: bool, path_override: Option<&Path>) {
+        let mono_now = self.mono_secs();
+        let last = self.last_tier_refresh_ts.load(Ordering::Acquire);
+        if !force && last > 0 && mono_now.saturating_sub(last) < 60 {
+            return;
+        }
+        let path = path_override
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.configured_history_db_path());
+        let mem_mb = self.mem_total_mb.load(Ordering::Acquire);
+        let free_mb = crate::state::free_mb_for_path(&path);
+        let tier = crate::state::classify_storage_tier(mem_mb, free_mb);
+        self.set_storage_tier_cached(tier);
+    }
+
+    /// Adaptive storage tier from cached RAM + free space on the history.db mount.
+    pub(crate) fn storage_tier(&self) -> &'static str {
+        Self::decode_storage_tier(self.storage_tier_code.load(Ordering::Acquire)).as_str()
+    }
+
+    /// 1s live sampling requires writable non-readonly dispatcher and is disabled on tiny tier
+    /// to avoid the 2x snapshot ring expansion. Reads the cached tier flag (zero disk/procfs).
+    pub(crate) fn supports_1s_sampling(&self) -> bool {
+        self.supports_1s_cached.load(Ordering::Acquire)
+    }
+
+    /// Shared snapshot-ring limits: only `max_frames` doubles for 1s sampling;
+    /// `retain_secs` is always the full 2-second frame window (`cap_2s * 2s`).
+    pub(crate) fn snapshot_ring_limits(&self, cap_2s: usize) -> (usize, u64) {
+        let max_frames = if self.supports_1s_sampling() {
+            cap_2s.saturating_mul(2)
+        } else {
+            cap_2s
+        };
+        (max_frames, cap_2s.saturating_mul(2) as u64)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_storage_tier_for_test(&self, tier: crate::state::StorageTier) {
+        self.set_storage_tier_cached(tier);
+    }
+
+    pub fn with_defaults(geoip: Arc<GeoIpManager>, ebpf: Arc<EbpfRuntime>) -> Self {
+        Self::new(ZoraConfig::default(), geoip, ebpf)
+    }
+
+    /// Returns `true` while the in-process writable Tokio background scheduler loop is active.
+    pub fn scheduler_running(&self) -> bool {
+        self.scheduler_running.load(Ordering::Acquire)
+    }
+
+    /// Returns `true` while the in-process `logread -f` brute-force watcher child is alive.
+    pub fn logread_alive(&self) -> bool {
+        self.logread_alive.load(Ordering::Acquire)
+    }
+
+    /// Returns `true` while the non-eBPF pure-Rust `AF_PACKET` passive DNS fallback is active.
+    pub fn dns_fallback_active(&self) -> bool {
+        self.dns_fallback_active.load(Ordering::Acquire)
+    }
+
+    /// Monotonic milliseconds since this dispatcher was constructed, strictly `>= 1`
+    /// so `0` remains a clean "never set" sentinel immune to wall-clock NTP jumps.
+    pub(crate) fn mono_ms(&self) -> u64 {
+        self.started_at
+            .elapsed()
+            .as_millis()
+            .min((u64::MAX - 1) as u128) as u64
+            + 1
+    }
+
+    /// Monotonic seconds since this dispatcher was constructed, strictly `>= 1`.
+    pub(crate) fn mono_secs(&self) -> u64 {
+        self.started_at.elapsed().as_secs().saturating_add(1)
+    }
+
+    /// Monotonic freshness check for the in-RAM live traffic sample.
+    /// Once an in-process sample has run (`last_sample_ms.is_some()`), freshness is
+    /// evaluated strictly on monotonic time (immune to +56y / backward NTP jumps).
+    pub(crate) fn is_live_traffic_fresh_at(
+        &self,
+        wall_now: u64,
+        mono_ms: u64,
+        max_age_sec: u64,
+    ) -> bool {
+        let ram = self.traffic_ram.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(last_ms) = ram.last_sample_ms {
+            mono_ms >= last_ms && mono_ms - last_ms <= max_age_sec.saturating_mul(1000)
+        } else {
+            ram.live.ts > 0 && wall_now.abs_diff(ram.live.ts) <= max_age_sec
+        }
+    }
+
+    /// Mark an active 1s live-sampling demand at the current monotonic instant.
+    pub(crate) fn note_1s_demand(&self) {
+        self.note_1s_demand_at(self.mono_ms());
+    }
+
+    pub(crate) fn note_1s_demand_at(&self, now_ms: u64) {
+        self.last_1s_demand_ms.store(now_ms.max(1), Ordering::Release);
+    }
+
+    pub(crate) fn is_1s_demand_active(&self) -> bool {
+        self.is_1s_demand_active_at(self.mono_ms())
+    }
+
+    pub(crate) fn is_1s_demand_active_at(&self, now_ms: u64) -> bool {
+        let last = self.last_1s_demand_ms.load(Ordering::Acquire);
+        last > 0 && now_ms.saturating_sub(last) <= LIVE_1S_DEMAND_TTL_MS
+    }
+
+    /// Actual scheduler sample cadence at a given monotonic instant: 1s while demanded, else 2s.
+    #[cfg(test)]
+    pub(crate) fn active_live_sample_sec_at(&self, now_ms: u64) -> u64 {
+        if self.is_1s_demand_active_at(now_ms) {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Actual scheduler sample cadence right now: 1s while a subscriber demands it, else 2s.
+    pub(crate) fn active_live_sample_sec(&self) -> u64 {
+        if self.is_1s_demand_active() {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Return the authoritative live traffic snapshot from RAM (lazy-seeding from an existing
+    /// tmpfs snapshot only when RAM has never been populated, e.g. offline tests or a fresh boot).
+    pub(crate) fn current_live_traffic(&self) -> TrafficLiveSlim {
+        let disk_path = self.tmp_path("zora-traffic-live.json");
+        let mut ram = self
+            .traffic_ram
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if ram.live.ts == 0
+            && ram.live.bps.is_empty()
+            && ram.live.conns.is_empty()
+            && ram.live.ring.is_empty()
+        {
+            if let Some(live) = read_json_typed::<TrafficLiveSlim>(&disk_path)
+                .and_then(|l| l.normalize_fresh_seed(now_unix_secs()))
+            {
+                ram.live = live;
+            }
+        }
+        ram.live.clone()
+    }
+
+    /// Flush the current in-RAM live traffic snapshot to `/tmp/zora-traffic-live.json`
+    /// for external inspectors. Throttling is enforced by callers; this method always writes.
+    pub(crate) fn flush_live_traffic_snapshot(&self) -> bool {
+        if self.cfg.read_only {
+            return false;
+        }
+        let path = self.tmp_path("zora-traffic-live.json");
+        let doc = {
+            let ram = self
+                .traffic_ram
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if ram.live.ts == 0
+                && ram.live.bps.is_empty()
+                && ram.live.conns.is_empty()
+                && ram.live.ring.is_empty()
+            {
+                return false;
+            }
+            serde_json::to_value(&ram.live).unwrap_or(Value::Null)
+        };
+        if write_json_atomic(&path, &doc, 0o644).is_ok() {
+            self.cache.invalidate(&path);
+            let now_ms = self.mono_ms();
+            let mut ram = self
+                .traffic_ram
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            ram.last_live_snapshot_write_ms = now_ms;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Replace the in-RAM capped-client set and mirror the live snapshot when it changed.
+    pub(crate) fn replace_live_capped_set(
+        &self,
+        capped: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        let _ = self.current_live_traffic();
+        let new_map: HashMap<String, bool> =
+            capped.iter().map(|ip| (ip.clone(), true)).collect();
+        let changed = {
+            let mut ram = self
+                .traffic_ram
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if ram.live.capped == new_map {
+                false
+            } else {
+                ram.live.capped = new_map;
+                ram.generation = ram.generation.wrapping_add(1);
+                true
+            }
+        };
+        if changed {
+            self.flush_live_traffic_snapshot();
+        }
+        changed
+    }
+
+    pub(crate) fn clear_live_capped_ip(&self, ip: &str) {
+        let _ = self.current_live_traffic();
+        let removed = {
+            let mut ram = self
+                .traffic_ram
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let removed = ram.live.capped.remove(ip).is_some();
+            if removed {
+                ram.generation = ram.generation.wrapping_add(1);
+            }
+            removed
+        };
+        if removed {
+            self.flush_live_traffic_snapshot();
+        }
+    }
+
+    /// Reset pure-RAM traffic state (used by `trafficreset`).
+    pub(crate) fn reset_traffic_ram_state(&self) {
+        let mut ram = self
+            .traffic_ram
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        ram.seen.clear();
+        ram.ct.clear();
+        ram.wan = None;
+        ram.live = TrafficLiveSlim::default();
+        ram.last_sample_ms = None;
+        ram.last_live_snapshot_write_ms = 0;
+        ram.generation = ram.generation.wrapping_add(1);
+        ram.reset_epoch = ram.reset_epoch.wrapping_add(1);
+        drop(ram);
+        self.flow_rates_2s
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.honk_pending_mem
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// True when the SQLite history engine is available (writable, or read-only existing DB).
+    pub(crate) fn history_db_active(&self) -> bool {
+        self.history_db
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false)
+    }
+
+    /// Effective app hourly retention: lifted to 90 days when SQLite history is active.
+    pub(crate) fn app_hourly_keep_days(&self, app_days: u64) -> usize {
+        crate::state::app_hourly_keep_days_with_sqlite(app_days, self.history_db_active())
+    }
+
+    /// Flush pending telemetry to SQLite in one batched transaction (unit-test sync helper).
+    #[cfg(test)]
+    pub(crate) fn flush_history_db(&self, now: u64, force: bool) {
+        self.flush_history_db_with_mono(now, now, force);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn flush_history_db_with_mono(&self, wall_now: u64, mono_now: u64, force: bool) {
+        if self.cfg.read_only {
+            return;
+        }
+        let last = self.last_history_db_flush_ts.load(Ordering::Acquire);
+        if !force && last > 0 && mono_now.saturating_sub(last) < 900 {
+            return;
+        }
+        let policy = crate::state::read_storage_policy(&self.cfg.state_dir);
+        let sqlite_only = self.sqlite_only_history();
+        let payload = if sqlite_only {
+            Some(self.build_sqlite_only_flush_payload())
+        } else {
+            None
+        };
+        let mut guard = self
+            .history_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(db) = guard.as_mut() {
+            let res = if let Some(payload) = payload {
+                db.flush_checkpoint_payload(payload, wall_now, &policy, force)
+            } else {
+                db.flush_checkpoint(&self.cfg.state_dir, &self.cfg.tmp_dir, wall_now, &policy, force)
+            };
+            match res {
+                Ok(()) => {
+                    self.last_history_db_flush_ts
+                        .store(mono_now.max(1), Ordering::Release);
+                }
+                Err(e) => warn!(error = %e, "history.db checkpoint failed"),
+            }
+        }
+    }
+
+    /// Offload batched SQLite checkpoint (and shutdown TRUNCATE + incremental_vacuum)
+    /// to Tokio's blocking pool so the 2-thread async worker pool never stalls.
+    pub(crate) async fn flush_history_db_async(&self, wall_now: u64, mono_now: u64, force: bool) {
+        if self.cfg.read_only {
+            return;
+        }
+        let last = self.last_history_db_flush_ts.load(Ordering::Acquire);
+        if !force && last > 0 && mono_now.saturating_sub(last) < 900 {
+            return;
+        }
+        let db_arc = Arc::clone(&self.history_db);
+        let state_dir = self.cfg.state_dir.clone();
+        let tmp_dir = self.cfg.tmp_dir.clone();
+        let sqlite_only = self.sqlite_only_history();
+        let payload = if sqlite_only {
+            Some(self.build_sqlite_only_flush_payload())
+        } else {
+            None
+        };
+        let res = tokio::task::spawn_blocking(move || {
+            let policy = crate::state::read_storage_policy(&state_dir);
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                let r = if let Some(payload) = payload {
+                    db.flush_checkpoint_payload(payload, wall_now, &policy, force)
+                } else {
+                    db.flush_checkpoint(&state_dir, &tmp_dir, wall_now, &policy, force)
+                };
+                r.map(|()| true)
+            } else {
+                Ok(false)
+            }
+        })
+        .await;
+        match res {
+            Ok(Ok(true)) => {
+                self.last_history_db_flush_ts
+                    .store(mono_now.max(1), Ordering::Release);
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(e)) => warn!(error = %e, "history.db checkpoint failed"),
+            Err(e) => warn!(error = %e, "history.db checkpoint blocking task failed"),
+        }
+    }
+
+    /// Offload SQLite retention pruning + incremental_vacuum to Tokio's blocking pool.
+    pub(crate) async fn apply_history_db_retention_async(
+        &self,
+        now: u64,
+        policy: crate::state::StoragePolicy,
+    ) {
+        if self.cfg.read_only {
+            return;
+        }
+        let db_arc = Arc::clone(&self.history_db);
+        let res = tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                db.apply_retention(now, &policy)
+            } else {
+                Ok(())
+            }
+        })
+        .await;
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => warn!(error = %e, "history.db retention failed"),
+            Err(e) => warn!(error = %e, "history.db retention blocking task failed"),
+        }
+    }
+
+    /// Offload SQLite table clear + WAL TRUNCATE + VACUUM to Tokio's blocking pool.
+    pub(crate) async fn clear_history_db_target_async(&self, target: &str) -> u64 {
+        if self.cfg.read_only {
+            return 0;
+        }
+        let db_arc = Arc::clone(&self.history_db);
+        let target = target.to_string();
+        match tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                db.clear_target(&target).unwrap_or(0)
+            } else {
+                0
+            }
+        })
+        .await
+        {
+            Ok(freed) => freed,
+            Err(e) => {
+                warn!(error = %e, "history.db clear blocking task failed");
+                0
+            }
+        }
+    }
+
+    pub(crate) async fn history_delete_app(&self, name: &str) {
+        if self.cfg.read_only || name.is_empty() {
+            return;
+        }
+        let db_arc = Arc::clone(&self.history_db);
+        let name = name.to_string();
+        let log_name = name.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                db.delete_app(&name)
+            } else {
+                Ok(())
+            }
+        })
+        .await;
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => warn!(error = %e, app = %log_name, "history.db delete_app failed"),
+            Err(e) => {
+                warn!(error = %e, app = %log_name, "history.db delete_app blocking task failed")
+            }
+        }
+    }
+
+    pub(crate) async fn history_rename_app(&self, old: &str, new: &str) {
+        if self.cfg.read_only || old.is_empty() || new.is_empty() || old == new {
+            return;
+        }
+        let db_arc = Arc::clone(&self.history_db);
+        let old = old.to_string();
+        let new = new.to_string();
+        let log_old = old.clone();
+        let log_new = new.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                db.rename_app(&old, &new)
+            } else {
+                Ok(())
+            }
+        })
+        .await;
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                warn!(error = %e, old = %log_old, new = %log_new, "history.db rename_app failed")
+            }
+            Err(e) => {
+                warn!(error = %e, old = %log_old, new = %log_new, "history.db rename_app blocking task failed")
+            }
+        }
+    }
+
+    /// Atomically migrate the live SQLite history DB to `target` and write the new
+    /// `storage_policy.json` value while holding `self.history_db` for the entire
+    /// vacuum -> target/sidecar swap -> open_writable -> Option swap sequence.
+    /// On failure the old DB remains active and the policy file keeps its old value.
+    pub(crate) async fn migrate_history_db_async(
+        &self,
+        target: &Path,
+        policy_path: &Path,
+        new_policy_val: &Value,
+        old_policy_val: &Value,
+    ) -> Result<bool, String> {
+        fn restore_target(
+            target: &Path,
+            installed_new: bool,
+            backup_main: &Option<PathBuf>,
+            backup_wal: &Option<PathBuf>,
+            backup_shm: &Option<PathBuf>,
+            target_preexisted: bool,
+            old_present: bool,
+        ) {
+            let target_wal = PathBuf::from(format!("{}-wal", target.display()));
+            let target_shm = PathBuf::from(format!("{}-shm", target.display()));
+            if installed_new {
+                let _ = fs::remove_file(target);
+                let _ = fs::remove_file(&target_wal);
+                let _ = fs::remove_file(&target_shm);
+            }
+            if let Some(b) = backup_main {
+                let _ = fs::rename(b, target);
+            }
+            if let Some(b) = backup_wal {
+                let _ = fs::rename(b, &target_wal);
+            }
+            if let Some(b) = backup_shm {
+                let _ = fs::rename(b, &target_shm);
+            }
+            if !old_present && !target_preexisted && !installed_new {
+                let _ = fs::remove_file(target);
+                let _ = fs::remove_file(&target_wal);
+                let _ = fs::remove_file(&target_shm);
+            }
+        }
+
+        let db_arc = Arc::clone(&self.history_db);
+        let target_owned = target.to_path_buf();
+        let target_for_swap = target_owned.clone();
+        let policy_path = policy_path.to_path_buf();
+        let new_policy_val = new_policy_val.clone();
+        let old_policy_val = old_policy_val.clone();
+        let res = tokio::task::spawn_blocking(
+            move || -> Result<bool, String> {
+                let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+                let old_present = guard.is_some();
+                let target_preexisted = target_owned.exists();
+                let ts = now_unix_secs();
+                let mut backup_main: Option<PathBuf> = None;
+                let mut backup_wal: Option<PathBuf> = None;
+                let mut backup_shm: Option<PathBuf> = None;
+                let mut installed_new = false;
+
+                if old_present {
+                    let mut temp =
+                        PathBuf::from(format!("{}.migrate.tmp.{}", target_owned.display(), ts));
+                    let mut n = 1u64;
+                    while temp.exists()
+                        || PathBuf::from(format!("{}-wal", temp.display())).exists()
+                        || PathBuf::from(format!("{}-shm", temp.display())).exists()
+                    {
+                        temp = PathBuf::from(format!(
+                            "{}.migrate.tmp.{}.{}",
+                            target_owned.display(),
+                            ts,
+                            n
+                        ));
+                        n += 1;
+                    }
+                    let db = guard.as_mut().expect("old_present checked");
+                    if let Err(e) = db.vacuum_into(&temp) {
+                        let _ = fs::remove_file(&temp);
+                        return Err(e);
+                    }
+
+                    if target_owned.exists() {
+                        let mut backup = PathBuf::from(format!(
+                            "{}.bak.{}",
+                            target_owned.display(),
+                            ts
+                        ));
+                        let mut n = 1u64;
+                        while backup.exists()
+                            || PathBuf::from(format!("{}-wal", backup.display())).exists()
+                            || PathBuf::from(format!("{}-shm", backup.display())).exists()
+                        {
+                            backup = PathBuf::from(format!(
+                                "{}.bak.{}.{}",
+                                target_owned.display(),
+                                ts,
+                                n
+                            ));
+                            n += 1;
+                        }
+                        if let Err(e) = fs::rename(&target_owned, &backup) {
+                            let _ = fs::remove_file(&temp);
+                            return Err(format!(
+                                "cannot back up existing target history.db: {e}"
+                            ));
+                        }
+                        backup_main = Some(backup.clone());
+                        for suffix in ["-wal", "-shm"] {
+                            let src = PathBuf::from(format!(
+                                "{}{}",
+                                target_owned.display(),
+                                suffix
+                            ));
+                            if !src.exists() {
+                                continue;
+                            }
+                            let dst = PathBuf::from(format!(
+                                "{}{}",
+                                backup.display(),
+                                suffix
+                            ));
+                            if let Err(e) = fs::rename(&src, &dst) {
+                                restore_target(
+                                    &target_owned,
+                                    installed_new,
+                                    &backup_main,
+                                    &backup_wal,
+                                    &backup_shm,
+                                    target_preexisted,
+                                    old_present,
+                                );
+                                let _ = fs::remove_file(&temp);
+                                return Err(format!(
+                                    "cannot move stale target{} sidecar aside: {e}",
+                                    suffix
+                                ));
+                            }
+                            if suffix == "-wal" {
+                                backup_wal = Some(dst);
+                            } else {
+                                backup_shm = Some(dst);
+                            }
+                        }
+                    } else {
+                        for suffix in ["-wal", "-shm"] {
+                            let src = PathBuf::from(format!(
+                                "{}{}",
+                                target_owned.display(),
+                                suffix
+                            ));
+                            if !src.exists() {
+                                continue;
+                            }
+                            if let Err(e) = fs::remove_file(&src) {
+                                restore_target(
+                                    &target_owned,
+                                    installed_new,
+                                    &backup_main,
+                                    &backup_wal,
+                                    &backup_shm,
+                                    target_preexisted,
+                                    old_present,
+                                );
+                                let _ = fs::remove_file(&temp);
+                                return Err(format!(
+                                    "cannot remove stale target{} sidecar: {e}",
+                                    suffix
+                                ));
+                            }
+                        }
+                    }
+
+                    if let Err(e) = fs::rename(&temp, &target_owned) {
+                        restore_target(
+                            &target_owned,
+                            installed_new,
+                            &backup_main,
+                            &backup_wal,
+                            &backup_shm,
+                            target_preexisted,
+                            old_present,
+                        );
+                        let _ = fs::remove_file(&temp);
+                        return Err(format!(
+                            "cannot move migrated history.db into place: {e}"
+                        ));
+                    }
+                    installed_new = true;
+                }
+
+                let target_tier = crate::state::classify_storage_tier(
+                    read_meminfo().total_mb,
+                    crate::state::free_mb_for_path(&target_owned),
+                );
+                let new_db = match crate::history_db::HistoryDb::open_writable_for_tier(
+                    &target_owned,
+                    target_tier,
+                ) {
+                    Ok(db) => db,
+                    Err(e) => {
+                        restore_target(
+                            &target_owned,
+                            installed_new,
+                            &backup_main,
+                            &backup_wal,
+                            &backup_shm,
+                            target_preexisted,
+                            old_present,
+                        );
+                        return Err(format!("cannot open migrated history.db: {e}"));
+                    }
+                };
+                let sqlite_only = new_db.sqlite_only_enabled();
+
+                if let Err(e) = write_json_atomic(&policy_path, &new_policy_val, 0o644) {
+                    drop(new_db);
+                    restore_target(
+                        &target_owned,
+                        installed_new,
+                        &backup_main,
+                        &backup_wal,
+                        &backup_shm,
+                        target_preexisted,
+                        old_present,
+                    );
+                    let _ = write_json_atomic(&policy_path, &old_policy_val, 0o644);
+                    return Err(format!("save failed: {e}"));
+                }
+
+                let old_db = guard.replace(new_db);
+                drop(old_db);
+                Ok(sqlite_only)
+            },
+        )
+        .await
+        .map_err(|e| format!("history.db migration blocking task failed: {e}"))?;
+        let sqlite_only = res?;
+        {
+            let mut w = self
+                .history_db_path
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            *w = target_for_swap;
+        }
+        self.sqlite_only_history
+            .store(sqlite_only, Ordering::Release);
+        self.last_history_db_flush_ts
+            .store(self.mono_secs(), Ordering::Release);
+        Ok(sqlite_only)
+    }
+
+    /// Load the hot JSON ledger and seamlessly merge SQLite historical days/ranges without
+    /// double-counting overlapping day/hour/row keys (JSON/hot wins for each exact key).
+    pub(crate) fn load_ledger_merged_range(
+        &self,
+        today: &str,
+        start_day: Option<&str>,
+        end_day: Option<&str>,
+    ) -> crate::app_ledger::AppLedgerDoc {
+        let mut ledger = if self.sqlite_only_history() {
+            // SQLite-only: legacy JSON history files may be stale backups; never read them.
+            let mut l = crate::scheduler::appstats_memory_ledger(
+                &self.cfg.state_dir,
+                &self.cfg.tmp_dir,
+            )
+            .unwrap_or_else(|| {
+                let mut d = crate::app_ledger::AppLedgerDoc::new_v2(today);
+                d.day = today.to_string();
+                d
+            });
+            if l.day.is_empty() {
+                l.day = today.to_string();
+            }
+            l
+        } else {
+            let (mut l, _) = crate::app_ledger::load_ledger(
+                &self.tmp_path("zora-appstats.json"),
+                &self.state_path("appstats.json"),
+                &self.tmp_path("zora-devapps.json"),
+                &self.state_path("devapps.json"),
+                today,
+            );
+            if let Some(mem) =
+                crate::scheduler::appstats_memory_ledger(&self.cfg.state_dir, &self.cfg.tmp_dir)
+            {
+                crate::history_db::merge_hot_ledger(&mut l, mem);
+            }
+            l
+        };
+        let guard = self
+            .history_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(db) = guard.as_ref() {
+            let db_doc = db.load_app_ledger_range(start_day, end_day);
+            crate::history_db::merge_ledger_history(&mut ledger, db_doc);
+        }
+        ledger
+    }
+
+    /// Load the proxy ledger from hot RAM (SQLite-only) or legacy appstats JSON.
+    pub(crate) fn load_proxy_ledger_doc(&self) -> crate::app_ledger::AppLedgerDoc {
+        if self.sqlite_only_history() {
+            let mut doc = crate::scheduler::appstats_memory_ledger(
+                &self.cfg.state_dir,
+                &self.cfg.tmp_dir,
+            )
+            .unwrap_or_default();
+            if doc.proxy.is_empty()
+                && doc.node.is_empty()
+                && doc.ph.is_empty()
+                && doc.pdays.is_empty()
+            {
+                if let Ok(guard) = self.history_db.lock() {
+                    if let Some(db) = guard.as_ref() {
+                        db.load_proxy_ledger_into(&mut doc);
+                    }
+                }
+            }
+            doc
+        } else {
+            let (doc, _) = crate::app_ledger::load_ledger(
+                &self.tmp_path("zora-appstats.json"),
+                &self.state_path("appstats.json"),
+                &self.tmp_path("zora-devapps.json"),
+                &self.state_path("devapps.json"),
+                &format_local_day(now_unix_secs() as i64),
+            );
+            doc
+        }
+    }
+
+    pub(crate) fn history_db_distinct_days(&self) -> Vec<String> {
+        let guard = self
+            .history_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_ref()
+            .map(|db| db.distinct_app_days())
+            .unwrap_or_default()
+    }
+
+    /// Synchronously flush dirty kernel eBPF IP counters and DNS samples to the Delta WAL.
+    pub fn flush_wal_sync(&self, reason: &str) -> usize {
+        let stats = self.ebpf.stats();
+        let (ips, dns) = self.collect_wal_samples_from(&stats);
+        match self.wal.flush_if_dirty(&ips, &dns, reason) {
+            Ok(n) => n,
+            Err(err) => {
+                warn!(reason, error = %err, "WAL flush failed");
+                0
+            }
+        }
+    }
+
+    /// Compute pending dirty deltas and return current WAL operational status.
+    pub fn wal_status(&self) -> WalStatus {
+        let stats = self.ebpf.stats();
+        self.wal_status_with_stats(&stats)
+    }
+
+    /// Evaluate adaptive daemon memory watermarks (`state::adaptive_memory_limits_kb()`).
+    /// When VmRSS exceeds the adaptive soft watermark (160 MiB on 2 GB RAM, 96 MiB on 256–1024 MB),
+    /// flushes dirty WAL deltas and evicts non-essential read caches with cooldown protection
+    /// (120s soft / 60s hard, preserving the hot compact `blocked_domains_cache` until the
+    /// adaptive hard watermark to prevent evict->reload->evict thrashing) without ever dropping
+    /// live eBPF telemetry or WAL state. Emits `evlog` only when actual eviction runs.
+    pub fn enforce_memory_watermark(&self) -> MemoryCredibility {
+        let (rss_kb, _) = read_proc_self_memory_kb();
+        let _ = self.enforce_memory_watermark_for_rss(rss_kb, self.mono_secs());
+        let stats = self.ebpf.stats();
+        let wal_st = self.wal_status_with_stats(&stats);
+        self.build_memory_credibility(&stats, &wal_st)
+    }
+
+    /// Adaptive watermark enforcement parameterized by `(rss_kb, now_sec)` using host
+    /// MemTotal-scaled limits from [`adaptive_memory_limits_kb`]. Returns `true` only when
+    /// eviction ran, `false` when below soft limit or in cooldown.
+    pub(crate) fn enforce_memory_watermark_for_rss(&self, rss_kb: u64, now_sec: u64) -> bool {
+        let (soft_limit_kb, hard_limit_kb) = adaptive_memory_limits_kb();
+        self.enforce_memory_watermark_for_limits(rss_kb, soft_limit_kb, hard_limit_kb, now_sec)
+    }
+
+    /// Deterministic core watermark enforcement logic parameterized by
+    /// `(rss_kb, soft_limit_kb, hard_limit_kb, now_sec)`. Returns `true` when eviction ran,
+    /// `false` when below `soft_limit_kb` or within cooldown.
+    pub(crate) fn enforce_memory_watermark_for_limits(
+        &self,
+        rss_kb: u64,
+        soft_limit_kb: u64,
+        hard_limit_kb: u64,
+        now_sec: u64,
+    ) -> bool {
+        const SOFT_WATERMARK_COOLDOWN_SECS: u64 = 120;
+        const HARD_WATERMARK_COOLDOWN_SECS: u64 = 60;
+
+        if rss_kb <= soft_limit_kb {
+            return false;
+        }
+        let hard = rss_kb > hard_limit_kb;
+        let cooldown = if hard {
+            HARD_WATERMARK_COOLDOWN_SECS
+        } else {
+            SOFT_WATERMARK_COOLDOWN_SECS
+        };
+        let prev_ts = self.last_watermark_evict_ts.load(Ordering::Acquire);
+        if prev_ts > 0 && now_sec.saturating_sub(prev_ts) < cooldown {
+            debug!(
+                rss_kb,
+                soft_limit_kb,
+                hard_limit_kb,
+                hard,
+                cooldown_secs = cooldown,
+                "adaptive memory watermark eviction skipped within cooldown"
+            );
+            return false;
+        }
+        self.last_watermark_evict_ts
+            .store(now_sec.max(1), Ordering::Release);
+
+        let flushed = self.flush_wal_sync(if hard {
+            "memory_hard_watermark"
+        } else {
+            "memory_soft_watermark"
+        });
+        self.cache.clear();
+        self.snapshots.clear();
+        self.honk.clear_pool();
+        {
+            let mut g = self.stun_cache.lock().unwrap_or_else(|e| e.into_inner());
+            *g = None;
+        }
+        {
+            let mut g = self.update_cache.lock().unwrap_or_else(|e| e.into_inner());
+            *g = None;
+        }
+        // Only evict the hot compact blocked-domains cache under hard memory pressure;
+        // evicting it at the soft watermark causes immediate 2s reload thrashing on `honkpoll`.
+        if hard {
+            let mut g = self
+                .blocked_domains_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            g.stat_key = None;
+            g.snapshot = Arc::new(BlockedDomainsSnapshot::default());
+            {
+                let mut ring = self
+                    .snapshot_ring
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                crate::timeslice::resize_snapshot_ring(
+                    &mut ring,
+                    crate::timeslice::SNAPSHOT_RING_CAP,
+                );
+            }
+        }
+        let pressure = memory_pressure_label_for_limits(rss_kb, soft_limit_kb, hard_limit_kb);
+        if !self.cfg.read_only {
+            append_evlog(
+                &self.cfg.tmp_dir,
+                "warn",
+                "watermark",
+                &format!(
+                    "zorad rss={}KB exceeded soft limit {}KB (hard={}KB, pressure={})",
+                    rss_kb, soft_limit_kb, hard_limit_kb, pressure
+                ),
+            );
+        }
+        warn!(
+            rss_kb,
+            soft_limit_kb,
+            hard_limit_kb,
+            hard,
+            flushed,
+            "adaptive memory watermark exceeded; flushed WAL and cleared read caches"
+        );
+        true
+    }
+
+    fn collect_wal_samples_from(
+        &self,
+        stats: &EbpfStatsSnapshot,
+    ) -> (Vec<WalIpSample>, Vec<WalDnsSample>) {
+        let ips = stats
+            .ip_counters
+            .iter()
+            .map(|c| WalIpSample {
+                ip: c.ip.clone(),
+                family: c.family,
+                rx_bytes: c.rx_bytes,
+                tx_bytes: c.tx_bytes,
+                rx_pkts: c.rx_pkts,
+                tx_pkts: c.tx_pkts,
+            })
+            .collect();
+        let dns = self
+            .ebpf
+            .dns_snapshot(0)
+            .into_iter()
+            .map(|d| WalDnsSample {
+                ip: d.ip,
+                host: d.host,
+                cnames: d.cnames,
+                ts: d.ts,
+                ifindex: d.ifindex,
+            })
+            .collect();
+        (ips, dns)
+    }
+
+    fn wal_status_with_stats(&self, stats: &EbpfStatsSnapshot) -> WalStatus {
+        let (ips, dns) = self.collect_wal_samples_from(stats);
+        let _ = self.wal.compute_pending_deltas(&ips, &dns);
+        self.wal.status()
+    }
+
+    fn build_memory_credibility(
+        &self,
+        stats: &EbpfStatsSnapshot,
+        wal_st: &WalStatus,
+    ) -> MemoryCredibility {
+        let (rss_kb, hwm_kb) = read_proc_self_memory_kb();
+        let (soft_limit_kb, hard_limit_kb) = adaptive_memory_limits_kb();
+        MemoryCredibility {
+            rss_kb,
+            hwm_kb,
+            soft_limit_kb,
+            hard_limit_kb,
+            pressure: memory_pressure_label_for_limits(rss_kb, soft_limit_kb, hard_limit_kb)
+                .to_string(),
+            ip_map_entries: stats.ip_map_entries,
+            ip_map_capacity: stats.ip_map_capacity,
+            dns_events_dropped: stats.dns_events_dropped,
+            wal_pending_deltas: wal_st.pending_deltas,
+            wal_last_flush_ts: wal_st.last_flush_ts,
+            truncated: TelemetryTruncation {
+                ip_map: stats.ip_map_truncated || stats.ip_map_entries >= stats.ip_map_capacity,
+                dns_ringbuf: stats.dns_events_dropped > 0,
+            },
+        }
+    }
+
+    /// Returns `zora_ubus::MethodSpec` definitions for all 18 M1 ubus methods.
+    pub fn ubus_method_specs(&self) -> Vec<MethodSpec> {
+        ubus_method_specs()
+    }
+
+    pub(crate) fn state_path(&self, name: &str) -> PathBuf {
+        self.cfg.state_dir.join(name)
+    }
+
+    pub(crate) fn tmp_path(&self, name: &str) -> PathBuf {
+        self.cfg.tmp_dir.join(name)
+    }
+
+    /// Returns hot tmpfs `zora-appstats.json` when present, falling back to flash `appstats.json`.
+    pub(crate) fn appstats_read_path(&self) -> PathBuf {
+        let tmp = self.tmp_path("zora-appstats.json");
+        if tmp.exists() {
+            tmp
+        } else {
+            self.state_path("appstats.json")
+        }
+    }
+
+    /// Returns hot tmpfs `zora-login.log` when present and non-empty, falling back to flash `login.log`.
+    pub(crate) fn login_log_read_path(&self) -> PathBuf {
+        let tmp = self.tmp_path("zora-login.log");
+        if fs::metadata(&tmp)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false)
+        {
+            tmp
+        } else {
+            self.state_path("login.log")
+        }
+    }
+
+    /// Returns hot tmpfs `zora-final-seen.json` when present, falling back to flash `final_seen.json`.
+    pub(crate) fn final_seen_read_path(&self) -> PathBuf {
+        let tmp = self.tmp_path("zora-final-seen.json");
+        if tmp.exists() {
+            tmp
+        } else {
+            self.state_path("final_seen.json")
+        }
+    }
+
+    pub(crate) fn invalidate_path(&self, path: &Path) {
+        self.cache.invalidate(path);
+        self.summaries.clear();
+        self.snapshots.clear();
+    }
+
+    pub(crate) fn ensure_writable(&self, method: &str) -> Result<(), String> {
+        if self.cfg.read_only {
+            return Err(format!("daemon is running in --read-only mode; write RPC '{method}' rejected"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn current_version(&self) -> String {
+        read_trimmed(&self.state_path("version"))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "3.10.1".to_string())
+    }
+
+    pub(crate) fn load_features(&self) -> Value {
+        if let Some(doc) = self.cache.load(&self.state_path("features.json")) {
+            if doc.is_object() {
+                return (*doc).clone();
+            }
+        }
+        json!({
+            "profile": "full",
+            "appid": true,
+            "adblock": true,
+            "presence": true,
+            "dns_learn": true,
+            "dns_radar": true,
+            "wg": true,
+            "qos": true
+        })
+    }
+
+    pub(crate) fn feature_enabled(&self, feat: &Value, key: &str) -> bool {
+        feat.get(key).and_then(|v| v.as_bool()).unwrap_or(true)
+    }
+
+    pub(crate) fn rpc_doctor(&self) -> Value {
+        let ct_src = self
+            .ctnetlink
+            .lock()
+            .map(|c| c.active_source())
+            .unwrap_or("procfs");
+        crate::ops::run_doctor(
+            &self.cfg.state_dir,
+            &self.cfg.tmp_dir,
+            Some(ct_src),
+            Some(self.ebpf.is_active()),
+            Some(self.module_broker.doctor_summary()),
+        )
+    }
+
+    pub fn shutdown_modules(&self) {
+        self.module_broker.shutdown();
+    }
+
+    pub(crate) fn rpc_module_list(&self) -> Value {
+        self.module_broker.list()
+    }
+
+    pub(crate) async fn rpc_module_status(&self, params: &Value) -> Result<Value, String> {
+        let id = extract_module_id(params);
+        self.module_broker
+            .status(id)
+            .await
+            .map_err(|e| format!("[HTTP {}] {}", e.status, e.message))
+    }
+
+    pub(crate) async fn rpc_module_read(&self, params: &Value) -> Result<Value, String> {
+        let id = extract_module_id(params);
+        let action = params.get("action").and_then(Value::as_str).unwrap_or("").trim();
+        let action_params = extract_module_params(params)?;
+        self.module_broker
+            .read(id, action, &action_params)
+            .await
+            .map_err(|e| format!("[HTTP {}] {}", e.status, e.message))
+    }
+
+    pub(crate) async fn rpc_module_write(&self, params: &Value) -> Result<Value, String> {
+        let id = extract_module_id(params);
+        let action = params.get("action").and_then(Value::as_str).unwrap_or("").trim();
+        let action_params = extract_module_params(params)?;
+        let allow_read_for_admin = params
+            .get("_allow_read_for_admin")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.module_broker
+            .write(id, action, &action_params, allow_read_for_admin)
+            .await
+            .map_err(|e| format!("[HTTP {}] {}", e.status, e.message))
+    }
+
+    pub(crate) async fn rpc_module_manage(&self, params: &Value) -> Result<Value, String> {
+        self.module_broker
+            .manage(params)
+            .await
+            .map_err(|e| format!("[HTTP {}] {}", e.status, e.message))
+    }
+
+    pub(crate) async fn rpc_backupcreate(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("backupcreate") {
+            return json!({ "success": false, "error": e });
+        }
+        let kind_raw = params
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("all")
+            .trim()
+            .to_ascii_lowercase();
+        let kind = if kind_raw.is_empty() {
+            "all".to_string()
+        } else {
+            kind_raw
+        };
+        if !matches!(kind.as_str(), "all" | "history" | "logs") {
+            return json!({
+                "success": false,
+                "error": format!("invalid backup kind '{kind}': expected all, history, or logs"),
+            });
+        }
+        if matches!(kind.as_str(), "all" | "logs") {
+            let _ = self.logs_bridge.flush_pending_async().await;
+        }
+
+        let state_dir = self.cfg.state_dir.clone();
+        let tmp_dir = self.cfg.tmp_dir.clone();
+        let hist_db = Arc::clone(&self.history_db);
+        let active_hist_path = self.active_history_db_path();
+        let logs_bridge = Arc::clone(&self.logs_bridge);
+        let kind_for_task = kind.clone();
+
+        let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+            use std::os::unix::fs::PermissionsExt;
+            let backups_dir = state_dir.join("backups");
+            fs::create_dir_all(&backups_dir)
+                .map_err(|e| format!("create backups dir failed: {e}"))?;
+            let ts = now_unix_secs();
+            match kind_for_task.as_str() {
+                "all" => {
+                    let file = format!("zora-backup-{ts}.tar.gz");
+                    let out_path = backups_dir.join(&file);
+                    crate::ops::run_backup(&state_dir, &tmp_dir, &out_path)?;
+                    let bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+                    Ok(json!({
+                        "success": true,
+                        "kind": "all",
+                        "path": out_path.display().to_string(),
+                        "file": file,
+                        "bytes": bytes,
+                    }))
+                }
+                "history" => {
+                    let file = format!("zora-history-{ts}.db");
+                    let out_path = backups_dir.join(&file);
+                    let tmp_out = backups_dir.join(format!(".{file}.tmp.{}", std::process::id()));
+                    let snap_res = {
+                        let mut guard = hist_db.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(db) = guard.as_mut() {
+                            db.vacuum_into(&tmp_out)
+                        } else if active_hist_path.is_file() {
+                            let tier = crate::state::classify_storage_tier(
+                                read_meminfo().total_mb,
+                                crate::state::free_mb_for_path(&active_hist_path),
+                            );
+                            let mut db = crate::history_db::HistoryDb::open_writable_for_tier(
+                                &active_hist_path,
+                                tier,
+                            )?;
+                            db.vacuum_into(&tmp_out)
+                        } else {
+                            Err("history.db is not active".to_string())
+                        }
+                    };
+                    if let Err(e) = snap_res {
+                        let _ = fs::remove_file(&tmp_out);
+                        return Err(e);
+                    }
+                    if let Err(e) = crate::ops::verify_sqlite_integrity(&tmp_out) {
+                        let _ = fs::remove_file(&tmp_out);
+                        return Err(e);
+                    }
+                    let _ = fs::set_permissions(&tmp_out, fs::Permissions::from_mode(0o600));
+                    if let Err(e) = fs::rename(&tmp_out, &out_path) {
+                        let _ = fs::remove_file(&tmp_out);
+                        return Err(format!("rename history snapshot failed: {e}"));
+                    }
+                    let bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+                    Ok(json!({
+                        "success": true,
+                        "kind": "history",
+                        "path": out_path.display().to_string(),
+                        "file": file,
+                        "bytes": bytes,
+                    }))
+                }
+                "logs" => {
+                    let file = format!("zora-logs-{ts}.db");
+                    let out_path = backups_dir.join(&file);
+                    logs_bridge.backup_into(&out_path)?;
+                    if let Err(e) = crate::ops::verify_sqlite_integrity(&out_path) {
+                        let _ = fs::remove_file(&out_path);
+                        return Err(e);
+                    }
+                    let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(0o600));
+                    let bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+                    Ok(json!({
+                        "success": true,
+                        "kind": "logs",
+                        "path": out_path.display().to_string(),
+                        "file": file,
+                        "bytes": bytes,
+                    }))
+                }
+                other => Err(format!("invalid backup kind '{other}'")),
+            }
+        })
+        .await;
+
+        match res {
+            Ok(Ok(val)) => {
+                append_evlog(
+                    &self.cfg.tmp_dir,
+                    "info",
+                    "action",
+                    &format!(
+                        "backupcreate: kind={} file={} bytes={}",
+                        kind,
+                        val.get("file").and_then(Value::as_str).unwrap_or(""),
+                        val.get("bytes").and_then(Value::as_u64).unwrap_or(0)
+                    ),
+                );
+                val
+            }
+            Ok(Err(e)) => json!({ "success": false, "error": e }),
+            Err(e) => json!({ "success": false, "error": format!("backup task failed: {e}") }),
+        }
+    }
+
+    pub(crate) async fn rpc_backuprestore(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("backuprestore") {
+            return json!({ "success": false, "error": e });
+        }
+        let source = params
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let kind = params
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if source.is_empty() {
+            return json!({ "success": false, "error": "source is required" });
+        }
+
+        let state_dir = self.cfg.state_dir.clone();
+        let tmp_dir = self.cfg.tmp_dir.clone();
+        let hist_db = Arc::clone(&self.history_db);
+        let active_hist_path = self.active_history_db_path();
+        let logs_bridge = Arc::clone(&self.logs_bridge);
+
+        struct RestoreOutcome {
+            response: Value,
+            new_hist_path: Option<PathBuf>,
+            sqlite_only: Option<bool>,
+            aliases: Option<Vec<crate::history_db::DeviceAliasRow>>,
+        }
+
+        let res = tokio::task::spawn_blocking(move || -> Result<RestoreOutcome, String> {
+            let canon_source = crate::ops::resolve_confined_backup_source(&state_dir, &source)?;
+            let fname = canon_source
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            if fname.ends_with(".tar.gz") || fname.ends_with(".tgz") {
+                if !kind.is_empty() && kind != "all" {
+                    return Err(format!(
+                        "tar.gz archive restore requires kind='all' (got '{kind}')"
+                    ));
+                }
+                // Verify archive manifest, SHA-256 of every file, JSON syntax, and SQLite integrity
+                // BEFORE closing any live DB handles.
+                crate::ops::run_restore(&state_dir, &tmp_dir, &canon_source, true)?;
+
+                let mut hist_guard = hist_db.lock().unwrap_or_else(|e| e.into_inner());
+                drop(hist_guard.take());
+                logs_bridge.close_handles();
+
+                let restore_res = crate::ops::run_restore(&state_dir, &tmp_dir, &canon_source, false);
+
+                // Always reopen live history_db and logs_bridge handles cleanly after restore attempt.
+                let pol = crate::state::read_storage_policy(&state_dir);
+                let new_hist_path = crate::state::resolve_history_db_path(&state_dir, &pol);
+                let mut sqlite_only = None;
+                let mut aliases = None;
+                let new_hist_tier = crate::state::classify_storage_tier(
+                    read_meminfo().total_mb,
+                    crate::state::free_mb_for_path(&new_hist_path),
+                );
+                match crate::history_db::HistoryDb::open_writable_for_tier(&new_hist_path, new_hist_tier) {
+                    Ok(db) => {
+                        sqlite_only = Some(db.sqlite_only_enabled());
+                        aliases = Some(db.load_device_aliases());
+                        *hist_guard = Some(db);
+                    }
+                    Err(e) => warn!(error = %e, "reopen history.db after tar.gz restore failed"),
+                }
+                drop(hist_guard);
+                if let Err(e) = logs_bridge.reopen() {
+                    warn!(error = %e, "reopen logs.db after tar.gz restore failed");
+                }
+
+                let inner = restore_res?;
+                let mut response = json!({
+                    "success": true,
+                    "kind": "all",
+                    "source": canon_source.display().to_string(),
+                    "restored_files": inner.get("restored_files").and_then(Value::as_u64).unwrap_or(0),
+                    "schema_version": inner.get("schema_version").and_then(Value::as_u64).unwrap_or(1),
+                });
+                if let Some(obj) = response.as_object_mut() {
+                    obj.insert("dry_run".to_string(), json!(false));
+                }
+                return Ok(RestoreOutcome {
+                    response,
+                    new_hist_path: Some(new_hist_path),
+                    sqlite_only,
+                    aliases,
+                });
+            }
+
+            if fname.ends_with(".db") {
+                let eff_kind = match kind.as_str() {
+                    "history" => "history",
+                    "logs" => "logs",
+                    "" if fname.starts_with("zora-history-") => "history",
+                    "" if fname.starts_with("zora-logs-") => "logs",
+                    _ => {
+                        return Err(
+                            "restoring a .db file requires kind='history' or kind='logs'"
+                                .to_string(),
+                        );
+                    }
+                };
+                // Verify PRAGMA integrity_check == ok BEFORE touching live DB handles.
+                crate::ops::verify_sqlite_integrity(&canon_source)?;
+
+                if eff_kind == "history" {
+                    let mut hist_guard = hist_db.lock().unwrap_or_else(|e| e.into_inner());
+                    drop(hist_guard.take());
+                    crate::ops::remove_sqlite_sidecars(&active_hist_path);
+                    let hist_tier = crate::state::classify_storage_tier(
+                        read_meminfo().total_mb,
+                        crate::state::free_mb_for_path(&active_hist_path),
+                    );
+                    let bytes = match crate::ops::copy_file_atomic(&canon_source, &active_hist_path, 0o644) {
+                        Ok(n) => n,
+                        Err(e) => {
+                            if let Ok(prev) = crate::history_db::HistoryDb::open_writable_for_tier(
+                                &active_hist_path,
+                                hist_tier,
+                            ) {
+                                *hist_guard = Some(prev);
+                            }
+                            return Err(e);
+                        }
+                    };
+                    let new_db = crate::history_db::HistoryDb::open_writable_for_tier(
+                        &active_hist_path,
+                        hist_tier,
+                    )?;
+                    let sqlite_only = new_db.sqlite_only_enabled();
+                    let aliases = new_db.load_device_aliases();
+                    *hist_guard = Some(new_db);
+                    return Ok(RestoreOutcome {
+                        response: json!({
+                            "success": true,
+                            "kind": "history",
+                            "source": canon_source.display().to_string(),
+                            "target": active_hist_path.display().to_string(),
+                            "bytes": bytes,
+                        }),
+                        new_hist_path: Some(active_hist_path),
+                        sqlite_only: Some(sqlite_only),
+                        aliases: Some(aliases),
+                    });
+                }
+
+                // eff_kind == "logs"
+                let bytes = logs_bridge.replace_db_from_file(&canon_source)?;
+                return Ok(RestoreOutcome {
+                    response: json!({
+                        "success": true,
+                        "kind": "logs",
+                        "source": canon_source.display().to_string(),
+                        "target": logs_bridge.path().display().to_string(),
+                        "bytes": bytes,
+                    }),
+                    new_hist_path: None,
+                    sqlite_only: None,
+                    aliases: None,
+                });
+            }
+
+            Err(format!(
+                "unsupported backup file '{}' (expected .tar.gz or .db)",
+                fname
+            ))
+        })
+        .await;
+
+        match res {
+            Ok(Ok(outcome)) => {
+                if let Some(p) = outcome.new_hist_path {
+                    let mut w = self
+                        .history_db_path
+                        .write()
+                        .unwrap_or_else(|e| e.into_inner());
+                    *w = p;
+                }
+                if let Some(so) = outcome.sqlite_only {
+                    self.sqlite_only_history.store(so, Ordering::Release);
+                }
+                if let Some(aliases) = outcome.aliases {
+                    if let Ok(mut resolver) = self.device_resolver.lock() {
+                        crate::device_id_bridge::hydrate_aliases(&mut resolver, &aliases);
+                    }
+                }
+                self.cache.clear();
+                self.summaries.clear();
+                self.snapshots.clear();
+                append_evlog(
+                    &self.cfg.tmp_dir,
+                    "info",
+                    "action",
+                    &format!(
+                        "backuprestore: kind={} source={}",
+                        outcome.response.get("kind").and_then(Value::as_str).unwrap_or(""),
+                        outcome.response.get("source").and_then(Value::as_str).unwrap_or("")
+                    ),
+                );
+                outcome.response
+            }
+            Ok(Err(e)) => json!({ "success": false, "error": e }),
+            Err(e) => json!({ "success": false, "error": format!("restore task failed: {e}") }),
+        }
+    }
+
+    pub(crate) fn rpc_devicemerge(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("devicemerge") {
+            return json!({ "success": false, "error": e });
+        }
+        let src_raw = params
+            .get("src_id")
+            .or_else(|| params.get("source_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let dst_raw = params
+            .get("dst_id")
+            .or_else(|| params.get("target_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if src_raw.is_empty() || dst_raw.is_empty() {
+            return json!({ "success": false, "error": "src_id and dst_id are required" });
+        }
+        let src_id = match zora_device_id::DeviceId::parse(src_raw) {
+            Ok(id) => id,
+            Err(e) => return json!({ "success": false, "error": e.to_string() }),
+        };
+        let dst_id = match zora_device_id::DeviceId::parse(dst_raw) {
+            Ok(id) => id,
+            Err(e) => return json!({ "success": false, "error": e.to_string() }),
+        };
+        let merge_res = {
+            let mut resolver = self.device_resolver.lock().unwrap_or_else(|e| e.into_inner());
+            resolver.merge(&src_id, &dst_id, Instant::now())
+        };
+        let record = match merge_res {
+            Ok(r) => r,
+            Err(e) => return json!({ "success": false, "error": e.to_string() }),
+        };
+        let now_unix = now_unix_secs();
+        let alias_row = crate::history_db::DeviceAliasRow {
+            alias_key: record.alias_key.clone(),
+            src_id: record.src_id.as_str().to_string(),
+            dst_id: record.dst_id.as_str().to_string(),
+            merged_at_unix: now_unix,
+            snapshot_json: "{}".to_string(),
+        };
+        if let Ok(mut guard) = self.history_db.lock() {
+            if let Some(db) = guard.as_mut() {
+                if let Err(e) = db.upsert_device_alias(&alias_row) {
+                    warn!(error = %e, "persist device_alias failed");
+                }
+            }
+        }
+        let canonical = {
+            let resolver = self.device_resolver.lock().unwrap_or_else(|e| e.into_inner());
+            resolver
+                .resolve_record(&record.dst_id)
+                .map(crate::device_id_bridge::record_to_json)
+                .unwrap_or(Value::Null)
+        };
+        self.snapshots.clear();
+        json!({
+            "success": true,
+            "alias_key": record.alias_key,
+            "src_id": record.src_id.as_str(),
+            "dst_id": record.dst_id.as_str(),
+            "device": canonical,
+        })
+    }
+
+    pub(crate) fn rpc_devicemergeundo(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("devicemergeundo") {
+            return json!({ "success": false, "error": e });
+        }
+        let alias_key = params
+            .get("alias_key")
+            .or_else(|| params.get("merge_key"))
+            .or_else(|| params.get("src_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if alias_key.is_empty() {
+            return json!({ "success": false, "error": "alias_key is required" });
+        }
+        let undo_res = {
+            let mut resolver = self.device_resolver.lock().unwrap_or_else(|e| e.into_inner());
+            resolver.undo_merge(alias_key)
+        };
+        if let Err(e) = undo_res {
+            return json!({ "success": false, "error": e.to_string() });
+        }
+        if let Ok(mut guard) = self.history_db.lock() {
+            if let Some(db) = guard.as_mut() {
+                let _ = db.delete_device_alias(alias_key);
+            }
+        }
+        self.snapshots.clear();
+        json!({ "success": true, "alias_key": alias_key })
+    }
+
+    pub(crate) fn rpc_devicepinmode(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("devicepinmode") {
+            return json!({ "success": false, "error": e });
+        }
+        let id_raw = params
+            .get("id")
+            .or_else(|| params.get("device_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let mode_raw = params.get("mode").and_then(Value::as_str).unwrap_or("");
+        if id_raw.is_empty() {
+            return json!({ "success": false, "error": "id is required" });
+        }
+        let pin = match crate::device_id_bridge::parse_pin_mode(mode_raw) {
+            Ok(p) => p,
+            Err(e) => return json!({ "success": false, "error": e }),
+        };
+        let dev_id = match zora_device_id::DeviceId::parse(id_raw) {
+            Ok(id) => id,
+            Err(e) => return json!({ "success": false, "error": e.to_string() }),
+        };
+        let mut resolver = self.device_resolver.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(e) = resolver.set_pinned_mode(&dev_id, pin, Instant::now()) {
+            return json!({ "success": false, "error": e.to_string() });
+        }
+        let rec_json = resolver
+            .resolve_record(&dev_id)
+            .map(crate::device_id_bridge::record_to_json)
+            .unwrap_or(Value::Null);
+        drop(resolver);
+        self.snapshots.clear();
+        json!({ "success": true, "device": rec_json })
+    }
+}
+
+fn extract_module_id(params: &Value) -> &str {
+    params
+        .get("id")
+        .or_else(|| params.get("module"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+}
+
+fn extract_module_params(params: &Value) -> Result<Value, String> {
+    match params.get("params") {
+        None | Some(Value::Null) => Ok(json!({})),
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            if t.is_empty() {
+                return Ok(json!({}));
+            }
+            match serde_json::from_str::<Value>(t) {
+                Ok(v) if v.is_object() => Ok(v),
+                Ok(_) => Err("[HTTP 400] module params JSON must be an object".to_string()),
+                Err(e) => Err(format!("[HTTP 400] invalid module params JSON: {e}")),
+            }
+        }
+        Some(other) => Ok(other.clone()),
+    }
+}

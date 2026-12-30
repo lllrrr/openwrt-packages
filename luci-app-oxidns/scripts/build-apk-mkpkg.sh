@@ -3,13 +3,13 @@
 # Build an OpenWrt 25.12 native .apk (apk-tools 3.x ADB container, "ADBd"
 # header) from a staged rootfs, using the same `apk mkpkg` call OpenWrt's
 # include/package-pack.mk uses. This is the format QiuSimons/luci-app-daeuniverse
-# publishes; unlike the legacy gzip-tar concatenation in build-luci-package.sh,
+# publishes; unlike the gzip-segment concatenation in build-luci-package.sh,
 # ADB packages can be indexed into packages.adb and carry real metadata.
 #
 # Usage:
-#   build-apk-mkpkg.sh <apk-tool> <output.apk> <name> <version-rN> \
-#       <arch> <description> <url> <license> <origin> <maintainer> \
-#       <depends-space-separated> <files-dir> <scripts-dir>
+# build-apk-mkpkg.sh <apk-tool> <output.apk> <name> <version-rN> \
+# <arch> <description> <url> <license> <origin> <maintainer> \
+# <depends-space-separated> <files-dir> <scripts-dir>
 #
 # <scripts-dir> may contain post-install / post-upgrade / post-deinstall
 # (and pre-* ) files; each existing one is passed via --script.

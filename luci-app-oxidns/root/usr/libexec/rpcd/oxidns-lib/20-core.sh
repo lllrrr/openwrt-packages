@@ -3,7 +3,7 @@
 read_error_detail_file() {
 	DETAIL_FILE="$1"
 	[ -r "$DETAIL_FILE" ] && [ ! -L "$DETAIL_FILE" ] || return 0
-	# S5: reuse the same redactor as progress logs.
+	# reuse the same redactor as progress logs.
 	redact_text < "$DETAIL_FILE" | tail -c 1200
 }
 
@@ -97,7 +97,7 @@ run_download_command() {
 	(
 		trap 'exit 0' HUP INT TERM
 		while [ ! -f "$DOWNLOAD_DONE_FILE" ]; do
-			# R7: the monitor can never loop forever, even if its parent dies.
+			# the monitor can never loop forever, even if its parent dies.
 			[ "$(date +%s)" -ge "$DOWNLOAD_MONITOR_DEADLINE" ] && exit 0
 			kill -0 "$DOWNLOAD_PARENT_PID" 2>/dev/null || exit 0
 			if [ -f "$DOWNLOAD_OUT" ]; then
@@ -142,7 +142,7 @@ run_download_command() {
 	return "$DOWNLOAD_CMD_RC"
 }
 
-# S5: token and proxy are passed to curl through a mode-600 config file, never
+# token and proxy are passed to curl through a mode-600 config file, never
 # on the command line. Transports without a config-file option refuse to run
 # with a token instead of leaking it in argv.
 download_file() {
@@ -276,7 +276,7 @@ version_tag() {
 	esac
 }
 
-# R5: numeric semver-style comparison. Prints -1, 0 or 1.
+# numeric semver-style comparison. Prints -1, 0 or 1.
 version_cmp() {
 	awk -v a="$1" -v b="$2" '
 		function split_version(v, arr,    n, tmp, i, j) {
@@ -301,7 +301,7 @@ version_cmp() {
 		}'
 }
 
-# R5: version-aware sort. sort -V where available, numeric segment sort else.
+# version-aware sort. sort -V where available, numeric segment sort else.
 version_sort() {
 	if command -v sort >/dev/null 2>&1 && sort -V </dev/null >/dev/null 2>&1; then
 		sort -V
@@ -412,7 +412,7 @@ valid_sha256() {
 	printf '%s' "$1" | grep -Eq '^[0-9a-fA-F]{64}$'
 }
 
-# T1: read a scalar field from the read-only runtime pin manifest.
+# read a scalar field from the read-only runtime pin manifest.
 # Usage: runtime_pin_get <jsonfilter-expression> ; prints the value on stdout,
 # returns 1 when the manifest or jsonfilter is unavailable or the field is empty.
 # The manifest is supplier-controlled, read-only firmware content -- never
@@ -441,30 +441,23 @@ runtime_pin_target_key() {
 	esac
 }
 
-# Read a per-target core pin field (sha256 / binary_sha256). Format 2 keeps
-# one entry per published architecture. A legacy format-1 manifest only ever
-# pinned the x86_64 asset, so its top-level core.<field> is accepted only on
-# x86_64; other targets fail closed instead of comparing against a foreign
-# architecture's hash.
+# Read the per-target core pin field (sha256 / binary_sha256) from
+# runtime-pins.json. Each published architecture has its own entry under
+# core.targets; a missing entry fails closed.
 runtime_pin_core_field() {
 	RPCF_FIELD="$1"
 	RPCF_TARGET="$2"
 	RPCF_KEY="$(runtime_pin_target_key "$RPCF_TARGET" 2>/dev/null || true)"
 	[ -n "$RPCF_KEY" ] || return 1
 	RPCF_VALUE="$(runtime_pin_get "@.core.targets.${RPCF_KEY}.${RPCF_FIELD}" || true)"
-	if [ -z "$RPCF_VALUE" ] && [ "$RPCF_KEY" = "x86_64" ]; then
-		RPCF_VALUE="$(runtime_pin_get "@.core.${RPCF_FIELD}" || true)"
-	fi
 	[ -n "$RPCF_VALUE" ] || return 1
 	printf '%s' "$RPCF_VALUE"
 }
 
-# P4 A-21: only the five architectures that oxidns-core/Makefile actually
-# builds and runtime-pins.json pins have published release assets. Runtime
-# detection still reports mips/armv5 (status shows them), but install/update
-# must reject them early with unsupported_target instead of asking GitHub for
-# an asset that does not exist. Both the static list and the shipped manifest
-# must agree.
+# Only the five architectures built by oxidns-core/Makefile and pinned in
+# runtime-pins.json have published release assets. Runtime detection still
+# reports other architectures for status, but install/update rejects them
+# early with unsupported_target. The static list and the manifest must agree.
 rust_target_is_published() {
 	case "${1:-}" in
 		x86_64-unknown-linux-musl|aarch64-unknown-linux-musl|i686-unknown-linux-musl|armv7-unknown-linux-musleabihf|arm-unknown-linux-musleabihf) ;;
@@ -478,7 +471,7 @@ rust_target_is_published() {
 	return 0
 }
 
-# T1: resolve the update policy for a release channel (core/rules).
+# resolve the update policy for a release channel (core/rules).
 # Sets (global, for the caller): RUNTIME_PIN_TAG, RUNTIME_PIN_SHA256,
 # RUNTIME_PIN_TARGET.
 # Returns 0 when pinned, 1 when the operator opted in to unpinned latest,
@@ -511,7 +504,7 @@ runtime_pin_policy() {
 	return 2
 }
 
-# R8: never pipe tar into awk without checking tar's exit status. Both listings
+# never pipe tar into awk without checking tar's exit status. Both listings
 # are written to temp files first and their return codes are verified.
 validate_safe_archive() {
 	ARCHIVE="$1"
@@ -596,7 +589,7 @@ default_api_listen() {
 		LAN_IP="$(lan_ipv4_from_interface br-lan 2>/dev/null || true)"
 	fi
 	if ! valid_ipv4 "$LAN_IP"; then
-		# S3: never fall back to a wildcard bind. A failed LAN probe must
+		# never fall back to a wildcard bind. A failed LAN probe must
 		# not silently expose the authenticated API (and webui) on every
 		# interface, including WAN.
 		LAN_IP="127.0.0.1"
@@ -670,7 +663,7 @@ core_install_error() {
 # /etc/sysupgrade.conf) and the runtime paths become symlinks into the
 # persistent area. Sets CORE_WEBUI_INSTALLED to 1 when webui files were laid
 # down. Requires CORE_TMP_DIR to point at the caller's temp directory.
-# R1: rollback support. Everything that will be replaced is copied (or its
+# rollback support. Everything that will be replaced is copied (or its
 # symlink target recorded) before the first change. Restoring is best-effort
 # but never deletes the only good copy.
 
@@ -773,7 +766,7 @@ restore_core_files() {
 # /etc/sysupgrade.conf) and the runtime paths become symlinks into the
 # persistent area. Sets CORE_WEBUI_INSTALLED to 1 when webui files were laid
 # down. Requires CORE_TMP_DIR to point at the caller's temp directory.
-# R1: no `rm` before `mv` - new files are staged and swapped atomically.
+# no `rm` before `mv` - new files are staged and swapped atomically.
 install_core_files() {
 	UNPACK_DIR="$1"
 	CORE_WEBUI_INSTALLED=0
@@ -835,7 +828,7 @@ install_core_files() {
 			CORE_WEBUI_INSTALLED=1
 		fi
 	fi
-	# P1: invalidate the build-info cache after replacing the binary.
+	# invalidate the build-info cache after replacing the binary.
 	rm -f "$CORE_PROGRESS_DIR/build-info.cache" 2>/dev/null || true
 	return 0
 }
@@ -878,7 +871,7 @@ install_core_from_release() {
 	ARCHIVE_FILE="$CORE_TMP_DIR/$ASSET_NAME"
 	UNPACK_DIR="$CORE_TMP_DIR/unpack"
 
-	# T1: pinned updates resolve the supplier-fixed tag; no pin + no opt-in
+	# pinned updates resolve the supplier-fixed tag; no pin + no opt-in
 	# fails closed, so the GitHub "latest" pointer is not the sole trust root.
 	# "reinstall" intentionally keeps the current version tag and is allowed
 	# under the same policy (its hash is still checked against the pin).
@@ -923,7 +916,7 @@ install_core_from_release() {
 		core_install_error "release_digest_missing" "selected OxiDNS release asset does not include a valid SHA256 digest" "verify_release_digest" "asset=$SELECT_ASSET_NAME digest=${SELECT_SHA256:-missing}"
 		return 1
 	fi
-	# T1: the firmware pin is authoritative. A pinned tag whose asset digest
+	# the firmware pin is authoritative. A pinned tag whose asset digest
 	# drifted (e.g. a rewritten release) is rejected before any bytes are
 	# downloaded from the mutable API response.
 	if [ "$POLICY_RC" -eq 0 ] && [ "$SELECT_SHA256" != "$RUNTIME_PIN_SHA256" ]; then
@@ -1002,12 +995,12 @@ install_core_from_release() {
 		rm -f "$SERVICE_OUT"
 	fi
 
-	# R1: snapshot everything that is about to be replaced.
+	# snapshot everything that is about to be replaced.
 	if ! backup_core_files; then
 		core_install_error "core_backup_failed" "cannot back up the current core before replacement" "backup_core" "dir=$CORE_TMP_DIR"
 		return 1
 	fi
-	# R4: helper to bring the pre-existing service back after any rollback.
+	# helper to bring the pre-existing service back after any rollback.
 	# The service was stopped above only when it was running beforehand, so
 	# restoring it here keeps release installs consistent with the upload path.
 	restore_service_after_rollback() {
@@ -1046,8 +1039,8 @@ install_core_from_release() {
 	else
 		CONFIG_CHECK_OUTPUT="${CONFIG_CHECK_OUTPUT:-configuration check failed}"
 		core_progress_log "error" "$CONFIG_CHECK_OUTPUT"
-		# R1: never report success when the new core cannot load the config.
-		# R4: also restart the previously running service after restoring.
+		# never report success when the new core cannot load the config.
+		# also restart the previously running service after restoring.
 		restore_core_files || true
 		restore_service_after_rollback
 		core_install_error "config_check_failed" "the new core failed the configuration check; previous core restored" "config_check" "${CONFIG_CHECK_OUTPUT:-config check failed}"
@@ -1163,13 +1156,13 @@ emit_core_update_check() {
 		return 1
 	fi
 
-	# T1: the check path must obey the same runtime-pin trust policy as the
+	# the check path must obey the same runtime-pin trust policy as the
 	# install path. Otherwise a pinned deployment (ALLOW_UNPINNED_RELEASE=0)
 	# would query releases/latest and advertise an update that update can
 	# never install. Mirror runtime_pin_policy from install_core_from_release:
-	#   rc=2 -> no pin and no opt-in: do not query latest at all
-	#   rc=0 -> pinned: check the pinned tag, not the mutable latest pointer
-	#   rc=1 -> explicit opt-in without pin: keep the latest behaviour
+	# rc=2 -> no pin and no opt-in: do not query latest at all
+	# rc=0 -> pinned: check the pinned tag, not the mutable latest pointer
+	# rc=1 -> explicit opt-in without pin: keep the latest behaviour
 	POLICY_RC=0
 	runtime_pin_policy core || POLICY_RC=$?
 	if [ "$POLICY_RC" -eq 2 ]; then
@@ -1274,7 +1267,7 @@ upload_core_error() {
 	ERROR_STAGE="${3:-}"
 	ERROR_DETAIL="${4:-}"
 	rm -rf "${CORE_TMP_DIR:-}" 2>/dev/null || true
-	# S1: only ever remove a path that still passes the strict upload check.
+	# only ever remove a path that still passes the strict upload check.
 	if [ -n "${UPLOAD_PATH:-}" ] && valid_upload_path "$UPLOAD_PATH"; then
 		rm -f "$UPLOAD_PATH" 2>/dev/null || true
 	fi
@@ -1285,7 +1278,7 @@ upload_core_error() {
 	return 1
 }
 
-# S1: strip the exact prefix, then require a single safe basename. A shell
+# strip the exact prefix, then require a single safe basename. A shell
 # case of /tmp/oxidns-core-upload-* also matches paths containing '/', so
 # "../" traversal from cgi-io uploads was possible.
 UPLOAD_PREFIX="/tmp/oxidns-core-upload-"
@@ -1315,7 +1308,7 @@ valid_upload_path() {
 	return 0
 }
 
-# S2: static validation only. NEVER execute an uploaded binary as root during
+# static validation only. NEVER execute an uploaded binary as root during
 # validation or reporting; service restart is the only intended execution.
 #
 # The ELF magic is compared with `dd | cmp` against a 4-byte reference file
@@ -1340,7 +1333,7 @@ validate_uploaded_binary() {
 	return 1
 }
 
-# T2: an uploaded core is executed as root. When the firmware ships a runtime
+# an uploaded core is executed as root. When the firmware ships a runtime
 # pin with core.binary_sha256, the unpacked ELF must match it byte-for-byte.
 # Format-2 manifests also pin the exact release archive (core.targets.<key>.sha256)
 # for every published architecture, so an archive upload whose bytes match that
@@ -1420,7 +1413,7 @@ install_uploaded_core_from_unpack() {
 	fi
 	core_progress_log "success" "uploaded binary passed static ELF validation (not executed)"
 
-	# T2: root executes this binary after install. Require it to match the
+	# root executes this binary after install. Require it to match the
 	# firmware's supplier-controlled pin before any files are replaced.
 	if ! validate_uploaded_core_pin "$UNPACK_DIR/oxidns" "${3:-}" "$UPLOAD_KIND"; then
 		upload_core_error "upload_pin_mismatch" "uploaded core does not match the firmware runtime pin; install aborted" "verify_runtime_pin" "pins=$RUNTIME_PINS_FILE"
@@ -1521,7 +1514,7 @@ install_uploaded_core_from_unpack() {
 		rm -f "$SERVICE_OUT"
 	fi
 
-	# S2: read optional plain-text metadata; otherwise report "unknown".
+	# read optional plain-text metadata; otherwise report "unknown".
 	# Never call build-info on the uploaded binary here.
 	VERSION="$(uploaded_metadata_value "$UNPACK_DIR" VERSION)"
 	BUNDLE="$(uploaded_metadata_value "$UNPACK_DIR" BUNDLE)"
@@ -1560,14 +1553,13 @@ emit_core_upload_install_locked() {
 	UPLOAD_PATH="$(input_value path "$INPUT")"
 	core_progress_log "info" "uploaded_path=${UPLOAD_PATH:-missing}"
 
-	# S2: default-deny. Enabling this grants root code execution from an
+	# default-deny. Enabling this grants root code execution from an
 	# uploaded file, so it needs explicit UCI opt-in AND the separate ACL.
 	if [ "$ALLOW_CORE_UPLOAD" != "1" ]; then
 		json_detailed_error "core_upload_disabled" "core uploads are disabled; set allow_core_upload=1 and grant the core-upload ACL group" "validate_uploaded_core" "allow_core_upload=$ALLOW_CORE_UPLOAD"
 		return 1
 	fi
-	# `od` is intentionally NOT required: OpenWrt 25.12's busybox has no od
-	# applet, and the ELF magic check no longer needs it (dd + cmp instead).
+	# `od` is not required: the ELF magic check uses dd + cmp only.
 	if ! require_commands tar mktemp sha256sum dd cmp; then
 		return 1
 	fi

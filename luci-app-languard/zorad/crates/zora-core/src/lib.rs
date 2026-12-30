@@ -3,10 +3,20 @@
 //! declarative nftables/dnsmasq reconciliation, and pooled Honk HTTP/1.1 client.
 
 pub mod app_ledger;
+pub(crate) mod autodirect_l1;
+pub(crate) mod ctnetlink_bridge;
+pub(crate) mod device_id_bridge;
+pub mod dns_fallback;
 pub mod history_db;
 pub mod honk;
+pub(crate) mod logs_bridge;
+pub(crate) mod module_broker;
+pub(crate) mod module_download;
 pub mod netlink;
+pub mod nft_batch;
+pub mod ops;
 pub mod params;
+pub mod realip;
 pub mod ringlog;
 pub mod rpc;
 pub mod rpc_appid;
@@ -25,6 +35,7 @@ pub mod scheduler;
 pub mod snapshot;
 pub mod state;
 pub mod timeslice;
+pub(crate) mod ustar;
 pub mod wal;
 pub mod write_util;
 
@@ -131,6 +142,11 @@ pub const M2_READ_ONLY_RPCS: &[&str] = &[
     "updatecheck",
     "updatestatus",
     "wallpaperget",
+    // Module Broker & Ops Diagnostics (4)
+    "module_list",
+    "module_status",
+    "module_read",
+    "doctor",
 ];
 
 /// All 88 M3 write/mutating RPCs (matching `root/usr/share/rpcd/acl.d/zora-core.json`).
@@ -225,6 +241,14 @@ pub const KNOWN_WRITE_RPCS: &[&str] = &[
     "geoipset",
     "geoipdownload",
     "geoipdel",
+    // Module Broker, Device Identity & Backup/Restore (7)
+    "module_write",
+    "module_manage",
+    "devicemerge",
+    "devicemergeundo",
+    "devicepinmode",
+    "backupcreate",
+    "backuprestore",
 ];
 
 /// Returns `true` if `method` is in the hard-blocked internal-only list.
@@ -289,7 +313,7 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
                 s("want_1s"),
             ],
         ),
-        MethodSpec::new("liveflows", vec![s("limit"), s("mode"), s("ip")]),
+        MethodSpec::new("liveflows", vec![s("limit"), s("mode"), s("ip"), s("proto")]),
         MethodSpec::new("proxymap", vec![]),
         MethodSpec::new("modules_snapshot", vec![s("wants")]),
         MethodSpec::new("devicetimeline", vec![]),
@@ -326,11 +350,12 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
                 s("app"),
                 s("offset"),
                 s("limit"),
+                s("proto"),
             ],
         ),
         // M2 AppID (5)
         MethodSpec::new("applist", vec![]),
-        MethodSpec::new("appstats", vec![s("range"), s("start"), s("end")]),
+        MethodSpec::new("appstats", vec![s("range"), s("start"), s("end"), s("detail")]),
         MethodSpec::new("appendpoints", vec![s("app"), s("ip"), s("mac")]),
         MethodSpec::new("devapps", vec![s("ip"), s("mac"), s("range")]),
         MethodSpec::new("siglist", vec![s("name")]),
@@ -589,6 +614,18 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
         MethodSpec::new("domaintoggle", vec![s("on_")]),
         MethodSpec::new("domainpause", vec![s("seconds")]),
         MethodSpec::new("domaintogglelog", vec![s("on_")]),
+        // Module Broker, Ops Diagnostics, Device Identity & Backup/Restore (11)
+        MethodSpec::new("doctor", vec![]),
+        MethodSpec::new("module_list", vec![]),
+        MethodSpec::new("module_status", vec![s("id")]),
+        MethodSpec::new("module_read", vec![s("id"), s("action"), s("params")]),
+        MethodSpec::new("module_write", vec![s("id"), s("action"), s("params")]),
+        MethodSpec::new("module_manage", vec![s("op"), s("id"), s("path")]),
+        MethodSpec::new("devicemerge", vec![s("src_id"), s("dst_id")]),
+        MethodSpec::new("devicemergeundo", vec![s("alias_key"), s("src_id")]),
+        MethodSpec::new("devicepinmode", vec![s("id"), s("mode")]),
+        MethodSpec::new("backupcreate", vec![s("kind")]),
+        MethodSpec::new("backuprestore", vec![s("kind"), s("source")]),
         // Internal-Only Local ubus Methods (10 — NEVER exposed externally on :9530)
         MethodSpec::new("ensure_dnsmasq", vec![]),
         MethodSpec::new("exportfile", vec![]),

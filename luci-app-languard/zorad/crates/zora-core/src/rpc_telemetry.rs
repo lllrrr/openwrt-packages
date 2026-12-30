@@ -80,7 +80,13 @@ impl ZoraDispatcher {
         let mut hist: TrafficHistTotalsSlim =
             read_json_typed::<TrafficHistTotalsSlim>(&self.tmp_path("zora-traffic-hist.json"))
                 .filter(|h| h.hours.is_some() || h.days.is_some())
-                .or_else(|| read_json_typed(&self.state_path("traffic_history.json")))
+                .or_else(|| {
+                    if self.sqlite_only_history() {
+                        None
+                    } else {
+                        read_json_typed(&self.state_path("traffic_history.json"))
+                    }
+                })
                 .unwrap_or_default();
         {
             let guard = self
@@ -585,10 +591,15 @@ impl ZoraDispatcher {
         let (_, _, _, hr, _) = local_ymdh_min(now);
         let now_hour = format!("{hr:02}");
 
+        let sqlite_only = self.sqlite_only_history();
         let mut hist = read_traffic_hist_for_ip(&self.tmp_path("zora-traffic-hist.json"), &norm_ip)
             .filter(|h| !h.days.is_empty() || !h.hours.is_empty())
             .or_else(|| {
-                read_traffic_hist_for_ip(&self.state_path("traffic_history.json"), &norm_ip)
+                if sqlite_only {
+                    None
+                } else {
+                    read_traffic_hist_for_ip(&self.state_path("traffic_history.json"), &norm_ip)
+                }
             })
             .unwrap_or_default();
         {
@@ -1342,11 +1353,9 @@ impl ZoraDispatcher {
         health_map: &HashMap<String, HonkNodeHealth>,
         group_now: &HashMap<String, String>,
     ) -> Value {
-        let range_norm = range_raw.trim().to_ascii_lowercase();
-        let rng = match range_norm.as_str() {
-            "today" | "yesterday" | "7d" | "month" | "total" => range_norm.as_str(),
-            _ => "total",
-        };
+        let now = now_unix_secs() as i64;
+        let window = resolve_proxyledger_window(now, range_raw);
+        let rng = window.range.as_str();
         let proxy_active = caps
             .get("proxy_active")
             .and_then(|v| v.as_bool())
@@ -1371,8 +1380,15 @@ impl ZoraDispatcher {
             });
         }
 
-        let st: AppStatsLedgerSlim =
-            read_json_typed(&self.appstats_read_path()).unwrap_or_default();
+        let st: AppStatsLedgerSlim = if self.sqlite_only_history() {
+            let doc = self.load_proxy_ledger_doc();
+            serde_json::to_value(&doc)
+                .ok()
+                .and_then(|v| serde_json::from_value::<AppStatsLedgerSlim>(v).ok())
+                .unwrap_or_default()
+        } else {
+            read_json_typed(&self.appstats_read_path()).unwrap_or_default()
+        };
         let raw_budgets = self
             .cache
             .load_object_or_empty(&self.state_path("proxy_budget.json"));
@@ -1452,36 +1468,16 @@ impl ZoraDispatcher {
         let mut n_map: HashMap<String, u64> = HashMap::new();
         let mut ph_agg: HashMap<String, AggHostEntry> = HashMap::new();
 
-        if rng == "total" {
-            g_map = st.proxy;
-            n_map = st.node;
-            for (host, maybe_e) in st.ph {
-                if let Some(e) = maybe_e.0 {
-                    let dst = ph_agg.entry(host).or_default();
-                    dst.b = dst.b.saturating_add(e.b);
-                    add_ob_bytes(&mut dst.g, &e.g, e.b);
-                    add_ob_bytes(&mut dst.n, &e.n, e.b);
-                }
-            }
-        } else {
-            let now = now_unix_secs() as i64;
-            let today = format_local_day(now);
-            let yesterday = format_local_day(now - 86400);
-            let month_pfx = today.get(0..8).unwrap_or("");
-            let mut days_7d: HashSet<String> = HashSet::new();
-            if rng == "7d" {
-                for i in 0..7 {
-                    days_7d.insert(format_local_day(now - i * 86400));
-                }
-            }
+        if let Some((ref start_day, ref end_day)) = window.span {
+            let month_pfx = end_day.get(0..8).unwrap_or("");
             for (d, maybe_pd) in st.pdays {
                 let Some(pd) = maybe_pd.0 else { continue };
-                let matched = match rng {
-                    "today" => d == today,
-                    "yesterday" => d == yesterday,
-                    "7d" => days_7d.contains(&d),
-                    "month" => d.starts_with(month_pfx),
-                    _ => false,
+                let matched = if rng == "month" {
+                    d.starts_with(month_pfx)
+                        && d.as_str() >= start_day.as_str()
+                        && d.as_str() <= end_day.as_str()
+                } else {
+                    d.as_str() >= start_day.as_str() && d.as_str() <= end_day.as_str()
                 };
                 if !matched {
                     continue;
@@ -1501,6 +1497,17 @@ impl ZoraDispatcher {
                         add_ob_bytes(&mut dst.g, &e.g, e.b);
                         add_ob_bytes(&mut dst.n, &e.n, e.b);
                     }
+                }
+            }
+        } else {
+            g_map = st.proxy;
+            n_map = st.node;
+            for (host, maybe_e) in st.ph {
+                if let Some(e) = maybe_e.0 {
+                    let dst = ph_agg.entry(host).or_default();
+                    dst.b = dst.b.saturating_add(e.b);
+                    add_ob_bytes(&mut dst.g, &e.g, e.b);
+                    add_ob_bytes(&mut dst.n, &e.n, e.b);
                 }
             }
         }
@@ -1714,7 +1721,13 @@ impl ZoraDispatcher {
                         || d.m.as_ref().is_some_and(|m| !m.is_empty())
                         || d.last_flush > 0
                 })
-                .or_else(|| read_json_typed(&self.state_path("traffic_mins.json")))
+                .or_else(|| {
+                    if self.sqlite_only_history() {
+                        None
+                    } else {
+                        read_json_typed(&self.state_path("traffic_mins.json"))
+                    }
+                })
                 .unwrap_or_default();
 
         let mut pts: Vec<TrafficMinTuple> = Vec::new();
@@ -2978,6 +2991,106 @@ fn local_day_offset_ts(y: i32, mo: u32, d: u32, day_offset: i32) -> i64 {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProxyLedgerWindow {
+    range: String,
+    span: Option<(String, String)>,
+}
+
+fn resolve_proxyledger_window(now: i64, range_raw: &str) -> ProxyLedgerWindow {
+    let range_norm = range_raw.trim().to_ascii_lowercase();
+    if range_norm.is_ascii() {
+        if let Some(day) = crate::app_ledger::valid_strict_day(&range_norm) {
+            return ProxyLedgerWindow {
+                range: day.clone(),
+                span: Some((day.clone(), day)),
+            };
+        }
+        if let Some((a, b)) = range_norm.split_once("..") {
+            if let (Some(da), Some(db)) = (
+                crate::app_ledger::valid_strict_day(a),
+                crate::app_ledger::valid_strict_day(b),
+            ) {
+                let (cs, ce) = if da <= db { (da, db) } else { (db, da) };
+                let label = if cs == ce {
+                    cs.clone()
+                } else {
+                    format!("{cs}..{ce}")
+                };
+                return ProxyLedgerWindow {
+                    range: label,
+                    span: Some((cs, ce)),
+                };
+            }
+            // Malformed custom span falls back safely to today instead of leaking all-time total.
+            let today = format_local_day(now);
+            return ProxyLedgerWindow {
+                range: "today".to_string(),
+                span: Some((today.clone(), today)),
+            };
+        }
+    }
+    let today = format_local_day(now);
+    match range_norm.as_str() {
+        "" | "all" | "total" => ProxyLedgerWindow {
+            range: "total".to_string(),
+            span: None,
+        },
+        "today" => ProxyLedgerWindow {
+            range: "today".to_string(),
+            span: Some((today.clone(), today)),
+        },
+        "yesterday" => {
+            let yday = crate::app_ledger::shift_day(&today, 1)
+                .unwrap_or_else(|| format_local_day(now - 86_400));
+            ProxyLedgerWindow {
+                range: "yesterday".to_string(),
+                span: Some((yday.clone(), yday)),
+            }
+        }
+        "7d" => {
+            let d7_start =
+                crate::app_ledger::shift_day(&today, 6).unwrap_or_else(|| today.clone());
+            ProxyLedgerWindow {
+                range: "7d".to_string(),
+                span: Some((d7_start, today)),
+            }
+        }
+        "30d" => {
+            let d30_start =
+                crate::app_ledger::shift_day(&today, 29).unwrap_or_else(|| today.clone());
+            ProxyLedgerWindow {
+                range: "30d".to_string(),
+                span: Some((d30_start, today)),
+            }
+        }
+        "this_week" => {
+            let (_, _, _, _, wday) = crate::state::local_tm(now);
+            let iso_wday = if wday == 0 { 7 } else { wday as i64 };
+            let start = crate::app_ledger::shift_day(&today, iso_wday - 1)
+                .unwrap_or_else(|| today.clone());
+            ProxyLedgerWindow {
+                range: "this_week".to_string(),
+                span: Some((start, today)),
+            }
+        }
+        "month" | "this_month" => {
+            let month_start = today
+                .get(0..8)
+                .map(|pfx| format!("{pfx}01"))
+                .unwrap_or_else(|| today.clone());
+            ProxyLedgerWindow {
+                range: "month".to_string(),
+                span: Some((month_start, today)),
+            }
+        }
+        _ => ProxyLedgerWindow {
+            range: "today".to_string(),
+            span: Some((today.clone(), today)),
+        },
+    }
+}
+
 // =============================================================================
 // Unit tests covering all 7 telemetry RPCs
 // =============================================================================
@@ -3056,8 +3169,6 @@ mod tests {
             wg_sb_conf_path: state_dir.join("wg-config.json"),
             wg_sock_path: tmp_dir.join("wg0.sock"),
             rule_file: tmp_dir.join("90-zora-block.nft"),
-            watch_pid_file: tmp_dir.join("zora-watch.pid"),
-            daemon_timers_file: tmp_dir.join("zora-daemon.timers"),
             dispatcher_uc_path: tmp_dir.join("dispatcher.uc"),
             uci_dir: tmp_dir.join("uci"),
             run_nft_selfcheck: false,
@@ -3653,6 +3764,11 @@ mod tests {
         )
         .unwrap();
 
+        // Active dispatcher starts from a fresh history DB so the legacy appstats
+        // snapshot is imported once (zero-dependency SQLite-only mode).
+        let _ = fs::remove_file(state.join("history.db"));
+        let _ = fs::remove_file(state.join("history.db-wal"));
+        let _ = fs::remove_file(state.join("history.db-shm"));
         let disp = build_telemetry_dispatcher(&state, &tmp).await;
 
         // Total range, default show_stale=false
@@ -3855,6 +3971,362 @@ mod tests {
         let daily = tl["daily"].as_array().unwrap();
         assert!(daily.iter().any(|d| d["day"] == today && d["dd"] == 1234));
         assert!(daily.iter().any(|d| d["day"] == yday && d["dd"] == 5000));
+    }
+
+    #[test]
+    fn test_resolve_proxyledger_window_presets_custom_malformed_and_dst() {
+        let mon = parse_day_ts("2026-04-06").unwrap() + 1800;
+        let sun = parse_day_ts("2026-04-12").unwrap() + 1800;
+
+        // Monday vs Sunday ISO week bounds
+        assert_eq!(
+            resolve_proxyledger_window(mon, "this_week"),
+            ProxyLedgerWindow {
+                range: "this_week".to_string(),
+                span: Some(("2026-04-06".to_string(), "2026-04-06".to_string())),
+            }
+        );
+        assert_eq!(
+            resolve_proxyledger_window(sun, "this_week"),
+            ProxyLedgerWindow {
+                range: "this_week".to_string(),
+                span: Some(("2026-04-06".to_string(), "2026-04-12".to_string())),
+            }
+        );
+
+        // 7d, 30d, month/this_month, total/all/empty
+        assert_eq!(
+            resolve_proxyledger_window(sun, "7d").span,
+            Some(("2026-04-06".to_string(), "2026-04-12".to_string()))
+        );
+        assert_eq!(
+            resolve_proxyledger_window(sun, "30d").span,
+            Some(("2026-03-14".to_string(), "2026-04-12".to_string()))
+        );
+        for m in ["month", "this_month", " THIS_MONTH "] {
+            let w = resolve_proxyledger_window(sun, m);
+            assert_eq!(w.range, "month");
+            assert_eq!(
+                w.span,
+                Some(("2026-04-01".to_string(), "2026-04-12".to_string()))
+            );
+        }
+        for tot in ["", "all", "total", " TOTAL "] {
+            let w = resolve_proxyledger_window(sun, tot);
+            assert_eq!(w.range, "total");
+            assert_eq!(w.span, None);
+        }
+
+        // DST spring-forward (US 2026-03-08, EU 2026-03-29) & fall-back (US 2026-11-01, EU 2026-10-25)
+        let us_spring = parse_day_ts("2026-03-09").unwrap() + 1800;
+        assert_eq!(
+            resolve_proxyledger_window(us_spring, "yesterday").span,
+            Some(("2026-03-08".to_string(), "2026-03-08".to_string()))
+        );
+        assert_eq!(
+            resolve_proxyledger_window(us_spring, "7d").span,
+            Some(("2026-03-03".to_string(), "2026-03-09".to_string()))
+        );
+        assert_eq!(
+            resolve_proxyledger_window(us_spring, "30d").span,
+            Some(("2026-02-08".to_string(), "2026-03-09".to_string()))
+        );
+        assert_eq!(
+            resolve_proxyledger_window(us_spring, "this_week").span,
+            Some(("2026-03-09".to_string(), "2026-03-09".to_string()))
+        );
+
+        let eu_spring = parse_day_ts("2026-03-30").unwrap() + 1800;
+        assert_eq!(
+            resolve_proxyledger_window(eu_spring, "yesterday").span,
+            Some(("2026-03-29".to_string(), "2026-03-29".to_string()))
+        );
+        assert_eq!(
+            resolve_proxyledger_window(eu_spring, "7d").span,
+            Some(("2026-03-24".to_string(), "2026-03-30".to_string()))
+        );
+
+        let us_fall = parse_day_ts("2026-11-02").unwrap() + 1800;
+        assert_eq!(
+            resolve_proxyledger_window(us_fall, "yesterday").span,
+            Some(("2026-11-01".to_string(), "2026-11-01".to_string()))
+        );
+        assert_eq!(
+            resolve_proxyledger_window(us_fall, "7d").span,
+            Some(("2026-10-27".to_string(), "2026-11-02".to_string()))
+        );
+        assert_eq!(
+            resolve_proxyledger_window(us_fall, "30d").span,
+            Some(("2026-10-04".to_string(), "2026-11-02".to_string()))
+        );
+
+        let eu_fall = parse_day_ts("2026-10-26").unwrap() + 1800;
+        assert_eq!(
+            resolve_proxyledger_window(eu_fall, "yesterday").span,
+            Some(("2026-10-25".to_string(), "2026-10-25".to_string()))
+        );
+
+        // Leap year boundary
+        let leap = parse_day_ts("2024-03-01").unwrap() + 1800;
+        assert_eq!(
+            resolve_proxyledger_window(leap, "yesterday").span,
+            Some(("2024-02-29".to_string(), "2024-02-29".to_string()))
+        );
+        assert_eq!(
+            resolve_proxyledger_window(leap, "30d").span,
+            Some(("2024-02-01".to_string(), "2024-03-01".to_string()))
+        );
+
+        // Custom single-day, multi-day, equal-day, and reversed spans
+        assert_eq!(
+            resolve_proxyledger_window(sun, "2026-04-10"),
+            ProxyLedgerWindow {
+                range: "2026-04-10".to_string(),
+                span: Some(("2026-04-10".to_string(), "2026-04-10".to_string())),
+            }
+        );
+        assert_eq!(
+            resolve_proxyledger_window(sun, "2026-04-01..2026-04-10"),
+            ProxyLedgerWindow {
+                range: "2026-04-01..2026-04-10".to_string(),
+                span: Some(("2026-04-01".to_string(), "2026-04-10".to_string())),
+            }
+        );
+        assert_eq!(
+            resolve_proxyledger_window(sun, "2026-04-10..2026-04-01"),
+            ProxyLedgerWindow {
+                range: "2026-04-01..2026-04-10".to_string(),
+                span: Some(("2026-04-01".to_string(), "2026-04-10".to_string())),
+            }
+        );
+        assert_eq!(
+            resolve_proxyledger_window(sun, "2026-04-10..2026-04-10"),
+            ProxyLedgerWindow {
+                range: "2026-04-10".to_string(),
+                span: Some(("2026-04-10".to_string(), "2026-04-10".to_string())),
+            }
+        );
+
+        // Impossible dates & malformed custom spans fall back to today, never total
+        for bad in [
+            "2026-02-30",
+            "2026-13-45",
+            "0000-00-00",
+            "2026-04-01..bad",
+            "2026-04-01..2026-02-30",
+            "bogus_range",
+        ] {
+            let w = resolve_proxyledger_window(sun, bad);
+            assert_eq!(w.range, "today", "bad range '{bad}' must fall back to today");
+            assert_eq!(
+                w.span,
+                Some(("2026-04-12".to_string(), "2026-04-12".to_string()))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_build_proxyledger_with_live_ranges_custom_malformed_and_empty() {
+        let dir = TestDir::new("proxyledger-ranges");
+        let state = dir.path().join("state");
+        let tmp = dir.path().join("tmp");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(
+            state.join("storage_policy.json"),
+            r#"{"app_days":180}"#,
+        )
+        .unwrap();
+
+        let now = now_unix_secs() as i64;
+        let today = format_local_day(now);
+        let yest = crate::app_ledger::shift_day(&today, 1).unwrap();
+        let d6 = crate::app_ledger::shift_day(&today, 6).unwrap();
+        let d7 = crate::app_ledger::shift_day(&today, 7).unwrap();
+        let d29 = crate::app_ledger::shift_day(&today, 29).unwrap();
+        let d30 = crate::app_ledger::shift_day(&today, 30).unwrap();
+
+        let mut pdays = Map::new();
+        let buckets: Vec<(String, u64)> = vec![
+            (today.clone(), 100),
+            (yest.clone(), 200),
+            (d6.clone(), 300),
+            (d7.clone(), 400),
+            (d29.clone(), 500),
+            (d30.clone(), 600),
+            ("2099-12-31".to_string(), 9000),
+        ];
+        for (dk, b) in &buckets {
+            pdays.insert(
+                dk.clone(),
+                json!({
+                    "g": { "Proxy": b },
+                    "n": { "HK-01": b },
+                    "h": { "api.example": { "b": b, "g": "Proxy", "n": "HK-01" } }
+                }),
+            );
+        }
+        // Also insert a future day inside the current month when possible to prove month <= today.
+        let month_pfx = today.get(0..8).unwrap_or("");
+        let same_month_future = format!("{month_pfx}28");
+        if same_month_future.as_str() > today.as_str() {
+            pdays.insert(
+                same_month_future,
+                json!({
+                    "g": { "Proxy": 7777 },
+                    "n": { "HK-01": 7777 },
+                    "h": { "future.example": { "b": 7777, "g": "Proxy", "n": "HK-01" } }
+                }),
+            );
+        }
+
+        fs::write(
+            state.join("appstats.json"),
+            json!({
+                "proxy": { "Proxy": 9999 },
+                "node": { "HK-01": 9999 },
+                "ph": { "all.example": { "b": 9999, "g": { "Proxy": 9999 }, "n": { "HK-01": 9999 } } },
+                "pdays": Value::Object(pdays),
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let disp = build_telemetry_dispatcher(&state, &tmp).await;
+        let engine = ProxyEngineInfo {
+            engine: "honk".to_string(),
+            label: "Honk".to_string(),
+            ..ProxyEngineInfo::default()
+        };
+        let caps = json!({
+            "proxy_active": true,
+            "proxy_engine": "honk",
+            "proxy_label": "Honk"
+        });
+        let mut health_map = HashMap::new();
+        health_map.insert(
+            "HK-01".to_string(),
+            HonkNodeHealth {
+                id: "n1".to_string(),
+                name: "HK-01".to_string(),
+                protocol: Some("vless".to_string()),
+                latency_ms: Some(15.0),
+                state: Some("ok".to_string()),
+            },
+        );
+        let mut group_now = HashMap::new();
+        group_now.insert("Proxy".to_string(), "HK-01".to_string());
+
+        let proxy_bytes = |res: &Value| -> u64 {
+            res["groups"]
+                .as_array()
+                .and_then(|arr| arr.first())
+                .and_then(|g| g["bytes"].as_u64())
+                .unwrap_or(0)
+        };
+
+        // yesterday
+        let r_yest = disp.build_proxyledger_with_live(
+            &engine, &caps, "yesterday", false, &health_map, &group_now,
+        );
+        assert_eq!(r_yest["range"], "yesterday");
+        assert_eq!(proxy_bytes(&r_yest), 200);
+
+        // 7d: includes today(100) + yest(200) + d6(300) = 600, excludes d7(400)
+        let r_7d = disp.build_proxyledger_with_live(
+            &engine, &caps, "7d", false, &health_map, &group_now,
+        );
+        assert_eq!(r_7d["range"], "7d");
+        assert_eq!(proxy_bytes(&r_7d), 600);
+
+        // 30d: includes today..d29 = 1500, excludes d30(600) and future(9000)
+        let r_30d = disp.build_proxyledger_with_live(
+            &engine, &caps, "30d", false, &health_map, &group_now,
+        );
+        assert_eq!(r_30d["range"], "30d");
+        assert_eq!(proxy_bytes(&r_30d), 1500);
+
+        // this_week
+        let tw_win = resolve_proxyledger_window(now, "this_week");
+        let (tw_s, tw_e) = tw_win.span.unwrap();
+        let expected_tw: u64 = buckets
+            .iter()
+            .filter(|(d, _)| d.as_str() >= tw_s.as_str() && d.as_str() <= tw_e.as_str())
+            .map(|(_, b)| *b)
+            .sum();
+        let r_tw = disp.build_proxyledger_with_live(
+            &engine, &caps, "this_week", false, &health_map, &group_now,
+        );
+        assert_eq!(r_tw["range"], "this_week");
+        assert_eq!(proxy_bytes(&r_tw), expected_tw);
+
+        // month / this_month: bounded <= today (excludes future same-month & 2099-12-31)
+        let expected_month: u64 = buckets
+            .iter()
+            .filter(|(d, _)| d.starts_with(month_pfx) && d.as_str() <= today.as_str())
+            .map(|(_, b)| *b)
+            .sum();
+        for m_rng in ["month", "this_month"] {
+            let r_m = disp.build_proxyledger_with_live(
+                &engine, &caps, m_rng, false, &health_map, &group_now,
+            );
+            assert_eq!(r_m["range"], "month");
+            assert_eq!(proxy_bytes(&r_m), expected_month);
+        }
+
+        // all / total
+        for t_rng in ["all", "total", ""] {
+            let r_tot = disp.build_proxyledger_with_live(
+                &engine, &caps, t_rng, false, &health_map, &group_now,
+            );
+            assert_eq!(r_tot["range"], "total");
+            assert_eq!(proxy_bytes(&r_tot), 9999);
+        }
+
+        // Custom single-day, multi-day, and reversed span (normalized echo)
+        let r_single = disp.build_proxyledger_with_live(
+            &engine, &caps, &d6, false, &health_map, &group_now,
+        );
+        assert_eq!(r_single["range"], d6);
+        assert_eq!(proxy_bytes(&r_single), 300);
+
+        let fwd_span = format!("{d7}..{yest}");
+        let rev_span = format!("{yest}..{d7}");
+        let r_fwd = disp.build_proxyledger_with_live(
+            &engine, &caps, &fwd_span, false, &health_map, &group_now,
+        );
+        let r_rev = disp.build_proxyledger_with_live(
+            &engine, &caps, &rev_span, false, &health_map, &group_now,
+        );
+        assert_eq!(r_fwd["range"], fwd_span);
+        assert_eq!(r_rev["range"], fwd_span);
+        assert_eq!(proxy_bytes(&r_fwd), 900);
+        assert_eq!(proxy_bytes(&r_rev), 900);
+
+        // Malformed / impossible dates fall back to today (100), never leaking total (9999)
+        for bad in ["2026-02-30", "2026-13-45", "0000-00-00", "2026-04-01..bad"] {
+            let r_bad = disp.build_proxyledger_with_live(
+                &engine, &caps, bad, false, &health_map, &group_now,
+            );
+            assert_eq!(r_bad["range"], "today");
+            assert_eq!(proxy_bytes(&r_bad), 100);
+        }
+
+        // Empty ledger returns empty arrays cleanly
+        let empty_dir = TestDir::new("proxyledger-empty");
+        let empty_state = empty_dir.path().join("state");
+        let empty_tmp = empty_dir.path().join("tmp");
+        fs::create_dir_all(&empty_state).unwrap();
+        fs::create_dir_all(&empty_tmp).unwrap();
+        let empty_disp = build_telemetry_dispatcher(&empty_state, &empty_tmp).await;
+        for rng in ["today", "30d", "month", "total"] {
+            let r_empty = empty_disp.build_proxyledger_with_live(
+                &engine, &caps, rng, false, &health_map, &group_now,
+            );
+            assert_eq!(r_empty["groups"], json!([]));
+            assert_eq!(r_empty["nodes"], json!([]));
+            assert_eq!(r_empty["hosts"], json!([]));
+        }
     }
 
 }

@@ -2,18 +2,18 @@
 # Single local/CI validation entry point (npm test).
 #
 # Runs, in order:
-#   1. ShellCheck + ESLint (blocking unless LINT_SOFT=1)
-#   2. node:test unit suite (test/*.test.mjs)
-#   3. scripts/check.sh (architecture invariants + offline fixtures; also runs
-#      scripts/luci-client-check.mjs when LUCI_RES and jsdom are available)
-#   4. scripts/service-check.sh
-#   5. scripts/integration-check.sh
-#   6. scripts/release-check.sh (package build + checksum verification)
+# 1. ShellCheck + ESLint (blocking unless LINT_SOFT=1)
+# 2. node:test unit suite (test/*.test.mjs)
+# 3. scripts/check.sh (architecture invariants + offline fixtures; also runs
+# scripts/luci-client-check.mjs when LUCI_RES and jsdom are available)
+# 4. scripts/service-check.sh
+# 5. scripts/integration-check.sh
+# 6. scripts/release-check.sh (package build + checksum verification)
 #
 # Environment:
-#   LUCI_RES      path to openwrt/luci's luci-base resources (for client checks)
-#   SKIP_RELEASE=1  skip step 6 (e.g. when the caller builds release assets)
-#   LINT_SOFT=1   report lint findings without failing (discovery phase only)
+# LUCI_RES      path to openwrt/luci's luci-base resources (for client checks)
+# SKIP_RELEASE=1  skip step 6 (e.g. when the caller builds release assets)
+# LINT_SOFT=1   report lint findings without failing (discovery phase only)
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

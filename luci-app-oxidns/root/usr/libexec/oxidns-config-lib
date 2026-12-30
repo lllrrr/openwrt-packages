@@ -1,26 +1,23 @@
 # shellcheck shell=sh
-# /usr/libexec/oxidns-config-lib — shared config.yaml derivation (audit fix O1).
+# /usr/libexec/oxidns-config-lib — shared config.yaml derivation.
 #
-# ONE implementation of the listener / lazy-cache detection that rpcd,
-# oxidns-prewarm and oxidns-warm-keeper all need. The awk YAML state machines
-# used to exist as 5+ near-identical copies that had already started drifting
-# (quote handling, api-vs-DNS listen disambiguation, nested plugin lists).
-# Sourced like oxidns-auth; env OXIDNS_CONFIG_LIB lets offline test harnesses
-# point at a repo checkout. Callers pass an explicit config path; every
-# function returns 1 when it is unreadable.
+# Single implementation of listener and lazy-cache detection used by rpcd,
+# oxidns-prewarm and oxidns-warm-keeper. Sourced like oxidns-auth; env
+# OXIDNS_CONFIG_LIB lets offline tests point at a repo checkout. Callers pass
+# an explicit config path; every function returns 1 when it is unreadable.
 #
 # Parsed YAML shapes (exactly what the bundled template emits):
-#   api:
-#     listen: ":9199"                  # must NOT be taken for a DNS listener
-#   plugins:
-#     - tag: cache_cn
-#       type: cache
-#       args:
-#         lazy_cache_ttl: 900
-#     - tag: udp
-#       type: "udp_server"
-#       args:
-#         listen: "0.0.0.0:5335"
+# api:
+# listen: ":9199"                  # must NOT be taken for a DNS listener
+# plugins:
+# - tag: cache_cn
+# type: cache
+# args:
+# lazy_cache_ttl: 900
+# - tag: udp
+# type: "udp_server"
+# args:
+# listen: "0.0.0.0:5335"
 # Only top-level (2-space indent) plugin list items start a new plugin;
 # nested "- tag:" lines (forward upstreams) must not clobber the current one.
 

@@ -5,12 +5,17 @@ members = [
     "crates/zora-ebpf",
     "crates/zora-api",
     "crates/zora-core",
+    "crates/zora-module",
+    "crates/zora-module-example",
+    "crates/zora-ctnetlink",
+    "crates/zora-logs-db",
+    "crates/zora-device-id",
 ]
 resolver = "2"
 
 [package]
 name = "zorad"
-version = "4.4.0"
+version = "4.5.1"
 edition = "2021"
 license = "MIT"
 description = "Zora v4 pure-Rust + CO-RE eBPF daemon (dual ubus + HTTP/WS transport)"

@@ -919,7 +919,7 @@ struct LedgerBound {
     hour: Option<u8>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct LedgerRange {
     start_day: String,
     end_day: String,
@@ -961,6 +961,80 @@ fn format_range_bound(day: &str, hour: u8, with_hour: bool) -> String {
     } else {
         day.to_string()
     }
+}
+
+fn resolve_appstats_preset_bounds(now: i64, range_raw: &str) -> (&'static str, LedgerRange) {
+    let range_norm = range_raw.trim().to_ascii_lowercase();
+    let range = match range_norm.as_str() {
+        "yesterday" => "yesterday",
+        "week" | "7d" => "week",
+        "this_week" => "this_week",
+        "this_month" | "month" => "this_month",
+        "30d" => "30d",
+        "all" | "total" => "all",
+        _ => "today",
+    };
+    let today = format_local_day(now);
+    let yday = shift_day(&today, 1).unwrap_or_else(|| format_local_day(now - 86_400));
+    let bounds = match range {
+        "yesterday" => LedgerRange {
+            start_day: yday.clone(),
+            end_day: yday,
+            start_hour: 0,
+            end_hour: 23,
+            requested_hour: false,
+        },
+        "week" => LedgerRange {
+            start_day: shift_day(&today, 6).unwrap_or_else(|| today.clone()),
+            end_day: today,
+            start_hour: 0,
+            end_hour: 23,
+            requested_hour: false,
+        },
+        "this_week" => {
+            let (_, _, _, _, wday) = crate::state::local_tm(now);
+            let iso = if wday == 0 { 7 } else { wday as i64 };
+            LedgerRange {
+                start_day: shift_day(&today, iso - 1).unwrap_or_else(|| today.clone()),
+                end_day: today,
+                start_hour: 0,
+                end_hour: 23,
+                requested_hour: false,
+            }
+        }
+        "this_month" => {
+            let (_, _, mday, _, _) = crate::state::local_tm(now);
+            LedgerRange {
+                start_day: shift_day(&today, mday as i64 - 1).unwrap_or_else(|| today.clone()),
+                end_day: today,
+                start_hour: 0,
+                end_hour: 23,
+                requested_hour: false,
+            }
+        }
+        "30d" => LedgerRange {
+            start_day: shift_day(&today, 29).unwrap_or_else(|| today.clone()),
+            end_day: today,
+            start_hour: 0,
+            end_hour: 23,
+            requested_hour: false,
+        },
+        "all" => LedgerRange {
+            start_day: "0000-01-01".to_string(),
+            end_day: today,
+            start_hour: 0,
+            end_hour: 23,
+            requested_hour: false,
+        },
+        _ => LedgerRange {
+            start_day: today.clone(),
+            end_day: today,
+            start_hour: 0,
+            end_hour: 23,
+            requested_hour: false,
+        },
+    };
+    (range, bounds)
 }
 
 fn build_hosts_detail_ledger(
@@ -1011,11 +1085,24 @@ impl ZoraDispatcher {
             read_json_typed(&self.state_path("apps.json")).unwrap_or_default();
         let now = now_unix_secs();
         let today = format_local_day(now as i64);
-        let ledger = self.load_ledger_merged_range(&today, Some(&today), Some(&today));
-        let report_day = if ledger.days.contains_key(&today) || ledger.day.is_empty() {
+        let mut ledger = self.load_ledger_merged_range(&today, Some(&today), Some(&today));
+        if !ledger.days.contains_key(&today) {
+            ledger = self.load_ledger_merged_range(&today, None, None);
+        }
+        let report_day = if ledger.days.contains_key(&today) {
             today.clone()
-        } else {
+        } else if !ledger.day.is_empty()
+            && ledger.day != today
+            && ledger.days.contains_key(&ledger.day)
+        {
             ledger.day.clone()
+        } else {
+            ledger
+                .days
+                .keys()
+                .next_back()
+                .cloned()
+                .unwrap_or_else(|| today.clone())
         };
         let today_apps = ledger
             .days
@@ -1087,7 +1174,7 @@ impl ZoraDispatcher {
         let end_b = parse_ledger_bound(end_t);
         let has_bad_bound =
             (!start_t.is_empty() && start_b.is_none()) || (!end_t.is_empty() && end_b.is_none());
-        let mut custom_range: Option<LedgerRange> = if has_bad_bound {
+        let custom_range: Option<LedgerRange> = if has_bad_bound {
             None
         } else {
             match (start_b, end_b) {
@@ -1132,58 +1219,27 @@ impl ZoraDispatcher {
                 (None, None) => None,
             }
         };
-        let range = if custom_range.is_some() {
-            "custom"
-        } else {
-            match range_raw.as_str() {
-                "yesterday" => "yesterday",
-                "week" | "7d" => "week",
-                _ => "today",
-            }
-        };
         let now = now_unix_secs() as i64;
         let today = format_local_day(now);
-        let yday = format_local_day(now - 86_400);
         let policy = read_storage_policy(&self.cfg.state_dir);
         let hourly_days = self.app_hourly_keep_days(policy.app_days);
         let hourly_cutoff = shift_day(&today, hourly_days.saturating_sub(1) as i64)
             .unwrap_or_else(|| today.clone());
 
-        // Resolve date bounds for today / yesterday / week / custom.
-        let effective_range = match range {
-            "yesterday" => LedgerRange {
-                start_day: yday.clone(),
-                end_day: yday.clone(),
-                start_hour: 0,
-                end_hour: 23,
-                requested_hour: false,
-            },
-            "week" => LedgerRange {
-                start_day: shift_day(&today, 6).unwrap_or_else(|| today.clone()),
-                end_day: today.clone(),
-                start_hour: 0,
-                end_hour: 23,
-                requested_hour: false,
-            },
-            "custom" => custom_range.take().unwrap_or(LedgerRange {
-                start_day: today.clone(),
-                end_day: today.clone(),
-                start_hour: 0,
-                end_hour: 23,
-                requested_hour: false,
-            }),
-            _ => LedgerRange {
-                start_day: today.clone(),
-                end_day: today.clone(),
-                start_hour: 0,
-                end_hour: 23,
-                requested_hour: false,
-            },
+        // Resolve date bounds for today / yesterday / week / this_week / this_month / 30d / all / custom.
+        let (range, effective_range) = if let Some(cr) = custom_range {
+            ("custom", cr)
+        } else {
+            resolve_appstats_preset_bounds(now, &range_raw)
         };
 
         let ledger = self.load_ledger_merged_range(
             &today,
-            Some(&effective_range.start_day),
+            if range == "all" {
+                None
+            } else {
+                Some(&effective_range.start_day)
+            },
             Some(&effective_range.end_day),
         );
 
@@ -1584,6 +1640,11 @@ impl ZoraDispatcher {
             avail_set.insert(today.clone());
         }
         let avail_days: Vec<String> = avail_set.into_iter().collect();
+        let requested_start_day = if range == "all" {
+            avail_days.first().cloned().unwrap_or_else(|| today.clone())
+        } else {
+            effective_range.start_day.clone()
+        };
 
         let mut out = Map::new();
         out.insert("success".to_string(), Value::Bool(true));
@@ -1628,7 +1689,7 @@ impl ZoraDispatcher {
         out.insert(
             "requested_start".to_string(),
             Value::String(format_range_bound(
-                &effective_range.start_day,
+                &requested_start_day,
                 effective_range.start_hour,
                 effective_range.requested_hour,
             )),
@@ -2061,7 +2122,7 @@ impl ZoraDispatcher {
                 };
                 let name = lookup.resolve_display_name(&dr.ip, &dmac);
                 let active = (dr.up_bps + dr.dn_bps) > 0
-                    || (dr.last_ts > 0 && now.saturating_sub(dr.last_ts) <= DEST_ACTIVE_SEC);
+                    || (dr.last_ts > 0 && now.abs_diff(dr.last_ts) <= DEST_ACTIVE_SEC);
                 devices_vec.push(json!({
                     "ip": dr.ip,
                     "mac": dmac,
@@ -2132,7 +2193,7 @@ impl ZoraDispatcher {
             .map(|ep| {
                 let bytes = ep.direct_bytes.saturating_add(ep.proxy_bytes);
                 let active = (ep.up_bps + ep.dn_bps) > 0
-                    || (ep.last_ts > 0 && now.saturating_sub(ep.last_ts) <= DEST_ACTIVE_SEC);
+                    || (ep.last_ts > 0 && now.abs_diff(ep.last_ts) <= DEST_ACTIVE_SEC);
                 json!({
                     "key": ep.key,
                     "host": ep.host,
@@ -2195,7 +2256,7 @@ impl ZoraDispatcher {
         let now = now_unix_secs();
         let now_i64 = now as i64;
         let today = format_local_day(now_i64);
-        let yday = format_local_day(now_i64 - 86_400);
+        let yday = shift_day(&today, 1).unwrap_or_else(|| format_local_day(now_i64 - 86_400));
         let week_cutoff = crate::app_ledger::shift_day(&today, 6)
             .unwrap_or_else(|| today.clone());
         let (start_day, end_day) = match range {
@@ -2457,7 +2518,7 @@ impl ZoraDispatcher {
             total_pu = total_pu.saturating_add(a.pu);
             total_mins = total_mins.saturating_add(m);
 
-            let active = a.last > 0 && now.saturating_sub(a.last) <= ACTIVE_NOW_SEC;
+            let active = a.last > 0 && now.abs_diff(a.last) <= ACTIVE_NOW_SEC;
             let rr = dev_rule_by_app.get(&app);
             let is_blk = rr.is_some_and(|x| x.blocked);
             let r_sched = if is_blk {
@@ -2702,8 +2763,6 @@ mod tests {
             wg_sb_conf_path: state_dir.join("wg-config.json"),
             wg_sock_path: tmp_dir.join("wg0.sock"),
             rule_file: tmp_dir.join("90-zora-block.nft"),
-            watch_pid_file: tmp_dir.join("zora-watch.pid"),
-            daemon_timers_file: tmp_dir.join("zora-daemon.timers"),
             dispatcher_uc_path: tmp_dir.join("dispatcher.uc"),
             uci_dir: tmp_dir.join("uci"),
             run_nft_selfcheck: false,
@@ -3877,8 +3936,13 @@ mod tests {
             "_min": { "key": "", "k": 0, "devs": {} }
         });
         fs::write(tmp.join("zora-appstats.json"), hot.to_string()).unwrap();
+        crate::scheduler::set_appstats_memory_ledger_for_test(
+            &disp.cfg.state_dir,
+            &disp.cfg.tmp_dir,
+            serde_json::from_value(hot.clone()).unwrap(),
+        );
 
-        // DB hour 09 + JSON hour 10 override -> 500 + 1500 = 2000 (no double count of hour 10).
+        // DB hour 09 + RAM hot hour 10 override -> 500 + 1500 = 2000 (no double count of hour 10).
         let today_res = disp.rpc_appstats(&json!({"range": "today"}));
         assert_eq!(today_res["total_bytes"], json!(2000));
         assert_eq!(today_res["hourly_available"], json!(true));
@@ -4012,5 +4076,172 @@ mod tests {
         assert_eq!(pa["AppC"][0]["mac"], mac_c);
         assert_eq!(pa["AppC"][0]["name"], mac_c);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_resolve_appstats_preset_bounds_calendar_case_and_dst() {
+        let mon = crate::state::parse_day_ts("2026-04-06").unwrap() + 1800;
+        let sun = crate::state::parse_day_ts("2026-04-12").unwrap() + 1800;
+
+        // Monday & Sunday this_week bounds + case/whitespace normalization
+        let (r_mon, b_mon) = resolve_appstats_preset_bounds(mon, "This_Week");
+        assert_eq!(r_mon, "this_week");
+        assert_eq!(b_mon.start_day, "2026-04-06");
+        assert_eq!(b_mon.end_day, "2026-04-06");
+
+        let (r_sun, b_sun) = resolve_appstats_preset_bounds(sun, "  THIS_WEEK ");
+        assert_eq!(r_sun, "this_week");
+        assert_eq!(b_sun.start_day, "2026-04-06");
+        assert_eq!(b_sun.end_day, "2026-04-12");
+
+        // this_month / month
+        for raw in ["this_month", "month", " This_Month "] {
+            let (r, b) = resolve_appstats_preset_bounds(sun, raw);
+            assert_eq!(r, "this_month");
+            assert_eq!(b.start_day, "2026-04-01");
+            assert_eq!(b.end_day, "2026-04-12");
+        }
+
+        // 30d: 29 days back included (2026-03-14), 30 days back (2026-03-13) excluded
+        let (r_30, b_30) = resolve_appstats_preset_bounds(sun, " 30D ");
+        assert_eq!(r_30, "30d");
+        assert_eq!(b_30.start_day, "2026-03-14");
+        assert_eq!(b_30.end_day, "2026-04-12");
+
+        // all / total
+        for raw in ["all", "total", " TOTAL "] {
+            let (r, b) = resolve_appstats_preset_bounds(sun, raw);
+            assert_eq!(r, "all");
+            assert_eq!(b.end_day, "2026-04-12");
+        }
+
+        // DST-safe yesterday across US/EU spring-forward & fall-back + leap year
+        for (today_s, expected_yday) in [
+            ("2026-03-09", "2026-03-08"),
+            ("2026-03-30", "2026-03-29"),
+            ("2026-11-02", "2026-11-01"),
+            ("2026-10-26", "2026-10-25"),
+            ("2024-03-01", "2024-02-29"),
+        ] {
+            let ts = crate::state::parse_day_ts(today_s).unwrap() + 1800;
+            let (r, b) = resolve_appstats_preset_bounds(ts, "YESTERDAY");
+            assert_eq!(r, "yesterday");
+            assert_eq!(b.start_day, expected_yday);
+            assert_eq!(b.end_day, expected_yday);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_rpc_appstats_presets_30d_all_empty_and_case_insensitive() {
+        let (root, state, tmp) = temp_dirs("appstats-presets-all");
+        let now = now_unix_secs();
+        let now_i64 = now as i64;
+        let today = format_local_day(now_i64);
+        let yday = shift_day(&today, 1).unwrap();
+        let d29 = shift_day(&today, 29).unwrap();
+        let d30 = shift_day(&today, 30).unwrap();
+        let d60 = shift_day(&today, 60).unwrap();
+        let mac = "aa:bb:cc:dd:ee:44";
+
+        fs::write(
+            state.join("storage_policy.json"),
+            r#"{"app_days":180}"#,
+        )
+        .unwrap();
+
+        let make_day = |app: &str, bytes: u64| {
+            json!({
+                "devs": { (mac): { "ip": "192.168.1.44", "mac": mac } },
+                "hours": {
+                    "10": { (mac): { (app): { "b": bytes, "u": bytes / 10, "d": bytes - bytes / 10, "du": bytes / 10, "dd": bytes - bytes / 10 } } }
+                }
+            })
+        };
+        let day_entries: Vec<(String, &str, u64)> = vec![
+            (today.clone(), "AppToday", 100),
+            (yday.clone(), "AppYday", 200),
+            (d29.clone(), "AppD29", 300),
+            (d30.clone(), "AppD30", 400),
+            (d60.clone(), "AppD60", 500),
+        ];
+        let mut days_map = Map::new();
+        for (dk, app, b) in &day_entries {
+            days_map.insert(dk.clone(), make_day(app, *b));
+        }
+
+        let doc = json!({
+            "v": 2, "day": today, "updated": now,
+            "days": Value::Object(days_map),
+            "proxy": {}, "node": {}, "ph": {}, "pdays": {},
+            "_min": { "key": "", "k": 0, "devs": {} }
+        });
+        fs::write(state.join("appstats.json"), doc.to_string()).unwrap();
+        let disp = make_dispatcher(&state, &tmp).await;
+
+        // 30d & case-insensitive " 30D ": includes today(100) + yday(200) + d29(300) = 600, excludes d30(400) & d60(500)
+        for rng in ["30d", " 30D "] {
+            let r = disp.rpc_appstats(&json!({"range": rng}));
+            assert_eq!(r["range"], "30d");
+            assert_eq!(r["total_bytes"], json!(600));
+            assert_eq!(r["requested_start"], json!(d29));
+            assert_eq!(r["requested_end"], json!(today));
+            assert_app_dev_conservation(&r);
+        }
+
+        // this_week & case-insensitive "This_Week"
+        let (_, tw_bounds) = resolve_appstats_preset_bounds(now_i64, "this_week");
+        let expected_tw: u64 = day_entries
+            .iter()
+            .filter(|(dk, _, _)| {
+                dk.as_str() >= tw_bounds.start_day.as_str() && dk.as_str() <= today.as_str()
+            })
+            .map(|(_, _, b)| *b)
+            .sum();
+        for rng in ["this_week", "This_Week"] {
+            let r = disp.rpc_appstats(&json!({"range": rng}));
+            assert_eq!(r["range"], "this_week");
+            assert_eq!(r["total_bytes"], json!(expected_tw));
+            assert_eq!(r["requested_start"], json!(tw_bounds.start_day));
+            assert_app_dev_conservation(&r);
+        }
+
+        // this_month
+        let (_, tm_bounds) = resolve_appstats_preset_bounds(now_i64, "this_month");
+        let expected_tm: u64 = day_entries
+            .iter()
+            .filter(|(dk, _, _)| {
+                dk.as_str() >= tm_bounds.start_day.as_str() && dk.as_str() <= today.as_str()
+            })
+            .map(|(_, _, b)| *b)
+            .sum();
+        let r_tm = disp.rpc_appstats(&json!({"range": "this_month"}));
+        assert_eq!(r_tm["range"], "this_month");
+        assert_eq!(r_tm["total_bytes"], json!(expected_tm));
+        assert_eq!(r_tm["requested_start"], json!(tm_bounds.start_day));
+        assert_app_dev_conservation(&r_tm);
+
+        // all / total: spans all multi-month buckets (1500) and never leaks sentinel "0000-01-01"
+        for rng in ["all", "total", " TOTAL "] {
+            let r = disp.rpc_appstats(&json!({"range": rng}));
+            assert_eq!(r["range"], "all");
+            assert_eq!(r["total_bytes"], json!(1500));
+            assert_eq!(r["requested_start"], json!(d60));
+            assert_ne!(r["requested_start"], json!("0000-01-01"));
+            assert_eq!(r["requested_end"], json!(today));
+            assert_app_dev_conservation(&r);
+        }
+
+        // Empty ledger with range=all: requested_start falls back to today, never "0000-01-01"
+        let (eroot, estate, etmp) = temp_dirs("appstats-empty-all");
+        let edisp = make_dispatcher(&estate, &etmp).await;
+        let r_empty = edisp.rpc_appstats(&json!({"range": "all"}));
+        assert_eq!(r_empty["range"], "all");
+        assert_eq!(r_empty["total_bytes"], json!(0));
+        assert_eq!(r_empty["requested_start"], json!(today));
+        assert_ne!(r_empty["requested_start"], json!("0000-01-01"));
+        assert_eq!(r_empty["requested_end"], json!(today));
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&eroot);
     }
 }

@@ -388,11 +388,15 @@ impl AuthRateLimiter {
                 !q.is_empty()
             });
             if guard.len() >= MAX_TRACKED_RATE_LIMIT_IPS {
-                if let Some(oldest_ip) = guard
+                // Evict the oldest non-limited IP first so spoofed probes cannot evict an
+                // actively 429-blocked attacker before its window expires.
+                let victim = guard
                     .iter()
+                    .filter(|(_, q)| q.len() < self.max_failures)
                     .min_by_key(|(_, q)| q.back().copied())
-                    .map(|(k, _)| *k)
-                {
+                    .or_else(|| guard.iter().min_by_key(|(_, q)| q.back().copied()))
+                    .map(|(k, _)| *k);
+                if let Some(oldest_ip) = victim {
                     guard.remove(&oldest_ip);
                 }
             }

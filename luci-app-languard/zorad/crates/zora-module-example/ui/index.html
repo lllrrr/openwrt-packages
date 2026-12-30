@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zora Module Example UI</title>
+</head>
+<body>
+  <main data-zora-module="zora.example.probe">
+    <h1>Zora Module UI Bridge</h1>
+    <p>This sandboxed page requests only fixed broker endpoints through the
+      postMessage bridge; it never receives host proxy secrets or root credentials.</p>
+    <button id="probe" type="button">Probe</button>
+    <pre id="out" aria-live="polite"></pre>
+  </main>
+  <script src="./index.js" defer></script>
+</body>
+</html>

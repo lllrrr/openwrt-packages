@@ -7,7 +7,7 @@ MAKE_RELEASE="$(sed -n 's/^PKG_RELEASE:=//p' Makefile | head -n 1)"
 VERSION="${1:-${VERSION:-$MAKE_VERSION}}"
 OUT_DIR="${2:-${OUT_DIR:-dist}}"
 PKG_VERSION="$(printf '%s' "$VERSION" | sed 's/^v//')"
-# C9: one semver source of truth. Refuse to build a package whose version
+# one semver source of truth. Refuse to build a package whose version
 # disagrees with the Makefile or with the newest CHANGELOG entry.
 [ "$PKG_VERSION" = "$MAKE_VERSION" ] || {
 	printf 'version %s does not match Makefile PKG_VERSION %s\n' "$PKG_VERSION" "$MAKE_VERSION" >&2

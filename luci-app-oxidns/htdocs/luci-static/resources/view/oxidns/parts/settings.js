@@ -100,13 +100,12 @@ function readOnlyValue(value) {
 	}, value || '');
 }
 
-/* Single copy path for every credential dialog. Router admin pages are usually
- * plain HTTP, where navigator.clipboard is unavailable or rejects; fall back to
- * execCommand('copy') and report the REAL outcome so the UI never claims
- * success (or failure) without trying both paths. */
+/* Clipboard write for credential dialogs. Router admin pages are usually plain
+ * HTTP, where navigator.clipboard is unavailable or rejects; try the Clipboard
+ * API first and fall back to execCommand('copy'), reporting the real outcome. */
 function copyText(value) {
 	var text = value || '';
-	function legacyCopy() {
+	function copyViaExecCommand() {
 		var input = document.createElement('textarea');
 		input.value = text;
 		input.setAttribute('readonly', 'readonly');
@@ -132,9 +131,9 @@ function copyText(value) {
 	if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function')
 		return Promise.resolve(navigator.clipboard.writeText(text)).then(
 			function() { return true; },
-			function() { return legacyCopy(); }
+			function() { return copyViaExecCommand(); }
 		);
-	return Promise.resolve(legacyCopy());
+	return Promise.resolve(copyViaExecCommand());
 }
 
 function reportCopyResult(ok) {

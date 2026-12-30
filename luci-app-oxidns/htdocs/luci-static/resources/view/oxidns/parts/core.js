@@ -21,11 +21,8 @@ var callCoreProgress = rpc.declare({
 });
 
 /*
- * Long running operations used to temporarily assign L.env.rpctimeout, which
- * races with every other RPC call on the page and leaks the changed value on
- * synchronous throws. The declarations below are invoked through a direct
- * JSON-RPC POST carrying its own timeout, so the global environment is never
- * touched. Method names and parameter names are unchanged.
+ * Long-running operations use a direct JSON-RPC POST with their own timeout,
+ * leaving the global L.env.rpctimeout untouched for all other calls on the page.
  */
 var CORE_RPC = {
 	install: { object: 'luci.oxidns', method: 'core_install' },

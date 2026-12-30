@@ -16,9 +16,8 @@
  * hidden panes stay in the DOM only to preserve form state.
  */
 
-/* Only one tab container is visible at a time. Re-rendering a consolidated
- * view used to add another hashchange listener every time, all of them keeping
- * detached panes alive and dispatching activation events into old panels. */
+/* Only one hashchange listener is active at a time, so re-rendering a
+ * consolidated view never leaves detached panes receiving activation events. */
 var activeHashHandler = null;
 
 function isAttached(node) {
@@ -30,9 +29,8 @@ function paneFor(node) {
 	return parent && parent.hasAttribute && parent.hasAttribute('data-tab') ? parent : null;
 }
 
-/* A panel inside a hidden tab is attached to the document but must be treated
- * as inactive. Standalone compatibility views have no enclosing pane and stay
- * active whenever they are attached. */
+/* A panel inside a hidden tab is attached to the document but inactive.
+ * Direct view routes have no enclosing pane and stay active when attached. */
 function isActive(node) {
 	if (!isAttached(node))
 		return false;

@@ -1,22 +1,65 @@
 #!/bin/sh
-[ -n "${IPKG_INSTROOT}" ] || {
-	/etc/init.d/zora-watch stop    >/dev/null 2>&1
-	/etc/init.d/zora-watch disable >/dev/null 2>&1
-	/etc/init.d/zora-daemon stop    >/dev/null 2>&1
-	/etc/init.d/zora-daemon disable >/dev/null 2>&1
-	rm -f /var/run/zora-daemon.timers
-	pkill -f '/usr/sbin/zora-dnslearn' >/dev/null 2>&1 || true
-	if [ -f /usr/share/ucode/luci/dispatcher.uc.zora-orig ]; then
-		mv /usr/share/ucode/luci/dispatcher.uc.zora-orig /usr/share/ucode/luci/dispatcher.uc
-		/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+ACTION="${1:-remove}"
+
+cleanup_legacy_v3() {
+	for _svc in zora-watch zora-daemon zora-dnslearn; do
+		if [ -x "/etc/init.d/$_svc" ]; then
+			"/etc/init.d/$_svc" stop >/dev/null 2>&1 || true
+			"/etc/init.d/$_svc" disable >/dev/null 2>&1 || true
+		fi
+		if command -v killall >/dev/null 2>&1; then
+			killall "$_svc" >/dev/null 2>&1 || true
+		fi
+		rm -f "/etc/init.d/$_svc" "/usr/sbin/$_svc" \
+			/etc/rc.d/S*"$_svc" /etc/rc.d/K*"$_svc" 2>/dev/null || true
+	done
+	for _p in /proc/[0-9]*; do
+		[ -r "$_p/cmdline" ] || continue
+		_pid=${_p#/proc/}
+		[ "$_pid" = "$$" ] && continue
+		_cmd=$(tr '\0' ' ' < "$_p/cmdline" 2>/dev/null || true)
+		case "$_cmd" in
+			*"/usr/sbin/zora-watch"*|*"/usr/sbin/zora-daemon"*|*"/usr/sbin/zora-dnslearn"*)
+				kill "$_pid" >/dev/null 2>&1 || true
+				;;
+		esac
+	done
+	rm -f /usr/libexec/rpcd/zora.core /usr/libexec/zora-realip
+	rm -rf /usr/lib/lua/zora
+}
+
+restore_realip_dispatcher() {
+	_orig=/usr/share/ucode/luci/dispatcher.uc.zora-orig
+	_target=/usr/share/ucode/luci/dispatcher.uc
+	[ -f "$_orig" ] && [ ! -L "$_orig" ] || return 0
+	if [ -f "$_target" ] && ! grep -qF 'zora-realip: real client address' "$_target" 2>/dev/null; then
+		# Target is a newer unpatched LuCI dispatcher; discard stale backup.
+		rm -f "$_orig" 2>/dev/null || true
+		return 0
 	fi
-	rm -f /usr/share/nftables.d/ruleset-post/90-zora-block.nft \
-	      /usr/share/nftables.d/ruleset-post/92-zora-limit.nft \
-	      /etc/zora/appqos.nft /etc/honk/inc/zora.dae \
-	      /etc/sysctl.d/99-zora-ipv6.conf /tmp/zora-* /tmp/zora_*
-	nft delete table inet zora_block >/dev/null 2>&1
-	nft delete table inet zora_limit >/dev/null 2>&1
-	nft delete table inet zora_tag   >/dev/null 2>&1
-	fw4 reload >/dev/null 2>&1
+	if mv -f "$_orig" "$_target" 2>/dev/null; then
+		[ -x /etc/init.d/uhttpd ] && /etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+	fi
+}
+
+[ -n "${IPKG_INSTROOT}" ] || {
+	cleanup_legacy_v3
+	if [ -x /etc/init.d/zorad ]; then
+		/etc/init.d/zorad stop    >/dev/null 2>&1 || true
+		/etc/init.d/zorad disable >/dev/null 2>&1 || true
+	fi
+	restore_realip_dispatcher
+
+	# Destructive cleanup only on true removal; never during upgrade.
+	if [ "$ACTION" != "upgrade" ]; then
+		rm -f /usr/share/nftables.d/ruleset-post/90-zora-block.nft \
+		      /usr/share/nftables.d/ruleset-post/92-zora-limit.nft \
+		      /etc/zora/appqos.nft /etc/honk/inc/zora.dae \
+		      /etc/sysctl.d/99-zora-ipv6.conf
+		rm -rf /tmp/zora-* /tmp/zora_*
+		nft delete table inet zora_block >/dev/null 2>&1
+		nft delete table inet zora_limit >/dev/null 2>&1
+		nft delete table inet zora_tag   >/dev/null 2>&1
+	fi
 }
 exit 0

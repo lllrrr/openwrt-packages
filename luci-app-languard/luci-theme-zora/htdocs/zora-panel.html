@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-luci-lang="auto" data-zora-core="1" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="auto" data-zora-lang="zh" data-zora-wallpaper="solid" data-zora-surface="flat" data-zora-palette="default" data-zora-accent="default">
+	<head>
+		<meta charset="utf-8">
+		<title>Zora · Standalone Panel</title>
+		<script>
+			window.__ZORA_CORE = true;
+			(function() {
+				try {
+					var r = document.documentElement;
+					r.setAttribute('data-zora-core', '1');
+
+					var savedLang = localStorage.getItem('zora_lang');
+					var resolveSystemLang = function() {
+						var nav = String(navigator.language || navigator.userLanguage || '').trim();
+						return /^zh/i.test(nav) ? 'zh' : 'en';
+					};
+					var langPref = (savedLang === 'zh' || savedLang === 'en') ? savedLang : 'auto';
+					var resolvedLang = (langPref === 'auto') ? resolveSystemLang() : langPref;
+					r.setAttribute('data-zora-lang-pref', langPref);
+					r.setAttribute('data-zora-lang', resolvedLang);
+					r.lang = (resolvedLang === 'en' ? 'en' : 'zh-CN');
+
+					var wp = localStorage.getItem('zora_wallpaper');
+					if (wp !== 'solid' && wp !== 'bing' && wp !== 'custom') wp = 'solid';
+					r.setAttribute('data-zora-wallpaper', wp);
+					var savedWpUrl = localStorage.getItem('zora_wallpaper_url');
+					if (savedWpUrl && /^(https?:\/\/|\/luci-static\/)[^\s"'()\\<>]+$/.test(savedWpUrl)) {
+						r.style.setProperty('--zora-custom-wallpaper-url', "url('" + savedWpUrl + "')");
+					}
+
+					var lsSurf = localStorage.getItem('zora_surface');
+					r.setAttribute('data-zora-surface', (lsSurf === 'liquid') ? 'liquid' : 'flat');
+
+					/* Semantic traffic palette: apply stored preset/custom vars before first paint. */
+					var palRaw = localStorage.getItem('zora_palette') || 'default';
+					if (palRaw !== 'default' && palRaw !== 'contrast' && palRaw !== 'colorblind' && palRaw !== 'soft' && palRaw !== 'custom') palRaw = 'default';
+					var isPalHex = function(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); };
+					var palCustom = null;
+					try { palCustom = JSON.parse(localStorage.getItem('zora_palette_custom') || 'null'); } catch (e2) { palCustom = null; }
+					if (palRaw === 'custom') {
+						if (palCustom && isPalHex(palCustom.direct_down) && isPalHex(palCustom.proxy_down) && isPalHex(palCustom.direct_up) && isPalHex(palCustom.proxy_up)) {
+							r.style.setProperty('--direct-down', palCustom.direct_down);
+							r.style.setProperty('--proxy-down', palCustom.proxy_down);
+							r.style.setProperty('--direct-up', palCustom.direct_up);
+							r.style.setProperty('--proxy-up', palCustom.proxy_up);
+						} else {
+							palRaw = 'default';
+						}
+					}
+					r.setAttribute('data-zora-palette', palRaw);
+					r.setAttribute('data-zora-accent', palRaw);
+
+					var pref = localStorage.getItem('zora_theme_pref') || localStorage.getItem('zora_mode') || 'auto';
+					if (pref !== 'light' && pref !== 'dark' && pref !== 'auto') pref = 'auto';
+					var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+					var apply = function(p) {
+						var resolved = (p === 'auto') ? (mq && mq.matches ? 'dark' : 'light') : p;
+						r.setAttribute('data-zora-pref', p);
+						r.setAttribute('data-zora-mode', resolved);
+						r.setAttribute('data-darkmode', resolved === 'dark' ? 'true' : 'false');
+					};
+					apply(pref);
+					if (mq) {
+						var onOsChange = function() {
+							if (r.getAttribute('data-zora-pref') === 'auto') apply('auto');
+						};
+						if (mq.addEventListener) mq.addEventListener('change', onOsChange);
+						else if (mq.addListener) mq.addListener(onOsChange);
+					}
+				} catch (e) {}
+			})();
+		</script>
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+		<meta name="darkreader-lock">
+		<link rel="stylesheet" href="/luci-static/zora/cascade.css">
+		<link rel="icon" href="/luci-static/zora/logo.svg" sizes="any">
+	</head>
+
+	<body class="lang_auto zora-standalone-page" data-page="admin-zora">
+		<div class="zora-shell-window">
+			<header class="zora-topbar" role="banner">
+				<div class="zora-topbar-left">
+					<a class="zora-brand" href="#dashboard" title="Zora">
+						<img src="/luci-static/zora/logo.svg" width="24" height="24" alt="Zora" class="zora-brand-logo">
+						<span class="zora-host-pill" id="zora-host-pill">Zora</span>
+					</a>
+
+					<nav class="zora-nav-pills" id="zora-top-nav" aria-label="主导航">
+						<a class="tactile-pill is-active" href="#dashboard" data-zora-nav="dashboard">总览</a>
+					</nav>
+				</div>
+
+				<div class="zora-topbar-right">
+					<div id="indicators" class="zora-indicators"></div>
+
+					<button type="button" class="tactile-pill zora-sa-conn-btn" id="zora-btn-conn" title="切换或管理路由器连接" aria-label="路由器连接管理">
+						<span class="zora-sa-dot" id="zora-sa-conn-dot" aria-hidden="true"></span>
+						<span class="zora-sa-conn-lbl" id="zora-sa-conn-lbl">连接路由器</span>
+						<svg class="zora-sa-conn-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+					</button>
+
+					<button type="button" class="zora-update-pill" id="zora-btn-update" title="发现新版本" aria-label="发现新版本"></button>
+
+					<button type="button" class="circle-pill-btn" id="zora-btn-cmd" title="Ctrl/Cmd+K" aria-label="搜索">
+						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+					</button>
+
+					<button type="button" class="tactile-pill zora-lang-btn" id="zora-btn-lang-toggle" title="切换语言 (中文 / English / 自动)" aria-label="切换语言">自动</button>
+
+					<button type="button" class="tactile-pill zora-theme-cycle-btn" id="zora-btn-mode-toggle" title="切换主题外观 (自动 / 浅色 / 深色)" aria-label="切换主题外观">
+						<span class="zora-theme-ico" id="zora-theme-ico" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></span>
+						<span class="zora-theme-lbl" id="zora-theme-lbl">自动</span>
+					</button>
+				</div>
+			</header>
+			<script>
+				(function() {
+					try {
+						var r = document.documentElement, p = r.getAttribute('data-zora-pref') || 'auto', lp = r.getAttribute('data-zora-lang-pref') || 'auto', en = r.getAttribute('data-zora-lang') === 'en';
+						var i = document.getElementById('zora-theme-ico'), l = document.getElementById('zora-theme-lbl'), lb = document.getElementById('zora-btn-lang-toggle');
+						if (lb) { lb.textContent = lp === 'zh' ? '中' : (lp === 'en' ? 'EN' : (en ? 'Auto' : '自动')); lb.title = en ? 'Switch language (中文 / English / 自动)' : '切换语言 (中文 / English / 自动)'; lb.setAttribute('aria-label', en ? 'Switch Language' : '切换语言'); }
+						var ub = document.getElementById('zora-btn-update');
+						if (ub) { var ut = en ? 'Update Available' : '发现新版本'; ub.title = ut; ub.setAttribute('aria-label', ut); }
+						var cb = document.getElementById('zora-btn-cmd');
+						if (cb) cb.setAttribute('aria-label', en ? 'Search' : '搜索');
+						var nav = document.getElementById('zora-top-nav');
+						if (nav) nav.setAttribute('aria-label', en ? 'Primary Navigation' : '主导航');
+						var mb = document.getElementById('zora-btn-mode-toggle');
+						if (mb) { var mt = en ? 'Cycle theme (Auto / Light / Dark)' : '切换主题外观 (自动 / 浅色 / 深色)'; mb.title = mt; mb.setAttribute('aria-label', mt); }
+						var connBtn = document.getElementById('zora-btn-conn'), connLbl = document.getElementById('zora-sa-conn-lbl');
+						if (connBtn) { var ct = en ? 'Manage Router Connections' : '切换或管理路由器连接'; connBtn.title = ct; connBtn.setAttribute('aria-label', ct); }
+						if (connLbl && en) connLbl.textContent = 'Connect';
+						if (i && l) {
+							var s = {
+								light: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>',
+								dark: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+								auto: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg>'
+							};
+							i.innerHTML = s[p] || s.auto;
+							l.textContent = p === 'light' ? (en ? 'Light' : '浅色') : (p === 'dark' ? (en ? 'Dark' : '深色') : (en ? 'Auto' : '自动'));
+						}
+						if (en) {
+							var dn = document.querySelector('[data-zora-nav="dashboard"]');
+							if (dn) dn.textContent = 'Overview';
+						}
+					} catch (e) {}
+				})();
+			</script>
+
+			<div id="maincontent" class="zora-maincontent container">
+				<noscript>
+					<div class="alert-message warning">
+						<h4>JavaScript required</h4>
+						<p>You must enable JavaScript in your browser to use the Zora Standalone Panel.</p>
+					</div>
+				</noscript>
+
+				<div id="tabmenu" style="display:none"></div>
+				<div id="view"></div>
+			</div>
+
+			<footer class="zora-footer" role="contentinfo">
+				<span class="zora-footer-meta">
+					<a id="zora-footer-ver" href="https://github.com/rheatin/zora" target="_blank" rel="noreferrer" title="Zora on GitHub">Zora 4.5.1</a>
+					<span class="zora-footer-sep" aria-hidden="true">·</span>
+					<span id="zora-footer-mode">Standalone Panel</span>
+					<span class="zora-footer-sep" id="zora-footer-ep-sep" aria-hidden="true" hidden>·</span>
+					<span id="zora-footer-ep" class="mono" hidden></span>
+				</span>
+				<ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul>
+			</footer>
+		</div>
+
+		<div id="zora-dock-root"></div>
+		<div id="zora-overlays-root"></div>
+
+		<script src="/luci-static/zora/standalone-shim.js" defer></script>
+	</body>
+</html>

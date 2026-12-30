@@ -8,7 +8,7 @@ detect_listener_port() {
 }
 
 # Server derived from the same DNS listener's `listen:` line (shared library,
-# audit fix O1). Together with detect_listener_port() this lets one
+# ). Together with detect_listener_port() this lets one
 # config.yaml line drive every prewarm target field.
 detect_listener_server() {
 	LP_CFG="${OXIDNS_CONFIG:-}"
@@ -59,14 +59,11 @@ load_prewarm_settings() {
 	[ -n "$PREWARM_LISTENER_PORT" ] || PREWARM_LISTENER_PORT=5335
 	[ -n "$PREWARM_LISTENER_SERVER" ] || PREWARM_LISTENER_SERVER=127.0.0.1
 
-	# No config_load here: that is a /lib/functions.sh helper, and an rpcd object
-	# script does not source it. Calling it aborted load_prewarm_settings with
-	# "config_load: not found" under `set -e`, so prewarm_read / prewarm_save
-	# returned an empty reply (HTTP 500 in LuCI) on every device. The uci reads
-	# below are the only consumers; the call added nothing.
+	# Read UCI directly: /lib/functions.sh (config_load) is not sourced by rpcd
+	# object scripts, so direct uci reads are the sole configuration source here.
 	if command -v uci >/dev/null 2>&1; then
 		PREWARM_ENABLED="$(uci -q get oxidns.prewarm.enabled 2>/dev/null || printf '1')"
-		# Phase-2 switch, independent of phase 1. Unset = follow enabled (legacy).
+		# Dynamic prewarm switch, independent of phase 1; defaults to enabled.
 		PREWARM_WARM_KEEPER="$(uci -q get oxidns.prewarm.warm_keeper 2>/dev/null || printf '')"
 		# Empty/unset protocol|server|port means "follow the core config".
 		PREWARM_PROTOCOL="$(uci -q get oxidns.prewarm.protocol 2>/dev/null || true)"
@@ -83,8 +80,7 @@ load_prewarm_settings() {
 		0|1) ;;
 		*) PREWARM_WARM_KEEPER="$PREWARM_ENABLED" ;;
 	esac
-	# A legacy install may still hold protocol=udp; keep it valid. Explicit
-	# empty falls back to auto (UDP first, TCP retry on a fully failed pass).
+	# Empty protocol means auto (UDP first, TCP retry on a fully failed pass).
 	[ -n "$PREWARM_PROTOCOL" ] || PREWARM_PROTOCOL=auto
 	[ "$PREWARM_PROTOCOL" = "auto" ] || PREWARM_PROTOCOL_MANUAL=1
 	case "$PREWARM_PROTOCOL" in
@@ -612,9 +608,9 @@ emit_prewarm_save() {
 # tag seq_resolve can emit so the prewarm list can be pruned to foreign-only
 # domains: CN / local / blocked / internal resolve instantaneously and need no
 # warming; cache_warm is a slice of the Abroad tier.
-#   0 = remove: CN, local_domains, blocked or internal hop
-#   1 = keep: explicit abroad verdict
-#   2 = unknown: no authoritative verdict yet
+# 0 = remove: CN, local_domains, blocked or internal hop
+# 1 = keep: explicit abroad verdict
+# 2 = unknown: no authoritative verdict yet
 prewarm_verdict_from_detail() {
 	dv="$1"
 	[ -n "$dv" ] || return 2
@@ -931,7 +927,7 @@ emit_prewarm_run() {
 		json_error "prewarm_unavailable" "prewarm helper is not installed"
 		return 1
 	fi
-	# C3: report missing helper dependencies as structured errors instead of
+	# report missing helper dependencies as structured errors instead of
 	# an empty reply or a generic failure. dig is the only DNS client used by
 	# the prewarmer; it comes from the hard bind-dig package dependency.
 	require_commands mktemp awk sort wc find logger dig || return 1

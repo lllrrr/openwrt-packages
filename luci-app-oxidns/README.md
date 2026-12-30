@@ -56,7 +56,7 @@ OpenWrt 上的 OxiDNS 管理插件。安装后 `服务 -> OxiDNS` 提供内核�
    ```
 
    管理 API 默认只监听回环：模板为 `127.0.0.1:9199`；首次生成默认配置时探测 LAN IP 写入 `<LAN_IP>:9199`，探测失败回退 `127.0.0.1:9199`，不回退通配监听。Basic Auth 以 Base64 传输凭据，不是加密；远程访问请启用 TLS 或经 VPN 暴露。
-3. 在 `配置 -> 配置文件` 编辑 `config.yaml`：`校验` 只校验编辑器内容，`保存` 只写盘（运行中的内核仍用旧配置），`保存并重启` 写盘并应用（优先走内核 `/api/reload` 原地重载，API 不可用时回退到完整重启），`从设备重新加载` 用设备当前文件覆盖编辑器。每次保存前自动备份。
+3. 在 `配置 -> 配置文件` 编辑 `config.yaml`：`校验` 只校验编辑器内容，`保存` 只写盘（运行中的内核仍用旧配置），`保存并重启` 写盘后硬重启并等待 API 就绪（使 `log.level` 等启动期设置生效），`保存并重载` 写盘后调用内核 `/api/reload` 原地重载不中断 DNS，`从设备重新加载` 用设备当前文件覆盖编辑器。每次保存前自动备份。
 4. 在 `运行状态` 启动服务并启用开机自启。
 5. 在 `配置 -> 预热` 确认当前目标与 `config.yaml` 的监听一致，可点 `立即预热` 执行一轮。
 6. 在 `诊断` 页的 `内核完整探测` 用内核 `oxidns probe upstream` 探测配置中的上游（自动套用 `dial_addr` / `bootstrap` / `outbound`，覆盖 DoQ 与 DoH3）；下方 `上游探测` 为 dig 路线。
@@ -147,7 +147,7 @@ git clone https://github.com/NetForgeCN/luci-app-oxidns.git
 cd luci-app-oxidns
 
 # 只打插件，内核到页面安装
-./scripts/build-luci-package.sh 0.5.7 dist
+./scripts/build-luci-package.sh 0.5.9 dist
 
 # 内置内核（按路由器架构选 release 资产），先下载再校验
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
@@ -155,7 +155,7 @@ cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
 EOF
 sha256sum -c sha256sums.txt
-./scripts/build-luci-package.sh 0.5.7 dist-embedded \
+./scripts/build-luci-package.sh 0.5.9 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
 	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
@@ -181,8 +181,8 @@ Release 中的 `.apk` 是 OpenWrt 25.12 的原生 ADB 格式（文件头 `ADBd`�
 一键发版（本地校验 → 提交并推 `main` → 推 `vX.Y.Z` tag 触发 CI → 等待结果）：
 
 ```sh
-./scripts/release-trigger.sh            # 自动 patch+1，例如 0.3.7 -> 0.3.8
-./scripts/release-trigger.sh 0.5.5      # 或指定版本号
+./scripts/release-trigger.sh            # 自动 patch+1，例如 0.5.9 -> 0.5.10
+./scripts/release-trigger.sh 0.5.10     # 或指定版本号
 ./scripts/release-trigger.sh --dry-run  # 只查看计划
 ```
 
@@ -210,7 +210,7 @@ npm run test:unit      # 仅 node:test 单测
 
 - 内核与 WebUI 放在 `/etc/oxidns/core/`，`/usr/bin/oxidns`、`/usr/share/oxidns/webui` 是指向它的符号链接；启动时自动补齐缺失链接。
 - LuCI 页面、rpcd 后端和 `/etc/init.d/oxidns` 安装在 `/usr`，刷固件时会被覆盖；配置、规则工作副本与内核留在 `/etc`。
-- `/etc/oxidns`、`/etc/config/oxidns` 写入 `/etc/sysupgrade.conf` 与 `/lib/upgrade/keep.d/luci-app-oxidns`，勾选「保留配置」升级后需重装一次插件以恢复 `/usr` 下的文件。
+- `/etc/oxidns/config.yaml`、`prewarm.txt`、`rules`、`api-auth.env`、`core` 与 `/etc/config/oxidns` 逐项写入 `/etc/sysupgrade.conf` 与 `/lib/upgrade/keep.d/luci-app-oxidns`；查询审计库位于 tmpfs（`/tmp/oxidns-query.sqlite`），不写闪存、不进备份，升级或重启后自动清零。勾选「保留配置」升级后需重装一次插件以恢复 `/usr` 下的文件。
 - 内核用 `配置 -> 内核` 的 `检查更新` 升级；Geo 数据由配置里的 `geo_download` + cron 更新，二者互不影响。服务启动时会把内核工作目录中的 `webui` 链接到 `/usr/share/oxidns/webui`（仅当 `api.http.webui.root` 指向该受管路径），使内核自升级更新的是实际服务的页面。
 
 ## 默认路径

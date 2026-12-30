@@ -3,7 +3,7 @@
 # bits it needs. One command instead of remembering the bind mounts.
 #
 # Usage: run-flow-2512.sh [unpacked-rootfs]
-#        OPENWRT_DIR=<build tree> run-flow-2512.sh
+# OPENWRT_DIR=<build tree> run-flow-2512.sh
 #
 # Rootfs discovery (no argument): the packed image first
 # (bin/targets/*/*/rootfs.tar.gz, exactly what a user flashes), then an

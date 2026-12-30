@@ -71,7 +71,11 @@
 					"ebpfstats",
 					"dnslog",
 					"flowlog",
-					"snapshotslice"
+					"snapshotslice",
+					"module_list",
+					"module_status",
+					"module_read",
+					"doctor"
 				]
 			}
 		},
@@ -165,7 +169,14 @@
 					"featuresset",
 					"geoipset",
 					"geoipdownload",
-					"geoipdel"
+					"geoipdel",
+					"module_write",
+					"module_manage",
+					"devicemerge",
+					"devicemergeundo",
+					"devicepinmode",
+					"backupcreate",
+					"backuprestore"
 				]
 			}
 		}

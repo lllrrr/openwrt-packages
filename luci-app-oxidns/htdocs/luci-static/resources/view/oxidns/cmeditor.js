@@ -9,16 +9,14 @@
  *
  * 使用 ace-builds 1.45.2 的 src-min-noconflict 预构建产物随包分发（零构建链、
  * 无外网/CDN 依赖），YAML worker 基于完整 YAML 解析器给出行列级语法错误标注。
- * 前代 CodeMirror 5 包装器解决了固定视口滚动与页面跳动问题，Ace 同样把内容
- * 放进固定高度的滚动容器，滚动只发生在编辑器内部。
+ * 编辑器使用固定高度的滚动容器，滚动只发生在编辑器内部，不改变页面布局。
  *
- * 兼容既有代码：所有调用点仍然通过 textarea.value 读写内容 —— 这里把编辑器的
- * change 事件回写到 textarea，同时派发 input 事件，因此保存 / 校验 / dirty 判断
- * 都不需要改。加载失败时（资源缺失、老浏览器、SRI 不匹配）自动退回原来的 textarea
- * 行为。
+ * 编辑器通过 textarea.value 与调用方交换内容：change 事件回写到 textarea 并
+ * 派发 input 事件，因此保存、校验与 dirty 判断统一使用文本接口。资源不可用时
+ * 自动退回原生 textarea。
  */
 
-/* 用 LuCI 的 resource 前缀，避免硬编码 /luci-static；老版本 LuCI 回退到常见路径 */
+/* 通过 LuCI 的 resource 前缀定位静态资源，不硬编码 /luci-static */
 function assetBase() {
 	if (typeof L === 'object' && L && typeof L.resource === 'function') {
 		var base = L.resource('oxidns-ace');
@@ -93,9 +91,9 @@ function setDarkClass(node, dark) {
  * 判断当前 LuCI 主题是深色还是浅色。
  *
  * 三条依据，按可靠性排序：
- *   1. <html>/<body> 上的 data-darkmode="true" —— bootstrap 主题的显式信号；
- *   2. 从编辑器自身往上找第一个不透明背景色（有的主题只给容器上色，body 是透明白）；
- *   3. 以上都判不出来就按浅色。
+ * 1. <html>/<body> 上的 data-darkmode="true" —— bootstrap 主题的显式信号；
+ * 2. 从编辑器自身往上找第一个不透明背景色（有的主题只给容器上色，body 是透明白）；
+ * 3. 以上都判不出来就按浅色。
  *
  * 不认具体主题的类名（bootstrap / argon / material 各有一套），换主题也不会误判。
  */

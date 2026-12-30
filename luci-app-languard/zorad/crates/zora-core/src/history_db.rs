@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tracing::warn;
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
 use serde_json::Value;
@@ -18,6 +19,7 @@ use crate::state::{
     StoragePolicy,
 };
 
+#[allow(dead_code)]
 pub(crate) const HISTORY_DB_FILE: &str = "history.db";
 
 const SCHEMA_VERSION: &str = "1";
@@ -110,6 +112,37 @@ CREATE TABLE IF NOT EXISTS app_low (
     bytes INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day_key, app)
 );
+CREATE TABLE IF NOT EXISTS proxy_totals (
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (kind, name)
+);
+CREATE TABLE IF NOT EXISTS proxy_hosts (
+    host TEXT PRIMARY KEY,
+    b INTEGER NOT NULL DEFAULT 0,
+    n TEXT NOT NULL DEFAULT '{}',
+    g TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS proxy_days (
+    day_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day_key, kind, name)
+);
+CREATE TABLE IF NOT EXISTS proxy_day_hosts (
+    day_key TEXT NOT NULL,
+    host TEXT NOT NULL,
+    b INTEGER NOT NULL DEFAULT 0,
+    n TEXT NOT NULL DEFAULT '{}',
+    g TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (day_key, host)
+);
+CREATE TABLE IF NOT EXISTS presence_state (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    doc TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS presence_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts INTEGER NOT NULL,
@@ -129,7 +162,24 @@ DELETE FROM presence_events
  );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_presence_events_uniq
   ON presence_events(ts, kind, mac, ip, name, vendor, duration_s, inferred);
+CREATE TABLE IF NOT EXISTS device_aliases (
+    alias_key TEXT PRIMARY KEY,
+    src_id TEXT NOT NULL,
+    dst_id TEXT NOT NULL,
+    merged_at_unix INTEGER NOT NULL,
+    snapshot_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_aliases_dst ON device_aliases(dst_id);
 "#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeviceAliasRow {
+    pub alias_key: String,
+    pub src_id: String,
+    pub dst_id: String,
+    pub merged_at_unix: u64,
+    pub snapshot_json: String,
+}
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TrafficMinDbRow {
@@ -164,6 +214,16 @@ pub(crate) struct PresenceEventDbRow {
     pub inferred: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HistoryFlushPayload {
+    pub mins: Vec<TrafficMinDbRow>,
+    pub hours: Vec<TrafficBucketDbRow>,
+    pub days: Vec<TrafficBucketDbRow>,
+    pub ledger: Option<AppLedgerDoc>,
+    pub events: Vec<PresenceEventDbRow>,
+    pub presence_doc: Option<Value>,
+}
+
 pub(crate) struct HistoryDb {
     conn: Connection,
     path: PathBuf,
@@ -171,7 +231,44 @@ pub(crate) struct HistoryDb {
 }
 
 impl HistoryDb {
+    pub(crate) const fn cache_kb_for_tier(tier: crate::state::StorageTier) -> i32 {
+        match tier {
+            crate::state::StorageTier::Tiny => -512,
+            crate::state::StorageTier::Balanced | crate::state::StorageTier::Archive => -2000,
+        }
+    }
+
     pub(crate) fn open_writable(path: &Path) -> Result<Self, String> {
+        Self::open_writable_with_cache(path, -2000)
+    }
+
+    pub(crate) fn open_writable_for_tier(
+        path: &Path,
+        tier: crate::state::StorageTier,
+    ) -> Result<Self, String> {
+        Self::open_writable_with_cache(path, Self::cache_kb_for_tier(tier))
+    }
+
+    pub(crate) fn open_writable_with_cache(path: &Path, cache_kb: i32) -> Result<Self, String> {
+        if path.exists() {
+            match quick_check_existing(path) {
+                QuickCheckOutcome::Ok => {}
+                QuickCheckOutcome::Corrupt(reason) => {
+                    let backup = quarantine_corrupt_db(path, &reason)?;
+                    warn!(
+                        db = %path.display(),
+                        backup = %backup.display(),
+                        error = %reason,
+                        "history.db failed quick_check(1); moved corrupt database aside and starting fresh"
+                    );
+                }
+                QuickCheckOutcome::OperationalError(reason) => {
+                    return Err(format!(
+                        "history.db pre-open check failed (operational error, not quarantined): {reason}"
+                    ));
+                }
+            }
+        }
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -182,10 +279,11 @@ impl HistoryDb {
         conn.busy_timeout(Duration::from_millis(5000))
             .map_err(|e| format!("history.db busy_timeout failed: {e}"))?;
         // auto_vacuum must be enabled before entering WAL/create-table on a fresh DB.
-        conn.execute_batch(
-            "PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-2000; PRAGMA wal_autocheckpoint=1000;",
-        )
-        .map_err(|e| format!("history.db pragmas failed: {e}"))?;
+        let pragmas = format!(
+            "PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size={cache_kb}; PRAGMA wal_autocheckpoint=1000;"
+        );
+        conn.execute_batch(&pragmas)
+            .map_err(|e| format!("history.db pragmas failed: {e}"))?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("history.db schema failed: {e}"))?;
         conn.execute(
@@ -202,19 +300,15 @@ impl HistoryDb {
         Ok(db)
     }
 
+    pub(crate) fn sqlite_only_enabled(&self) -> bool {
+        self.get_meta(JSON_IMPORTED_KEY).as_deref() == Some("1")
+    }
+
     pub(crate) fn open_read_only_existing(path: &Path) -> Option<Self> {
         if !path.is_file() {
             return None;
         }
-        let raw = path.to_string_lossy().replace('?', "%3F").replace('#', "%23");
-        let wal = PathBuf::from(format!("{}-wal", path.display()));
-        let wal_uncheckpointed = fs::metadata(&wal).map(|m| m.len() > 0).unwrap_or(false);
-        let uri = if wal_uncheckpointed {
-            // Active/uncheckpointed WAL: read through SQLite's WAL index instead of immutable.
-            format!("file:{raw}?mode=ro")
-        } else {
-            format!("file:{raw}?immutable=1")
-        };
+        let uri = sqlite_read_only_uri(path);
         let conn = Connection::open_with_flags(
             &uri,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
@@ -226,6 +320,82 @@ impl HistoryDb {
             path: path.to_path_buf(),
             writable: false,
         })
+    }
+
+    pub(crate) fn quick_check_ok(&self) -> Result<bool, String> {
+        let mut stmt = self
+            .conn
+            .prepare("PRAGMA quick_check(1)")
+            .map_err(|e| format!("history.db quick_check prepare failed: {e}"))?;
+        let rows: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| format!("history.db quick_check query failed: {e}"))?
+            .filter_map(Result::ok)
+            .collect();
+        Ok(rows.len() == 1 && rows[0].eq_ignore_ascii_case("ok"))
+    }
+
+    pub(crate) fn load_device_aliases(&self) -> Vec<DeviceAliasRow> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT alias_key, src_id, dst_id, merged_at_unix, snapshot_json
+               FROM device_aliases
+              ORDER BY merged_at_unix ASC, alias_key ASC",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map([], |r| {
+            Ok(DeviceAliasRow {
+                alias_key: r.get(0)?,
+                src_id: r.get(1)?,
+                dst_id: r.get(2)?,
+                merged_at_unix: r.get::<_, i64>(3)?.max(0) as u64,
+                snapshot_json: r.get(4)?,
+            })
+        }) else {
+            return Vec::new();
+        };
+        rows.filter_map(Result::ok).collect()
+    }
+
+    pub(crate) fn upsert_device_alias(&mut self, row: &DeviceAliasRow) -> Result<(), String> {
+        if !self.writable {
+            return Err("history.db is read-only".to_string());
+        }
+        self.conn
+            .execute(
+                "INSERT INTO device_aliases(alias_key, src_id, dst_id, merged_at_unix, snapshot_json)
+                 VALUES(?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(alias_key) DO UPDATE SET
+                   src_id = excluded.src_id,
+                   dst_id = excluded.dst_id,
+                   merged_at_unix = excluded.merged_at_unix,
+                   snapshot_json = excluded.snapshot_json",
+                params![
+                    row.alias_key,
+                    row.src_id,
+                    row.dst_id,
+                    row.merged_at_unix.min(i64::MAX as u64) as i64,
+                    row.snapshot_json
+                ],
+            )
+            .map_err(|e| format!("upsert device_alias failed: {e}"))?;
+        self.chmod_files();
+        Ok(())
+    }
+
+    pub(crate) fn delete_device_alias(&mut self, alias_key: &str) -> Result<bool, String> {
+        if !self.writable {
+            return Err("history.db is read-only".to_string());
+        }
+        let n = self
+            .conn
+            .execute(
+                "DELETE FROM device_aliases WHERE alias_key = ?1",
+                params![alias_key],
+            )
+            .map_err(|e| format!("delete device_alias failed: {e}"))?;
+        self.chmod_files();
+        Ok(n > 0)
     }
 
     fn chmod_files(&self) {
@@ -282,6 +452,7 @@ impl HistoryDb {
         )
         .0;
         let events = read_presence_events_from_files(tmp_dir, state_dir);
+        let presence_doc = read_presence_doc_from_files(tmp_dir, state_dir);
 
         let tx = self
             .conn
@@ -316,6 +487,10 @@ impl HistoryDb {
         }
         for (day_key, day) in &ledger.days {
             write_ledger_day(&tx, day_key, day)?;
+        }
+        write_proxy_ledger(&tx, &ledger)?;
+        if let Some(doc) = presence_doc.as_ref() {
+            write_presence_state(&tx, doc)?;
         }
         for ev in &events {
             insert_presence_event(&tx, ev)?;
@@ -352,6 +527,33 @@ impl HistoryDb {
         )
         .0;
         let events = read_presence_events_from_files(tmp_dir, state_dir);
+        let presence_doc = read_presence_doc_from_files(tmp_dir, state_dir);
+        self.flush_checkpoint_payload(
+            HistoryFlushPayload {
+                mins,
+                hours,
+                days,
+                ledger: Some(ledger),
+                events,
+                presence_doc,
+            },
+            now,
+            policy,
+            force,
+        )
+    }
+
+    /// Batched checkpoint from already-collected in-memory/hot state (SQLite-only mode).
+    pub(crate) fn flush_checkpoint_payload(
+        &mut self,
+        payload: HistoryFlushPayload,
+        now: u64,
+        policy: &StoragePolicy,
+        force: bool,
+    ) -> Result<(), String> {
+        if !self.writable {
+            return Ok(());
+        }
         let cursor = self
             .get_meta(TRAFFIC_1M_CURSOR_KEY)
             .and_then(|v| v.parse::<i64>().ok())
@@ -362,7 +564,7 @@ impl HistoryDb {
             .transaction()
             .map_err(|e| format!("history.db checkpoint begin failed: {e}"))?;
         let mut max_min_ts = cursor;
-        for row in &mins {
+        for row in &payload.mins {
             if row.ts > cursor || cursor == 0 || row.ts == cursor {
                 upsert_traffic_1m(&tx, row)?;
                 max_min_ts = max_min_ts.max(row.ts);
@@ -371,16 +573,22 @@ impl HistoryDb {
         if max_min_ts > cursor {
             Self::set_meta(&tx, TRAFFIC_1M_CURSOR_KEY, &max_min_ts.to_string())?;
         }
-        for row in &hours {
+        for row in &payload.hours {
             upsert_traffic_bucket(&tx, false, row)?;
         }
-        for row in &days {
+        for row in &payload.days {
             upsert_traffic_bucket(&tx, true, row)?;
         }
-        for (day_key, day) in &ledger.days {
-            write_ledger_day(&tx, day_key, day)?;
+        if let Some(ledger) = payload.ledger.as_ref() {
+            for (day_key, day) in &ledger.days {
+                write_ledger_day(&tx, day_key, day)?;
+            }
+            write_proxy_ledger(&tx, ledger)?;
         }
-        for ev in &events {
+        if let Some(doc) = payload.presence_doc.as_ref() {
+            write_presence_state(&tx, doc)?;
+        }
+        for ev in &payload.events {
             insert_presence_event(&tx, ev)?;
         }
         let pruned = prune_history(&tx, now, policy)?;
@@ -388,11 +596,53 @@ impl HistoryDb {
             .map_err(|e| format!("history.db checkpoint commit failed: {e}"))?;
 
         if pruned {
-            let _ = self.conn.execute_batch("PRAGMA incremental_vacuum;");
+            reclaim_freelist(&self.conn);
         }
-        if force {
+        let wal_path = PathBuf::from(format!("{}-wal", self.path.display()));
+        let wal_large = fs::metadata(&wal_path)
+            .map(|m| m.len() > 1024 * 1024)
+            .unwrap_or(false);
+        if force || pruned || wal_large {
             let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         }
+        self.chmod_files();
+        Ok(())
+    }
+
+    /// Copy the full committed database into a new file atomically using SQLite VACUUM INTO.
+    /// The caller supplies a non-existent target path and renames it into place only after success.
+    pub(crate) fn vacuum_into(&mut self, dest: &Path) -> Result<(), String> {
+        if !self.writable {
+            return Err("history.db is read-only".to_string());
+        }
+        if dest.exists() {
+            let _ = fs::remove_file(dest);
+        }
+        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let escaped = dest.to_string_lossy().replace('\'', "''");
+        if let Err(e) = self
+            .conn
+            .execute_batch(&format!("VACUUM INTO '{}'", escaped))
+        {
+            let _ = fs::remove_file(dest);
+            return Err(format!("VACUUM INTO failed: {e}"));
+        }
+        chmod_sqlite_files(dest);
+        Ok(())
+    }
+
+    /// Replace proxy ledger tables transactionally (small config-like counters; mutation paths).
+    pub(crate) fn replace_proxy_ledger(&mut self, ledger: &AppLedgerDoc) -> Result<(), String> {
+        if !self.writable {
+            return Ok(());
+        }
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| format!("history.db proxy sync begin failed: {e}"))?;
+        write_proxy_ledger(&tx, ledger)?;
+        tx.commit()
+            .map_err(|e| format!("history.db proxy sync commit failed: {e}"))?;
         self.chmod_files();
         Ok(())
     }
@@ -409,7 +659,7 @@ impl HistoryDb {
         tx.commit()
             .map_err(|e| format!("history.db retention commit failed: {e}"))?;
         if pruned {
-            let _ = self.conn.execute_batch("PRAGMA incremental_vacuum;");
+            reclaim_freelist(&self.conn);
         }
         self.chmod_files();
         Ok(())
@@ -435,6 +685,7 @@ impl HistoryDb {
             }
             "presence" => {
                 tx.execute("DELETE FROM presence_events", []).ok();
+                tx.execute("DELETE FROM presence_state", []).ok();
             }
             "appstats" | "devapps" => {
                 tx.execute("DELETE FROM app_hourly", []).ok();
@@ -442,6 +693,9 @@ impl HistoryDb {
                 tx.execute("DELETE FROM ledger_devices", []).ok();
                 tx.execute("DELETE FROM app_lasts", []).ok();
                 tx.execute("DELETE FROM app_low", []).ok();
+            }
+            "proxyledger" => {
+                clear_proxy_tables(&tx).ok();
             }
             "history" | "history_db" | "historydb" | "history-db" | "sqlite" => {
                 tx.execute("DELETE FROM traffic_1m", []).ok();
@@ -452,7 +706,9 @@ impl HistoryDb {
                 tx.execute("DELETE FROM ledger_devices", []).ok();
                 tx.execute("DELETE FROM app_lasts", []).ok();
                 tx.execute("DELETE FROM app_low", []).ok();
+                clear_proxy_tables(&tx).ok();
                 tx.execute("DELETE FROM presence_events", []).ok();
+                tx.execute("DELETE FROM presence_state", []).ok();
                 tx.execute("DELETE FROM meta WHERE key = ?1", params![TRAFFIC_1M_CURSOR_KEY])
                     .ok();
             }
@@ -861,7 +1117,129 @@ impl HistoryDb {
                 doc.days.insert(dk, day);
             }
         }
+        self.load_proxy_ledger_into(&mut doc);
         doc
+    }
+
+    pub(crate) fn load_proxy_ledger_into(&self, doc: &mut AppLedgerDoc) {
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT kind, name, bytes FROM proxy_totals ORDER BY kind, name")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?.max(0) as u64,
+                ))
+            }) {
+                for (kind, name, bytes) in rows.flatten() {
+                    if bytes == 0 {
+                        continue;
+                    }
+                    if kind == "g" {
+                        doc.proxy.insert(name, bytes);
+                    } else if kind == "n" {
+                        doc.node.insert(name, bytes);
+                    }
+                }
+            }
+        }
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT host, b, n, g FROM proxy_hosts ORDER BY host")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?.max(0) as u64,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            }) {
+                for (host, b, n_raw, g_raw) in rows.flatten() {
+                    let n: BTreeMap<String, u64> =
+                        serde_json::from_str(&n_raw).unwrap_or_default();
+                    let g: BTreeMap<String, u64> =
+                        serde_json::from_str(&g_raw).unwrap_or_default();
+                    if b > 0 || !n.is_empty() || !g.is_empty() {
+                        let e = doc.ph.entry(host).or_default();
+                        e.b = b;
+                        e.n = n;
+                        e.g = g;
+                    }
+                }
+            }
+        }
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT day_key, kind, name, bytes FROM proxy_days ORDER BY day_key")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?.max(0) as u64,
+                ))
+            }) {
+                for (day_key, kind, name, bytes) in rows.flatten() {
+                    if bytes == 0 {
+                        continue;
+                    }
+                    let slot = doc.pdays.entry(day_key).or_default();
+                    if kind == "g" {
+                        slot.g.insert(name, bytes);
+                    } else if kind == "n" {
+                        slot.n.insert(name, bytes);
+                    }
+                }
+            }
+        }
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT day_key, host, b, n, g FROM proxy_day_hosts ORDER BY day_key")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?.max(0) as u64,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            }) {
+                for (day_key, host, b, n_raw, g_raw) in rows.flatten() {
+                    let n: BTreeMap<String, u64> =
+                        serde_json::from_str(&n_raw).unwrap_or_default();
+                    let g: BTreeMap<String, u64> =
+                        serde_json::from_str(&g_raw).unwrap_or_default();
+                    if b > 0 || !n.is_empty() || !g.is_empty() {
+                        let e = doc
+                            .pdays
+                            .entry(day_key)
+                            .or_default()
+                            .h
+                            .entry(host)
+                            .or_default();
+                        e.b = b;
+                        e.n = n;
+                        e.g = g;
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn load_presence_state(&self) -> Option<Value> {
+        let raw: Option<String> = self
+            .conn
+            .query_row("SELECT doc FROM presence_state WHERE id = 1", [], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten();
+        raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .filter(|v| v.is_object())
     }
 
     pub(crate) fn distinct_app_days(&self) -> Vec<String> {
@@ -978,6 +1356,30 @@ pub(crate) fn merge_ledger_history(base: &mut AppLedgerDoc, db: AppLedgerDoc) {
 }
 
 // ---------- JSON readers / SQL writers ----------
+
+pub(crate) fn read_presence_doc_from_files(
+    tmp_dir: &Path,
+    state_dir: &Path,
+) -> Option<Value> {
+    let tmp = read_json_typed::<Value>(&tmp_dir.join("zora-presence.json"))
+        .filter(|v| v.is_object() && v.get("devs").and_then(Value::as_object).is_some());
+    tmp.or_else(|| {
+        read_json_typed::<Value>(&state_dir.join("presence.json")).filter(|v| {
+            v.is_object() && v.get("devs").and_then(Value::as_object).is_some()
+        })
+    })
+}
+
+fn write_presence_state(tx: &Transaction<'_>, doc: &Value) -> Result<(), String> {
+    let raw = serde_json::to_string(doc).map_err(|e| format!("presence state encode: {e}"))?;
+    tx.execute(
+        "INSERT INTO presence_state(id, doc) VALUES(1, ?1)
+         ON CONFLICT(id) DO UPDATE SET doc=excluded.doc",
+        params![raw],
+    )
+    .map_err(|e| format!("write presence_state failed: {e}"))?;
+    Ok(())
+}
 
 fn value_u64(v: Option<&Value>) -> u64 {
     match v {
@@ -1284,6 +1686,21 @@ fn write_ledger_day(
     day_key: &str,
     day: &AppLedgerDay,
 ) -> Result<(), String> {
+    // Mirror the authoritative in-memory day exactly so a device key migration
+    // (e.g. IP -> MAC) or app deletion cannot leave stale duplicate rows in SQLite.
+    for table in [
+        "app_hourly",
+        "app_daily",
+        "ledger_devices",
+        "app_lasts",
+        "app_low",
+    ] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE day_key = ?1"),
+            params![day_key],
+        )
+        .map_err(|e| format!("reset ledger day {table} failed: {e}"))?;
+    }
     for (dev_key, dev) in &day.devs {
         tx.execute(
             "INSERT INTO ledger_devices(day_key, dev_key, ip, mac) VALUES(?1, ?2, ?3, ?4)
@@ -1474,21 +1891,66 @@ fn prune_history(
             .map_err(|e| format!("delete folded app_hourly failed: {e}"))?;
         pruned |= folded > 0 || deleted > 0;
     }
-    // App day retention across all app tables.
-    let app_cutoff = crate::app_ledger::shift_day(&today, (policy.app_days as i64).saturating_sub(1))
-        .unwrap_or_else(|| today.clone());
-    for (table, col) in [
-        ("app_hourly", "day_key"),
-        ("app_daily", "day_key"),
-        ("ledger_devices", "day_key"),
-        ("app_lasts", "day_key"),
-        ("app_low", "day_key"),
+    // App day retention across all app tables: keep the newest `app_days` existing
+    // distinct day keys (matches in-memory AppLedgerDoc::apply_retention semantics).
+    let app_keep = policy.app_days.max(1) as usize;
+    let mut app_days: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for table in [
+        "app_hourly",
+        "app_daily",
+        "ledger_devices",
+        "app_lasts",
+        "app_low",
     ] {
-        let sql = format!("DELETE FROM {table} WHERE {col} < ?1");
-        pruned |= tx
-            .execute(&sql, params![app_cutoff])
-            .map_err(|e| format!("prune {table} failed: {e}"))?
-            > 0;
+        let sql = format!("SELECT DISTINCT day_key FROM {table}");
+        if let Ok(mut stmt) = tx.prepare(&sql) {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for dk in rows.flatten() {
+                    app_days.insert(dk);
+                }
+            }
+        }
+    }
+    if app_days.len() > app_keep {
+        let days: Vec<String> = app_days.into_iter().collect();
+        let cutoff = days[days.len() - app_keep].clone();
+        for table in [
+            "app_hourly",
+            "app_daily",
+            "ledger_devices",
+            "app_lasts",
+            "app_low",
+        ] {
+            let sql = format!("DELETE FROM {table} WHERE day_key < ?1");
+            pruned |= tx
+                .execute(&sql, params![cutoff])
+                .map_err(|e| format!("prune {table} failed: {e}"))?
+                > 0;
+        }
+    }
+    // Proxy daily ledger retention: keep the newest `ledger_days` existing day keys.
+    let ledger_keep = policy.ledger_days.max(1) as usize;
+    let mut proxy_days: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for table in ["proxy_days", "proxy_day_hosts"] {
+        let sql = format!("SELECT DISTINCT day_key FROM {table}");
+        if let Ok(mut stmt) = tx.prepare(&sql) {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for dk in rows.flatten() {
+                    proxy_days.insert(dk);
+                }
+            }
+        }
+    }
+    if proxy_days.len() > ledger_keep {
+        let days: Vec<String> = proxy_days.into_iter().collect();
+        let cutoff = days[days.len() - ledger_keep].clone();
+        for table in ["proxy_days", "proxy_day_hosts"] {
+            let sql = format!("DELETE FROM {table} WHERE day_key < ?1");
+            pruned |= tx
+                .execute(&sql, params![cutoff])
+                .map_err(|e| format!("prune {table} failed: {e}"))?
+                > 0;
+        }
     }
     // Presence events retention.
     if policy.presence_days == 0 {
@@ -1510,6 +1972,240 @@ fn prune_history(
     Ok(pruned)
 }
 
+fn clear_proxy_tables(tx: &Transaction<'_>) -> Result<(), String> {
+    for table in [
+        "proxy_totals",
+        "proxy_hosts",
+        "proxy_days",
+        "proxy_day_hosts",
+    ] {
+        tx.execute(&format!("DELETE FROM {table}"), [])
+            .map_err(|e| format!("clear {table} failed: {e}"))?;
+    }
+    Ok(())
+}
+
+fn write_proxy_ledger(tx: &Transaction<'_>, ledger: &AppLedgerDoc) -> Result<(), String> {
+    clear_proxy_tables(tx)?;
+    for (name, bytes) in &ledger.proxy {
+        tx.execute(
+            "INSERT INTO proxy_totals(kind, name, bytes) VALUES('g', ?1, ?2)",
+            params![name, to_i64(*bytes)],
+        )
+        .map_err(|e| format!("write proxy_totals failed: {e}"))?;
+    }
+    for (name, bytes) in &ledger.node {
+        tx.execute(
+            "INSERT INTO proxy_totals(kind, name, bytes) VALUES('n', ?1, ?2)",
+            params![name, to_i64(*bytes)],
+        )
+        .map_err(|e| format!("write proxy_totals failed: {e}"))?;
+    }
+    for (host, e) in &ledger.ph {
+        let n = serde_json::to_string(&e.n).unwrap_or_else(|_| "{}".to_string());
+        let g = serde_json::to_string(&e.g).unwrap_or_else(|_| "{}".to_string());
+        tx.execute(
+            "INSERT INTO proxy_hosts(host, b, n, g) VALUES(?1, ?2, ?3, ?4)",
+            params![host, to_i64(e.b), n, g],
+        )
+        .map_err(|er| format!("write proxy_hosts failed: {er}"))?;
+    }
+    for (day_key, pd) in &ledger.pdays {
+        for (name, bytes) in &pd.g {
+            tx.execute(
+                "INSERT INTO proxy_days(day_key, kind, name, bytes) VALUES(?1, 'g', ?2, ?3)",
+                params![day_key, name, to_i64(*bytes)],
+            )
+            .map_err(|e| format!("write proxy_days failed: {e}"))?;
+        }
+        for (name, bytes) in &pd.n {
+            tx.execute(
+                "INSERT INTO proxy_days(day_key, kind, name, bytes) VALUES(?1, 'n', ?2, ?3)",
+                params![day_key, name, to_i64(*bytes)],
+            )
+            .map_err(|e| format!("write proxy_days failed: {e}"))?;
+        }
+        for (host, e) in &pd.h {
+            let n = serde_json::to_string(&e.n).unwrap_or_else(|_| "{}".to_string());
+            let g = serde_json::to_string(&e.g).unwrap_or_else(|_| "{}".to_string());
+            tx.execute(
+                "INSERT INTO proxy_day_hosts(day_key, host, b, n, g) VALUES(?1, ?2, ?3, ?4, ?5)",
+                params![day_key, host, to_i64(e.b), n, g],
+            )
+            .map_err(|er| format!("write proxy_day_hosts failed: {er}"))?;
+        }
+    }
+    Ok(())
+}
+
+enum QuickCheckOutcome {
+    Ok,
+    Corrupt(String),
+    OperationalError(String),
+}
+
+fn is_sqlite_corrupt_err(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(ffi, _)
+            if matches!(
+                ffi.code,
+                rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+            )
+    )
+}
+
+fn reclaim_freelist(conn: &Connection) {
+    for _ in 0..64 {
+        let free: i64 = conn
+            .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+            .unwrap_or(0);
+        if free <= 0 {
+            break;
+        }
+        if conn
+            .execute_batch(&format!("PRAGMA incremental_vacuum({free});"))
+            .is_err()
+        {
+            break;
+        }
+        let remaining: i64 = conn
+            .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+            .unwrap_or(0);
+        if remaining >= free {
+            break;
+        }
+    }
+}
+
+fn quick_check_existing(path: &Path) -> QuickCheckOutcome {
+    if !path.is_file() {
+        return QuickCheckOutcome::Ok;
+    }
+    let meta = match fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) => return QuickCheckOutcome::OperationalError(format!("stat failed: {e}")),
+    };
+    if meta.len() > 0 {
+        use std::io::{ErrorKind, Read};
+        let mut header = [0u8; 16];
+        let mut f = match fs::File::open(path) {
+            Ok(f) => f,
+            Err(e) => return QuickCheckOutcome::OperationalError(format!("open header failed: {e}")),
+        };
+        match f.read_exact(&mut header) {
+            Ok(()) => {
+                if &header != b"SQLite format 3\0" {
+                    return QuickCheckOutcome::Corrupt("invalid SQLite header".to_string());
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
+                return QuickCheckOutcome::Corrupt("truncated SQLite header".to_string());
+            }
+            Err(e) => {
+                return QuickCheckOutcome::OperationalError(format!("read header failed: {e}"));
+            }
+        }
+    }
+    let conn = match Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_FULL_MUTEX,
+    ) {
+        Ok(c) => c,
+        Err(e) if is_sqlite_corrupt_err(&e) => {
+            return QuickCheckOutcome::Corrupt(format!("open corrupt: {e}"));
+        }
+        Err(e) => {
+            return QuickCheckOutcome::OperationalError(format!("open failed: {e}"));
+        }
+    };
+    let _ = conn.busy_timeout(Duration::from_millis(5000));
+    let res = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0));
+    drop(conn);
+    match res {
+        Ok(v) if v.eq_ignore_ascii_case("ok") => QuickCheckOutcome::Ok,
+        Ok(v) => QuickCheckOutcome::Corrupt(format!("quick_check reported: {v}")),
+        Err(e) if is_sqlite_corrupt_err(&e) => {
+            QuickCheckOutcome::Corrupt(format!("quick_check error: {e}"))
+        }
+        Err(e) => QuickCheckOutcome::OperationalError(format!("quick_check failed: {e}")),
+    }
+}
+
+fn quarantine_corrupt_db(path: &Path, _reason: &str) -> Result<PathBuf, String> {
+    let ts = crate::state::now_unix_secs();
+    let mut backup = PathBuf::from(format!("{}.corrupt.{}", path.display(), ts));
+    let mut n = 1u64;
+    while backup.exists() {
+        backup = PathBuf::from(format!("{}.corrupt.{}.{}", path.display(), ts, n));
+        n += 1;
+    }
+    if path.exists() {
+        fs::rename(path, &backup)
+            .map_err(|e| format!("cannot quarantine corrupt history.db: {e}"))?;
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let src = PathBuf::from(format!("{}{}", path.display(), suffix));
+        if !src.exists() {
+            continue;
+        }
+        let dst = PathBuf::from(format!("{}{}", backup.display(), suffix));
+        if let Err(rename_err) = fs::rename(&src, &dst) {
+            fs::remove_file(&src).map_err(|remove_err| {
+                format!(
+                    "cannot quarantine or remove {}{}: rename failed ({rename_err}); remove failed ({remove_err})",
+                    path.display(),
+                    suffix
+                )
+            })?;
+        }
+    }
+    prune_old_corrupt_backups(path, 2);
+    Ok(backup)
+}
+
+fn parse_corrupt_backup_order(name: &str, prefix: &str) -> (u64, u64) {
+    let suffix = name.strip_prefix(prefix).unwrap_or("");
+    let mut parts = suffix.split('.');
+    let ts = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let seq = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    (ts, seq)
+}
+
+fn prune_old_corrupt_backups(path: &Path, keep: usize) {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+        return;
+    };
+    let prefix = format!("{fname}.corrupt.");
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    let mut backups: Vec<((u64, u64), String, PathBuf)> = Vec::new();
+    for ent in entries.flatten() {
+        let name = ent.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(&prefix)
+            || name.ends_with("-wal")
+            || name.ends_with("-shm")
+            || name.ends_with("-journal")
+        {
+            continue;
+        }
+        let ord = parse_corrupt_backup_order(&name, &prefix);
+        backups.push((ord, name, ent.path()));
+    }
+    backups.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    for (_, _, old_path) in backups.into_iter().skip(keep) {
+        let _ = fs::remove_file(&old_path);
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let sidecar = PathBuf::from(format!("{}{}", old_path.display(), suffix));
+            let _ = fs::remove_file(&sidecar);
+        }
+    }
+}
+
 fn chmod_sqlite_files(path: &Path) {
     #[cfg(unix)]
     {
@@ -1527,13 +2223,46 @@ fn chmod_sqlite_files(path: &Path) {
     let _ = path;
 }
 
+#[allow(dead_code)]
 pub(crate) fn history_db_paths(state_dir: &Path) -> Vec<PathBuf> {
-    let p = state_dir.join(HISTORY_DB_FILE);
+    history_db_paths_at(&state_dir.join(HISTORY_DB_FILE))
+}
+
+pub(crate) fn history_db_paths_at(p: &Path) -> Vec<PathBuf> {
     vec![
-        p.clone(),
+        p.to_path_buf(),
         PathBuf::from(format!("{}-wal", p.display())),
         PathBuf::from(format!("{}-shm", p.display())),
     ]
+}
+
+/// Percent-encode SQLite URI characters in a single pass (`%` -> `%25` BEFORE `?`/`#`).
+pub(crate) fn encode_sqlite_file_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            '?' => out.push_str("%3F"),
+            '#' => out.push_str("%23"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Build a safe read-only SQLite URI: uses `mode=ro` whenever a `-wal` sidecar exists
+/// (even 0 bytes!) so live WAL writers are always observed without corruption, and uses
+/// `immutable=1` when no `-wal` sidecar exists so read-only shadow mode creates zero files.
+pub(crate) fn sqlite_read_only_uri(path: &Path) -> String {
+    let encoded = encode_sqlite_file_uri(path);
+    let wal = PathBuf::from(format!("{}-wal", path.display()));
+    let wal_exists = fs::symlink_metadata(&wal).is_ok();
+    if wal_exists {
+        format!("file:{encoded}?mode=ro")
+    } else {
+        format!("file:{encoded}?immutable=1")
+    }
 }
 
 pub(crate) fn db_total_bytes(path: &Path) -> u64 {
@@ -2002,6 +2731,75 @@ mod tests {
         assert!(!day.is_hourly());
         assert_eq!(day.app_rows()["M"].m, 1440);
         assert_eq!(day.app_rows()["M"].b, 200);
+    }
+
+
+    #[test]
+    fn test_quarantine_corrupt_db_moves_wal_and_shm_sidecars() {
+        let dir = TempRoot::new("corrupt-sidecars");
+        let path = dir.state().join(HISTORY_DB_FILE);
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        let shm = PathBuf::from(format!("{}-shm", path.display()));
+        fs::write(&path, b"not a sqlite db").unwrap();
+        fs::write(&wal, b"corrupt-wal-bytes").unwrap();
+        fs::write(&shm, b"corrupt-shm-bytes").unwrap();
+        let _db = HistoryDb::open_writable(&path).expect("self-heal opens fresh DB");
+        assert!(path.exists(), "fresh healthy history.db must exist");
+        let mut backup = None;
+        for entry in fs::read_dir(dir.state()).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("history.db.corrupt.")
+                && !name.ends_with("-wal")
+                && !name.ends_with("-shm")
+            {
+                backup = Some(entry.path());
+            }
+        }
+        let backup = backup.expect("main backup must exist");
+        assert_eq!(fs::read(&backup).unwrap(), b"not a sqlite db");
+        let backup_wal = PathBuf::from(format!("{}-wal", backup.display()));
+        let backup_shm = PathBuf::from(format!("{}-shm", backup.display()));
+        assert_eq!(fs::read(&backup_wal).unwrap(), b"corrupt-wal-bytes");
+        assert_eq!(fs::read(&backup_shm).unwrap(), b"corrupt-shm-bytes");
+        assert!(!wal.exists() || fs::read(&wal).map(|b| b != b"corrupt-wal-bytes").unwrap_or(true));
+    }
+
+    #[test]
+    fn test_read_only_uri_escapes_percent_question_hash_and_zero_byte_wal() {
+        let dir = TempRoot::new("ro-uri%20?a#b");
+        let path = dir.state().join("hist%1?x#y.db");
+        let mut rw = HistoryDb::open_writable(&path).expect("writable open with special chars");
+        let alias = DeviceAliasRow {
+            alias_key: "dev_src_1".to_string(),
+            src_id: "dev_src_1".to_string(),
+            dst_id: "dev_dst_1".to_string(),
+            merged_at_unix: 1_767_000_000,
+            snapshot_json: r#"{"note":"reversible"}"#.to_string(),
+        };
+        rw.upsert_device_alias(&alias).unwrap();
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        let _ = rw.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        fs::write(&wal, b"").unwrap();
+        assert_eq!(fs::metadata(&wal).unwrap().len(), 0);
+
+        let uri = sqlite_read_only_uri(&path);
+        assert!(
+            uri.contains("%251%3Fx%23y.db"),
+            "URI must escape % before ? and #: {uri}"
+        );
+        assert!(
+            uri.ends_with("?mode=ro"),
+            "0-byte -wal must still open with mode=ro, not immutable=1: {uri}"
+        );
+
+        let ro = HistoryDb::open_read_only_existing(&path).expect("ro open succeeds");
+        assert!(ro.quick_check_ok().unwrap());
+        let aliases = ro.load_device_aliases();
+        assert_eq!(aliases, vec![alias.clone()]);
+
+        // Live write through rw must be visible to ro (mode=ro, NOT immutable=1).
+        rw.delete_device_alias(&alias.alias_key).unwrap();
+        assert!(ro.load_device_aliases().is_empty());
     }
 
 }

@@ -334,7 +334,7 @@ lan_ipv4_address() {
 	printf '%s' "$LAN_ADDR"
 }
 
-# P1: build-info is expensive; cache it briefly. The cache key includes the
+# build-info is expensive; cache it briefly. The cache key includes the
 # binary mtime so a newly installed core is never reported with stale data.
 build_info_json() {
 	CACHE_FILE="$CORE_PROGRESS_DIR/build-info.cache"
@@ -366,7 +366,7 @@ json_value_from_string() {
 	fi
 }
 
-# C4: use jsonfilter when available; otherwise a formatting-tolerant awk
+# use jsonfilter when available; otherwise a formatting-tolerant awk
 # fallback joins the file into one stream before matching each target object.
 detect_rust_target_from_file() {
 	TARGET_FILE="$1"
@@ -507,7 +507,7 @@ process_json() {
 
 emit_status() {
 	load_settings
-	# S9: status must be side-effect free. Broken runtime links are repaired
+	# status must be side-effect free. Broken runtime links are repaired
 	# only by the service start path (init.d restore_core_links) and installs.
 	ENABLED=0
 	RUNNING=0
@@ -583,7 +583,7 @@ emit_status() {
 	printf ',"webui_saved":'
 	if [ -d "$PERSIST_WEBUI" ]; then json_bool 1; else json_bool 0; fi
 	printf '}'
-	# S7: rebuild the build object from parsed values through json_string;
+	# rebuild the build object from parsed values through json_string;
 	# never inject the raw output of an external binary into the JSON stream.
 	printf ',"build":'
 	if printf '%s' "$BUILD_JSON" | grep -q '^{'; then
@@ -979,7 +979,7 @@ emit_settings_save() {
 	emit_settings_read ",\"restart_required\":$(json_bool "$SETTINGS_RESTART_REQUIRED"),\"restart_required_fields\":[$SETTINGS_RESTART_FIELDS]"
 }
 
-# C1: shared JSON string decoder for the no-jsonfilter fallback. Handles the
+# shared JSON string decoder for the no-jsonfilter fallback. Handles the
 # escapes LuCI emits (\n, \t, \r, \", \\, \/) and basic \uXXXX (including
 # surrogate pairs) as UTF-8.
 decode_json_escapes() {
@@ -1145,7 +1145,7 @@ path_is_under() {
 	return 1
 }
 
-# S6: resolve symlinks before any path is used for deletion, and reject any
+# resolve symlinks before any path is used for deletion, and reject any
 # path that still contains a parent reference or a glob metacharacter.
 resolved_path() {
 	RESOLVED_PATH_VALUE="$1"
@@ -1239,7 +1239,7 @@ path_has_parent_ref() {
 	return 1
 }
 
-# R5: runtime path validation is intentionally separate from the deletion
+# runtime path validation is intentionally separate from the deletion
 # allowlists (safe_remove_*). Those are conservative on purpose - they guard
 # recursive removal during core cleanup - so reusing them here rejected legal
 # custom config/work paths. Accept any path inside an OxiDNS-owned data tree,
@@ -1350,7 +1350,7 @@ emit_config_validate() {
 
 # Read api.http.listen from config.yaml. A bare ":port" or "0.0.0.0:port"
 # binds every interface; callers should prefer loopback for those.
-# L6: reuse the single config_api_listen parser so reload/metrics targets
+# reuse the single config_api_listen parser so reload/metrics targets
 # can never drift from the WebUI URL derived from the same config file.
 api_listen_addr() {
 	config_api_listen
@@ -1613,7 +1613,7 @@ emit_config_save_locked() {
 	# turn "save and restart" into a save-only operation.
 	# Three apply modes: 0 = save only, 1 = hard restart (startup-only settings
 	# such as log.level), 2 = fast in-place core reload without dropping DNS.
-	# Accept both restart:"reload" (UI) and the legacy reload:true flag.
+	# restart=true / restart:"reload" / reload=true select the apply mode.
 	RESTART="$(input_value restart "$INPUT")"
 	case "$RESTART" in
 		1|true) RESTART=1 ;;

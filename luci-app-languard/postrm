@@ -1,5 +1,11 @@
 #!/bin/sh
-# Remove user state only when the payload is really gone.
-[ -f /usr/libexec/rpcd/zora.core ] && exit 0
+# Never wipe /etc/zora automatically on upgrade or missing binary.
+# State is removed only on explicit purge/uninstall (e.g. uninstall.sh or
+# `postrm purge` / ZORA_PURGE_STATE=1).
+[ -n "${IPKG_INSTROOT:-}" ] && exit 0
+case "${1:-}" in
+	purge|uninstall) ;;
+	*) [ "${ZORA_PURGE_STATE:-0}" = "1" ] || exit 0 ;;
+esac
 rm -rf /etc/zora
 exit 0

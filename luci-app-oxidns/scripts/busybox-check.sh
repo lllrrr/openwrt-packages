@@ -1,12 +1,11 @@
 #!/bin/sh
-# BusyBox-only compatibility gate for the stock OpenWrt 25.12 userland.
+# BusyBox-only runtime validation for the stock OpenWrt 25.12 userland.
 #
-# Runs the shipped shell helpers with a PATH that contains only BusyBox
-# applets and deliberately hides od/base64/openssl (absent on a stock 25.12
-# image). Covers the three paths that used to silently break there:
-#   - metrics_query_build percent-encoding (no od, byte-wise awk table)
-#   - credentials_random_secret / wrapper (no openssl/base64/od, dd+tr loop)
-#   - validate_uploaded_binary (no od; dd + cmp against the ELF magic)
+# Runs the shipped shell helpers with a PATH containing only BusyBox applets,
+# hiding od/base64/openssl which are absent on a stock image. Covers:
+# - metrics_query_build percent-encoding (no od, byte-wise awk table)
+# - credentials_random_secret / wrapper (no openssl/base64/od, dd+tr loop)
+# - validate_uploaded_binary (no od; dd + cmp against the ELF magic)
 # Run directly on a BusyBox host or inside `docker run --rm -v "$PWD:/repo" -w /repo busybox:1.36 sh scripts/busybox-check.sh`.
 set -eu
 

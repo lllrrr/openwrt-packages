@@ -1,14 +1,13 @@
 # shellcheck shell=sh
-# Common helpers: credentials bridge, JSON, progress, locks, UCI, settings (C8)
+# Common helpers: credentials bridge, JSON, progress, locks, UCI, settings.
 # load_api_credentials() (from oxidns-auth) only fills API_USER / API_PASS.
 # Every rpcd method that calls the core API must resolve these into
 # OXIDNS_API_USER / OXIDNS_API_PASS through this helper; reading the exported
 # variables directly sends an empty Basic Auth header to an authenticated
 # core, which answers 401 and leaves every metrics panel at zero.
 #
-# Single source of truth (v0.3.2): the root-only credential file is the ONLY
-# credential source. The legacy UCI password fallback is gone; a missing or
-# unsafe file means no credentials at all, never a plaintext UCI value.
+# The root-only credential file is the sole credential source. A missing or
+# unsafe file resolves to empty credentials; UCI never holds a password.
 resolve_api_credentials() {
 	load_api_credentials
 	if [ "$AUTH_FILE_SAFE" = "1" ] && [ -n "$API_USER" ] && [ -n "$API_PASS" ]; then
@@ -68,18 +67,18 @@ DOWNLOAD_MAX_BYTES=268435456	# 256 MiB upper bound for downloaded artifacts
 DOWNLOAD_RETRIES=3				# attempts per download (with backoff)
 BUILD_INFO_CACHE_TTL=60			# seconds to reuse build-info output
 UCI_LOCK_DIR="$CORE_PROGRESS_DIR/uci-operation.lock"
-ALLOW_CORE_UPLOAD_DEFAULT=0		# S2: uploaded cores are opt-in (UCI allow_core_upload)
+ALLOW_CORE_UPLOAD_DEFAULT=0		# uploaded cores are opt-in (UCI allow_core_upload)
 
-# T1: runtime trust root. A firmware ships a read-only pin manifest built from
+# runtime trust root. A firmware ships a read-only pin manifest built from
 # the same fixed hashes used at build time (see pins/runtime-pins.json in the
 # downstream firmware kit). When present, core updates resolve the fixed tag
 # and require the asset hash to match the pin; GitHub's own asset digest is no
 # longer the sole trust root. When absent, updates fail closed unless the
 # operator explicitly opts in to unpinned latest via UCI. Geo data follows a
 # separate, unpinned data channel driven by the core's download executor.
-ALLOW_UNPINNED_RELEASE_DEFAULT=0	# T1: unpinned core updates need explicit opt-in
+ALLOW_UNPINNED_RELEASE_DEFAULT=0	# unpinned core updates need explicit opt-in
 
-# C3: fail with a structured JSON error instead of an empty ubus reply when a
+# fail with a structured JSON error instead of an empty ubus reply when a
 # required command is missing.
 require_commands() {
 	for REQUIRED_CMD in "$@"; do
@@ -91,7 +90,7 @@ require_commands() {
 	return 0
 }
 
-# S7: escape every control character (0x00-0x1f) as \u00XX so file contents,
+# escape every control character (0x00-0x1f) as \u00XX so file contents,
 # progress logs and external command output can never break the JSON envelope.
 json_escape_stream() {
 	awk 'BEGIN {
@@ -126,7 +125,7 @@ json_string() {
 	printf '"'
 }
 
-# S7: never emit unbounded or symlinked file content into a JSON response.
+# never emit unbounded or symlinked file content into a JSON response.
 json_file_string() {
 	printf '"'
 	if [ -n "$1" ] && [ -f "$1" ] && [ ! -L "$1" ]; then
@@ -216,7 +215,7 @@ json_saved_error() {
 	printf '}\n'
 }
 
-# S5: single redaction implementation used by progress logs, error details and
+# single redaction implementation used by progress logs, error details and
 # any other text that can originate from a tool invocation. The token is never
 # placed on a command line (see write_curl_auth_config).
 redact_text() {
@@ -243,7 +242,7 @@ sanitize_progress_text() {
 	redact_text
 }
 
-# S5: write a curl config file (mode 600) carrying the bearer token so the
+# write a curl config file (mode 600) carrying the bearer token so the
 # secret is never visible in the process list. Caller must delete the file.
 write_curl_auth_config() {
 	CURL_CONFIG_FILE="$(mktemp "$TMP_ROOT/oxidns-curl.XXXXXX")" || return 1
@@ -279,7 +278,7 @@ prepare_core_progress_dir() {
 	return 0
 }
 
-# P2: progress logs are operation-specific. The core check sets
+# progress logs are operation-specific. The core check sets
 # PROGRESS_LOG_FILE; never follow a symlinked log.
 progress_log_path() {
 	printf '%s' "${PROGRESS_LOG_FILE:-$CORE_PROGRESS_LOG}"
@@ -303,7 +302,7 @@ prepare_core_progress_file() {
 	return 0
 }
 
-# P2: cap and rotate progress logs instead of letting them grow forever.
+# cap and rotate progress logs instead of letting them grow forever.
 rotate_progress_file_if_needed() {
 	ROTATE_LOG="$(progress_log_path)"
 	[ -f "$ROTATE_LOG" ] && [ ! -L "$ROTATE_LOG" ] || return 0
@@ -476,7 +475,7 @@ sync_warm_rebuild_cron() {
 	return 0
 }
 
-# R6: one transaction wrapper for every UCI write path. The callback performs
+# one transaction wrapper for every UCI write path. The callback performs
 # only `uci set/delete` calls; commit/revert and the lock happen here.
 uci_transaction() {
 	TRANSACTION_PACKAGES="$1"
@@ -567,10 +566,8 @@ uci_delete_if_present() {
 	uci -q delete "$UCI_DELETE_KEY" >/dev/null 2>&1
 }
 
-# S3: rpcd methods are read-only with respect to /etc/config/oxidns. The
-# one-time legacy section-ID migration lives in /etc/init.d/oxidns and runs
-# only at service start under a lock; calling it from a read path could rewrite
-# the config merely because the UI polled status.
+# rpcd methods are read-only with respect to /etc/config/oxidns. UCI section-ID
+# enforcement runs only in /etc/init.d/oxidns at service start under a lock.
 
 load_settings() {
 	SERVICE_NAME="$DEFAULT_SERVICE_NAME"
@@ -594,13 +591,13 @@ load_settings() {
 	# from config.yaml; manual uses the hijack_port value set in the page.
 	HIJACK_PORT_MODE="$(uci_get hijack_port_mode auto)"
 	HIJACK_PORT="$(uci_get hijack_port '')"
-	# S2: uploading and installing an arbitrary core is opt-in. Default off.
+	# uploading and installing an arbitrary core is opt-in. Default off.
 	ALLOW_CORE_UPLOAD="$(uci_get allow_core_upload "$ALLOW_CORE_UPLOAD_DEFAULT")"
 	case "$ALLOW_CORE_UPLOAD" in
 		1|true|yes|on) ALLOW_CORE_UPLOAD=1 ;;
 		*) ALLOW_CORE_UPLOAD=0 ;;
 	esac
-	# T1: explicit opt-in for unpinned "latest" core/rules updates. Default off.
+	# explicit opt-in for unpinned "latest" core/rules updates. Default off.
 	ALLOW_UNPINNED_RELEASE="$(uci_get allow_unpinned_release "$ALLOW_UNPINNED_RELEASE_DEFAULT")"
 	case "$ALLOW_UNPINNED_RELEASE" in
 		1|true|yes|on) ALLOW_UNPINNED_RELEASE=1 ;;

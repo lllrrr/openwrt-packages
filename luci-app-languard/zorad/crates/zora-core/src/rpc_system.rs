@@ -88,21 +88,30 @@ const REPORT_SECTION_KEYS: [&str; 8] = [
     "health",
 ];
 
-const EXPORT_CONFIG_FILES: [(&str, &str); 21] = [
+// User config & rule files included in `exportconfig`.
+// Derived runtime caches (e.g. `app_ips.json`) are intentionally excluded.
+const EXPORT_CONFIG_FILES: [(&str, &str); 33] = [
     ("blocked_ips", "blocked_ips.json"),
     ("blocked", "blocked.json"),
     ("names", "names.json"),
     ("schedule", "schedule.json"),
     ("notify", "notify.json"),
+    ("alert_cfg", "alert_cfg.json"),
     ("groups", "groups.json"),
     ("ports", "ports.json"),
     ("whitelist", "whitelist.json"),
     ("feeds", "feeds.json"),
     ("auto", "auto.json"),
     ("trusted_proxies", "trusted_proxies.json"),
+    ("ui_prefs", "ui_prefs.json"),
+    ("features", "features.json"),
+    ("storage_policy", "storage_policy.json"),
+    ("geoip", "geoip.json"),
+    ("custom_icons", "custom_icons.json"),
+    ("device_icons", "device_icons.json"),
     ("apps", "apps.json"),
-    ("app_ips", "app_ips.json"),
     ("app_qos", "app_qos.json"),
+    ("gameqos", "gameqos.json"),
     ("domains", "domains.json"),
     ("known_devices", "known_devices.json"),
     ("panic", "panic.json"),
@@ -110,6 +119,11 @@ const EXPORT_CONFIG_FILES: [(&str, &str); 21] = [
     ("aliases", "aliases.json"),
     ("fingerprint", "fingerprint.json"),
     ("autodirect", "autodirect.json"),
+    ("arp_guard", "arp_guard.json"),
+    ("inbound", "inbound.json"),
+    ("manual_routes", "manual_routes.json"),
+    ("sample", "sample.json"),
+    ("scan", "scan.json"),
 ];
 
 const STUN_SERVERS: [(&str, u16, &str); 6] = [
@@ -1225,7 +1239,7 @@ fn month_num(mon: &str) -> Option<i32> {
 }
 
 #[cfg(target_os = "linux")]
-fn parse_syslog_ts(line: &str, cur_year: i32) -> (u64, &str) {
+fn parse_syslog_ts(line: &str, cur_year: i32, now: u64) -> (u64, &str) {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     if tokens.len() >= 6 {
         if let Some(mo) = month_num(tokens[1]) {
@@ -1258,7 +1272,10 @@ fn parse_syslog_ts(line: &str, cur_year: i32) -> (u64, &str) {
                         hms[1].parse::<i32>(),
                         hms[2].parse::<i32>(),
                     ) {
-                        let ts = make_local_ts(cur_year, mo, day, h, mi, sec);
+                        let mut ts = make_local_ts(cur_year, mo, day, h, mi, sec);
+                        if now > 0 && ts > now.saturating_add(86400) {
+                            ts = make_local_ts(cur_year - 1, mo, day, h, mi, sec);
+                        }
                         let rest = line
                             .split_once(tokens[2])
                             .map(|(_, r)| r.trim_start())
@@ -2406,13 +2423,20 @@ impl ZoraDispatcher {
     // 1. storagestatus
     // -------------------------------------------------------------------------
     pub(crate) fn rpc_storagestatus(&self) -> Value {
-        let pol = read_storage_policy_for_mem(&self.cfg.state_dir, read_meminfo().total_mb);
+        let pol = read_storage_policy_for_mem(
+            &self.cfg.state_dir,
+            self.mem_total_mb.load(std::sync::atomic::Ordering::Acquire),
+        );
         let sd = &self.cfg.state_dir;
         let td = &self.cfg.tmp_dir;
 
+        let sqlite_only = self.sqlite_only_history();
         let appstat = sd.join("appstats.json");
         let appips = sd.join("app_ips.json");
-        let history_db_flash = crate::history_db::history_db_paths(sd);
+        let active_history_path = self.active_history_db_path();
+        let configured_history_path = self.configured_history_db_path();
+        let history_db_flash =
+            crate::history_db::history_db_paths_at(&active_history_path);
 
         let traffic_flash = vec![sd.join("traffic_history.json"), sd.join("traffic_mins.json")];
         let traffic_tmpfs = vec![
@@ -2526,9 +2550,17 @@ impl ZoraDispatcher {
             &mut seen_tmpfs,
         );
 
-        // 2. proxyledger (embedded inside appstats.json; NOT added to seen_flash)
+        // 2. proxyledger (legacy JSON or SQLite proxy tables; NOT added to seen_flash)
         let appstat_read = self.appstats_read_path();
-        let pl_slim: AppStatsLedgerSlim = read_json_typed(&appstat_read).unwrap_or_default();
+        let pl_slim: AppStatsLedgerSlim = if sqlite_only {
+            let doc = self.load_proxy_ledger_doc();
+            serde_json::to_value(&doc)
+                .ok()
+                .and_then(|v| serde_json::from_value::<AppStatsLedgerSlim>(v).ok())
+                .unwrap_or_default()
+        } else {
+            read_json_typed(&appstat_read).unwrap_or_default()
+        };
         let pl_count_sum =
             pl_slim.proxy.keys + pl_slim.node.keys + pl_slim.ph.keys + pl_slim.pdays.keys;
         let pl_est: u64 = if pl_count_sum > 0 {
@@ -2618,6 +2650,13 @@ impl ZoraDispatcher {
             &mut seen_flash,
             &mut seen_tmpfs,
         );
+        if let Some(Value::Object(obj)) = items.last_mut() {
+            obj.insert("sqlite_only".to_string(), json!(sqlite_only));
+            obj.insert(
+                "history_mode".to_string(),
+                json!(if sqlite_only { "sqlite" } else { "json" }),
+            );
+        }
 
         // 6. loginlog
         push_item(
@@ -2744,6 +2783,31 @@ impl ZoraDispatcher {
             "cleanable": true,
         }));
 
+        // 9c. logs_db (high-churn WAL SQLite logs.db + BlobStore)
+        let logs_db_bytes = self.logs_bridge.disk_bytes();
+        let (logs_dns_n, logs_flow_n, logs_ev_n) = self.logs_bridge.counts();
+        let logs_db_path = self.logs_bridge.path();
+        let logs_loc = if self.logs_bridge.tier_str() == "tiny" {
+            "tmpfs"
+        } else {
+            "flash"
+        };
+        items.push(json!({
+            "id": "logs_db",
+            "location": logs_loc,
+            "path": logs_db_path.to_string_lossy(),
+            "tier": self.logs_bridge.tier_str(),
+            "active": self.logs_bridge.is_active(),
+            "flash_bytes": if logs_loc == "flash" { logs_db_bytes } else { 0 },
+            "tmpfs_bytes": if logs_loc == "tmpfs" { logs_db_bytes } else { 0 },
+            "bytes": logs_db_bytes,
+            "dns_rows": logs_dns_n,
+            "flow_rows": logs_flow_n,
+            "evlog_rows": logs_ev_n,
+            "rows": logs_dns_n.saturating_add(logs_flow_n).saturating_add(logs_ev_n),
+            "cleanable": true,
+        }));
+
         // 10. legacy (only when bytes > 0)
         push_item(
             &mut items,
@@ -2762,8 +2826,13 @@ impl ZoraDispatcher {
             .values()
             .copied()
             .sum::<u64>()
-            .saturating_add(archive_bytes);
-        let tmpfs_total: u64 = seen_tmpfs.values().copied().sum();
+            .saturating_add(archive_bytes)
+            .saturating_add(if logs_loc == "flash" { logs_db_bytes } else { 0 });
+        let tmpfs_total: u64 = seen_tmpfs
+            .values()
+            .copied()
+            .sum::<u64>()
+            .saturating_add(if logs_loc == "tmpfs" { logs_db_bytes } else { 0 });
         let snapshot_2s_frames = self
             .snapshot_ring
             .lock()
@@ -2794,6 +2863,15 @@ impl ZoraDispatcher {
             "success": true,
             "running": true,
             "ok": true,
+            "sqlite_only": sqlite_only,
+            "history_mode": if sqlite_only { "sqlite" } else { "json" },
+            "storage_tier": self.storage_tier(),
+            "history_db_path": active_history_path.to_string_lossy(),
+            "active_history_db_path": active_history_path.to_string_lossy(),
+            "configured_history_db_path": configured_history_path.to_string_lossy(),
+            "logs_db_path": logs_db_path.to_string_lossy(),
+            "logs_db_bytes": logs_db_bytes,
+            "restart_required": active_history_path != configured_history_path,
             "flash_total_bytes": flash_total,
             "tmpfs_total_bytes": tmpfs_total,
             "policy": pol,
@@ -3005,7 +3083,7 @@ impl ZoraDispatcher {
             {
                 if out.status.success() && !out.stdout.is_empty() {
                     const SYSLOG_MATCHERS: [(&str, &str); 7] = [
-                        ("zora-watch", "zora-watch"),
+                        ("zorad", "zorad"),
                         ("honk", "honk"),
                         ("dnsmasq", "dnsmasq"),
                         ("dropbear", "dropbear"),
@@ -3031,7 +3109,7 @@ impl ZoraDispatcher {
                     }
                     let start = matched.len().saturating_sub(80);
                     for (line, low, svc) in &matched[start..] {
-                        let (mut ts, rest) = parse_syslog_ts(line, cur_year);
+                        let (mut ts, rest) = parse_syslog_ts(line, cur_year, now);
                         if ts == 0 {
                             ts = now;
                         }
@@ -4181,7 +4259,13 @@ impl ZoraDispatcher {
         let hist: TrafficHistReportSlim =
             read_json_typed(&self.tmp_path("zora-traffic-hist.json"))
                 .filter(|h: &TrafficHistReportSlim| !h.days.is_empty())
-                .or_else(|| read_json_typed(&self.state_path("traffic_history.json")))
+                .or_else(|| {
+                    if self.sqlite_only_history() {
+                        None
+                    } else {
+                        read_json_typed(&self.state_path("traffic_history.json"))
+                    }
+                })
                 .unwrap_or_default();
 
         let now = now_unix_secs() as i64;
@@ -5270,8 +5354,6 @@ mod tests {
             wg_sb_conf_path: state_dir.join("wg-config.json"),
             wg_sock_path: tmp_dir.join("wg0.sock"),
             rule_file: tmp_dir.join("90-zora-block.nft"),
-            watch_pid_file: tmp_dir.join("zora-watch.pid"),
-            daemon_timers_file: tmp_dir.join("zora-daemon.timers"),
             dispatcher_uc_path: tmp_dir.join("dispatcher.uc"),
             uci_dir: tmp_dir.join("uci"),
             run_nft_selfcheck: false,
@@ -5288,7 +5370,7 @@ mod tests {
         fs::create_dir_all(&state_dir).unwrap();
         fs::create_dir_all(&tmp_dir).unwrap();
 
-        let appstats_json = r#"{"proxy":{"HK":100,"US":200},"node":{"n1":100},"ph":{"a.com":50},"pdays":{"2026-12-27":{"g":{"HK":100}}}}"#;
+        let appstats_json = r#"{"proxy":{"HK":100,"US":200},"node":{"n1":100},"ph":{"a.com":{"b":50}},"pdays":{"2026-12-27":{"g":{"HK":100}}}}"#;
         fs::write(state_dir.join("appstats.json"), appstats_json).unwrap();
         fs::write(state_dir.join("traffic_history.json"), r#"{"days":{}}"#).unwrap();
         fs::write(tmp_dir.join("zora-events.log"), "{\"ts\":1}\n").unwrap();
@@ -5301,7 +5383,8 @@ mod tests {
         assert_eq!(res["running"], true);
 
         let db_bytes = crate::history_db::db_total_bytes(&state_dir.join(crate::history_db::HISTORY_DB_FILE));
-        let expected_flash = appstats_json.len() as u64 + 11 + 2 + db_bytes; // appstats + traffic_history + fakeip + history.db
+        let logs_bytes = res["logs_db_bytes"].as_u64().unwrap();
+        let expected_flash = appstats_json.len() as u64 + 11 + 2 + db_bytes + logs_bytes; // appstats + traffic_history + fakeip + history.db + logs.db
         assert_eq!(res["flash_total_bytes"].as_u64().unwrap(), expected_flash);
         assert_eq!(res["tmpfs_total_bytes"].as_u64().unwrap(), 9);
 
@@ -5390,9 +5473,10 @@ mod tests {
         assert_eq!(res["policy"]["dns_log_max_rows"], 1200);
         assert_eq!(res["policy"]["flow_log_max_rows"], 3500);
         let db_bytes = crate::history_db::db_total_bytes(&state_dir.join(crate::history_db::HISTORY_DB_FILE));
+        let logs_bytes = res["logs_db_bytes"].as_u64().unwrap();
         assert_eq!(
             res["flash_total_bytes"].as_u64().unwrap(),
-            dns_flash_sz + flow_flash_sz + db_bytes
+            dns_flash_sz + flow_flash_sz + db_bytes + logs_bytes
         );
         assert_eq!(
             res["tmpfs_total_bytes"].as_u64().unwrap(),
@@ -5566,6 +5650,9 @@ mod tests {
         )
         .unwrap();
         fs::write(state_dir.join("names.json"), r#"{"aa:bb:cc:dd:ee:01":"Router"}"#).unwrap();
+        fs::write(state_dir.join("ui_prefs.json"), r#"{"lang":"zh"}"#).unwrap();
+        fs::write(state_dir.join("storage_policy.json"), r#"{"tier":"balanced"}"#).unwrap();
+        fs::write(state_dir.join("app_ips.json"), r#"{"demo":["1.2.3.4"]}"#).unwrap();
         // Oversized domains.json (> 256 KiB) must be omitted without loading DOM!
         let big_domains = format!("{{\"names\":{{\"{}\":1}}}}", "a".repeat(270 * 1024));
         fs::write(state_dir.join("domains.json"), big_domains).unwrap();
@@ -5591,7 +5678,10 @@ mod tests {
         assert_eq!(exp["truncated"], true);
         assert_eq!(exp["omitted_large_keys"], json!(["domains"]));
         assert!(exp["data"].get("domains").is_none());
+        assert!(exp["data"].get("app_ips").is_none(), "runtime app_ips cache must not bloat config backup");
         assert_eq!(exp["data"]["names"]["aa:bb:cc:dd:ee:01"], "Router");
+        assert_eq!(exp["data"]["ui_prefs"]["lang"], "zh");
+        assert_eq!(exp["data"]["storage_policy"]["tier"], "balanced");
         // Verify notify secrets are also redacted inside exportconfig!
         assert_eq!(exp["data"]["notify"]["channels"][0]["token"], "***");
         assert_eq!(
@@ -6209,7 +6299,8 @@ mod tests {
         assert_eq!(dns_item["flash_bytes"], 42);
         assert_eq!(flow_item["flash_bytes"], 77);
         let db_bytes = crate::history_db::db_total_bytes(&state_dir.join(crate::history_db::HISTORY_DB_FILE));
-        assert_eq!(res["flash_total_bytes"], 42 + 77 + db_bytes);
+        let logs_bytes = res["logs_db_bytes"].as_u64().unwrap();
+        assert_eq!(res["flash_total_bytes"], 42 + 77 + db_bytes + logs_bytes);
 
         let ev = d.rpc_evloglist(&json!({"source": "auth"}));
         let ev_items = ev["entries"].as_array().unwrap();

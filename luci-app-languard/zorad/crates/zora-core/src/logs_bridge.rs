@@ -1,0 +1,731 @@
+//! Runtime bridge attaching `zora-logs-db` (`LogsDb` + `BlobStore`) into `ZoraDispatcher`.
+//!
+//! Hot 1s/2s poll paths enqueue rows into bounded in-memory queues with O(1) push and
+//! zero blocking SQLite I/O; periodic checkpoints and graceful shutdown drain the queues
+//! in batched `spawn_blocking` transactions (zero per-row fsync).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+
+use tracing::{debug, warn};
+use zora_logs_db::{
+    default_cache_size_for_tier, BlobMeta, BlobStore, BlobStoreConfig, DnsLogRow, DnsQuery,
+    EvlogQuery, EvlogRow, FlowLogRow, FlowQuery, LogsDb, LogsDbConfig, LogsTier, PruneStats,
+};
+
+use crate::ringlog::{DnsLogEntry, FlowLogEntry};
+use crate::state::StorageTier;
+
+const MAX_PENDING_DNS: usize = 4096;
+const MAX_PENDING_FLOW: usize = 4096;
+const MAX_PENDING_EVLOG: usize = 2048;
+
+pub(crate) fn storage_tier_to_logs_tier(tier: StorageTier) -> LogsTier {
+    match tier {
+        StorageTier::Tiny => LogsTier::Tiny,
+        StorageTier::Balanced => LogsTier::Balanced,
+        StorageTier::Archive => LogsTier::Archive,
+    }
+}
+
+pub(crate) fn logs_tier_code(tier: LogsTier) -> u8 {
+    match tier {
+        LogsTier::Tiny => 0,
+        LogsTier::Balanced => 1,
+        LogsTier::Archive => 2,
+    }
+}
+
+pub(crate) fn logs_tier_name(code: u8) -> &'static str {
+    match code {
+        0 => "tiny",
+        2 => "archive",
+        _ => "balanced",
+    }
+}
+
+/// Resolve the default `logs.db` path for a given storage tier.
+/// - `tiny` -> `<tmp_dir>/zora-logs.db` (defaults to `/tmp/zora-logs.db` on router,
+///   isolated under the test temp directory in unit tests)
+/// - `balanced` / `archive` -> `<history_dir>/logs.db`
+pub(crate) fn resolve_logs_db_path(tier: StorageTier, history_dir: &Path, tmp_dir: &Path) -> PathBuf {
+    match tier {
+        StorageTier::Tiny => tmp_dir.join("zora-logs.db"),
+        StorageTier::Balanced | StorageTier::Archive => history_dir.join("logs.db"),
+    }
+}
+
+pub(crate) struct LogsBridge {
+    db: Arc<Mutex<Option<LogsDb>>>,
+    blobs: Arc<Mutex<Option<BlobStore>>>,
+    path: RwLock<PathBuf>,
+    tier_code: AtomicU8,
+    read_only: bool,
+    pending_dns: Mutex<Vec<DnsLogRow>>,
+    pending_flow: Mutex<Vec<FlowLogRow>>,
+    pending_evlog: Mutex<Vec<EvlogRow>>,
+}
+
+impl LogsBridge {
+    pub(crate) fn open(
+        tier: StorageTier,
+        history_dir: &Path,
+        tmp_dir: &Path,
+        read_only: bool,
+    ) -> Self {
+        let logs_tier = storage_tier_to_logs_tier(tier);
+        let db_path = resolve_logs_db_path(tier, history_dir, tmp_dir);
+        let blob_path = db_path
+            .parent()
+            .unwrap_or(history_dir)
+            .join("timeslice-blobs.db");
+
+        let opened_db = if read_only {
+            if db_path.is_file() {
+                match LogsDb::open_read_only_snapshot(&db_path) {
+                    Ok(db) => Some(db),
+                    Err(e) => {
+                        debug!(path = %db_path.display(), error = %e, "read-only logs.db open skipped");
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            let mut cfg = LogsDbConfig::new(&db_path);
+            cfg.cache_size = default_cache_size_for_tier(logs_tier);
+            match LogsDb::open(cfg) {
+                Ok(db) => Some(db),
+                Err(e) => {
+                    warn!(path = %db_path.display(), error = %e, "logs.db open failed; running ringlog-only");
+                    None
+                }
+            }
+        };
+
+        let opened_blobs = if read_only {
+            if blob_path.is_file() {
+                BlobStore::open_with_config(
+                    BlobStoreConfig::new(&blob_path)
+                        .read_only(true)
+                        .immutable_snapshot(true),
+                )
+                .ok()
+            } else {
+                None
+            }
+        } else {
+            BlobStore::open(&blob_path).ok()
+        };
+
+        Self {
+            db: Arc::new(Mutex::new(opened_db)),
+            blobs: Arc::new(Mutex::new(opened_blobs)),
+            path: RwLock::new(db_path),
+            tier_code: AtomicU8::new(logs_tier_code(logs_tier)),
+            read_only,
+            pending_dns: Mutex::new(Vec::new()),
+            pending_flow: Mutex::new(Vec::new()),
+            pending_evlog: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn path(&self) -> PathBuf {
+        self.path
+            .read()
+            .map(|p| p.clone())
+            .unwrap_or_else(|e| e.into_inner().clone())
+    }
+
+    pub(crate) fn tier_str(&self) -> &'static str {
+        logs_tier_name(self.tier_code.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.db
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn enqueue_dns(&self, entry: &DnsLogEntry) {
+        if self.read_only {
+            return;
+        }
+        let row = DnsLogRow {
+            ts: entry.ts.min(i64::MAX as u64) as i64,
+            client_key: entry.client_ip.clone(),
+            domain: entry.domain.clone(),
+            qtype: entry.qtype.clone(),
+            rcode: i64::from(entry.rcode),
+            blocked: entry.status == "blocked",
+            upstream: entry.source.clone(),
+            latency_ms: 0,
+        };
+        let mut q = self.pending_dns.lock().unwrap_or_else(|e| e.into_inner());
+        if q.len() >= MAX_PENDING_DNS {
+            let drop_n = q.len() + 1 - MAX_PENDING_DNS;
+            q.drain(..drop_n);
+        }
+        q.push(row);
+    }
+
+    pub(crate) fn enqueue_flows(&self, entries: &[FlowLogEntry]) {
+        if self.read_only || entries.is_empty() {
+            return;
+        }
+        let mut q = self.pending_flow.lock().unwrap_or_else(|e| e.into_inner());
+        for e in entries {
+            let dur = e.ts.saturating_sub(e.start_ts).min(i64::MAX as u64) as i64;
+            let row = FlowLogRow {
+                ts: e.ts.min(i64::MAX as u64) as i64,
+                src_key: e.client_ip.clone(),
+                dst_ip: e.dst_ip.clone(),
+                dst_port: i64::from(e.dst_port),
+                proto: e.proto.clone(),
+                domain: e.domain.clone(),
+                app: e.app.clone(),
+                outbound: e.outbound.clone(),
+                node: e.node.clone(),
+                up_bytes: e.up.min(i64::MAX as u64) as i64,
+                dn_bytes: e.dn.min(i64::MAX as u64) as i64,
+                duration_s: dur,
+            };
+            if q.len() >= MAX_PENDING_FLOW {
+                q.remove(0);
+            }
+            q.push(row);
+        }
+    }
+
+    pub(crate) fn enqueue_evlog(
+        &self,
+        ts: u64,
+        level: &str,
+        kind: &str,
+        device_key: &str,
+        summary: &str,
+        detail_json: &str,
+    ) {
+        if self.read_only {
+            return;
+        }
+        let row = EvlogRow {
+            ts: ts.min(i64::MAX as u64) as i64,
+            level: level.to_string(),
+            kind: kind.to_string(),
+            device_key: device_key.to_string(),
+            summary: summary.to_string(),
+            detail_json: detail_json.to_string(),
+        };
+        let mut q = self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner());
+        if q.len() >= MAX_PENDING_EVLOG {
+            let drop_n = q.len() + 1 - MAX_PENDING_EVLOG;
+            q.drain(..drop_n);
+        }
+        q.push(row);
+    }
+
+    /// Drain pending queues and write batched transactions via `spawn_blocking`
+    /// (zero per-row fsync).
+    pub(crate) async fn flush_pending_async(&self) -> (usize, usize, usize) {
+        if self.read_only {
+            return (0, 0, 0);
+        }
+        let dns = {
+            let mut q = self.pending_dns.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *q)
+        };
+        let flow = {
+            let mut q = self.pending_flow.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *q)
+        };
+        let ev = {
+            let mut q = self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *q)
+        };
+        if dns.is_empty() && flow.is_empty() && ev.is_empty() {
+            return (0, 0, 0);
+        }
+        let db_arc = Arc::clone(&self.db);
+        let path = self.path();
+        let tier = self.current_logs_tier();
+        tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.is_none() {
+                let mut cfg = LogsDbConfig::new(&path);
+                cfg.cache_size = default_cache_size_for_tier(tier);
+                if let Ok(reopened) = LogsDb::open(cfg) {
+                    *guard = Some(reopened);
+                }
+            }
+            let Some(db) = guard.as_mut() else {
+                return (0, 0, 0);
+            };
+            let d = if dns.is_empty() {
+                0
+            } else {
+                db.insert_dns_batch(&dns).unwrap_or_else(|e| {
+                    warn!(error = %e, "logs.db insert_dns_batch failed");
+                    0
+                })
+            };
+            let f = if flow.is_empty() {
+                0
+            } else {
+                db.insert_flow_batch(&flow).unwrap_or_else(|e| {
+                    warn!(error = %e, "logs.db insert_flow_batch failed");
+                    0
+                })
+            };
+            let ev_n = if ev.is_empty() {
+                0
+            } else {
+                db.insert_evlog_batch(&ev).unwrap_or_else(|e| {
+                    warn!(error = %e, "logs.db insert_evlog_batch failed");
+                    0
+                })
+            };
+            (d, f, ev_n)
+        })
+        .await
+        .unwrap_or((0, 0, 0))
+    }
+
+    pub(crate) async fn prune_and_vacuum_async(&self, now_ts: i64) -> Option<PruneStats> {
+        if self.read_only {
+            return None;
+        }
+        let db_arc = Arc::clone(&self.db);
+        tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_mut()
+                .and_then(|db| db.prune_and_vacuum_at(now_ts).ok())
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    pub(crate) async fn checkpoint_truncate_async(&self) {
+        if self.read_only {
+            return;
+        }
+        let db_arc = Arc::clone(&self.db);
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                let _ = db.checkpoint_truncate();
+            }
+        })
+        .await;
+    }
+
+    #[allow(dead_code)]
+    pub(crate) async fn query_dns_async(&self, query: DnsQuery) -> Vec<DnsLogRow> {
+        let db_arc = Arc::clone(&self.db);
+        tokio::task::spawn_blocking(move || {
+            let guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_ref()
+                .and_then(|db| db.query_dns(&query).ok())
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) async fn query_flow_async(&self, query: FlowQuery) -> Vec<FlowLogRow> {
+        let db_arc = Arc::clone(&self.db);
+        tokio::task::spawn_blocking(move || {
+            let guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_ref()
+                .and_then(|db| db.query_flow(&query).ok())
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) async fn query_evlog_async(&self, query: EvlogQuery) -> Vec<EvlogRow> {
+        let db_arc = Arc::clone(&self.db);
+        tokio::task::spawn_blocking(move || {
+            let guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_ref()
+                .and_then(|db| db.query_evlog(&query).ok())
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    fn current_logs_tier(&self) -> LogsTier {
+        match self.tier_code.load(Ordering::Acquire) {
+            0 => LogsTier::Tiny,
+            2 => LogsTier::Archive,
+            _ => LogsTier::Balanced,
+        }
+    }
+
+    fn blob_path(&self) -> PathBuf {
+        let p = self.path();
+        p.parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("timeslice-blobs.db")
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn put_timeslice_blob(
+        &self,
+        day: &str,
+        raw: &[u8],
+        updated_ts: i64,
+    ) -> Result<(), String> {
+        if self.read_only {
+            return Ok(());
+        }
+        let mut guard = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            if let Ok(store) = BlobStore::open(self.blob_path()) {
+                *guard = Some(store);
+            }
+        }
+        let Some(store) = guard.as_mut() else {
+            return Ok(());
+        };
+        store
+            .put(day, raw, updated_ts)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn list_timeslice_blobs(&self) -> Vec<BlobMeta> {
+        let guard = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_ref()
+            .and_then(|s| s.list().ok())
+            .unwrap_or_default()
+    }
+
+    /// Total bytes on disk across `logs.db`, `-wal`, `-shm` (plus blob store if present).
+    pub(crate) fn disk_bytes(&self) -> u64 {
+        let p = self.path();
+        let mut total = sqlite_bundle_bytes(&p);
+        let blob_p = p.parent().map(|d| d.join("timeslice-blobs.db"));
+        if let Some(bp) = blob_p {
+            total = total.saturating_add(sqlite_bundle_bytes(&bp));
+        }
+        total
+    }
+
+    pub(crate) fn counts(&self) -> (u64, u64, u64) {
+        let guard = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(db) = guard.as_ref() else {
+            return (0, 0, 0);
+        };
+        (
+            db.count_dns().unwrap_or(0),
+            db.count_flow().unwrap_or(0),
+            db.count_evlog().unwrap_or(0),
+        )
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn quick_check_ok(&self) -> Option<bool> {
+        let guard = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().map(|db| db.quick_check_ok().unwrap_or(false))
+    }
+
+    pub(crate) fn backup_into(&self, dest: &Path) -> Result<(), String> {
+        let mut guard = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() && !self.read_only {
+            let path = self.path();
+            let mut cfg = LogsDbConfig::new(&path);
+            cfg.cache_size = default_cache_size_for_tier(self.current_logs_tier());
+            if let Ok(reopened) = LogsDb::open(cfg) {
+                *guard = Some(reopened);
+            }
+        }
+        let Some(db) = guard.as_ref() else {
+            return Err("logs.db is not active".to_string());
+        };
+        db.backup_into(dest).map_err(|e| e.to_string())
+    }
+
+    /// Drop open `LogsDb` and `BlobStore` handles before an external atomic DB replacement.
+    pub(crate) fn close_handles(&self) {
+        self.pending_dns.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.pending_flow.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let mut db_guard = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let mut blobs_guard = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
+        drop(db_guard.take());
+        drop(blobs_guard.take());
+    }
+
+    /// Reopen live `LogsDb` and `BlobStore` handles (e.g. after `.tar.gz` restore).
+    pub(crate) fn reopen(&self) -> Result<(), String> {
+        let path = self.path();
+        let blob_path = self.blob_path();
+        let tier = self.current_logs_tier();
+        let mut db_guard = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let mut blobs_guard = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
+        drop(db_guard.take());
+        drop(blobs_guard.take());
+        if self.read_only {
+            if path.is_file() {
+                *db_guard = LogsDb::open_read_only_snapshot(&path).ok();
+            }
+            if blob_path.is_file() {
+                *blobs_guard = BlobStore::open_with_config(
+                    BlobStoreConfig::new(&blob_path)
+                        .read_only(true)
+                        .immutable_snapshot(true),
+                )
+                .ok();
+            }
+            return Ok(());
+        }
+        let mut cfg = LogsDbConfig::new(&path);
+        cfg.cache_size = default_cache_size_for_tier(tier);
+        let reopened = LogsDb::open(cfg).map_err(|e| format!("reopen logs.db failed: {e}"))?;
+        *db_guard = Some(reopened);
+        *blobs_guard = BlobStore::open(&blob_path).ok();
+        Ok(())
+    }
+
+    /// Atomically replace the live `logs.db` with a verified snapshot file and reopen cleanly.
+    pub(crate) fn replace_db_from_file(&self, src: &Path) -> Result<u64, String> {
+        if self.read_only {
+            return Err("logs.db restore blocked in --read-only mode".to_string());
+        }
+        self.pending_dns.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.pending_flow.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner()).clear();
+
+        let path = self.path();
+        let tier = self.current_logs_tier();
+        let mut db_guard = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        drop(db_guard.take());
+        crate::ops::remove_sqlite_sidecars(&path);
+        let copied = match crate::ops::copy_file_atomic(src, &path, 0o644) {
+            Ok(n) => n,
+            Err(e) => {
+                let mut cfg = LogsDbConfig::new(&path);
+                cfg.cache_size = default_cache_size_for_tier(tier);
+                if let Ok(prev) = LogsDb::open(cfg) {
+                    *db_guard = Some(prev);
+                }
+                return Err(e);
+            }
+        };
+        let mut cfg = LogsDbConfig::new(&path);
+        cfg.cache_size = default_cache_size_for_tier(tier);
+        let reopened = LogsDb::open(cfg).map_err(|e| format!("reopen restored logs.db failed: {e}"))?;
+        *db_guard = Some(reopened);
+        Ok(copied)
+    }
+
+    /// Delete `logs.db{,-wal,-shm,-journal}` and `timeslice-blobs.db{,-wal,-shm,-journal}` so
+    /// `disk_bytes()` zeroes out cleanly; handles reopen lazily on the next write/flush.
+    pub(crate) async fn clear_all(&self) -> u64 {
+        if self.read_only {
+            return 0;
+        }
+        self.pending_dns.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.pending_flow.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let before = self.disk_bytes();
+        let db_arc = Arc::clone(&self.db);
+        let blobs_arc = Arc::clone(&self.blobs);
+        let path = self.path();
+        let blob_path = self.blob_path();
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut db_guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let mut blobs_guard = blobs_arc.lock().unwrap_or_else(|e| e.into_inner());
+            drop(db_guard.take());
+            drop(blobs_guard.take());
+            for base in [&path, &blob_path] {
+                let _ = fs::remove_file(base);
+                for suffix in ["-wal", "-shm", "-journal"] {
+                    let _ = fs::remove_file(PathBuf::from(format!("{}{}", base.display(), suffix)));
+                }
+            }
+        })
+        .await;
+        let after = self.disk_bytes();
+        before.saturating_sub(after)
+    }
+
+    /// Clear rows from `logs.db` cleanly by setting temporary `max_rows = 0` or pruning.
+    pub(crate) async fn clear_target_async(&self, target: &str) -> u64 {
+        if self.read_only {
+            return 0;
+        }
+        if matches!(target, "all" | "logs_db" | "logs-db" | "logsdb") {
+            return self.clear_all().await;
+        }
+        if matches!(target, "dns_log" | "dnslog" | "dns-log") {
+            self.pending_dns.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+        if matches!(target, "flow_log" | "flowlog" | "flow-log") {
+            self.pending_flow.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+        if matches!(target, "evlog" | "events") {
+            self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+        let before = self.disk_bytes();
+        let db_arc = Arc::clone(&self.db);
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                let _ = db.prune_and_vacuum_at(i64::MAX / 2);
+                let _ = db.checkpoint_truncate();
+            }
+        })
+        .await;
+        let after = self.disk_bytes();
+        before.saturating_sub(after)
+    }
+}
+
+fn sqlite_bundle_bytes(path: &Path) -> u64 {
+    [
+        path.to_path_buf(),
+        PathBuf::from(format!("{}-wal", path.display())),
+        PathBuf::from(format!("{}-shm", path.display())),
+    ]
+    .iter()
+    .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+    .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!(
+            "zora-logs-bridge-{tag}-{}-{n}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[tokio::test]
+    async fn test_logs_bridge_tier_paths_and_batched_roundtrip() {
+        let root = temp_dir("roundtrip");
+        let hist = root.join("state");
+        let tmp = root.join("tmp");
+        fs::create_dir_all(&hist).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+
+        assert_eq!(
+            resolve_logs_db_path(StorageTier::Tiny, &hist, &tmp),
+            tmp.join("zora-logs.db")
+        );
+        assert_eq!(
+            resolve_logs_db_path(StorageTier::Balanced, &hist, &tmp),
+            hist.join("logs.db")
+        );
+
+        let bridge = LogsBridge::open(StorageTier::Balanced, &hist, &tmp, false);
+        assert!(bridge.is_active());
+        assert_eq!(bridge.tier_str(), "balanced");
+        assert_eq!(bridge.quick_check_ok(), Some(true));
+
+        bridge.enqueue_dns(&DnsLogEntry {
+            ts: 1_767_000_001,
+            client_ip: "192.168.1.10".to_string(),
+            client_name: "Phone".to_string(),
+            domain: "ads.example.com".to_string(),
+            qtype: "A".to_string(),
+            status: "blocked".to_string(),
+            rcode: 0,
+            answers: vec![],
+            source: "dnsmasq".to_string(),
+        });
+        bridge.enqueue_flows(&[FlowLogEntry {
+            ts: 1_767_000_010,
+            start_ts: 1_767_000_000,
+            client_ip: "192.168.1.10".to_string(),
+            client_name: "Phone".to_string(),
+            domain: "example.com".to_string(),
+            dst_ip: "93.184.216.34".to_string(),
+            dst_port: 443,
+            proto: "tcp".to_string(),
+            app: "Web".to_string(),
+            outbound: "direct".to_string(),
+            node: String::new(),
+            mode: "direct".to_string(),
+            up: 100,
+            dn: 500,
+            bytes: 600,
+        }]);
+        bridge.enqueue_evlog(
+            1_767_000_020,
+            "info",
+            "system",
+            "",
+            "bridge test event",
+            "{}",
+        );
+
+        let (d, f, e) = bridge.flush_pending_async().await;
+        assert_eq!((d, f, e), (1, 1, 1));
+        assert_eq!(bridge.counts(), (1, 1, 1));
+        assert!(bridge.disk_bytes() > 0);
+
+        let dns_rows = bridge.query_dns_async(DnsQuery::default()).await;
+        assert_eq!(dns_rows.len(), 1);
+        assert!(dns_rows[0].blocked);
+        let flow_rows = bridge.query_flow_async(FlowQuery::default()).await;
+        assert_eq!(flow_rows.len(), 1);
+        assert_eq!(flow_rows[0].dn_bytes, 500);
+        let ev_rows = bridge.query_evlog_async(EvlogQuery::default()).await;
+        assert_eq!(ev_rows.len(), 1);
+        assert_eq!(ev_rows[0].summary, "bridge test event");
+
+        // Online backup via VACUUM INTO succeeds cleanly.
+        let bak = root.join("logs-backup.db");
+        bridge.backup_into(&bak).unwrap();
+        assert!(bak.is_file());
+        let ro_bak = LogsDb::open_read_only(&bak).unwrap();
+        assert_eq!(ro_bak.count_dns().unwrap(), 1);
+        assert_eq!(ro_bak.count_flow().unwrap(), 1);
+        assert_eq!(ro_bak.count_evlog().unwrap(), 1);
+
+        // Storing a timeslice blob then calling clear_all() removes both logs.db and timeslice-blobs.db.
+        bridge
+            .put_timeslice_blob("2026-12-30", b"{\"ok\":true}", 1_767_000_030)
+            .unwrap();
+        assert!(bridge.disk_bytes() > 0);
+        let freed = bridge.clear_all().await;
+        assert!(freed > 0);
+        assert_eq!(bridge.disk_bytes(), 0);
+        assert_eq!(bridge.counts(), (0, 0, 0));
+
+        // Subsequent flush lazily reopens logs.db cleanly.
+        bridge.enqueue_evlog(1_767_000_040, "info", "system", "", "after clear", "{}");
+        let (_, _, ev_after) = bridge.flush_pending_async().await;
+        assert_eq!(ev_after, 1);
+        assert_eq!(bridge.counts(), (0, 0, 1));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

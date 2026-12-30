@@ -1,5 +1,7 @@
 # Two-package decoupling and capability-driven adaptive collection
 
+> **Status update (v4.x)**: The two-package split (`zora-core` + `luci-theme-zora`) remains. The backend is no longer a Lua stack: `zora-core` is an arch-specific OpenWrt APK (`LUCI_PKGARCH:=$(ARCH_PACKAGES)`) bundling the pure-Rust `zorad` binary and `/etc/init.d/zorad` with zero Lua dependencies; legacy v3 daemons and Lua modules were retired and are cleaned up on install/upgrade. Long-term telemetry uses SQLite WAL (`history.db`; the dedicated `logs.db` crate is implemented with host wiring in progress), while config/rules stay JSON. Frontend `settings`/`overview` modules are split and lazily loaded; an optional standalone UI shell remains planned. The historical text below records the original v3 decision context.
+
 | Field | Value |
 |---|---|
 | Status | Accepted and implemented |

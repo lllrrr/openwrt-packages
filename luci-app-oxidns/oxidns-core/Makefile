@@ -25,11 +25,11 @@
 #
 # TARGET MAP (mirrored in root/usr/share/oxidns/targets.json; scripts/check.sh
 # cross-checks these rows so runtime detection and buildroot agree):
-#   x86_64             -> x86_64-unknown-linux-musl
-#   aarch64            -> aarch64-unknown-linux-musl
-#   i386               -> i686-unknown-linux-musl
-#   arm (cortex, hf)   -> armv7-unknown-linux-musleabihf
-#   arm (other, hf)    -> arm-unknown-linux-musleabihf
+# x86_64             -> x86_64-unknown-linux-musl
+# aarch64            -> aarch64-unknown-linux-musl
+# i386               -> i686-unknown-linux-musl
+# arm (cortex, hf)   -> armv7-unknown-linux-musleabihf
+# arm (other, hf)    -> arm-unknown-linux-musleabihf
 # Soft-float ARM targets are unsupported: the published assets are hard-float
 # (eabihf), so installing one would silently produce an unusable binary.
 #

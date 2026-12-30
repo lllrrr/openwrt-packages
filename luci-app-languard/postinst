@@ -1,5 +1,32 @@
 #!/bin/sh
 # Runs after package files are unpacked (apk: post-install, opkg: postinst).
+cleanup_legacy_v3() {
+	for _svc in zora-watch zora-daemon zora-dnslearn; do
+		if [ -x "/etc/init.d/$_svc" ]; then
+			"/etc/init.d/$_svc" stop >/dev/null 2>&1 || true
+			"/etc/init.d/$_svc" disable >/dev/null 2>&1 || true
+		fi
+		if command -v killall >/dev/null 2>&1; then
+			killall "$_svc" >/dev/null 2>&1 || true
+		fi
+		rm -f "/etc/init.d/$_svc" "/usr/sbin/$_svc" \
+			/etc/rc.d/S*"$_svc" /etc/rc.d/K*"$_svc" 2>/dev/null || true
+	done
+	for _p in /proc/[0-9]*; do
+		[ -r "$_p/cmdline" ] || continue
+		_pid=${_p#/proc/}
+		[ "$_pid" = "$$" ] && continue
+		_cmd=$(tr '\0' ' ' < "$_p/cmdline" 2>/dev/null || true)
+		case "$_cmd" in
+			*"/usr/sbin/zora-watch"*|*"/usr/sbin/zora-daemon"*|*"/usr/sbin/zora-dnslearn"*)
+				kill "$_pid" >/dev/null 2>&1 || true
+				;;
+		esac
+	done
+	rm -f /usr/libexec/rpcd/zora.core /usr/libexec/zora-realip /usr/sbin/zora-autodirect /usr/sbin/zora-update
+	rm -rf /usr/lib/lua/zora
+}
+
 [ -n "${IPKG_INSTROOT}" ] || {
 	mkdir -p /etc/zora /etc/zora/uploads /usr/share/nftables.d/ruleset-post
 	[ -s /etc/zora/blocked_ips.json ] || echo '{}' > /etc/zora/blocked_ips.json
@@ -13,39 +40,20 @@
 		fi
 	fi
 	chmod 600 /etc/zora/*.json 2>/dev/null
+	cleanup_legacy_v3
 
 	# LuCI logs the socket peer as the client; with a trusted proxy in front
 	# that is the proxy. Teach its login log to use the forwarded address.
-	if lua /usr/libexec/zora-realip < /dev/null >/dev/null 2>&1; then
-		/etc/init.d/uhttpd restart >/dev/null 2>&1
+	if [ -x /usr/sbin/zorad ] && /usr/sbin/zorad realip-patch >/dev/null 2>&1; then
+		/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
 	fi
 
 	# Never touch fw4 or dnsmasq here (zero LAN interruption).
-	if [ -x /usr/bin/ucode ] && [ -f /usr/lib/ucode/lua.so ] && [ -f /usr/lib/ucode/ubus.so ] && [ -f /usr/lib/ucode/uloop.so ] && [ -f /usr/lib/ucode/fs.so ] && [ -x /etc/init.d/zora-daemon ] && /usr/bin/ucode -c /usr/sbin/zora-daemon >/dev/null 2>&1; then
-		chmod 644 /usr/libexec/rpcd/zora.core 2>/dev/null || true
-		/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
-		/etc/init.d/zora-daemon enable >/dev/null 2>&1 || true
-		/etc/init.d/zora-daemon restart >/dev/null 2>&1 || true
-	else
-		_miss="missing ucode-mod-uloop"
-		if [ ! -x /usr/bin/ucode ]; then _miss="missing ucode"
-		elif [ ! -f /usr/lib/ucode/lua.so ]; then _miss="missing ucode-mod-lua"
-		elif [ ! -f /usr/lib/ucode/uloop.so ]; then _miss="missing ucode-mod-uloop"
-		elif [ ! -f /usr/lib/ucode/ubus.so ]; then _miss="missing ucode-mod-ubus"
-		elif [ ! -f /usr/lib/ucode/fs.so ]; then _miss="missing ucode-mod-fs"
-		else _miss="ucode syntax check failed"
-		fi
-		echo "zora-core: rpcd exec fallback (${_miss})"
-		if [ -x /etc/init.d/zora-daemon ]; then
-			/etc/init.d/zora-daemon stop >/dev/null 2>&1 || true
-			/etc/init.d/zora-daemon disable >/dev/null 2>&1 || true
-		fi
-		chmod 755 /usr/libexec/rpcd/zora.core 2>/dev/null || true
-		/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
-		ubus list zora.core >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	/etc/init.d/rpcd reload >/dev/null 2>&1 || /etc/init.d/rpcd restart >/dev/null 2>&1 || true
+	if [ -x /usr/sbin/zorad ] && [ -x /etc/init.d/zorad ] && /usr/sbin/zorad --version >/dev/null 2>&1; then
+		/etc/init.d/zorad enable >/dev/null 2>&1 || true
+		/etc/init.d/zorad restart >/dev/null 2>&1 || true
 	fi
-	/etc/init.d/zora-watch enable >/dev/null 2>&1
-	/etc/init.d/zora-watch restart >/dev/null 2>&1
 
 	echo "zora-core: installed"
 }

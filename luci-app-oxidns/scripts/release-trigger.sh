@@ -2,17 +2,17 @@
 # One-command release trigger for luci-app-oxidns.
 #
 # Usage:
-#   ./scripts/release-trigger.sh              # next patch version, e.g. 0.3.7 -> 0.3.8
-#   ./scripts/release-trigger.sh 0.4.0        # explicit semver (must be > current)
-#   ./scripts/release-trigger.sh --dry-run    # print the plan without changing anything
-#   ./scripts/release-trigger.sh --no-wait    # push tag and return without watching CI
+# ./scripts/release-trigger.sh              # next patch version, e.g. 0.3.7 -> 0.3.8
+# ./scripts/release-trigger.sh 0.4.0        # explicit semver (must be > current)
+# ./scripts/release-trigger.sh --dry-run    # print the plan without changing anything
+# ./scripts/release-trigger.sh --no-wait    # push tag and return without watching CI
 #
 # What it does:
-#   1. Verifies branch, clean worktree, gh auth, remote sync and tag availability.
-#   2. Bumps PKG_VERSION, CHANGELOG.md, README.md and README.en.md consistently.
-#   3. Runs release-check.sh + service-check.sh locally (rolls back on failure).
-#   4. Commits, pushes main and the annotated vX.Y.Z tag to the release repo.
-#   5. Watches the standalone-release workflow and prints the release URL.
+# 1. Verifies branch, clean worktree, gh auth, remote sync and tag availability.
+# 2. Bumps PKG_VERSION, CHANGELOG.md, README.md and README.en.md consistently.
+# 3. Runs release-check.sh + service-check.sh locally (rolls back on failure).
+# 4. Commits, pushes main and the annotated vX.Y.Z tag to the release repo.
+# 5. Watches the standalone-release workflow and prints the release URL.
 
 set -euo pipefail
 

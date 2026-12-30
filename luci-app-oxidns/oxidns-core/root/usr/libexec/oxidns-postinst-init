@@ -1,17 +1,33 @@
 #!/bin/sh
 # Shared postinst initialisation for luci-app-oxidns and oxidns-core.
-# Keep the core binary, webui and configuration across firmware upgrades and
-# self-heal the runtime symlinks when only the persistent copy survived.
+# Keep the core binary, webui, configuration and operator rules across firmware
+# upgrades, maintain runtime symlinks, and enforce the current runtime layout.
 KEEP_CONF=/etc/sysupgrade.conf
+# Explicit persistence paths: configuration, operator rules and credentials are
+# backed up, while runtime state (including the tmpfs audit database) is not.
+KEEP_ITEMS="
+/etc/oxidns/config.yaml
+/etc/oxidns/prewarm.txt
+/etc/oxidns/rules
+/etc/oxidns/api-auth.env
+/etc/oxidns/core
+/etc/oxidns/.init-script.sha256
+/etc/config/oxidns
+"
 [ -e "$KEEP_CONF" ] || : > "$KEEP_CONF" 2>/dev/null || KEEP_CONF=""
 if [ -n "$KEEP_CONF" ]; then
-	for entry in /etc/oxidns /etc/config/oxidns; do
+	# Normalise the persistence list to the explicit paths above.
+	awk '$0 != "/etc/oxidns" && $0 != "/etc/config/oxidns"' \
+		"$KEEP_CONF" > "$KEEP_CONF.tmp.$$" 2>/dev/null &&
+		mv -f "$KEEP_CONF.tmp.$$" "$KEEP_CONF" 2>/dev/null || \
+		rm -f "$KEEP_CONF.tmp.$$" 2>/dev/null || true
+	for entry in $KEEP_ITEMS; do
 		grep -qxF "$entry" "$KEEP_CONF" 2>/dev/null || \
 			echo "$entry" >> "$KEEP_CONF"
 	done
 fi
 if [ -d /lib/upgrade/keep.d ]; then
-	printf '%s\n' /etc/oxidns /etc/config/oxidns > /lib/upgrade/keep.d/luci-app-oxidns 2>/dev/null || true
+	printf '%s\n' $KEEP_ITEMS > /lib/upgrade/keep.d/luci-app-oxidns 2>/dev/null || true
 fi
 if [ -x /etc/oxidns/core/oxidns ] && [ ! -x /usr/bin/oxidns ]; then
 	mkdir -p /usr/bin
@@ -21,9 +37,22 @@ if [ -d /etc/oxidns/core/webui ] && [ ! -d /usr/share/oxidns/webui ]; then
 	mkdir -p /usr/share/oxidns
 	ln -sfn /etc/oxidns/core/webui /usr/share/oxidns/webui
 fi
-# Retire the legacy Russian language pack. This app ships Chinese and English
-# only; an old luci-i18n-oxidns-ru package or residual .lmo otherwise keeps a
-# Russian option in LuCI's language selector after an upgrade.
+# Runtime invariant: the query recorder database lives on tmpfs. Converge the
+# configured path and remove any database files under /etc so backups never
+# carry query history.
+CONFIG_FILE="${OXIDNS_CONFIG:-/etc/oxidns/config.yaml}"
+if [ -f "$CONFIG_FILE" ] && \
+	grep -qF 'path: "/etc/oxidns/query-recorder.sqlite"' "$CONFIG_FILE" 2>/dev/null; then
+	sed 's|path: "/etc/oxidns/query-recorder.sqlite"|path: "/tmp/oxidns-query.sqlite"|' \
+		"$CONFIG_FILE" > "$CONFIG_FILE.postinst.$$" 2>/dev/null &&
+		mv -f "$CONFIG_FILE.postinst.$$" "$CONFIG_FILE" 2>/dev/null || \
+		rm -f "$CONFIG_FILE.postinst.$$" 2>/dev/null || true
+fi
+rm -f /etc/oxidns/query-recorder.sqlite \
+	/etc/oxidns/query-recorder.sqlite-wal \
+	/etc/oxidns/query-recorder.sqlite-shm 2>/dev/null || true
+# Published languages are Simplified Chinese and English. Remove any other
+# oxidns language pack or LuCI language registration from the device.
 rm -f /usr/lib/lua/luci/i18n/oxidns.ru.lmo \
 	/usr/lib/lua/luci/i18n/oxidns.ru_RU.lmo \
 	/etc/uci-defaults/luci-i18n-oxidns-ru 2>/dev/null || true

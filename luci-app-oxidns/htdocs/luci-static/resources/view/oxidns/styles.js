@@ -17,10 +17,10 @@
  * into the surrounding LuCI theme or other pages.
  *
  * Tokens map onto LuCI theme variables (fallbacks only for very old themes):
- *   --ox-canvas / surface / surface-2 / line → background/border colors
- *   --ox-ink / mute / faint                  → text colors
- *   --ox-oxy (teal) = domestic / cache-hit / live
- *   --ox-warm (amber) = abroad ; --ox-alert = blocked sentinel
+ * --ox-canvas / surface / surface-2 / line → background/border colors
+ * --ox-ink / mute / faint                  → text colors
+ * --ox-oxy (teal) = domestic / cache-hit / live
+ * --ox-warm (amber) = abroad ; --ox-alert = blocked sentinel
  * Chart hues (oxy/warm/violet/…) carry semantic meaning and stay fixed.
  */
 

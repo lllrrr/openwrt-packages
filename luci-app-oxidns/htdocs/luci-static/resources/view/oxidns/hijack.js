@@ -2,9 +2,8 @@
 'require view.oxidns.shell as shell';
 'require view.oxidns.parts.hijack as panel';
 
-// Compatibility shim: the panel logic lives in parts/hijack.js so it can
-// be embedded in a consolidated tab container. Keeping this path lets old
-// bookmarks and direct URLs continue to work.
+// Direct view route for the hijack panel; the implementation lives in
+// parts/hijack.js so the same panel can be embedded in the consolidated view.
 return view.extend({
 	load: function() {
 		return panel.load();

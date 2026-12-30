@@ -20,6 +20,7 @@ var PAIRS = {
 	'card.dns_radar.title': ['域名', 'Domains'],
 	'card.groups_curfew.title': ['宵禁', 'Curfew'],
 	'card.qos.title': ['队列', 'QoS'],
+	'card.aps.title': ['无线', 'APs'],
 
 	// 14 Card Badges
 	'card.clients.badge': ['分流 / 终端管控', 'Split / Control'],
@@ -36,6 +37,7 @@ var PAIRS = {
 	'card.dns_radar.badge': ['Dnsmasq / 学习池', 'Dnsmasq / Pool'],
 	'card.groups_curfew.badge': ['分组 / 宵禁', 'Groups / Curfew'],
 	'card.qos.badge': ['HFSC / CAKE', 'HFSC / CAKE'],
+	'card.aps.badge': ['L2 · AP SSH', 'L2 · AP SSH'],
 
 	// 14 Card Descriptions
 	'card.clients.desc': ['全局直连与代理分流比例，以及 LAN 终端实时速率、限速与阻断控制', 'Global direct/proxy split and per-client live rates, throttling, and blocking'],
@@ -53,6 +55,7 @@ var PAIRS = {
 	'card.dns_radar.desc': ['拦截域名命中排行、被动 DNS 国内解析样本与 DNSSEC 状态', 'Blocked domain hit ranking, passive domestic DNS samples, and DNSSEC status'],
 	'card.groups_curfew.desc': ['按设备分组执行宵禁管控，支持永久断网、定时断网策略与端口模板', 'Enforce per-group curfews with permanent block, scheduled cutoff profiles, and port rules'],
 	'card.qos.desc': ['5 级 HFSC/CAKE 队列统计、活跃流 DSCP 分布与直连标记命中明细', '5-tier HFSC/CAKE queue stats, active DSCP distribution, and direct marking hits'],
+	'card.aps.desc': ['无线接入点健康、射频、MLO 与在线终端状态（需启用 zora.ap.ssh 模块）', 'Access point health, radios, MLO, and connected Wi-Fi clients (requires zora.ap.ssh module)'],
 
 	// Navigation, Dock & Command Palette
 	'nav.dashboard': ['总览', 'Overview'],
@@ -85,6 +88,7 @@ var PAIRS = {
 	'range.yesterday': ['昨天', 'Yesterday'],
 	'range.week': ['本周', 'This Week'],
 	'range.month': ['本月', 'This Month'],
+	'range.all': ['全部', 'All Time'],
 	'range.custom': ['自定义', 'Custom'],
 	'range.7d': ['7天', '7 Days'],
 	'range.start': ['开始时间', 'Start'],
@@ -141,6 +145,12 @@ var PAIRS = {
 	'surface.hint': ['默认简洁适合低开销日常使用；液态玻璃提供半透明磨砂、环境光晕与高光折边（自动遵循系统减弱透明度设置）', 'Flat is crisp and lightweight; Liquid Glass adds translucent blur, ambient mesh depth, and specular rims (respects Reduced Transparency)'],
 	'surface.switched_flat': ['已切换为简洁材质', 'Switched to Flat surface'],
 	'surface.switched_liquid': ['已切换为液态玻璃材质', 'Switched to Liquid Glass'],
+	'unit.label': ['流量单位进制', 'Data Unit System'],
+	'unit.si': ['十进制 (1000 · GB)', 'Decimal (1000 · GB)'],
+	'unit.iec': ['二进制 (1024 · GiB)', 'Binary (1024 · GiB)'],
+	'unit.hint': ['严格区分进制不混淆：十进制 1 GB = 1000 MB（对齐 macOS / 运营商 / VueTorrent），二进制 1 GiB = 1024 MiB（对齐 vnStat / 开源工具）。即时生效并自动同步。', 'Strict, unambiguous units: Decimal 1 GB = 1000 MB (matches macOS / ISPs / VueTorrent); Binary 1 GiB = 1024 MiB (matches vnStat / classic tools). Applies instantly and syncs automatically.'],
+	'unit.switched_si': ['已切换为十进制单位（1000 · GB）', 'Switched to Decimal units (1000 · GB)'],
+	'unit.switched_iec': ['已切换为二进制单位（1024 · GiB）', 'Switched to Binary units (1024 · GiB)'],
 	'wallpaper.label': ['背景壁纸', 'Wallpaper'],
 	'wallpaper.bing': ['必应每日', 'Bing Daily'],
 	'wallpaper.solid': ['纯净画布', 'Solid'],
@@ -198,6 +208,8 @@ var PAIRS = {
 	'settings.wg_full': ['隧道与入站 (WireGuard)', 'Tunnels & Ingress (WireGuard)'],
 	'settings.notify': ['通知', 'Alerts'],
 	'settings.notify_full': ['通知、日报与自动直连', 'Alerts, Digest & Auto-Direct'],
+	'settings.modules': ['模块', 'Modules'],
+	'settings.modules_full': ['扩展模块与权限', 'Modules & Permissions'],
 	'settings.system': ['系统', 'System'],
 	'settings.system_full': ['更新、自检、模块与存储', 'Updates, Selfcheck, Modules & Storage'],
 	'settings.logs': ['日志', 'Logs'],
@@ -524,7 +536,6 @@ var PAIRS = {
 	'dep.autodirect.mode_writable': ['{engine} · 可写', '{engine} · Writable'],
 	'dep.autodirect.mode_unmounted': ['{engine} · 待挂载规则集', '{engine} · Mount rule-set'],
 	'dep.autodirect.mode_readonly': ['{engine} · 只读', '{engine} · Read-only'],
-	'dep.autodirect.no_jq': ['缺少 jq 工具，无法更新直连规则。', 'Install jq to enable rule updates.'],
 	'dep.wg.title': ['未检测到隧道服务', 'No tunnel service'],
 	'dep.wg.desc': ['支持 WireGuard、Tailscale、ZeroTier 等隧道。', 'Supports WireGuard, Tailscale, ZeroTier, and more.'],
 	'dep.wg.stopped': ['隧道服务已安装但未启动。', 'Tunnel service is installed but stopped.'],

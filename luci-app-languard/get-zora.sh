@@ -7,9 +7,9 @@ set -e
 
 REPO_URL="https://github.com/rheatin/Zora"
 API_LATEST="https://api.github.com/repos/rheatin/Zora/releases/latest"
-RAW_VERSION_URL="https://raw.githubusercontent.com/rheatin/Zora/main/root/usr/lib/lua/zora/version.lua"
+RAW_VERSION_URL="https://raw.githubusercontent.com/rheatin/Zora/main/Makefile"
 MODE="" REQ_VER="" MIRROR="" AUTO_YES=0 WORK="" FETCHER=""
-RUNTIME_FLAG="" NO_START_FLAG="" V4_ELIGIBLE=0 PKG_UPDATED=0
+NO_START_FLAG="" ARCH_SUPPORTED=0 PKG_UPDATED=0
 FETCH_ERR="" STAGE="" VER=""
 
 usage() {
@@ -21,10 +21,8 @@ Usage:
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)" -- [options]
 
 Options:
-  --theme-only         Install only luci-theme-zora (zero Lua/nftables/curl required)
+  --theme-only         Install only luci-theme-zora (zero nftables/curl required)
   --full               Install full console (zora-core + luci-theme-zora)
-  --v4                 Force v4 Rust daemon (zorad) mode
-  --v3                 Force v3 Lua (zora-daemon / rpcd) mode
   --no-start           Install files without enabling or restarting services
   --uninstall          Remove Zora and restore Bootstrap LuCI theme
   --version <vX.Y.Z>   Install a specific release version (default: latest)
@@ -42,8 +40,6 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--theme-only) MODE="theme"; shift ;;
 		--full)       MODE="full"; shift ;;
-		--v4)         RUNTIME_FLAG="--v4"; shift ;;
-		--v3)         RUNTIME_FLAG="--v3"; shift ;;
 		--no-start)   NO_START_FLAG="--no-start"; shift ;;
 		--uninstall)  MODE="uninstall"; shift ;;
 		--version)    [ $# -ge 2 ] || die "--version requires a value"; REQ_VER="${2#v}"; shift 2 ;;
@@ -92,13 +88,13 @@ resolve_latest_version() {
 	if [ -z "$_ver" ] && fetch_to "$_lat" "$WORK/latest.html" 2>/dev/null; then
 		_ver=$(grep -oE '/releases/tag/v?[0-9]+\.[0-9]+\.[0-9]+' "$WORK/latest.html" 2>/dev/null | head -n 1 | sed 's|.*/v\{0,1\}||')
 	fi
-	if [ -z "$_ver" ] && fetch_to "$API_LATEST" "$WORK/latest.json" 2>/dev/null; then
+	if [ -z "$_ver" ] && fetch_to "$(mirror_url "$API_LATEST")" "$WORK/latest.json" 2>/dev/null; then
 		_ver=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' "$WORK/latest.json" | head -n 1)
 	fi
-	if [ -z "$_ver" ] && fetch_to "$(mirror_url "$RAW_VERSION_URL")" "$WORK/version.lua" 2>/dev/null; then
-		_ver=$(sed -n 's/^return[[:space:]]*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' "$WORK/version.lua" 2>/dev/null | head -n 1)
+	if [ -z "$_ver" ] && fetch_to "$(mirror_url "$RAW_VERSION_URL")" "$WORK/Makefile" 2>/dev/null; then
+		_ver=$(sed -n 's/^PKG_VERSION:=\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$WORK/Makefile" 2>/dev/null | head -n 1)
 	fi
-	rm -f "$WORK/latest.html" "$WORK/latest.json" "$WORK/version.lua" 2>/dev/null || true
+	rm -f "$WORK/latest.html" "$WORK/latest.json" "$WORK/Makefile" 2>/dev/null || true
 	[ -n "$_ver" ] || return 1
 	printf '%s' "$_ver"
 }
@@ -134,6 +130,7 @@ offline_uninstall() {
 		/etc/init.d/zorad stop    >/dev/null 2>&1 || true
 		/etc/init.d/zorad disable >/dev/null 2>&1 || true
 	fi
+	# Legacy v3 service cleanup for older installations
 	/etc/init.d/zora-watch stop     >/dev/null 2>&1 || true
 	/etc/init.d/zora-watch disable  >/dev/null 2>&1 || true
 	/etc/init.d/zora-daemon stop    >/dev/null 2>&1 || true
@@ -201,47 +198,27 @@ offline_uninstall() {
 
 # ---------- Step 1: Read-only Environment Probe ----------
 probe_deps() {
-	MISSING_PKGS=""; MISSING_DESC=""; OPT_DEPS_PKGS=""; OPT_DEPS_DESC=""; DAEMON_OK=0
-	V4_ELIGIBLE=0
+	MISSING_PKGS=""; MISSING_DESC=""; OPT_DEPS_PKGS=""; OPT_DEPS_DESC=""
+	ARCH_SUPPORTED=0
 	case "$(uname -m 2>/dev/null)" in
-		x86_64|amd64|aarch64|arm64)
-			if [ "$RUNTIME_FLAG" != "--v3" ]; then V4_ELIGIBLE=1; fi
-			;;
+		x86_64|amd64|aarch64|arm64) ARCH_SUPPORTED=1 ;;
 	esac
 
-	if [ "$V4_ELIGIBLE" = "1" ]; then
-		if ! command -v nft >/dev/null 2>&1; then
-			MISSING_PKGS="${MISSING_PKGS:+$MISSING_PKGS }nftables"; MISSING_DESC="${MISSING_DESC:+$MISSING_DESC, }nft"
-		fi
-		if ! command -v curl >/dev/null 2>&1; then
-			OPT_DEPS_PKGS="${OPT_DEPS_PKGS:+$OPT_DEPS_PKGS }curl"; OPT_DEPS_DESC="${OPT_DEPS_DESC:+$OPT_DEPS_DESC, }curl"
-		fi
-		if [ ! -f /etc/ssl/certs/ca-certificates.crt ] && [ ! -f /etc/ssl/cert.pem ]; then
-			OPT_DEPS_PKGS="${OPT_DEPS_PKGS:+$OPT_DEPS_PKGS }ca-bundle"; OPT_DEPS_DESC="${OPT_DEPS_DESC:+$OPT_DEPS_DESC, }ca-bundle"
-		fi
-		if [ -x /usr/sbin/zorad ] && /usr/sbin/zorad --version >/dev/null 2>&1; then
-			DAEMON_NOTE="zorad v4 (installed; Rust + CO-RE eBPF)"
-		else
-			DAEMON_NOTE="zorad v4 (static musl Rust + CO-RE eBPF)"
-		fi
+	if ! command -v nft >/dev/null 2>&1; then
+		MISSING_PKGS="${MISSING_PKGS:+$MISSING_PKGS }nftables"; MISSING_DESC="${MISSING_DESC:+$MISSING_DESC, }nft"
+	fi
+	if ! command -v curl >/dev/null 2>&1; then
+		OPT_DEPS_PKGS="${OPT_DEPS_PKGS:+$OPT_DEPS_PKGS }curl"; OPT_DEPS_DESC="${OPT_DEPS_DESC:+$OPT_DEPS_DESC, }curl"
+	fi
+	if [ ! -f /etc/ssl/certs/ca-certificates.crt ] && [ ! -f /etc/ssl/cert.pem ]; then
+		OPT_DEPS_PKGS="${OPT_DEPS_PKGS:+$OPT_DEPS_PKGS }ca-bundle"; OPT_DEPS_DESC="${OPT_DEPS_DESC:+$OPT_DEPS_DESC, }ca-bundle"
+	fi
+	if [ "$ARCH_SUPPORTED" != "1" ]; then
+		DAEMON_NOTE="unsupported arch $(uname -m 2>/dev/null) (zorad supports x86_64 / aarch64; --theme-only still works)"
+	elif [ -x /usr/sbin/zorad ] && /usr/sbin/zorad --version >/dev/null 2>&1; then
+		DAEMON_NOTE="zorad v4 (installed; Rust + CO-RE eBPF)"
 	else
-		if ! command -v lua >/dev/null 2>&1 || ! lua -e 'require "luci.jsonc"; require "nixio.fs"; require "luci.sys"' < /dev/null >/dev/null 2>&1; then
-			MISSING_PKGS="${MISSING_PKGS:+$MISSING_PKGS }luci-lua-runtime"; MISSING_DESC="${MISSING_DESC:+$MISSING_DESC, }lua/luci-lua-runtime"
-		fi
-		if ! command -v nft >/dev/null 2>&1; then
-			MISSING_PKGS="${MISSING_PKGS:+$MISSING_PKGS }nftables"; MISSING_DESC="${MISSING_DESC:+$MISSING_DESC, }nft"
-		fi
-		if ! command -v curl >/dev/null 2>&1; then
-			MISSING_PKGS="${MISSING_PKGS:+$MISSING_PKGS }curl"; MISSING_DESC="${MISSING_DESC:+$MISSING_DESC, }curl"
-		fi
-		if [ -x /usr/bin/ucode ] && [ -f /usr/lib/ucode/lua.so ] && [ -f /usr/lib/ucode/ubus.so ] && [ -f /usr/lib/ucode/uloop.so ] && [ -f /usr/lib/ucode/fs.so ]; then
-			DAEMON_OK=1; DAEMON_NOTE="zora-daemon ready (ucode + lua/ubus/uloop/fs)"
-		elif [ ! -x /usr/bin/ucode ]; then DAEMON_NOTE="rpcd exec fallback (missing ucode)"
-		elif [ ! -f /usr/lib/ucode/lua.so ]; then DAEMON_NOTE="rpcd exec fallback (missing ucode-mod-lua)"
-		elif [ ! -f /usr/lib/ucode/uloop.so ]; then DAEMON_NOTE="rpcd exec fallback (missing ucode-mod-uloop)"
-		elif [ ! -f /usr/lib/ucode/ubus.so ]; then DAEMON_NOTE="rpcd exec fallback (missing ucode-mod-ubus)"
-		else DAEMON_NOTE="rpcd exec fallback (missing ucode-mod-fs)"
-		fi
+		DAEMON_NOTE="zorad v4 (static musl Rust + CO-RE eBPF)"
 	fi
 }
 
@@ -280,10 +257,8 @@ probe_deps
 
 if [ -n "$MISSING_DESC" ]; then
 	DEPS_LINE="missing: $MISSING_DESC"
-elif [ "$V4_ELIGIBLE" = "1" ]; then
-	DEPS_LINE="all present (nft; zorad v4 requires no Lua)"
 else
-	DEPS_LINE="all present (lua, nft, curl)"
+	DEPS_LINE="all present (nft; zorad v4 requires no Lua)"
 fi
 if [ -n "$OPT_DEPS_DESC" ]; then
 	DEPS_LINE="${DEPS_LINE} (recommended optional missing: ${OPT_DEPS_DESC})"
@@ -306,7 +281,7 @@ if [ -z "$MODE" ]; then
 	if [ "$AUTO_YES" = "1" ]; then MODE="full"
 	elif has_tty; then
 		printf 'Select installation mode:\n'
-		printf '  [1] Theme Only (luci-theme-zora) — Zero Lua, styles LuCI immediately\n'
+		printf '  [1] Theme Only (luci-theme-zora) — Styles LuCI immediately\n'
 		printf '  [2] Full Console (zora-core + luci-theme-zora) — Dashboard, Traffic, AppID, Access Control\n'
 		printf '  [3] Uninstall Zora & restore Bootstrap theme\n'
 		ask_tty 'Choice [1-3] (default 2): '
@@ -314,6 +289,10 @@ if [ -z "$MODE" ]; then
 	else
 		die "non-interactive session: pass --theme-only, --full, or --uninstall"
 	fi
+fi
+
+if [ "$MODE" = "full" ] && [ "$ARCH_SUPPORTED" != "1" ]; then
+	die "full console requires x86_64 or aarch64 for zorad (detected $(uname -m 2>/dev/null)); use --theme-only on this arch"
 fi
 
 if [ "$MODE" = "uninstall" ] && [ "$AUTO_YES" != "1" ] && has_tty; then
@@ -331,29 +310,19 @@ if [ "$MODE" = "full" ] && [ -n "$MISSING_PKGS" ]; then
 	fi
 	if [ "$_do_inst" = "1" ]; then
 		if ! pkg_install $MISSING_PKGS; then
-			if [ "$V4_ELIGIBLE" = "1" ]; then
-				echo "warning: failed to install ($MISSING_PKGS) via $PKG_MGR; continuing best-effort" >&2
-			else
-				die "failed to install required packages ($MISSING_PKGS) via $PKG_MGR"
-			fi
+			die "failed to install required packages ($MISSING_PKGS) via $PKG_MGR"
 		fi
 		detect_fetcher; probe_deps
 		if [ -n "$MISSING_PKGS" ]; then
-			if [ "$V4_ELIGIBLE" = "1" ]; then
-				echo "warning: core dependency still missing: $MISSING_DESC" >&2
-			else
-				die "required dependencies still missing: $MISSING_DESC"
-			fi
+			die "required dependencies still missing: $MISSING_DESC"
 		fi
-	elif [ "$V4_ELIGIBLE" = "1" ]; then
-		echo "warning: skipped installing ($MISSING_PKGS); continuing best-effort" >&2
 	else
 		echo "Skipped dependency install. Re-run with --theme-only or install ($MISSING_PKGS) first."
 		exit 0
 	fi
 fi
 
-if [ "$MODE" = "full" ] && [ "$V4_ELIGIBLE" = "1" ] && [ -n "$OPT_DEPS_PKGS" ]; then
+if [ "$MODE" = "full" ] && [ -n "$OPT_DEPS_PKGS" ]; then
 	echo "Recommended optional packages for HTTPS feeds/alerts/updates: $OPT_DEPS_PKGS"
 	_do_opt=0
 	if [ "$AUTO_YES" = "1" ]; then _do_opt=1
@@ -365,7 +334,7 @@ if [ "$MODE" = "full" ] && [ "$V4_ELIGIBLE" = "1" ] && [ -n "$OPT_DEPS_PKGS" ]; 
 		if pkg_install $OPT_DEPS_PKGS; then
 			detect_fetcher; probe_deps
 		else
-			echo "warning: optional packages ($OPT_DEPS_PKGS) unavailable; continuing v4 install" >&2
+			echo "warning: optional packages ($OPT_DEPS_PKGS) unavailable; continuing install" >&2
 		fi
 	fi
 fi
@@ -441,7 +410,7 @@ else
 	fetch_and_extract_release || die "$FETCH_ERR"
 	case "$MODE" in
 		theme) sh "$STAGE/install.sh" --theme-only $NO_START_FLAG ;;
-		full)  sh "$STAGE/install.sh" $RUNTIME_FLAG $NO_START_FLAG ;;
+		full)  sh "$STAGE/install.sh" $NO_START_FLAG ;;
 	esac
 fi
 
@@ -452,25 +421,10 @@ if [ "$MODE" = "uninstall" ]; then
 	printf '  %-16s %s\n' "Status:" "Uninstalled (Bootstrap theme restored)"
 elif [ "$MODE" = "theme" ]; then
 	printf '  %-16s %s\n' "Active Mode:" "Theme-Only (luci-theme-zora v${VER})"
-	printf '  %-16s %s\n' "Note:" "Zero Lua/core backend installed; re-run with --full anytime."
+	printf '  %-16s %s\n' "Note:" "Zero core backend installed; re-run with --full anytime."
 else
 	probe_deps
-	_zorad_mode=""
-	if [ -r /etc/zora/zorad.conf ]; then
-		_zorad_mode=$(sed -n 's/^[[:space:]]*ZORAD_MODE=["'\'']*\([a-z]*\)["'\'']*.*/\1/p' /etc/zora/zorad.conf 2>/dev/null | tail -n 1)
-	fi
-	if [ "$RUNTIME_FLAG" != "--v3" ] && [ -x /usr/sbin/zorad ] && [ -x /etc/init.d/zorad ] && /usr/sbin/zorad --version >/dev/null 2>&1; then
-		if [ "$_zorad_mode" = "shadow" ]; then
-			_active="Full Console v${VER} (zorad v4 shadow + v3 Lua primary)"
-		else
-			_active="Full Console v${VER} (zorad v4 Rust + CO-RE eBPF)"
-		fi
-	elif [ "$DAEMON_OK" = "1" ] && [ -x /usr/sbin/zora-daemon ] && /usr/bin/ucode -c /usr/sbin/zora-daemon >/dev/null 2>&1; then
-		_active="Full Console v${VER} (zora-daemon)"
-	else
-		_active="Full Console v${VER} (${DAEMON_NOTE})"
-	fi
-	printf '  %-16s %s\n' "Active Mode:" "$_active"
+	printf '  %-16s %s\n' "Active Mode:" "Full Console v${VER} (zorad v4 Rust + CO-RE eBPF)"
 	printf '  %-16s %s\n' "Plugins:" "detected: ${OPT_FOUND:-none}; missing: ${OPT_ABSENT:-none} (optional, degrade cleanly)"
 fi
 printf '\n'

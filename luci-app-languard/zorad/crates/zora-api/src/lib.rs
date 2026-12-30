@@ -66,6 +66,14 @@ pub trait RpcDispatcher: Send + Sync {
     fn wants_1s_broadcast(&self) -> bool {
         false
     }
+    /// Resolve the verified `ui/` root directory for an enabled module ID.
+    fn resolve_module_ui_root(&self, _id: &str) -> Result<std::path::PathBuf, RpcDispatchError> {
+        Err(RpcDispatchError::new(404, "module UI not found"))
+    }
+    /// Optional persistent state directory backing native uploads and backup downloads.
+    fn state_dir(&self) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -88,10 +96,26 @@ pub async fn serve<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    if cfg.allowed_origins.is_empty() {
+    if cfg.allowed_origins.is_empty() || cfg.web_dir.is_none() {
         let file_cfg = ApiConfigFile::load(&cfg.config_path)?;
-        if !file_cfg.allowed_origins.is_empty() {
+        if cfg.allowed_origins.is_empty() && !file_cfg.allowed_origins.is_empty() {
             cfg.allowed_origins = file_cfg.allowed_origins;
+        }
+        if cfg.web_dir.is_none() {
+            if let Some(dir) = file_cfg
+                .web_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                cfg.web_dir = Some(std::path::PathBuf::from(dir));
+            }
+        }
+    }
+    if cfg.web_dir.is_none() {
+        let default_www = std::path::PathBuf::from("/www");
+        if default_www.join("zora-panel.html").is_file() {
+            cfg.web_dir = Some(default_www);
         }
     }
 

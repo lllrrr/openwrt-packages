@@ -1,21 +1,21 @@
 # ==============================================================================
 # OxiDNS 通用配置模板 —— 部署前需要修改的项
 # 以下为占位值，部署前请按本机网络逐项修改：
-#   1. api.http.listen = "127.0.0.1:9199"：管理 API 建议保持回环；确需 LAN 访问时
-#      改为 <路由器LAN IP>:9999 并限制来源防火墙。凭据由 /etc/oxidns/api-auth.env
-#      注入（OXIDNS_API_USER / OXIDNS_API_PASS），不要把明文凭据写进本文件。
-#   2. privacy_domains（3 条 private-*.example.invalid）：换成不希望写日志/SQLite 的
-#      隐私域名，或清空 exps: []。
-#   3. manual_block（12 条 block-*.example.invalid）：换成需要安全拦截的域名，
-#      或清空 exps: []。
-#   4. local_domains（org-a.example.invalid 系列）：换成本机内网域名。
-#   5. adguard_local（home-a.example.invalid 系列）：换成自己的 AdGuard 本地规则。
-#   6. arbitrary_main（host-a.lan / gateway.lan / sample.lan 与 192.0.2.0/24）：
-#      换成实际内网主机名与 IP；192.0.2.0/24 是 RFC 5737 文档地址，不可直接生产使用。
-#   7. forward_internal = "udp://127.0.0.1:53"：若 dnsmasq 在其他地址按实际修改。
-#   8. forward_cn / forward_abroad / forward_privacy：按本机线路实测选择上游与 dial_addr。
-#   9. udp_in / tcp_in 监听端口 ":5335"：与 DNS 劫持目标端口及客户端 DNS 保持一致。
-#  10. log / recorder_main 保留期、四缓存 size 按设备内存与磁盘调整。
+# 1. api.http.listen = "127.0.0.1:9199"：管理 API 建议保持回环；确需 LAN 访问时
+# 改为 <路由器LAN IP>:9999 并限制来源防火墙。凭据由 /etc/oxidns/api-auth.env
+# 注入（OXIDNS_API_USER / OXIDNS_API_PASS），不要把明文凭据写进本文件。
+# 2. privacy_domains（3 条 private-*.example.invalid）：换成不希望写日志/SQLite 的
+# 隐私域名，或清空 exps: []。
+# 3. manual_block（12 条 block-*.example.invalid）：换成需要安全拦截的域名，
+# 或清空 exps: []。
+# 4. local_domains（org-a.example.invalid 系列）：换成本机内网域名。
+# 5. adguard_local（home-a.example.invalid 系列）：换成自己的 AdGuard 本地规则。
+# 6. arbitrary_main（host-a.lan / gateway.lan / sample.lan 与 192.0.2.0/24）：
+# 换成实际内网主机名与 IP；192.0.2.0/24 是 RFC 5737 文档地址，不可直接生产使用。
+# 7. forward_internal = "udp://127.0.0.1:53"：若 dnsmasq 在其他地址按实际修改。
+# 8. forward_cn / forward_abroad / forward_privacy：按本机线路实测选择上游与 dial_addr。
+# 9. udp_in / tcp_in 监听端口 ":5335"：与 DNS 劫持目标端口及客户端 DNS 保持一致。
+# 10. log / recorder_main 保留期与 tmpfs 路径、四缓存 size 按设备内存调整。
 # 其余分流顺序、语义化 matcher、预热专区、Apple 直连与 Geo 校验链均为功能配置，
 # 可按需要保留或调整。
 # ==============================================================================
@@ -27,7 +27,7 @@
 # 裁决：国内/国外上游使用 consensus 响应裁决，并用 has_wanted_ans 观测应答完整性。
 # 监听：双栈 :5335 UDP/TCP（IPv4 + IPv6）；管理 API 仅回环 127.0.0.1:9199。
 # 规则：域名分类来自 geosite.dat 的 cn / category-ads-all / apple-cn 标签；核心
-#       geo_download 插件每日 03:00 拉取最新 release 并校验后 reload，失败保留旧文件。
+# geo_download 插件每日 03:00 拉取最新 release 并校验后 reload，失败保留旧文件。
 # 部署：先 oxidns check -c /etc/oxidns/config.yaml -d /var/lib/oxidns，再启动。
 # ==============================================================================
 
@@ -153,10 +153,10 @@ plugins:
 
   # Apple 国内可直连域名（apple-cn），使用国内上游解析以获得就近 CDN 节点。
   # 覆盖 App Store 浏览/下载/图片 CDN：
-  #   apps.apple.com / itunes.apple.com / store.apple.com
-  #   amp-api-updates.apps.apple.com / amp-api.media.apple.com
-  #   a1~a5.mzstatic.com / is1~is5(-ssl).mzstatic.com / apps.mzstatic.com / s.mzstatic.com
-  #   iosapps.itunes.g.aaplimg.com / osxapps.itunes.g.aaplimg.com / swcdn.apple.com
+  # apps.apple.com / itunes.apple.com / store.apple.com
+  # amp-api-updates.apps.apple.com / amp-api.media.apple.com
+  # a1~a5.mzstatic.com / is1~is5(-ssl).mzstatic.com / apps.mzstatic.com / s.mzstatic.com
+  # iosapps.itunes.g.aaplimg.com / osxapps.itunes.g.aaplimg.com / swcdn.apple.com
   # 亦包含 www.apple.com / support.apple.com / weather / Siri 等国内可直连域名；
   # 隐私链与广告/安全拦截优先级更高，不受本集合影响。
   - tag: geosite_apple_cn
@@ -206,10 +206,10 @@ plugins:
       flush_interval_ms: 200
 
   # 预热专区名单分两份，均在 seq_resolve 中跳转 seq_cache_warm，埋点与缓存归属一致：
-  #   prewarm_fixed —— 用户维护的固定稳定国外域名（/etc/oxidns/prewarm.txt，
-  #                    init.d seed_prewarm_file() 保证核心启动前存在）；
-  #   prewarm_pool  —— oxidns-warm-keeper 运行时晋级/淘汰的动态域名，由
-  #                    dynamic_domain_set 自创建并维护 promoted.txt，无需预先建文件。
+  # prewarm_fixed —— 用户维护的固定稳定国外域名（/etc/oxidns/prewarm.txt，
+  # init.d seed_prewarm_file() 保证核心启动前存在）；
+  # prewarm_pool  —— oxidns-warm-keeper 运行时晋级/淘汰的动态域名，由
+  # dynamic_domain_set 自创建并维护 promoted.txt，无需预先建文件。
   - tag: prewarm_fixed
     type: domain_set
     args:
@@ -296,11 +296,11 @@ plugins:
   # 全部独立插件，tag 稳定、语义可读；取反统一写在引用处（!$match_*），官方支持 !$tag。
   #
   # WebUI「Matcher 命中率」统计口径提示（避免把统计现象误判为规则失效）：
-  #   · match_response_present 在多条 sequence 中复用，同一查询会被多次检查，
-  #     其命中率反映「上下文中已有应答」的检查占比，不等于缓存命中率。
-  #   · match_privacy_domains / match_privacy_geosite 在 recorder_main 之前即
-  #     goto seq_forward_privacy，隐私查询不进入本统计，命中数为 0 属正常。
-  #   · match_ads_allowlist 只作用于广告拦截层，不能放行安全黑名单。
+  # · match_response_present 在多条 sequence 中复用，同一查询会被多次检查，
+  # 其命中率反映「上下文中已有应答」的检查占比，不等于缓存命中率。
+  # · match_privacy_domains / match_privacy_geosite 在 recorder_main 之前即
+  # goto seq_forward_privacy，隐私查询不进入本统计，命中数为 0 属正常。
+  # · match_ads_allowlist 只作用于广告拦截层，不能放行安全黑名单。
   # ── 1. 上下文应答状态 ────────────────────────────────────────────────────
   - tag: match_response_present       # [has_resp] 上下文已有应答（缓存命中/本地应答/上游返回）
     type: has_resp
@@ -388,16 +388,17 @@ plugins:
       mode: "null"
       short_circuit: true
 
-  # 观测：SQLite 审计 + 指标采集；审计落 /etc 保留 7 天（retention_days），隐私查询不写入。
+  # 观测：SQLite 审计 + 指标采集；审计落 tmpfs（不写闪存、不进 sysupgrade 备份、
+  # 重启自动清零），单次运行按 retention_days 限制内存占用；隐私查询不写入。
   - tag: recorder_main
     type: query_recorder
     args:
-      path: "/etc/oxidns/query-recorder.sqlite"
+      path: "/tmp/oxidns-query.sqlite"
       queue_size: 8192
       batch_size: 256
       flush_interval_ms: 500
       memory_tail: 1024
-      retention_days: 7
+      retention_days: 2
       cleanup_interval_hours: 6
       reader_concurrency: 2
 
@@ -532,11 +533,11 @@ plugins:
   # 预热周期 300s = 900/3：每轮落在陈旧窗口内触发后台刷新，可容忍连续 2 轮失败，
   # 陈旧应答年龄上限 15 分钟。命中按归属细分日志，缓存不写闪存。
   # 四个缓存实例各 8192 条（合计 32768），按分类各查一个实例：
-  #   cache_cn     国内域名（含 apple-cn / apple_direct_cn 与动态学习域名）
-  #   cache_abroad 国外兜底域名
-  #   cache_warm   预热名单域名，lazy_cache_ttl=86700（24h + 300s）形成长 stale 窗口，
-  #                每日 04:00 由系统 cron 执行全量重建保活
-  #   cache_other  内网域名
+  # cache_cn     国内域名（含 apple-cn / apple_direct_cn 与动态学习域名）
+  # cache_abroad 国外兜底域名
+  # cache_warm   预热名单域名，lazy_cache_ttl=86700（24h + 300s）形成长 stale 窗口，
+  # 每日 04:00 由系统 cron 执行全量重建保活
+  # cache_other  内网域名
   - tag: cache_cn
     type: cache
     args:
@@ -662,10 +663,10 @@ plugins:
 
   # ── 可选：启用 DoH3 / pipeline ──────────────────────────────────────────
   # 启用前提：先在 LuCI 日志页「内核完整探测」确认目标上游
-  #   serial verdict = reachable 且 pipeline verdict = supported。
+  # serial verdict = reachable 且 pipeline verdict = supported。
   # 确认后可选任一做法（二选一，不要同时用）：
-  #   (a) 在 alidns_doh 下加 enable_http3: true（保留 https:// 地址）
-  #   (b) 把 addr 改为 h3://dns.alidns.com/dns-query 形式，强制 HTTP/3
+  # (a) 在 alidns_doh 下加 enable_http3: true（保留 https:// 地址）
+  # (b) 把 addr 改为 h3://dns.alidns.com/dns-query 形式，强制 HTTP/3
   # 确认 pipeline supported 后，可给 google_dot 加 enable_pipeline: true
   # 或把 addr 改为 tls+pipeline://dns.google:853。
   # 注意：SOCKS5 只对 TCP/DoT/DoH2 生效，DoQ/DoH3 会忽略；dial_addr 优先级
@@ -988,45 +989,45 @@ plugins:
 
 # ==============================================================================
 # 使用要点
-#   · 隐私查询不写日志/SQLite，只导出 privacy 指标；rcode=<none> 表示上游全失败。
-#   · 出口转内销在国内重查失败时会回查国外，仍失败返回 SERVFAIL。
-#   · 广告与国内域名均来自 geosite.dat 的 category-ads-all / cn / apple-cn 标签；
-#     核心 geo_download 每日 03:00 校验更新，maintenance_cron 的 12h 任务刷新内存快照。
-#   · allowlist.txt 放行广告误杀；安全黑名单始终生效；AdGuard @@ 不跨 provider。
-#   · 预热周期 300s 小于 cache 的 lazy_cache_ttl（900s），L=3×P：每轮落在 stale
-#     窗口内触发后台刷新，容忍连续 2 轮失败，陈旧应答上限 15 分钟。
-#   · 国内/国外上游采用 consensus 裁决：单个 NXDOMAIN 不能压掉其它上游的正响应；
-#     应答缺目标记录（CNAME-only / SERVFAIL / NODATA）会记录「应答缺目标记录」日志。
-#   · 日志「国内请求·动态学习命中」表示域名曾出口转内销成功、已被 learned_cn 记住。
-#   · App Store 走国内：geosite_apple_cn（apple-cn）在 seq_resolve 中经
-#     seq_forward_cn_geo 走国内上游，缓存命中由 cn_all 归入「国内缓存」。
-#     验证：dig @<gateway-ip> apps.apple.com -p 5333 的 ANSWER 应为国内 CDN IP，
-#     日志页该域名显示「国内请求·geosite命中」。
-#   · Apple 关键服务（amp-api / buy.itunes / appleid / idmsa / gsa）由 apple_direct_cn
-#     直走国内上游，独立埋点「国内请求·Apple直连名单」计入国内请求统计。
-#     验证：dig @<gateway-ip> amp-api.apps.apple.com -p 5333 与
-#     dig @<gateway-ip> appleid.apple.com -p 5333 归入「国内缓存 / 国内请求」。
-#   · DoH3 / pipeline 的启用步骤见 forward_abroad 上方；须先经内核探测确认
-#     pipeline verdict=supported。
-#   · learned_cn 由插件管理，不要手工编辑；查看/清理走管理 API：
-#     GET  /api/plugins/learned_cn/rules?limit=500&cursor=0
-#     POST /api/plugins/learned_cn/rules/clear
-#   · 扩大动态学习覆盖范围：把 learn_cn 的 rule_kind 从 full 改为 domain
-#     （该域名及子域）或 registrable_domain（eTLD+1，覆盖面最大、误伤风险也最大）。
-#   · 所有 matcher 与 black_hole 均为命名插件，WebUI 的 Matcher 筛选与 steps
-#     路径统一使用 match_* 命名；配置生效前先运行 oxidns check 校验。
+# · 隐私查询不写日志/SQLite，只导出 privacy 指标；rcode=<none> 表示上游全失败。
+# · 出口转内销在国内重查失败时会回查国外，仍失败返回 SERVFAIL。
+# · 广告与国内域名均来自 geosite.dat 的 category-ads-all / cn / apple-cn 标签；
+# 核心 geo_download 每日 03:00 校验更新，maintenance_cron 的 12h 任务刷新内存快照。
+# · allowlist.txt 放行广告误杀；安全黑名单始终生效；AdGuard @@ 不跨 provider。
+# · 预热周期 300s 小于 cache 的 lazy_cache_ttl（900s），L=3×P：每轮落在 stale
+# 窗口内触发后台刷新，容忍连续 2 轮失败，陈旧应答上限 15 分钟。
+# · 国内/国外上游采用 consensus 裁决：单个 NXDOMAIN 不能压掉其它上游的正响应；
+# 应答缺目标记录（CNAME-only / SERVFAIL / NODATA）会记录「应答缺目标记录」日志。
+# · 日志「国内请求·动态学习命中」表示域名曾出口转内销成功、已被 learned_cn 记住。
+# · App Store 走国内：geosite_apple_cn（apple-cn）在 seq_resolve 中经
+# seq_forward_cn_geo 走国内上游，缓存命中由 cn_all 归入「国内缓存」。
+# 验证：dig @<gateway-ip> apps.apple.com -p 5333 的 ANSWER 应为国内 CDN IP，
+# 日志页该域名显示「国内请求·geosite命中」。
+# · Apple 关键服务（amp-api / buy.itunes / appleid / idmsa / gsa）由 apple_direct_cn
+# 直走国内上游，独立埋点「国内请求·Apple直连名单」计入国内请求统计。
+# 验证：dig @<gateway-ip> amp-api.apps.apple.com -p 5333 与
+# dig @<gateway-ip> appleid.apple.com -p 5333 归入「国内缓存 / 国内请求」。
+# · DoH3 / pipeline 的启用步骤见 forward_abroad 上方；须先经内核探测确认
+# pipeline verdict=supported。
+# · learned_cn 由插件管理，不要手工编辑；查看/清理走管理 API：
+# GET  /api/plugins/learned_cn/rules?limit=500&cursor=0
+# POST /api/plugins/learned_cn/rules/clear
+# · 扩大动态学习覆盖范围：把 learn_cn 的 rule_kind 从 full 改为 domain
+# （该域名及子域）或 registrable_domain（eTLD+1，覆盖面最大、误伤风险也最大）。
+# · 所有 matcher 与 black_hole 均为命名插件，WebUI 的 Matcher 筛选与 steps
+# 路径统一使用 match_* 命名；配置生效前先运行 oxidns check 校验。
 # ==============================================================================
 # 文件布局与保留配置升级（sysupgrade -k / 固件升级勾选保留配置）
-#   · 保留区 /etc/oxidns（Makefile 写入 /etc/sysupgrade.conf 与
-#     /lib/upgrade/keep.d/luci-app-oxidns）：config.yaml、prewarm.txt、
-#     rules/allowlist.txt、api-auth.env、query-recorder.sqlite、core/ 持久副本。
-#     prewarm.txt 若缺失由 init.d seed_prewarm_file 从包模板补种；
-#     rules/ 目录由 init.d 建好，allowlist.txt 由 dynamic_domain_set 自创建。
-#   · 可再生区 /var/lib/oxidns：learned-cn.txt、warm-keeper/promoted.txt、
-#     geo-staging、prewarm.lock 均为运行态，由插件自创建，升级后自动重建；
-#     动态学习记录与预热晋级名单在升级后归零，可重新积累，预热池在 04:00 重建。
-#   · Geo 数据 /usr/share/v2ray/{geosite,geoip}.dat：随包安装，并由
-#     geo_download → geo_verify 每日 03:00 带 SHA-256 校验刷新。
-#   · apple_direct_cn 为纯内存 domain_set（args.exps），无落地文件，
-#     随 config.yaml 保留后直接生效。
+# · 保留区 /etc/oxidns（Makefile 写入 /etc/sysupgrade.conf 与
+# /lib/upgrade/keep.d/luci-app-oxidns）：config.yaml、prewarm.txt、
+# rules/allowlist.txt、api-auth.env、query-recorder.sqlite、core/ 持久副本。
+# prewarm.txt 若缺失由 init.d seed_prewarm_file 从包模板补种；
+# rules/ 目录由 init.d 建好，allowlist.txt 由 dynamic_domain_set 自创建。
+# · 可再生区 /var/lib/oxidns：learned-cn.txt、warm-keeper/promoted.txt、
+# geo-staging、prewarm.lock 均为运行态，由插件自创建，升级后自动重建；
+# 动态学习记录与预热晋级名单在升级后归零，可重新积累，预热池在 04:00 重建。
+# · Geo 数据 /usr/share/v2ray/{geosite,geoip}.dat：随包安装，并由
+# geo_download → geo_verify 每日 03:00 带 SHA-256 校验刷新。
+# · apple_direct_cn 为纯内存 domain_set（args.exps），无落地文件，
+# 随 config.yaml 保留后直接生效。
 # ==============================================================================

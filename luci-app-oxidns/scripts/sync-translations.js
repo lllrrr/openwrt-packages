@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// Remove the translation entries that the code no longer uses.
+// Synchronise gettext catalogues with the _() calls in LuCI sources.
 //
-// The LuCI front end is translated through gettext, and check.sh compares the
-// msgids in po/templates/oxidns.pot and po/zh_Hans/oxidns.po against the
-// _() calls in the sources. When a page is removed, its strings stay in the
-// catalogue and the check reports them as stale.
+// check.sh compares msgids in po/templates/oxidns.pot and po/zh_Hans/oxidns.po
+// against the source strings. This script drops entries no longer referenced
+// and never invents translations for new strings.
 //
 // This script drops the stale entries from both files. It never touches an
 // entry that is still in use, and it never adds one: a new string is a

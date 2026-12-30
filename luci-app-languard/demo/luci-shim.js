@@ -24,7 +24,14 @@
 			el.appendChild(children);
 			return;
 		}
-		el.appendChild(document.createTextNode(String(children)));
+		var s = String(children);
+		if (s.charAt(0) === '<' || /<[a-zA-Z!/][^>]*>/.test(s)) {
+			var tpl = document.createElement('template');
+			tpl.innerHTML = s;
+			el.appendChild(tpl.content);
+			return;
+		}
+		el.appendChild(document.createTextNode(s));
 	}
 
 	window.E = function (tag, attrs, children) {

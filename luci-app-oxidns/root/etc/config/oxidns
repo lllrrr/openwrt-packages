@@ -10,25 +10,21 @@ config settings 'main'
 	# 内置 WebUI / 管理 API 的 Basic Auth 凭据只存放在
 	# /etc/oxidns/api-auth.env（0600），UCI 不保存任何口令。
 	# 请到 Settings -> WebUI credentials 生成 / 查看 / 轮换。
-	# S2: core_upload_install is disabled by default. Installing an arbitrary
-	# uploaded executable as root is only permitted after an administrator
-	# explicitly sets this to '1' and grants the separate ACL group
-	# luci-app-oxidns-core-upload. Restart remains the only intended execution
-	# path; uploaded binaries are never executed during validation/reporting.
+	# Uploaded core installation is disabled by default. Installing an
+	# uploaded executable as root requires enabling this option and granting
+	# the separate luci-app-oxidns-core-upload ACL group. Uploaded binaries
+	# are never executed during validation or reporting.
 	option allow_core_upload '0'
 	# Geo data is fetched by the core's download executor configured in
-	# config.yaml (releases/latest pointers; no fixed core-version pin) and
-	# verified against the matching release's .sha256sum by
-	# oxidns-geo-verify before atomic installation. There is no Geo UCI
-	# section or LuCI page any more.
+	# config.yaml (rolling latest pointers) and verified against the matching
+	# release's .sha256sum by oxidns-geo-verify before atomic installation.
 
-# Section ID must be 'prewarm', not 'main': rpcd/init.d read these via
-# `uci get oxidns.prewarm.*`. Reusing the 'main' ID collides with the
-# settings section above and makes `uci get oxidns.prewarm.*` return empty.
+# Section ID is 'prewarm': rpcd and init.d read these via
+# `uci get oxidns.prewarm.*`, and 'main' is reserved for settings.
 config prewarm 'prewarm'
 	option enabled '1'
 	# 阶段二动态预热（Warm Keeper）独立开关：关闭后阶段一固定域名预热照常运行。
-	# 未设置时回退到 enabled，兼容旧配置。
+	# 未设置时跟随 enabled。
 	option warm_keeper '1'
 	# 预热池每日重建：init.d 在 /etc/crontabs/root 注册一条带标记的
 	# 04:00 cron 调用 warm-keeper --rebuild（flush + 全量重暖，清掉长 TTL
@@ -36,8 +32,7 @@ config prewarm 'prewarm'
 	option rebuild_cron '1'
 	# protocol / server / port 留空 = 全部跟随 config.yaml 里 udp_server/tcp_server
 	# 的 listen；protocol 默认 auto（先 UDP，整轮无应答才改 TCP 重试）。
-	# 只有在需要覆盖核心监听时才显式填写。旧版本写死 udp/127.0.0.1/5333，
-	# 与镜像 config.yaml 的监听不一致时预热会打到空端口还报成功。
+	# 留空即始终跟随核心监听；仅需要覆盖时才显式填写。
 	option protocol ''
 	option server ''
 	option port ''

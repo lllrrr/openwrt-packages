@@ -1,0 +1,16 @@
+{
+  "id": "zora.example.probe",
+  "version": "0.1.0",
+  "kind": "l2",
+  "read_actions": ["status", "probe"],
+  "write_actions": ["ping", "echo"],
+  "allowed_paths": ["data"],
+  "ui_entry": "ui/index.html",
+  "sha256": "9b1cad37fb0143bca614cdf1c1b15de1fc410261554c58892f17c521cc5bbbef",
+  "signature": null,
+  "limits": {
+    "mem_mb": 16,
+    "rpc_timeout_ms": 2000,
+    "job_timeout_ms": 5000
+  }
+}

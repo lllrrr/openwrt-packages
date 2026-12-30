@@ -23,6 +23,12 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::{json, Map, Value};
 
+use crate::netlink;
+use crate::nft_batch::{
+    apply_nft_script, check_nft_script, clamp_nft_meta_length, clamp_nft_rate_kbytes,
+    sanitize_nft_comment_bounded, sanitize_nft_line_comment, unload_nft_table,
+    validate_nft_v4_elements, NftFamily, MAX_NFT_IDENT_LEN,
+};
 use crate::params::{param_bool, param_i64, param_str};
 use crate::rpc::{LanInfo, ZoraDispatcher};
 use crate::state::{
@@ -510,29 +516,8 @@ impl ZoraDispatcher {
         if is_dry {
             let (body, game_rules, _, _) = self.build_zora_tag_ruleset(Some(&cfg));
             let (nft_valid, nft_error) = if self.cfg.run_nft_selfcheck {
-                let dry_path = self.tmp_path(&format!("zora-gameqos-dry-{}.nft", std::process::id()));
-                match write_text_atomic(&dry_path, &body, 0o644) {
-                    Ok(()) => {
-                        let res = run_cmd_bounded(
-                            "nft",
-                            &["-c", "-f", &dry_path.to_string_lossy()],
-                            10,
-                        )
-                        .await;
-                        let _ = fs::remove_file(&dry_path);
-                        match res {
-                            Ok((0, _, _)) => (true, String::new()),
-                            Ok((_, out, err)) => {
-                                let msg = if !err.trim().is_empty() {
-                                    err.trim().to_string()
-                                } else {
-                                    out.trim().to_string()
-                                };
-                                (false, msg)
-                            }
-                            Err(e) => (false, e),
-                        }
-                    }
+                match check_nft_script(&body, 10).await {
+                    Ok(()) => (true, String::new()),
                     Err(e) => (false, e),
                 }
             } else {
@@ -991,9 +976,16 @@ impl ZoraDispatcher {
 
         let now = now_unix_secs();
         doc.paused_until = if secs <= 0 {
+            self.adblock_pause_mono_until
+                .store(0, std::sync::atomic::Ordering::Release);
             0
         } else {
-            now.saturating_add(secs.min(MAX_PAUSE_SECS) as u64)
+            let dur = secs.min(MAX_PAUSE_SECS) as u64;
+            self.adblock_pause_mono_until.store(
+                self.mono_secs().saturating_add(dur),
+                std::sync::atomic::Ordering::Release,
+            );
+            now.saturating_add(dur)
         };
 
         if let Err(e) = save_domains_doc(&domains_path, &doc) {
@@ -1126,14 +1118,18 @@ impl ZoraDispatcher {
         let (maybe_script, active_cnt) = build_limit_nft_script(&rules, &lan, now, &capped, &limit_nft);
 
         let Some(script) = maybe_script else {
-            let _ = fs::remove_file(&limit_nft);
             applied_nft_scripts()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&limit_nft);
-            if self.cfg.run_nft_selfcheck {
-                let _ = run_cmd_bounded("nft", &["delete", "table", "inet", "zora_limit"], 10).await;
-            }
+            let _ = unload_nft_table(
+                NftFamily::Inet,
+                "zora_limit",
+                Some(&limit_nft),
+                self.cfg.run_nft_selfcheck,
+                10,
+            )
+            .await?;
             return Ok(json!({
                 "active_rules": 0,
                 "capped_count": capped.len(),
@@ -1145,7 +1141,8 @@ impl ZoraDispatcher {
         };
 
         let applied = if self.cfg.run_nft_selfcheck {
-            self.apply_nft_script_atomic(&limit_nft, &script).await?
+            self.apply_nft_script_atomic("zora_limit", &limit_nft, &script)
+                .await?
         } else {
             if fs::read_to_string(&limit_nft).ok().as_deref() != Some(script.as_str()) {
                 write_text_atomic(&limit_nft, &script, 0o644)?;
@@ -1171,7 +1168,9 @@ impl ZoraDispatcher {
         let qos_nft = self.state_path("appqos.nft");
 
         let applied = if self.cfg.run_nft_selfcheck {
-            let ok = self.apply_nft_script_atomic(&qos_nft, &script).await?;
+            let ok = self
+                .apply_nft_script_atomic("zora_tag", &qos_nft, &script)
+                .await?;
             self.reconcile_honk_bypass().await;
             ok
         } else {
@@ -1383,56 +1382,30 @@ impl ZoraDispatcher {
         signaled
     }
 
-    async fn apply_nft_script_atomic(&self, target_path: &Path, script: &str) -> Result<bool, String> {
+    async fn apply_nft_script_atomic(
+        &self,
+        table_name: &str,
+        target_path: &Path,
+        script: &str,
+    ) -> Result<bool, String> {
         let disk_matches = fs::read_to_string(target_path).ok().as_deref() == Some(script);
+        let cache_matches = applied_nft_scripts()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(target_path)
+            .is_some_and(|prev| prev == script);
+        // Only skip re-applying when on-disk + cached script match AND the kernel
+        // table still exists with active rules (so an external flush or firewall reload self-heals).
         if disk_matches
-            && applied_nft_scripts()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(target_path)
-                .is_some_and(|prev| prev == script)
+            && cache_matches
+            && netlink::query_nft_table_summary(table_name, &[])
+                .map(|s| s.table_exists && s.chains.values().any(|&c| c > 0))
+                .unwrap_or(false)
         {
             return Ok(true);
         }
 
-        let tmp_check = self.tmp_path(&format!(
-            "zora-nft-check-{}-{}.nft",
-            target_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("rules"),
-            std::process::id()
-        ));
-        write_text_atomic(&tmp_check, script, 0o644)?;
-        let check_res =
-            run_cmd_bounded("nft", &["-c", "-f", &tmp_check.to_string_lossy()], 10).await;
-        let _ = fs::remove_file(&tmp_check);
-        match check_res {
-            Ok((0, _, _)) => {}
-            Ok((rc, out, err)) => {
-                let detail = if !err.trim().is_empty() {
-                    err.trim().to_string()
-                } else {
-                    out.trim().to_string()
-                };
-                return Err(format!("nft dry-run check failed (rc={rc}): {detail}"));
-            }
-            Err(e) => return Err(e),
-        }
-
-        // Skip redundant flash write if on-disk script is already identical (e.g. first apply after reboot).
-        if !disk_matches {
-            write_text_atomic(target_path, script, 0o644)?;
-        }
-        let apply_res =
-            run_cmd_bounded("nft", &["-f", &target_path.to_string_lossy()], 10).await?;
-        if apply_res.0 != 0 {
-            return Err(format!(
-                "nft -f failed (rc={}): {}",
-                apply_res.0,
-                apply_res.2.trim()
-            ));
-        }
+        apply_nft_script(script, Some(target_path), true, 10).await?;
         applied_nft_scripts()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1553,26 +1526,36 @@ impl ZoraDispatcher {
                 active_rules.push(r);
             }
 
-            let mut app_ip_lists: HashMap<String, Vec<String>> = HashMap::new();
+            let mut app_set_names: HashMap<String, String> = HashMap::new();
+            let mut used_set_names: HashSet<String> = HashSet::new();
             for app in &used_apps {
-                let ips: Vec<String> = app_ips_doc
+                let raw_ips: Vec<String> = app_ips_doc
                     .get(app)
                     .and_then(Value::as_array)
                     .map(|arr| {
                         arr.iter()
                             .filter_map(Value::as_str)
                             .filter_map(normalize_ip_or_cidr)
-                            .filter(|s| !s.contains(':'))
+                            .filter(|s| !s.contains(':') && !s.ends_with("/0"))
                             .collect()
                     })
                     .unwrap_or_default();
+                let ips = validate_nft_v4_elements(&raw_ips).unwrap_or_default();
                 if !ips.is_empty() {
-                    let sname = set_name_for(app, &app_ids);
+                    let base = set_name_for(app, &app_ids);
+                    let mut sname = base.clone();
+                    let mut suffix = 2u32;
+                    while !used_set_names.insert(sname.clone()) {
+                        let tail = format!("_{suffix}");
+                        let max_base = MAX_NFT_IDENT_LEN.saturating_sub(tail.len());
+                        sname = format!("{}{}", &base[..base.len().min(max_base)], tail);
+                        suffix = suffix.saturating_add(1);
+                    }
                     set_defs.push(format!(
                         "\tset {sname} {{\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\telements = {{ {} }}\n\t}}",
                         ips.join(", ")
                     ));
-                    app_ip_lists.insert(app.clone(), ips);
+                    app_set_names.insert(app.clone(), sname);
                 }
             }
 
@@ -1584,15 +1567,21 @@ impl ZoraDispatcher {
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .and_then(normalize_ip_or_cidr)
-                    .filter(|s| !s.contains(':'));
-                let rapp = sanitize_nft_comment(r.get("app").and_then(Value::as_str).unwrap_or(""));
+                    .filter(|s| !s.contains(':') && !s.ends_with("/0"));
+                let raw_app = r.get("app").and_then(Value::as_str).unwrap_or("");
+                let rapp = sanitize_nft_comment(raw_app);
                 let mut conds: Vec<String> = Vec::new();
                 if let Some(ref ip_s) = rip {
                     conds.push(format!("ip saddr {ip_s}"));
                 }
-                if !rapp.is_empty() {
-                    if app_ip_lists.contains_key(&rapp) {
-                        conds.push(format!("ip daddr @{}", set_name_for(&rapp, &app_ids)));
+                let matched_set = if !raw_app.is_empty() {
+                    app_set_names.get(raw_app).or_else(|| app_set_names.get(&rapp))
+                } else {
+                    None
+                };
+                if !raw_app.is_empty() {
+                    if let Some(sname) = matched_set {
+                        conds.push(format!("ip daddr @{sname}"));
                     } else {
                         conds.push("ip daddr 0.0.0.0/32".to_string());
                     }
@@ -1600,11 +1589,11 @@ impl ZoraDispatcher {
                 if conds.is_empty() {
                     continue;
                 }
-                let label = format!(
+                let label = sanitize_nft_comment(&format!(
                     "{}{}",
                     if rapp.is_empty() { "device" } else { &rapp },
                     rip.as_ref().map(|i| format!("@{i}")).unwrap_or_default()
-                );
+                ));
                 let action = r.get("action").and_then(Value::as_str).unwrap_or("dscp");
                 if action == "block" {
                     if rip
@@ -1613,15 +1602,15 @@ impl ZoraDispatcher {
                     {
                         continue;
                     }
+                    let cmt = sanitize_nft_comment(&format!("block:{label}"));
                     block_lines.push(format!(
-                        "\t\t{} counter drop comment \"block:{label}\"",
+                        "\t\t{} counter drop comment \"{cmt}\"",
                         conds.join(" ")
                     ));
                     if let Some(ref ip_s) = rip {
-                        if !rapp.is_empty() && app_ip_lists.contains_key(&rapp) {
+                        if let Some(sname) = matched_set {
                             block_lines.push(format!(
-                                "\t\tip saddr @{} ip daddr {ip_s} counter drop comment \"block:{label}\"",
-                                set_name_for(&rapp, &app_ids)
+                                "\t\tip saddr @{sname} ip daddr {ip_s} counter drop comment \"{cmt}\""
                             ));
                         }
                     }
@@ -1636,8 +1625,9 @@ impl ZoraDispatcher {
                     } else {
                         "cs1".to_string()
                     };
+                    let cmt = sanitize_nft_comment(&format!("qos:{label}"));
                     dscp_lines.push(format!(
-                        "\t\t{} ip dscp set {dscp} counter comment \"qos:{label}\"",
+                        "\t\t{} ip dscp set {dscp} counter comment \"{cmt}\"",
                         conds.join(" ")
                     ));
                 }
@@ -1825,9 +1815,7 @@ fn sanitize_dev(raw: &str) -> Option<String> {
 }
 
 fn sanitize_nft_comment(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| !c.is_control() && !matches!(c, '\\' | '"' | ';' | '{' | '}' | '$' | '`' | '#'))
-        .collect()
+    sanitize_nft_comment_bounded(raw)
 }
 
 fn normalize_ipv4(raw: &str) -> Option<String> {
@@ -2094,9 +2082,7 @@ fn build_limit_nft_script(
             ));
             active_cnt += 1;
         }
-        if up > 0.0 {
-            let kb = ((up * 125.0).floor() as u64).max(16);
-            let burst = (kb / 2).max(64);
+        if let Some((kb, burst)) = clamp_nft_rate_kbytes(up) {
             fwd_lines.push(format!(
                 "\t\tip saddr {ip} limit rate over {kb} kbytes/second burst {burst} kbytes counter drop comment \"zora-lim:up:{ip}\""
             ));
@@ -2105,9 +2091,7 @@ fn build_limit_nft_script(
             ));
             active_cnt += 1;
         }
-        if dn > 0.0 {
-            let kb = ((dn * 125.0).floor() as u64).max(16);
-            let burst = (kb / 2).max(64);
+        if let Some((kb, burst)) = clamp_nft_rate_kbytes(dn) {
             fwd_lines.push(format!(
                 "\t\tip daddr {ip} limit rate over {kb} kbytes/second burst {burst} kbytes counter drop comment \"zora-lim:dn:{ip}\""
             ));
@@ -2126,7 +2110,7 @@ fn build_limit_nft_script(
         "# Generated by zorad (zora-core) - do not edit by hand".to_string(),
         format!(
             "# Revert: rm {} && nft delete table inet zora_limit",
-            limit_nft_path.display()
+            sanitize_nft_line_comment(&limit_nft_path.display().to_string())
         ),
         String::new(),
         "table inet zora_limit".to_string(),
@@ -2841,7 +2825,7 @@ fn render_game_qos_rules(
     let cfg_max_len = cfg
         .get("max_len")
         .and_then(Value::as_u64)
-        .map(|v| v as u32)
+        .map(|v| u32::from(clamp_nft_meta_length(v)))
         .unwrap_or(512);
 
     if let Some(devs) = cfg.get("devices").and_then(Value::as_array) {
@@ -2861,7 +2845,7 @@ fn render_game_qos_rules(
             let max_len = dev
                 .get("max_len")
                 .and_then(Value::as_u64)
-                .map(|v| v as u32)
+                .map(|v| u32::from(clamp_nft_meta_length(v)))
                 .unwrap_or(cfg_max_len);
             let branches = dev
                 .get("extra_ports")
@@ -3074,7 +3058,11 @@ fn extract_app_id_map(apps_doc: &Map<String, Value>) -> HashMap<String, String> 
 
 fn set_name_for(app: &str, app_ids: &HashMap<String, String>) -> String {
     if let Some(id) = app_ids.get(app) {
-        let clean: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        let clean: String = id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .take(MAX_NFT_IDENT_LEN.saturating_sub(3))
+            .collect();
         if !clean.is_empty() {
             return format!("s_a{clean}");
         }
@@ -3563,8 +3551,6 @@ mod tests {
             wg_sb_conf_path: state_dir.join("wg-config.json"),
             wg_sock_path: tmp_dir.join("wg0.sock"),
             rule_file: tmp_dir.join("90-zora-block.nft"),
-            watch_pid_file: tmp_dir.join("zora-watch.pid"),
-            daemon_timers_file: tmp_dir.join("zora-daemon.timers"),
             dispatcher_uc_path: tmp_dir.join("dispatcher.uc"),
             uci_dir: td.uci_dir(),
             run_nft_selfcheck: false,
@@ -3769,7 +3755,9 @@ mod tests {
         assert!(nft.contains("ip dscp set cs0"));
         assert!(nft.contains("ip6 dscp set cs0"));
         assert!(nft.contains("set s_a7"));
-        assert!(nft.contains("142.250.1.10, 142.250.1.11"));
+        // Adjacent /32s (142.250.1.10, 142.250.1.11) coalesce cleanly into 142.250.1.10/31
+        // so `flags interval` sets never hit conflicting intervals.
+        assert!(nft.contains("142.250.1.10/31"));
         assert!(nft.contains("ip saddr 192.168.1.60 ip daddr @s_a7 ip dscp set af41 counter comment \"qos:YouTube@192.168.1.60\""));
 
         // Reconciling again with identical rules must skip rewriting appqos.nft to avoid flash wear.

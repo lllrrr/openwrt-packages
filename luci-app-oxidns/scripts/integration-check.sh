@@ -119,7 +119,7 @@ assert_unsafe_upload_rejected() {
 # credential loader. Point them at the repository copy so fixtures exercise
 # the same code path as a device instead of losing load_api_credentials.
 export OXIDNS_AUTH_LIB="$PWD/root/usr/libexec/oxidns-auth"
-# C8 split rpcd into a loader plus domain libraries under oxidns-lib/. The
+# split rpcd into a loader plus domain libraries under oxidns-lib/. The
 # loader defaults to the installed path (/usr/libexec/rpcd/oxidns-lib), which
 # does not exist in a source checkout, so every rpcd call here returned
 # rpcd_lib_missing and set -e aborted the suite at the first `rpcd list`
@@ -521,7 +521,7 @@ tar_has_member "$DIST_DIR/${I18N_BASE}.apk" usr/lib/lua/luci/i18n/oxidns.zh-cn.l
 tar_has_member "$DIST_DIR/${I18N_BASE}.apk" .post-install
 tar_has_member "$DIST_DIR/${I18N_BASE}.apk" .post-upgrade
 
-# [F3] Embedded core archive: the checksum is mandatory and a malicious
+# Embedded core archive: the checksum is mandatory and a malicious
 # archive is refused.
 EMBED_DIR="$(mktemp -d "${TMPDIR:-/tmp}/luci-app-oxidns-embed.XXXXXX")"
 mkdir -p "$EMBED_DIR/core" "$EMBED_DIR/evil" "$EMBED_DIR/out"

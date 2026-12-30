@@ -100,7 +100,8 @@ function getZoraTabs() {
 		{ id: 'settings:feeds', label: T('nav.settings') + ' · ' + T('settings.feeds_full'), kbd: 'Feeds', search: 'settings feeds upload geoip ipdb 归属地 ip2region appid 订阅 黑名单 上传' },
 		{ id: 'settings:qos', label: T('nav.settings') + ' · ' + T('settings.qos_full'), kbd: 'QoS', search: 'settings qos dscp game udp qosmate 分流 优先级' },
 		{ id: 'settings:wg', label: T('nav.settings') + ' · ' + T('settings.wg_full'), kbd: 'Tunnel', search: 'settings tunnel wireguard wg-home vpn ingress 隧道 组网 入站 二维码' },
-		{ id: 'settings:notify', label: T('nav.settings') + ' · ' + T('settings.notify_full'), kbd: 'Alerts', search: 'settings notify alert digest bark telegram webhook autodirect patrol 通知 告警 日报 自动巡检' },
+		{ id: 'settings:notify', label: T('nav.settings') + ' · ' + T('settings.notify_full'), kbd: 'Alerts', search: 'settings notify alert digest bark telegram webhook 通知 告警 日报' },
+		{ id: 'settings:modules', label: T('nav.settings') + ' · ' + T('settings.modules_full'), kbd: 'Modules', search: 'settings modules l1 l2 broker unsigned permissions autodirect patrol 模块 插件 权限 签名 自动直连 自动巡检' },
 		{ id: 'settings:system', label: T('nav.settings') + ' · ' + T('settings.system_full'), kbd: 'System', search: 'settings selfcheck stun backup update storage modules 自检 备份 更新 存储 模块' },
 		{ id: 'settings:logs', label: T('nav.settings') + ' · ' + T('settings.logs_full'), kbd: 'Logs', search: 'settings logs audit events syslog debug error warn info 日志 审计 登录 调试 错误 告警' }
 	];
@@ -116,7 +117,7 @@ function makeSearchRow(tag, wrapCls, inputCls, totalCount) {
 	var ico = mkEl('span', 'zora-cselect-search-ico', { 'aria-hidden': 'true', html: SVG_SEARCH });
 	var input = mkEl('input', inputCls, { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: Ltxt('搜索选项…', 'Search options...'), 'aria-label': Ltxt('搜索选项', 'Search options') });
 	var count = mkEl('span', 'zora-cselect-search-count', { text: String(totalCount) });
-	var clear = mkEl('button', 'zora-cselect-search-clear', { type: 'button', hidden: true, 'aria-label': Ltxt('清空搜索', 'Clear search'), html: '&times;' });
+	var clear = mkEl('button', 'zora-cselect-search-clear', { type: 'button', hidden: true, 'aria-label': Ltxt('清空搜索', 'Clear search'), html: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>' });
 	wrap.appendChild(ico); wrap.appendChild(input); wrap.appendChild(count); wrap.appendChild(clear);
 	return { wrap: wrap, input: input, count: count, clear: clear };
 }
@@ -458,10 +459,42 @@ function initZoraSelects() {
 		if (!sel || sel.tagName !== 'SELECT' || sel._zoraCSelect || !sel.parentNode || sel.multiple || (sel.size && Number(sel.size) > 1) || sel.hasAttribute('data-zora-native') || sel.hidden || (sel.style && sel.style.display === 'none')) return;
 		if (sel.closest && (sel.closest('.oc') || sel.closest('.cbi-dropdown') || sel.closest('[data-zora-no-enhance]'))) return;
 
-		var isPill = sel.classList.contains('zora-sort-select') || sel.classList.contains('micro-pill'), isCbi = !isPill && !sel.classList.contains('zora-select'), isBlock = false;
+		var isPill = sel.classList.contains('zora-sort-select') || sel.classList.contains('micro-pill') || sel.classList.contains('zora-lf-proto-sel') || sel.classList.contains('zora-df-proto-sel'), isCbi = !isPill && !sel.classList.contains('zora-select'), isBlock = false, isAutoInline = false;
 		if (!isPill) {
-			if ((sel.style && sel.style.width === '100%') || sel.classList.contains('zora-select')) isBlock = true;
-			else if (sel.parentElement) {
+			var explicitAuto = !!(sel.style && sel.style.width === 'auto');
+			var explicitFlexAuto = !!(sel.style && (/^\s*0\s+0\s+auto\b/.test(String(sel.style.flex || '')) || (sel.style.flexGrow === '0' && sel.style.flexShrink === '0' && sel.style.flexBasis === 'auto')));
+			if (sel.style && sel.style.width === '100%') {
+				isBlock = true;
+			} else if (explicitAuto || explicitFlexAuto || sel.classList.contains('zora-log-select') || sel.classList.contains('zora-dp-group')) {
+				isBlock = false;
+				if (explicitAuto || explicitFlexAuto) isAutoInline = true;
+			} else if (sel.classList.contains('zora-select')) {
+				var pEl = sel.parentElement;
+				var inInline = !!(pEl && (pEl.classList.contains('zora-feed-controls') || pEl.classList.contains('zora-evlog-toolbar')));
+				var hasCtrlSib = false;
+				if (pEl) {
+					var isHorizFlex = pEl.classList.contains('zora-inline-form');
+					if (!isHorizFlex) {
+						var gcs = (typeof window !== 'undefined' && window.getComputedStyle) || (typeof getComputedStyle === 'function' ? getComputedStyle : null);
+						if (gcs) {
+							try {
+								var pcs = gcs(pEl);
+								if (pcs && String(pcs.display || '').indexOf('flex') >= 0 && pcs.flexDirection !== 'column' && pcs.flexDirection !== 'column-reverse') isHorizFlex = true;
+							} catch (e) {}
+						}
+					}
+					if (isHorizFlex) {
+						for (var si0 = 0; si0 < pEl.childNodes.length; si0++) {
+							var sn0 = pEl.childNodes[si0];
+							if (sn0 === sel || sn0.nodeType !== 1) continue;
+							if (sn0.hidden || (sn0.hasAttribute && sn0.hasAttribute('hidden'))) continue;
+							if (sn0.tagName === 'INPUT' && String(sn0.type || (sn0.getAttribute && sn0.getAttribute('type')) || '').toLowerCase() === 'hidden') continue;
+							if (/^(INPUT|BUTTON|SELECT|LABEL)$/.test(sn0.tagName)) { hasCtrlSib = true; break; }
+						}
+					}
+				}
+				isBlock = !(inInline || hasCtrlSib);
+			} else if (sel.parentElement) {
 				var par = sel.parentElement, hasSib = false;
 				var inField = !!(par.classList.contains('cbi-value-field') || par.classList.contains('zora-field') || par.classList.contains('zora-inline-form') || par.tagName === 'TD' || par.classList.contains('td'));
 				for (var si = 0; si < par.childNodes.length; si++) {
@@ -472,7 +505,8 @@ function initZoraSelects() {
 			}
 		}
 
-		var wrap = mkEl('span', 'zora-cselect-wrap' + (isBlock ? ' is-block' : '') + (isCbi ? ' is-cbi' : ''));
+		var wrap = mkEl('span', 'zora-cselect-wrap' + (isBlock ? ' is-block' : '') + (isAutoInline ? ' is-auto-inline' : '') + (isCbi ? ' is-cbi' : ''));
+		if (isAutoInline && sel.style && sel.style.minWidth) wrap.style.minWidth = sel.style.minWidth;
 		var trigger = mkEl('button', isPill ? 'micro-pill zora-cselect-trigger is-pill' : 'zora-cselect-trigger is-form', { type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false' });
 		if (sel.id) {
 			try {
@@ -507,7 +541,9 @@ function initZoraSelects() {
 			}
 			var isDis = !!getNative(sel, 'disabled');
 			if (trigger.disabled !== isDis) trigger.disabled = isDis;
-			if (isDis && openState && openState.sel === sel) closeOpenMenu(false);
+			var isHid = sel.classList.contains('is-hidden');
+			if (wrap.classList.contains('is-hidden') !== isHid) wrap.classList.toggle('is-hidden', isHid);
+			if ((isDis || isHid) && openState && openState.sel === sel) closeOpenMenu(false);
 		};
 
 		['value', 'selectedIndex', 'disabled'].forEach(function(prop) {
@@ -518,7 +554,7 @@ function initZoraSelects() {
 		});
 		sel.addEventListener('change', syncTrigger);
 		if (typeof MutationObserver === 'function')
-			new MutationObserver(syncTrigger).observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'label', 'selected', 'aria-label', 'title', 'data-zora-tip'] });
+			new MutationObserver(syncTrigger).observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'disabled', 'label', 'selected', 'aria-label', 'title', 'data-zora-tip'] });
 		trigger.addEventListener('click', function(ev) { ev.preventDefault(); ev.stopPropagation(); openMenuFor(sel, trigger, isPill, syncTrigger); });
 		trigger.addEventListener('keydown', function(ev) {
 			if (!ev.defaultPrevented && !(openState && openState.sel === sel) && /^(ArrowDown|ArrowUp|Enter| )$/.test(ev.key)) {
@@ -878,10 +914,13 @@ function initFrostedWallpaper() {
 function bindSmoothDetails() {
 	if (window.__zoraSmoothDetailsInit) return;
 	window.__zoraSmoothDetailsInit = true;
-	var DET_SEL = 'details.zora-qos-fold, details.zora-ts-app, details.zora-ts-app-dev, details.zora-ts-fold, details.zora-ep-ref, details.zora-wdg-dep-det, details.zora-pal-custom-panel';
+	var DET_SEL = 'details.zora-qos-fold, details.zora-ts-app, details.zora-ts-app-dev, details.zora-ts-fold, details.zora-ep-ref, details.zora-wdg-dep-det, details.zora-pal-custom-panel, details.zora-mod-perms-fold, details.zora-insp-id-fold, details.zora-cat-legacy-details';
 	var EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 	var cancelAnims = function(d) {
-		if (d._zoraAnim) { try { d._zoraAnim.cancel(); } catch (e) {} d._zoraAnim = null; }
+		if (d._zoraAnim) {
+			try { d._zoraAnim.onfinish = null; d._zoraAnim.oncancel = null; d._zoraAnim.cancel(); } catch (e) {}
+			d._zoraAnim = null;
+		}
 		if (d._zoraBodyAnims) {
 			for (var i = 0; i < d._zoraBodyAnims.length; i++) {
 				try { d._zoraBodyAnims[i].cancel(); } catch (e) {}
@@ -961,7 +1000,8 @@ function bindSmoothDetails() {
 			var cs = window.getComputedStyle ? window.getComputedStyle(det) : null;
 			var padV = cs ? ((parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)) : 0;
 			var bdrV = cs ? ((parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0)) : 0;
-			var closeH = Math.round((sum.offsetHeight || 0) + padV + bdrV);
+			var sumH = (sum.getBoundingClientRect && sum.getBoundingClientRect().height) || sum.offsetHeight || 0;
+			var closeH = Math.round(sumH + padV + bdrV);
 			if (startH <= closeH) {
 				det.open = false;
 				det.classList.remove('is-closing');
@@ -974,32 +1014,31 @@ function bindSmoothDetails() {
 			try {
 				var closeAnim = det.animate(
 					[{ height: startH + 'px' }, { height: closeH + 'px' }],
-					{ duration: 290, easing: EASE }
+					{ duration: 290, easing: EASE, fill: 'forwards' }
 				);
 				det._zoraAnim = closeAnim;
 				var closeBodies = [];
 				for (var bi = 0; bi < bodyEls.length; bi++) {
 					try {
-						/* Fade out over ~210ms (offset 0.72 of 290ms) and hold at 0 until det.open = false without fill: 'both' */
+						/* Fade out over ~210ms (offset 0.72 of 290ms) and hold at 0 via fill: 'forwards' until det.open = false, then cancel synchronously */
 						closeBodies.push(bodyEls[bi].animate(
 							[
 								{ opacity: 1, transform: 'translateY(0)', offset: 0 },
 								{ opacity: 0, transform: 'translateY(-3px)', offset: 0.72 },
 								{ opacity: 0, transform: 'translateY(-3px)', offset: 1 }
 							],
-							{ duration: 290, easing: EASE }
+							{ duration: 290, easing: EASE, fill: 'forwards' }
 						));
 					} catch (e) {}
 				}
 				det._zoraBodyAnims = closeBodies;
 				closeAnim.onfinish = function() {
 					if (det._zoraAnimSeq !== seq) return;
-					det._zoraAnim = null;
-					det._zoraBodyAnims = null;
 					det._zoraDetState = '';
 					det.open = false;
 					det.classList.remove('is-closing');
 					det.style.overflow = '';
+					cancelAnims(det);
 					if (_zoraSyncScrollFades) _zoraSyncScrollFades(det.parentElement || document);
 				};
 				closeAnim.oncancel = function() {
@@ -1024,7 +1063,7 @@ return baseclass.extend({
 	__init__: function() {
 		this.routes = []; this.categories = []; this.logoutNode = null; this.menuCatFilter = 'all';
 		this.cmdFiltered = []; this.cmdSel = 0; this._cmdProviders = {}; this.tipTimer = 0; this.tipWarmTimer = 0; this.tipIsWarm = false; this._tipTarget = null; this._tipGlobalBound = false;
-		this.openCatEl = null; this._cmdHideTimer = 0; this.zoraVersion = '4.4.0'; this.updateInfo = null;
+		this.openCatEl = null; this._cmdHideTimer = 0; this.zoraVersion = '4.5.1'; this.updateInfo = null;
 		this._updPollTimer = 0; this._updApplying = false; this._updLastStatus = null; this._updTargetVer = '';
 		this._updChecking = false; this._autoUpdScheduled = false; this._langSwitching = false;
 
@@ -1303,7 +1342,7 @@ return baseclass.extend({
 		var self = this, hasCore = hasZoraCore(), zoraUrl = L.url('admin/zora'), statusUrl = L.url('admin/status/overview'), homeUrl = hasCore ? zoraUrl : statusUrl;
 		var ico = function(d) { return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>'; };
 		var dock = E('aside', { 'class': 'zora-bottom-dock', 'aria-label': 'Zora Floating Dock' });
-		var mark = E('a', { 'class': 'zora-mark', 'href': homeUrl, 'data-tip': 'Zora v' + (this.zoraVersion || '4.4.0') + ' · OpenWrt', 'data-dock-route': 'mark',
+		var mark = E('a', { 'class': 'zora-mark', 'href': homeUrl, 'data-tip': 'Zora v' + (this.zoraVersion || '4.5.1') + ' · OpenWrt', 'data-dock-route': 'mark',
 			'click': function(ev) { if (hasCore && self.isZoraRoute()) { ev.preventDefault(); self.navigateZoraSubView('dashboard'); } } });
 		mark.innerHTML = '<svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect x="4" y="8" width="4.5" height="14" rx="2.25" fill="var(--accent)"/><rect x="10.5" y="4" width="4.5" height="20" rx="2.25" fill="var(--accent)"/><rect x="17" y="10" width="4.5" height="12" rx="2.25" fill="var(--accent)"/><circle cx="24" cy="7.5" r="2.2" fill="var(--accent)"/></svg>';
 		dock.appendChild(mark); dock.appendChild(E('span', { 'class': 'dock-divider', 'aria-hidden': 'true' }));
@@ -1513,7 +1552,7 @@ return baseclass.extend({
 		var root = byId('zora-overlays-root');
 		if (!root) return;
 		var self = this, hasCore = hasZoraCore();
-		root.innerHTML = buildOverlayMarkup(this.zoraVersion || '4.4.0', hasCore);
+		root.innerHTML = buildOverlayMarkup(this.zoraVersion || '4.5.1', hasCore);
 		['zora-scrim', 'zora-studio-close', 'zora-cmd-close', 'zora-menu-close'].forEach(function(id) {
 			var el = byId(id); if (el) el.addEventListener('click', function() { self.closeOverlays(); });
 		});
@@ -1805,7 +1844,7 @@ return baseclass.extend({
 	},
 
 	syncShellLocale: function() {
-		var ver = this.zoraVersion || '4.4.0', btnCmd = byId('zora-btn-cmd'), btnMode = byId('zora-btn-mode-toggle');
+		var ver = this.zoraVersion || '4.5.1', btnCmd = byId('zora-btn-cmd'), btnMode = byId('zora-btn-mode-toggle');
 		if (btnCmd) { btnCmd.title = T('nav.cmd_title'); btnCmd.setAttribute('aria-label', T('nav.search')); }
 		if (btnMode) { btnMode.title = T('nav.theme_cycle'); btnMode.setAttribute('aria-label', T('nav.theme_cycle')); }
 		this.syncThemeButton(); this.syncLangButton(); this.syncUpdateBadge(this.updateInfo); this.renderTopNav(); this.syncActiveNav();
@@ -1988,7 +2027,7 @@ return baseclass.extend({
 			if (res && typeof res === 'object') self.syncUpdateBadge(res);
 			self.renderUpdateModal();
 		}).catch(function(err) {
-			self._updChecking = false; var ver = self.zoraVersion || '4.4.0';
+			self._updChecking = false; var ver = self.zoraVersion || '4.5.1';
 			self.updateInfo = self.updateInfo || { current: ver, latest: ver, has_update: false, status: 'offline', error: (err && err.message) || Ltxt('检查更新失败', 'Update check failed') };
 			self.renderUpdateModal();
 		});
@@ -2006,7 +2045,7 @@ return baseclass.extend({
 	renderUpdateModal: function() {
 		var modal = byId('zora-update-modal');
 		if (!modal) return;
-		var self = this, info = this.updateInfo || {}, curVer = info.current || this.zoraVersion || '4.4.0';
+		var self = this, info = this.updateInfo || {}, curVer = info.current || this.zoraVersion || '4.5.1';
 		var hasUpd = !!(info.has_update && info.latest), latestVer = info.latest || curVer;
 		var st = this._updLastStatus, stState = (st && st.state) || '', bodyHtml = '';
 
@@ -2058,7 +2097,7 @@ return baseclass.extend({
 		var self = this, ver = String(targetVer || (this.updateInfo && this.updateInfo.latest) || '').replace(/^[vV]/, '');
 		if (!ver) return;
 		this.stopUpdatePoll(); this._updApplying = true; this._updTargetVer = ver;
-		this._updLastStatus = { state: 'starting', progress: 5, target: ver, current: this.zoraVersion || '4.4.0', message: Ltxt('正在启动更新...', 'Starting update') };
+		this._updLastStatus = { state: 'starting', progress: 5, target: ver, current: this.zoraVersion || '4.5.1', message: Ltxt('正在启动更新...', 'Starting update') };
 		this.renderUpdateModal();
 
 		zrpc.callUpdateApply(ver).then(function() {
@@ -2149,7 +2188,7 @@ return baseclass.extend({
 			{ id: 'act:studio', icon: 'view', group: actGroup, title: Ltxt('打开 Zora 外观设置与主题回退 (Bootstrap)', 'Open Appearance & Theme Fallback'), kbd: 'Theme', search: 'studio theme fallback bootstrap 外观 回退 主题', run: function() { self.openStudio(); } }
 		];
 		if (hasCore) {
-			items.push({ id: 'act:update', icon: 'action', group: actGroup, title: T('update.check') + ' (v' + (this.zoraVersion || '4.4.0') + ')', kbd: 'Update', search: 'update upgrade version hot update check 更新 升级 版本', run: function() { self.openUpdateModal(self.updateInfo); } });
+			items.push({ id: 'act:update', icon: 'action', group: actGroup, title: T('update.check') + ' (v' + (this.zoraVersion || '4.5.1') + ')', kbd: 'Update', search: 'update upgrade version hot update check 更新 升级 版本', run: function() { self.openUpdateModal(self.updateInfo); } });
 			getZoraTabs().forEach(function(tab) {
 				items.push({ id: 'tab:' + tab.id, icon: 'view', group: viewGroup, title: 'Zora · ' + tab.label, kbd: tab.kbd, search: tab.search,
 					run: function() { if (self.isZoraRoute()) self.navigateZoraSubView(tab.id); else window.location.href = L.url('admin/zora') + (tab.id === 'dashboard' ? '' : '#' + tab.id); } });
@@ -2373,7 +2412,8 @@ return baseclass.extend({
 			actBtn = E('button', { 'type': 'button', 'class': 'zora-toast-act' }, String(opts.actionLabel));
 			children.push(actBtn);
 		}
-		var closeBtn = E('button', { 'type': 'button', 'class': 'zora-toast-x', 'aria-label': T('common.close') }, '×');
+		var closeBtn = E('button', { 'type': 'button', 'class': 'zora-toast-x', 'aria-label': T('common.close') });
+		closeBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 		children.push(closeBtn);
 		var el = E('div', { 'class': 'zora-toast' + (tone === 'danger' ? ' is-danger' : '') }, children);
 		var toastSwiped = false;
