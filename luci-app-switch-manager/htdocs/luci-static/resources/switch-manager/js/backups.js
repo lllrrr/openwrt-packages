@@ -79,14 +79,73 @@ function restoreDialog(entry, onDone) {
 	});
 }
 
-function row(entry, onChanged) {
+function deleteDialog(entry, onDeleted) {
+	var errorNode = E('div', { 'class': 'sm-dialog-error', 'style': 'display: none' }, '');
+	var cancelButton = E('button', {
+		'class': 'btn cbi-button cbi-button-reset',
+		'type': 'button',
+		'click': function() { handle.close(); }
+	}, _('Cancel'));
+	var deleteButton = E('button', {
+		'class': 'btn cbi-button cbi-button-negative',
+		'type': 'button'
+	}, _('Delete', 'switch-manager'));
+	var handle;
+
+	function submit() {
+		deleteButton.disabled = true;
+		cancelButton.disabled = true;
+		errorNode.style.display = 'none';
+
+		api.deleteBackup(entry.name).then(function(reply) {
+			if (reply && reply.status === 'ok' && reply.data && reply.data.ok === true) {
+				handle.close();
+				onDeleted(entry);
+				return;
+			}
+
+			deleteButton.disabled = false;
+			cancelButton.disabled = false;
+			errorNode.textContent = flow.errorText(reply);
+			errorNode.style.display = '';
+		}).catch(function() {
+			deleteButton.disabled = false;
+			cancelButton.disabled = false;
+			errorNode.textContent = _('Unable to reach the backend.');
+			errorNode.style.display = '';
+		});
+	}
+
+	deleteButton.addEventListener('click', submit);
+
+	handle = dialog.open({
+		title: _('Delete this backup?', 'switch-manager'),
+		body: [
+			E('p', { 'class': 'sm-muted' }, labelFor(entry) + ' · ' +
+				(entry.name || '') + ' · ' + formatTime(entry.timestamp)),
+			E('p', { 'class': 'sm-dialog-warning' },
+				_('Deleting this backup permanently removes the saved configuration. This cannot be undone.', 'switch-manager')),
+			errorNode
+		],
+		actions: [ cancelButton, deleteButton ]
+	});
+}
+
+function row(entry, onRestore, onDeleted) {
 	var restoreButton = E('button', {
 		'class': 'btn cbi-button cbi-button-action',
 		'type': 'button',
 		'click': function() {
-			restoreDialog(entry, onChanged);
+			restoreDialog(entry, onRestore);
 		}
 	}, _('Restore'));
+	var deleteButton = E('button', {
+		'class': 'btn cbi-button cbi-button-negative',
+		'type': 'button',
+		'click': function() {
+			deleteDialog(entry, onDeleted);
+		}
+	}, _('Delete', 'switch-manager'));
 
 	return E('div', { 'class': 'sm-backup-row' }, [
 		E('div', { 'class': 'sm-backup-meta' }, [
@@ -97,7 +156,7 @@ function row(entry, onChanged) {
 			formatTime(entry.timestamp),
 			entry.size != null ? ' · ' + helpers.formatBytes(entry.size) : ''
 		]),
-		restoreButton
+		E('div', { 'class': 'sm-backup-actions' }, [ restoreButton, deleteButton ])
 	]);
 }
 
@@ -119,7 +178,14 @@ function build(data, reload) {
 		}
 
 		list.forEach(function(entry) {
-			listNode.appendChild(row(entry, reload));
+			listNode.appendChild(row(entry, reload, function(deleted) {
+				var remaining = list.filter(function(item) {
+					return item.name !== deleted.name;
+				});
+
+				renderList(remaining);
+				statusNode.textContent = _('Backup deleted.', 'switch-manager');
+			}));
 		});
 	}
 

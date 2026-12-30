@@ -3145,14 +3145,14 @@ nt_download_resolve_url() {
     NT_DL_FB="$_fb"
 }
 
-# 复测阈值闸门：复测前先对每个待复测节点的「当前最优 IP」做一次下载实测；
-# 超过 RETEST_THRESHOLD（MB/s）的节点本次不再复测（沿用当前结果），并从
-# NODE_FILTER 中移除；其余节点继续正常复测。全部跳过时返回 0 并置
+# 跳过阈值闸门（正常测试与复测共用）：先对每个待测节点的「当前最优 IP」做一次
+# 下载实测；超过 RETEST_THRESHOLD（MB/s）的节点本次不再测试（沿用当前结果），
+# 并从 NODE_FILTER 中移除；其余节点继续正常测试/复测。全部跳过时返回 0 并置
 # RETEST_THRESHOLD_SKIPPED=1（调用方直接结束本次任务，不写回/不改结果）。
 nt_retest_threshold_gate() {
     local _w _seen="" _workers="" _cur _old _olat _ospd _spd _ti=0
-    local _skipped="" _lbl _total=0 _skip_n=0 _remain=""
-    [ "${RETEST_FROM_RESULT:-0}" = "1" ] || return 1
+    local _skipped="" _lbl _total=0 _skip_n=0 _remain="" _act="测速"
+    [ "${RETEST_FROM_RESULT:-0}" = "1" ] && _act="复测"
     [ "${DL_TEST_ENABLED:-1}" = "1" ] || return 1
     [ "$(awk -v b="${RETEST_THRESHOLD:-0}" 'BEGIN{print ((b+0)>0)?1:0}')" = "1" ] || return 1
     read_node_ip_map
@@ -3175,11 +3175,11 @@ nt_retest_threshold_gate() {
         _lbl="$(node_label "$_w")"
         _cur="$(monitor_result_ip "$_w")"
         if [ -n "$_cur" ] && ! retest_node_family "$_w" "$_cur"; then
-            echolog_warn "复测阈值 [${_lbl}]：当前最优 IP ${_cur} 与节点地址族不匹配，忽略并继续复测"
+            echolog_warn "${_act}阈值 [${_lbl}]：当前最优 IP ${_cur} 与节点地址族不匹配，忽略并继续${_act}"
             _cur=""
         fi
         if [ -z "$_cur" ]; then
-            echolog "复测阈值 [${_lbl}]：无当前最优 IP，继续复测"
+            echolog "${_act}阈值 [${_lbl}]：无当前最优 IP，继续${_act}"
             continue
         fi
         _ti=$((_ti + 1))
@@ -3203,7 +3203,7 @@ nt_retest_threshold_gate() {
             case "$_olat" in ''|*[!0-9.]*) _olat=0 ;; esac
             case "$_oloss" in ''|*[!0-9.]*) _oloss=0 ;; esac
             case "$_ospd" in ''|*[!0-9.]*) _ospd=0 ;; esac
-            echolog "复测阈值 [${_lbl}]：当前最优 IP ${_cur} 实测 ${_spd} MB/s > 阈值 ${RETEST_THRESHOLD} MB/s，跳过本次复测，沿用上次结果"
+            echolog "${_act}阈值 [${_lbl}]：当前最优 IP ${_cur} 实测 ${_spd} MB/s > 阈值 ${RETEST_THRESHOLD} MB/s，跳过本次${_act}，沿用上次结果"
             _tasklog_detail "$_w" "$_lbl" ok "$_cur" "$_olat" "$_ospd" "keep"
             # 跳过的节点本次也做了下载实测：同样写入历史与下载明细（概览任务列表
             # 从 downloads.tsv 读取，缺了它页面上就看不到本轮任务）；快速复测按原规则不写。
@@ -3239,7 +3239,7 @@ nt_retest_threshold_gate() {
             fi
             _skipped="${_skipped}${_skipped:+ }$_w"
         else
-            echolog "复测阈值 [${_lbl}]：当前最优 IP ${_cur} 实测 ${_spd} MB/s ≤ 阈值 ${RETEST_THRESHOLD} MB/s，继续复测"
+            echolog "${_act}阈值 [${_lbl}]：当前最优 IP ${_cur} 实测 ${_spd} MB/s ≤ 阈值 ${RETEST_THRESHOLD} MB/s，继续${_act}"
         fi
     done
     if [ -n "$_skipped" ]; then
@@ -3252,11 +3252,11 @@ nt_retest_threshold_gate() {
         if [ -z "$_remain" ]; then
             RETEST_THRESHOLD_SKIPPED=1
             TASKLOG_DDNS_STATUS="沿用"
-            echolog "复测阈值：全部 ${_skip_n} 个节点的当前最优 IP 均超过阈值 ${RETEST_THRESHOLD} MB/s，本次不复测（沿用上次结果）"
+            echolog "${_act}阈值：全部 ${_skip_n} 个节点的当前最优 IP 均超过阈值 ${RETEST_THRESHOLD} MB/s，本次不${_act}（沿用上次结果）"
             return 0
         fi
         NODE_FILTER="$_remain"
-        echolog "复测阈值：${_skip_n} 个节点沿用当前结果；继续复测: ${_remain}"
+        echolog "${_act}阈值：${_skip_n} 个节点沿用当前结果；继续${_act}: ${_remain}"
     fi
     return 1
 }
@@ -3791,12 +3791,13 @@ node_speed_test() {
     case "$DL_TEST_TIME" in ''|*[!0-9]*) DL_TEST_TIME=10 ;; esac
     [ "$DL_TEST_TIME" -ge 1 ] 2>/dev/null || DL_TEST_TIME=10
     [ "$DL_TEST_TIME" -le 60 ] 2>/dev/null || DL_TEST_TIME=60
-    # 复测阈值（MB/s）：复测时先对当前最优 IP 做一次下载实测，超过阈值就不再复测
-    # （沿用当前结果）；0 = 关闭（总是完整复测）。默认 10 MB/s。
+    # 跳过阈值（MB/s）：正常测试与复测都会先对当前最优 IP 做一次下载实测，
+    # 超过阈值就不再全量测试/复测（沿用当前结果）；0 = 关闭（总是完整测试）。
+    # 默认 10 MB/s。
     RETEST_THRESHOLD=$(awk -v v="${retest_threshold:-10}" 'BEGIN{
         if (v=="" || v+0 != v) v=10; if (v<0) v=0; if (v>100000) v=100000; print v }' 2>/dev/null)
     [ -n "$RETEST_THRESHOLD" ] || RETEST_THRESHOLD=10
-    echolog "复测阈值：${RETEST_THRESHOLD} MB/s（0=关闭；复测先测当前最优 IP，超过阈值即沿用上次结果）"
+    echolog "跳过阈值：${RETEST_THRESHOLD} MB/s（0=关闭；正常测试/复测先测当前最优 IP，超过阈值即沿用上次结果）"
     # 下载实测不在各 worker 内执行：等所有 worker 停止探测后，由主进程按 worker 顺序
     # 逐 IP 串行实测（nt_download_stage），避免下载与仍在探测的 worker 争抢 WAN 带宽。
 
@@ -3834,7 +3835,7 @@ node_speed_test() {
         # 复测失败；这类 worker 退回普通测速来源（在线源会重新下载列表），其余
         # worker 仍按复测的少量候选跑。
         read_node_ip_map
-        # 复测阈值：先测当前最优 IP，超过阈值的节点本次不再复测（沿用上次结果）；
+        # 跳过阈值：先测当前最优 IP，超过阈值的节点本次不再复测（沿用上次结果）；
         # 全部跳过时直接结束本次任务，不写回、不改结果。
         NODE_TEST_FLAG_BASE="node_test_$$"
         alloc_probe_port_block
@@ -3961,6 +3962,16 @@ node_speed_test() {
     NODE_TEST_FLAG_BASE="node_test_$$"
     # 每个任务独占一段探测端口，避免并发复测/测速都抢 18000。
     alloc_probe_port_block
+    # 正常测试复用复测阈值闸门：先测每个节点当前最优 IP，超过阈值的节点本次
+    # 不再全量测速（沿用上次结果）；全部跳过时直接结束，不写回、不改结果。
+    # 复测分支在上面已经调用过同一闸门（它需要先读 node_ip 映射），这里只补
+    # 正常测试；第三轮刷新候选必须完整重测，不做阈值预测。
+    if [ "${RETEST_FROM_RESULT:-0}" != "1" ] && [ "${REFRESH_CANDIDATES:-0}" != "1" ]; then
+        if nt_retest_threshold_gate; then
+            release_probe_port_block
+            return 0
+        fi
+    fi
     NODE_TEST_DONE=0
     NODE_TEST_CLEANED=0
     NODE_TESTED_WORKERS=""
@@ -4775,8 +4786,17 @@ if [ -n "$ACTION" ] ;then
         _tasklog_write start "$_tasklog_mode" running "" "" "" "" "" "$_start_msg"
     fi
     if [ "$ACTION" == "start" ]; then
-        speed_test && ip_replace
-        _task_rc=$?
+        if speed_test; then
+            # 正常测试也可能因阈值预测全部沿用上次结果：此时不写回，保持现状。
+            if [ "${RETEST_THRESHOLD_SKIPPED:-0}" = "1" ]; then
+                _task_rc=0
+            else
+                ip_replace
+                _task_rc=$?
+            fi
+        else
+            _task_rc=$?
+        fi
     elif [ "$ACTION" == "test" ]; then
         speed_test
         _task_rc=$?

@@ -299,6 +299,14 @@
 	flex: none;
 }
 
+.sm-backup-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+}
+
 /* LuCI update --------------------------------------------------------- */
 
 .sm-update-meta {

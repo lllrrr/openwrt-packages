@@ -606,7 +606,8 @@ return view.extend({
 		o.value('https://cachefly.cachefly.net/10mb.test', 'Cachefly 10MB');
 		o.value('https://proof.ovh.net/files/10Mb.dat', 'OVH 10MB');
 		o.value('https://speed.hetzner.de/10MB.bin', 'Hetzner 10MB');
-		o.value('http://127.0.0.1:18088/cfdown.bin', 'LOCAL');
+		o.value('http://127.0.0.1:18088/cfdown.bin', 'LOCAL 100MB');
+		o.value('http://127.0.0.1:18088/cfdown10m.bin', 'LOCAL 10MB');
 		o.depends('download_test_enabled', '1');
 		o.rmempty = true;
 

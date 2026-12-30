@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-adguardhome-plus 1.0.1\n"
+"Project-Id-Version: luci-app-adguardhome-plus 1.0.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Arthur97172/luci-app-adguardhome-plus/issues\n"
 "POT-Creation-Date: 2026-12-08 00:00+0000\n"
 "PO-Revision-Date: 2026-12-08 00:00+0000\n"
@@ -116,8 +116,8 @@ msgstr "无法上传或安装核心."
 msgid "Another core task is running. This operation did not start. Try again when it finishes."
 msgstr "另一个核心任务正在运行, 本次操作未执行. 请在任务结束后重试."
 
-msgid "Backup Management"
-msgstr "备份管理"
+msgid "Backup & Upgrade"
+msgstr "备份升级"
 
 msgid "Backup history"
 msgstr "备份记录"
@@ -723,3 +723,75 @@ msgstr "服务操作失败"
 
 msgid "Service status"
 msgstr "服务状态"
+
+msgid "LUCI UPDATE"
+msgstr "LuCI 更新"
+
+msgid "Installed version"
+msgstr "已安装版本"
+
+msgid "Latest version"
+msgstr "最新版本"
+
+msgid "Project URL"
+msgstr "项目地址"
+
+msgid "Check update"
+msgstr "检查更新"
+
+msgid "Install update"
+msgstr "安装更新"
+
+msgid "Checking for update…"
+msgstr "正在检查更新…"
+
+msgid "Update available"
+msgstr "发现新版本"
+
+msgid "Updating…"
+msgstr "正在更新…"
+
+msgid "Update installed — reloading…"
+msgstr "更新完成，正在刷新页面…"
+
+msgid "Current version is newer than latest release. Downgrade and reinstall?"
+msgstr "当前版本高于最新 Release，将降级并重新安装，是否继续？"
+
+msgid "Error: %s"
+msgstr "错误：%s"
+
+msgid "Unable to reach GitHub"
+msgstr "无法连接 GitHub"
+
+msgid "Invalid release information"
+msgstr "Release 信息无效"
+
+msgid "No matching package found in latest release"
+msgstr "最新 Release 中未找到匹配的安装包"
+
+msgid "Unsupported package manager"
+msgstr "不支持的包管理器"
+
+msgid "Update already in progress"
+msgstr "更新正在进行中"
+
+msgid "Invalid version"
+msgstr "版本号无效"
+
+msgid "Invalid update action"
+msgstr "无效的更新操作"
+
+msgid "Unable to create temporary directory"
+msgstr "无法创建临时目录"
+
+msgid "Download failed"
+msgstr "下载失败"
+
+msgid "Checksum verification failed"
+msgstr "文件校验失败"
+
+msgid "Package installation failed"
+msgstr "软件包安装失败"
+
+msgid "Update command failed"
+msgstr "更新命令执行失败"

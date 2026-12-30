@@ -1214,6 +1214,51 @@ export function backup_manual() {
 	return { ok: true, name: name, size: length(text), timestamp: int(clock()[0]) };
 };
 
+// Delete a snapshot listed by list_backups(). The name is always a bare
+// filename matching BACKUP_RE. The automatic rollback snapshot is the source
+// used by the watchdog and boot guard, so it cannot be removed while a change
+// is pending or a boot-guard marker still points at it.
+function delete_backup_locked(name) {
+	if (type(name) != 'string' || !match(name, BACKUP_RE))
+		return { ok: false, code: 'config.invalid_backup', message: 'Invalid backup name' };
+
+	if (name == 'network.backup' && (pending() != null || fs.lstat(PENDING_FILE) != null))
+		return { ok: false, code: 'config.backup_in_use',
+			message: 'The rollback snapshot is in use by a pending configuration change' };
+
+	let path = `${BACKUP_DIR}/${name}`;
+	let st = fs.lstat(path);
+
+	if (st == null || st.type != 'file')
+		return { ok: false, code: 'config.backup_missing', message: 'The backup was not found' };
+
+	fs.unlink(path);
+
+	if (fs.lstat(path) != null)
+		return { ok: false, code: 'config.backup_delete_failed', message: 'Unable to delete the backup' };
+
+	return { ok: true, name: name };
+};
+
+export function delete_backup(name) {
+	if (!util.lock_acquire())
+		return { ok: false, code: 'config.busy', message: 'Another configuration change is in progress' };
+
+	let result;
+
+	try {
+		result = delete_backup_locked(name);
+	}
+	catch (e) {
+		util.lock_release();
+		die(e);
+	}
+
+	util.lock_release();
+
+	return result;
+};
+
 // ---------------------------------------------------------------------
 // Change preview. validate() returns a list of the UCI options the plan
 // would add, change or remove, so the dialog can show the diff before the

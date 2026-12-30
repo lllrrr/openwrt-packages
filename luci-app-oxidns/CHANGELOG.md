@@ -42,6 +42,7 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 ## [0.5.6] - 2026-12-27
 
 ### Fixed
+- Checks: guard every `.github/workflows/*.yml` assertion in `scripts/check.sh` with a single `HAVE_WORKFLOWS` flag so the buddycompile snapshot (which strips `.github/`) passes `Package static checks`; add a snapshot-layout run to `scripts/test.sh`.
 - Packaging (r2): `oxidns-core` is now the sole buildroot owner of `/usr/libexec/oxidns-postinst-init`. Previously both `luci-app-oxidns` (via `luci.mk` copying `root/*`) and `oxidns-core` installed the same file, so OpenWrt 25.12's apk failed `make package/install` with `trying to overwrite usr/libexec/oxidns-postinst-init owned by oxidns-core-1.7.1-r1`. Move the shared helper source to `oxidns-core/root/usr/libexec/oxidns-postinst-init`, keep the standalone quick package copying it into its payload, and add regression guards for single ownership.
 - Packaging: `oxidns-core/Makefile` now installs the shared `oxidns-postinst-init` helper from `$(CURDIR)/../root/...`. Since v0.5.3 it pointed at `$(CURDIR)/root/...`, which failed OpenWrt buildroot builds with `install: cannot stat` because `$(CURDIR)` is the `oxidns-core/` subdirectory while the helper lives in the parent package root. Add a regression check that resolves the install source and verifies the file exists.
 

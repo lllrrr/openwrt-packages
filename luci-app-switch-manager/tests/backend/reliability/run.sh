@@ -289,4 +289,126 @@ sudo test -e "$R/etc/switch-manager/pending.json" &&
 echo "   enabled as S19 and the boot hook restored the change"
 
 echo
+echo "== deleting backups and rollback snapshots"
+# A symlink with a valid backup name must be ignored as a non-file and must
+# never redirect the delete to its target.
+printf 'do not delete\n' | sudo tee "$R/tmp/evil-target" >/dev/null
+sudo ln -sfn /tmp/evil-target "$R/etc/switch-manager/network.manual-333"
+
+cat > "$R/test/delete-backup.uc" <<'EOF'
+import * as fs from 'fs';
+import * as config from 'switch-manager.config';
+
+const DIR = '/etc/switch-manager';
+let failed = 0;
+
+function check(cond, label) {
+	if (cond) {
+		print('ok ' + label + '\n');
+	}
+	else {
+		print('FAIL ' + label + '\n');
+		failed++;
+	}
+}
+
+function exists(path) {
+	return fs.lstat(path) != null;
+}
+
+for (let name in [ 'network.backup', 'network.manual-111', 'network.manual-222',
+	'network.manual-999', 'pending.json', 'pending.network' ])
+	fs.unlink(DIR + '/' + name);
+
+fs.unlink('/tmp/switch-manager/state.json');
+if (fs.lstat('/tmp/switch-manager/lock') != null)
+	fs.rmdir('/tmp/switch-manager/lock');
+
+fs.writefile(DIR + '/network.backup', 'automatic backup\n');
+fs.writefile(DIR + '/network.manual-111', 'manual 111\n');
+fs.writefile(DIR + '/network.manual-222', 'manual 222\n');
+
+let result = config.delete_backup('../network.backup');
+check(result.ok === false && result.code === 'config.invalid_backup', 'path traversal rejected');
+
+result = config.delete_backup('/etc/switch-manager/network.backup');
+check(result.ok === false && result.code === 'config.invalid_backup', 'absolute path rejected');
+
+result = config.delete_backup('network.manual-abc');
+check(result.ok === false && result.code === 'config.invalid_backup', 'bad suffix rejected');
+
+result = config.delete_backup('network.manual-999');
+check(result.ok === false && result.code === 'config.backup_missing', 'missing backup reported');
+
+result = config.delete_backup('network.manual-333');
+check(result.ok === false && result.code === 'config.backup_missing', 'symlink rejected as non-file');
+check(fs.readfile('/tmp/evil-target') == 'do not delete\n', 'symlink target preserved');
+
+// A held configuration lock refuses deletion without touching any file.
+fs.mkdir('/tmp/switch-manager/lock');
+result = config.delete_backup('network.manual-111');
+check(result.ok === false && result.code === 'config.busy', 'busy lock reported');
+check(exists(DIR + '/network.manual-111'), 'busy lock left the file in place');
+fs.rmdir('/tmp/switch-manager/lock');
+
+let list = config.list_backups();
+check(length(list.backups) == 3, 'three valid backups listed initially');
+
+result = config.delete_backup('network.manual-111');
+check(result.ok === true && result.name == 'network.manual-111', 'manual backup deleted');
+check(!exists(DIR + '/network.manual-111'), 'manual backup file removed');
+check(exists(DIR + '/network.backup') && exists(DIR + '/network.manual-222'),
+	'other backups preserved');
+
+list = config.list_backups();
+check(length(list.backups) == 2, 'deleted backup no longer listed');
+
+// The automatic rollback snapshot is protected while a change is pending.
+fs.writefile('/tmp/switch-manager/state.json', sprintf('%J', {
+	token: '11111111111111111111111111111111',
+	created: 0,
+	expires: int(clock()[0]) + 1000,
+	confirmed: false,
+	rolled_back: false,
+	backup: '/etc/switch-manager/network.backup',
+	action: 'port.state',
+	name: 'lan1'
+}));
+result = config.delete_backup('network.backup');
+check(result.ok === false && result.code == 'config.backup_in_use',
+	'pending state protects the rollback snapshot');
+check(exists(DIR + '/network.backup'), 'rollback snapshot kept while pending');
+fs.unlink('/tmp/switch-manager/state.json');
+
+// The persistent boot-guard marker also protects it even without /tmp state.
+fs.writefile(DIR + '/pending.json', '{}');
+result = config.delete_backup('network.backup');
+check(result.ok === false && result.code == 'config.backup_in_use',
+	'boot guard marker protects the rollback snapshot');
+check(exists(DIR + '/network.backup'), 'rollback snapshot kept with marker');
+fs.unlink(DIR + '/pending.json');
+
+result = config.delete_backup('network.backup');
+check(result.ok === true && result.name == 'network.backup',
+	'rollback snapshot deleted when idle');
+check(!exists(DIR + '/network.backup'), 'rollback snapshot file removed');
+
+result = config.delete_backup('network.manual-222');
+check(result.ok === true, 'last manual backup deleted');
+check(length(config.list_backups().backups) == 0, 'backup list empty after deletes');
+
+if (failed > 0)
+	exit(1);
+EOF
+
+sudo chroot "$R" /usr/bin/env -i PATH=/test-bin:/sbin:/usr/sbin:/bin:/usr/bin \
+	/usr/bin/ucode /test/delete-backup.uc > "$WORK/delete-backup.out" ||
+	fail "delete backup assertions failed: $(cat "$WORK/delete-backup.out")"
+
+sudo test -f "$R/tmp/evil-target" ||
+	fail "deleting a backed-up symlink name removed its target"
+
+echo "   names validated, pending snapshots protected, manual and idle snapshots deleted"
+
+echo
 echo "all reliability assertions passed"

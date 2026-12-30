@@ -28,6 +28,7 @@ return baseclass.extend({
 		[ 'action', 'name', 'ports', 'vlan_filtering', 'stp', 'stp_proto', 'igmp_snooping', 'device', 'members', 'enabled', 'mtu', 'advanced' ]),
 	backupConfig: declare('backupConfig'),
 	restoreBackup: declare('restoreBackup', [ 'name', 'timeout' ]),
+	deleteBackup: declare('deleteBackup', [ 'name' ]),
 	applyConfig: declare('applyConfig',
 		[ 'action', 'name', 'ports', 'vlan_filtering', 'stp', 'stp_proto', 'igmp_snooping', 'device', 'members', 'timeout', 'enabled', 'mtu', 'advanced' ]),
 	confirmConfig: declare('confirmConfig', [ 'token' ]),

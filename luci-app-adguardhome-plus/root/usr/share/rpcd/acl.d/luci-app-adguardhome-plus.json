@@ -3,9 +3,11 @@
 		"description": "Grant UCI access for luci-app-adguardhome-plus",
 		"read": {
 			"file": {
-				"/var/run/AdGredir": [ "read" ]
+				"/var/run/AdGredir": [ "read" ],
+				"/bin/sh": [ "exec" ]
 			},
 			"ubus": {
+				"file": [ "exec" ],
 				"service": [ "list" ],
 				"luci.adguardhome": [ "getCoreInfo", "getRedirectStatus", "getCoreUpdate", "getBackupHistory", "getInterfaces", "getRuntimeLog", "getManualConfig" ]
 			},
@@ -14,9 +16,11 @@
 		"write": {
 			"cgi-io": [ "upload" ],
 			"file": {
-				"/var/run/AdGuardHome-uploads/[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]/payload": [ "write" ]
+				"/var/run/AdGuardHome-uploads/[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]/payload": [ "write" ],
+				"/bin/sh": [ "exec" ]
 			},
 			"ubus": {
+				"file": [ "exec" ],
 				"luci.adguardhome": [ "setVerboseLog", "setWebPort", "startCoreUpdate", "prepareCoreUpload", "startCoreUpload", "cancelCoreUpload", "coreBackupAction", "changeWebPassword", "clearRuntimeLog", "setManualConfig", "serviceAction" ]
 			},
 			"uci": [ "AdGuardHome" ]

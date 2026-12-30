@@ -2,9 +2,9 @@
 
 [简体中文](README.md) | English
 
-A LuCI plugin for OpenWrt that manages AdGuard Home: basic settings, core updates, YAML configuration editing, runtime logs, and backup / restore of the core and configuration. The frontend is written in LuCI JavaScript; the backend is an rpcd module running on LuCI's ucode runtime, with BusyBox tools for downloads, verification and rollback. No Python and no external services are required.
+A LuCI plugin for OpenWrt that manages AdGuard Home: basic settings, core updates, YAML configuration editing, runtime logs, and backup / restore of the core and configuration, plus LuCI package updates for the plugin itself. The frontend is written in LuCI JavaScript; the backend is an rpcd module running on LuCI's ucode runtime, with BusyBox tools for downloads, verification and rollback. No Python and no external services are required.
 
-The page lives under **Services → AdGuard Home** (`admin/services/AdGuardHome`) and has five pages: **Overview**, **Basic Settings**, **Manual Config**, **Backup Management** and **Runtime Log**.
+The page lives under **Services → AdGuard Home** (`admin/services/AdGuardHome`) and has five pages: **Overview**, **Basic Settings**, **Manual Config**, **Backup & Upgrade** and **Runtime Log**.
 
 > The plugin does not bundle the AdGuard Home core binary. Download the official core from **Overview → Core Operations**, or place / upload a core file manually. Official core project: <https://github.com/AdguardTeam/AdGuardHome>.
 
@@ -117,7 +117,7 @@ Uninstalling stops the service and deletes `/etc/config/AdGuardHome`, then signs
 - Change the AdGuard Home web password (bcrypt hash) from the page.
 - Toggle verbose logging without editing the configuration by hand.
 
-### Backup management
+### Backup & upgrade
 
 - Before every core update, the core and YAML configuration are backed up together; the latest 3 automatic backups are kept.
 - The latest 3 manual core backups and 3 manual YAML backups are kept.
@@ -125,6 +125,7 @@ Uninstalling stops the service and deletes `/etc/config/AdGuardHome`, then signs
 - Backup files and core versions are verified before restoring; a failed service start rolls back to the previous files.
 - Legacy core backups created by older plugin versions are supported.
 - When backups exist, their storage path is shown above the buttons.
+- The **LuCI Update** section shows the installed version, latest release version and project URL, and can check, download and install the matching `.apk` / `.ipk` (including the Chinese language pack) with SHA-256 verification.
 
 ### Runtime log
 
@@ -148,11 +149,12 @@ Uninstalling stops the service and deletes `/etc/config/AdGuardHome`, then signs
 2. Press **Save & Apply**. The configuration is validated, written and the service is reloaded.
 3. If the page reports that the configuration changed on disk, press **Reload Config** before saving so another administrator's changes are not overwritten.
 
-### Backup management
+### Backup & upgrade
 
 1. The top of the page shows whether the core and configuration exist and whether a task is running.
 2. Use **Create core backup** / **Create configuration backup** to make manual backups.
 3. Restore the core, configuration or both from the timeline. Deleting a backup cannot be undone.
+4. In the **LuCI Update** section below, press **Check update**, then **Install update** when a newer release is found; the page reloads after installation.
 
 ## Interface
 
@@ -192,7 +194,7 @@ luci-app-adguardhome-plus/
 │   │   ├── overview.js           # overview: runtime status, service control, core operations
 │   │   ├── base.js               # basic settings
 │   │   ├── manual.js             # YAML editor
-│   │   ├── backup.js             # backup management
+│   │   ├── backup.js             # backup & upgrade (history and LuCI update)
 │   │   ├── log.js                # runtime log
 │   │   ├── status.js             # shared status bar and release notice
 │   │   ├── theme.js              # theme detection
@@ -213,7 +215,7 @@ luci-app-adguardhome-plus/
 
 ## Requirements
 
-- Runtime: `luci-base`, `rpcd-mod-ucode`, `ucode-mod-uloop`, `uclient-fetch`, `jsonfilter`, `flock`, `ca-bundle`, `tar` and a TLS backend (`libustream-mbedtls` by default).
+- Runtime: `luci-base`, `rpcd-mod-ucode`, `ucode-mod-uloop`, `uclient-fetch`, `jsonfilter`, `flock`, `ca-bundle`, `curl`, `tar` and a TLS backend (`libustream-mbedtls` by default).
 - Bundled by OpenWrt: BusyBox `tar`, `gzip`, `sha256sum`, `nft` and friends.
 - Optional: the AdGuard Home core itself (not bundled with this plugin).
 

@@ -8,7 +8,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-adguardhome-plus
-PKG_VERSION:=1.0.1
+PKG_VERSION:=1.0.2
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only
@@ -25,7 +25,7 @@ define Package/luci-app-adguardhome-plus
 	SUBMENU:=3. Applications
 	TITLE:=LuCI support for AdGuard Home
 	PKGARCH:=all
-	DEPENDS:=+luci-base +rpcd-mod-ucode +ucode-mod-uloop +uclient-fetch +jsonfilter +flock +ca-bundle +!(PACKAGE_libustream-openssl||PACKAGE_libustream-wolfssl):libustream-mbedtls +tar
+	DEPENDS:=+luci-base +rpcd-mod-ucode +ucode-mod-uloop +uclient-fetch +jsonfilter +flock +ca-bundle +curl +!(PACKAGE_libustream-openssl||PACKAGE_libustream-wolfssl):libustream-mbedtls +tar
 	CONFLICTS:=luci-app-adguardhome
 endef
 
@@ -64,6 +64,7 @@ define Package/luci-app-adguardhome-plus/install
 	cp -pR $(CURDIR)/root/* $(1)/
 	chmod 0755 $(1)/etc/init.d/AdGuardHome \
 		$(1)/etc/uci-defaults/40_luci-AdGuardHome \
+		$(1)/usr/libexec/adguardhome-update \
 		$(1)/usr/share/AdGuardHome/*.sh
 	sh $(CURDIR)/scripts/stamp-release.sh \
 		$(1)/www/luci-static/resources/view/adguardhome/status.js \

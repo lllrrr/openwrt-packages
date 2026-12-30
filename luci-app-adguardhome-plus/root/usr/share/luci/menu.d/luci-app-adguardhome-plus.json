@@ -43,7 +43,7 @@
                 }
         },
         "admin/services/AdGuardHome/backup": {
-                "title": "Backup Management",
+                "title": "Backup & Upgrade",
                 "order": 3,
                 "action": {
                         "type": "view",

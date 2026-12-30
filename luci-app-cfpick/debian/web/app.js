@@ -2037,7 +2037,8 @@
 			['', 'Cloudflare 默认（按下载大小）'],
 			['https://proof.ovh.net/files/10Mb.dat', 'OVH 10MB'],
 			['https://speed.hetzner.de/10MB.bin', 'Hetzner 10MB'],
-			['http://127.0.0.1:18088/cfdown.bin', 'LOCAL'],
+			['http://127.0.0.1:18088/cfdown.bin', 'LOCAL 100MB'],
+			['http://127.0.0.1:18088/cfdown10m.bin', 'LOCAL 10MB'],
 		],
 	};
 	const URL_CUSTOM = '__custom_url__';

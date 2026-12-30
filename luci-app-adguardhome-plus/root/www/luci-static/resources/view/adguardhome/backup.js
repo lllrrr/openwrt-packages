@@ -1,8 +1,12 @@
 'use strict';
 'require view';
+'require fs';
 'require poll';
 'require rpc';
 'require ui';
+'require view/adguardhome/status as status';
+
+var UPDATE_SCRIPT = '/usr/libexec/adguardhome-update';
 
 var callHistory = rpc.declare({
 	object: 'luci.adguardhome',
@@ -18,6 +22,74 @@ var callBackupAction = rpc.declare({
 	expect: { '': {} },
 	reject: true
 });
+
+function parseUpdateVersion(version) {
+	var match = String(version || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-r?(\d+))?$/);
+	if (!match)
+		return null;
+	return [ parseInt(match[1], 10), parseInt(match[2], 10), parseInt(match[3], 10), match[4] ? parseInt(match[4], 10) : 0 ];
+}
+
+function compareUpdateVersion(a, b) {
+	var pa = parseUpdateVersion(a);
+	var pb = parseUpdateVersion(b);
+	if (!pa || !pb)
+		return 0;
+	for (var i = 0; i < 4; i++) {
+		if (pa[i] !== pb[i])
+			return pa[i] > pb[i] ? 1 : -1;
+	}
+	return 0;
+}
+
+function installedReleaseVersion() {
+	var raw = String(status.pluginVersion || '').trim();
+	var match = raw.replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-r?(\d+))?$/);
+	if (!match)
+		return raw;
+	return match[1] + '.' + match[2] + '.' + match[3] + '-r' + (match[4] || '1');
+}
+
+function parseUpdateResponse(stdout, code) {
+	var info = {};
+	var okFlag = false;
+	(stdout || '').split('\n').forEach(function(line) {
+		line = line.trim();
+		if (!line)
+			return;
+		if (line === 'OK') {
+			okFlag = true;
+			return;
+		}
+		var eq = line.indexOf('=');
+		if (eq > 0)
+			info[line.substring(0, eq)] = line.substring(eq + 1);
+	});
+	if (code === 0 && okFlag) {
+		return {
+			ok: true,
+			data: {
+				pm: info.PM || null,
+				latest: info.LATEST || null,
+				i18nInstalled: info.I18N === '1'
+			}
+		};
+	}
+	return {
+		ok: false,
+		error: info.ERROR || 'exec_failed',
+		detail: info.DETAIL || '',
+		latest: info.LATEST || null
+	};
+}
+
+function runLuciUpdate(action, extraArgs) {
+	return fs.exec('/bin/sh', [ UPDATE_SCRIPT, action ].concat(extraArgs || [])).then(function(res) {
+		return parseUpdateResponse(res.stdout, res.code);
+	}).catch(function() {
+		return { ok: false, error: 'exec_failed', detail: '', latest: null };
+	});
+}
 
 return view.extend({
 	handleSave: null,
@@ -136,6 +208,142 @@ return view.extend({
 		var list = E('ol', { 'class': 'agh-backup-timeline' });
 		var empty = E('p', { 'class': 'agh-backup-empty' }, _('No backups yet.'));
 		var backupPath = E('p', { 'class': 'agh-backup-path', 'hidden': 'hidden' });
+
+		var installedVersion = installedReleaseVersion();
+		var luciUpdate = { checked: false, latest: null, busy: false, status: '' };
+		var updateErrorLabels = {
+			network: _('Unable to reach GitHub'),
+			invalid_release: _('Invalid release information'),
+			asset_missing: _('No matching package found in latest release'),
+			unsupported_pm: _('Unsupported package manager'),
+			busy: _('Update already in progress'),
+			no_update: _('Already up to date'),
+			invalid_version: _('Invalid version'),
+			invalid_action: _('Invalid update action'),
+			tmp_failed: _('Unable to create temporary directory'),
+			download_failed: _('Download failed'),
+			checksum_failed: _('Checksum verification failed'),
+			install_failed: _('Package installation failed'),
+			exec_failed: _('Update command failed')
+		};
+		function luciUpdateErrorText(err, detail) {
+			var msg = updateErrorLabels[err] || err || _('Update command failed');
+			return detail ? msg + ' — ' + detail : msg;
+		}
+		function updateMetaRow(label, value) {
+			return E('div', { 'class': 'agh-luci-update-row' }, [
+				E('span', { 'class': 'agh-luci-update-label' }, label),
+				value
+			]);
+		}
+		var installedEl = E('span', { 'class': 'agh-luci-update-value agh-update-installed' }, installedVersion);
+		var latestEl = E('span', { 'class': 'agh-luci-update-value agh-update-latest' });
+		var updateStatusEl = E('span', { 'class': 'agh-luci-update-status', 'role': 'status' });
+		var projectLinkEl = E('a', {
+			'class': 'agh-luci-update-link', 'href': status.repositoryURL,
+			'target': '_blank', 'rel': 'noopener noreferrer'
+		}, status.repositoryURL);
+		var checkUpdateBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-neutral agh-update-btn-check', 'type': 'button'
+		}, _('Check update'));
+		var installUpdateBtn = E('button', {
+			'class': 'btn cbi-button cbi-button-apply agh-update-btn-install', 'type': 'button'
+		}, _('Install update'));
+
+		function setUpdateStatus(text) {
+			luciUpdate.status = text || '';
+			updateStatusEl.textContent = luciUpdate.status;
+		}
+		function syncUpdateButtons() {
+			var busy = !!luciUpdate.busy;
+			checkUpdateBtn.disabled = readonly || busy;
+			installUpdateBtn.disabled = readonly || busy || !luciUpdate.checked || !luciUpdate.latest;
+		}
+		function startLuciUpdate(allowDowngrade) {
+			if (readonly || luciUpdate.busy)
+				return;
+			var hasNewer = luciUpdate.checked && luciUpdate.latest &&
+				(compareUpdateVersion(luciUpdate.latest, installedVersion) > 0);
+			luciUpdate.busy = true;
+			setUpdateStatus(_('Updating…'));
+			syncUpdateButtons();
+			var task = hasNewer
+				? runLuciUpdate('install', [ installedVersion ])
+				: runLuciUpdate('reinstall', [ installedVersion, allowDowngrade ? '1' : '0' ]);
+			task.then(function(res) {
+				if (!hasNewer && res && !res.ok && res.error === 'downgrade_required') {
+					luciUpdate.busy = false;
+					if (res.latest) {
+						luciUpdate.checked = true;
+						luciUpdate.latest = res.latest;
+						latestEl.textContent = res.latest;
+					}
+					syncUpdateButtons();
+					if (window.confirm(_('Current version is newer than latest release. Downgrade and reinstall?'))) {
+						startLuciUpdate(true);
+					} else {
+						setUpdateStatus('');
+					}
+					return;
+				}
+				if (!res || !res.ok) {
+					luciUpdate.busy = false;
+					setUpdateStatus(_('Error: %s').replace('%s', luciUpdateErrorText(res && res.error, res && res.detail)));
+					syncUpdateButtons();
+					return;
+				}
+				setUpdateStatus(_('Update installed — reloading…'));
+				window.setTimeout(function() {
+					try { window.location.reload(); } catch (e) {}
+				}, 1200);
+			}).catch(function() {
+				luciUpdate.busy = false;
+				setUpdateStatus(_('Error: %s').replace('%s', luciUpdateErrorText('exec_failed')));
+				syncUpdateButtons();
+			});
+		}
+		checkUpdateBtn.onclick = function() {
+			if (readonly || luciUpdate.busy)
+				return;
+			luciUpdate.checked = false;
+			luciUpdate.latest = null;
+			luciUpdate.busy = true;
+			latestEl.textContent = '';
+			setUpdateStatus(_('Checking for update…'));
+			syncUpdateButtons();
+			runLuciUpdate('check', []).then(function(res) {
+				luciUpdate.busy = false;
+				if (!res || !res.ok) {
+					luciUpdate.checked = false;
+					luciUpdate.latest = null;
+					latestEl.textContent = '';
+					setUpdateStatus(_('Error: %s').replace('%s', luciUpdateErrorText(res && res.error, res && res.detail)));
+					syncUpdateButtons();
+					return;
+				}
+				luciUpdate.checked = true;
+				luciUpdate.latest = (res.data && res.data.latest) || null;
+				latestEl.textContent = luciUpdate.latest || '';
+				if (luciUpdate.latest && compareUpdateVersion(luciUpdate.latest, installedVersion) > 0)
+					setUpdateStatus(_('Update available'));
+				else
+					setUpdateStatus(_('Already up to date'));
+				syncUpdateButtons();
+			}).catch(function() {
+				luciUpdate.busy = false;
+				luciUpdate.checked = false;
+				luciUpdate.latest = null;
+				latestEl.textContent = '';
+				setUpdateStatus(_('Error: %s').replace('%s', luciUpdateErrorText('exec_failed')));
+				syncUpdateButtons();
+			});
+		};
+		installUpdateBtn.onclick = function() {
+			if (readonly || luciUpdate.busy || installUpdateBtn.disabled)
+				return;
+			startLuciUpdate(false);
+		};
+		syncUpdateButtons();
 
 		function updateControls() {
 			var writable = !readonly && history != null;
@@ -334,6 +542,20 @@ return view.extend({
 						createConfig, createCore, restoreCoreButton, restoreConfigButton,
 						deleteBackupButton
 					])
+				])
+			]),
+			E('section', { 'class': 'cbi-section agh-compact-card agh-luci-update-card' }, [
+				E('h3', {}, _('LUCI UPDATE')),
+				E('div', { 'class': 'agh-luci-update-content' }, [
+					E('div', { 'class': 'agh-luci-update-meta' }, [
+						updateMetaRow(_('Installed version'), installedEl),
+						updateMetaRow(_('Latest version'), latestEl),
+						updateMetaRow(_('Project URL'), projectLinkEl)
+					]),
+					E('div', { 'class': 'agh-luci-update-actions' }, [
+						checkUpdateBtn, installUpdateBtn
+					]),
+					updateStatusEl
 				])
 			])
 		]);

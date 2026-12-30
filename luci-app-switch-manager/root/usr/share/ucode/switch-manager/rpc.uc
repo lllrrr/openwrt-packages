@@ -17,7 +17,7 @@ import * as capabilities from 'switch-manager.capabilities';
 import * as config from 'switch-manager.config';
 
 const API_VERSION = 1;
-const BACKEND_VERSION = '1.8.0';
+const BACKEND_VERSION = '1.9.0';
 
 function ok(data) {
 	return { status: 'ok', api: API_VERSION, data: data };
@@ -377,6 +377,15 @@ const methods = {
 		call: function(request) {
 			return call(function() {
 				return config_result(config.restore_backup(request.args?.name, request.args?.timeout));
+			});
+		}
+	},
+
+	deleteBackup: {
+		args: { name: '' },
+		call: function(request) {
+			return call(function() {
+				return config_result(config.delete_backup(request.args?.name));
 			});
 		}
 	},

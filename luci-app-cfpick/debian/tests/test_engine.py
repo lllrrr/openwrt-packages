@@ -596,7 +596,7 @@ class EarlyCommitTests(unittest.TestCase):
 
 
 class RetestThresholdTests(unittest.TestCase):
-    """复测阈值：先测当前最优 IP，超过阈值就沿用上次结果、不再复测。"""
+    """跳过阈值：先测当前最优 IP，超过阈值就沿用上次结果、不再全量测试。"""
 
     def setUp(self):
         self.cfg = {
@@ -692,6 +692,31 @@ class RetestThresholdTests(unittest.TestCase):
         with mock.patch.object(engine.Engine, "_download_one") as dl:
             remaining = self.eng._retest_threshold_gate([self.node_a, self.node_b])
         self.assertEqual([n["name"] for n in remaining], ["a", "b"])
+        dl.assert_not_called()
+
+    def test_normal_test_reuses_threshold_gate(self):
+        """正常测试也先预测当前最优 IP，超过阈值就不再全量测速。"""
+        self.eng.mode = "start"
+        rows = [result.Row(ip="1.1.1.1", latency=100, speed=12.0)]
+        with mock.patch.object(engine.Engine, "_node_result_rows",
+                               return_value=rows), \
+             mock.patch.object(engine.Engine, "_download_endpoints",
+                               return_value=("http://u", "")), \
+             mock.patch.object(engine.Engine, "_download_one",
+                               return_value=15.0), \
+             mock.patch.object(engine.result, "append_history"), \
+             mock.patch.object(engine.asn, "enrich_rows"), \
+             mock.patch.object(engine.result, "append_downloads"):
+            remaining = self.eng._retest_threshold_gate([self.node_a])
+        self.assertEqual(remaining, [])
+        self.assertEqual(self.eng.threshold_kept[0]["method"], "keep")
+
+    def test_refresh_round_skips_threshold_gate(self):
+        """第三轮刷新候选时不做阈值预测，必须重新跑完整候选。"""
+        self.eng.refresh = True
+        with mock.patch.object(engine.Engine, "_download_one") as dl:
+            remaining = self.eng._retest_threshold_gate([self.node_a])
+        self.assertEqual([n["name"] for n in remaining], ["a"])
         dl.assert_not_called()
 
     def test_all_kept_sets_task_details_and_summary(self):

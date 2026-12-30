@@ -47,6 +47,14 @@ fi
 
 run npm run test:unit
 run bash scripts/check.sh
+# buddycompile vendors this package with .github/ stripped (pin-sources.py
+# ALWAYS_SKIP). Guard that snapshot layout so its "Package static checks" CI
+# step cannot regress on an unguarded workflow assertion.
+SNAP_T="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-snapshot-check.XXXXXX")"
+trap 'rm -rf "$SNAP_T"' HUP INT TERM EXIT
+tar -cf - --exclude=.git --exclude=.github --exclude=node_modules . \
+	| tar -xf - -C "$SNAP_T"
+run bash "$SNAP_T/scripts/check.sh"
 run bash scripts/service-check.sh
 run bash scripts/integration-check.sh
 if [ "${SKIP_RELEASE:-0}" != "1" ]; then

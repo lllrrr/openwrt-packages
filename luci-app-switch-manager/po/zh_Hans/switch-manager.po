@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-switch-manager 1.8.0\n"
+"Project-Id-Version: luci-app-switch-manager 1.9.0\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-09 00:00+0000\n"
 "PO-Revision-Date: 2026-12-09 00:00+0000\n"
@@ -980,3 +980,27 @@ msgstr "继续"
 
 msgid "The latest release is older than the installed version. Continuing will downgrade and reinstall the package."
 msgstr "最新 Release 版本低于已安装版本。继续将降级并重新安装软件包。"
+
+msgctxt "switch-manager"
+msgid "Delete"
+msgstr "删除"
+
+msgctxt "switch-manager"
+msgid "Delete this backup?"
+msgstr "删除此备份？"
+
+msgctxt "switch-manager"
+msgid "Deleting this backup permanently removes the saved configuration. This cannot be undone."
+msgstr "删除后将永久移除该已保存的配置，且无法撤销。"
+
+msgctxt "switch-manager"
+msgid "Backup deleted."
+msgstr "备份已删除。"
+
+msgctxt "switch-manager"
+msgid "The rollback snapshot is in use by a pending configuration change."
+msgstr "回滚快照正被待确认的配置更改使用，暂时无法删除。"
+
+msgctxt "switch-manager"
+msgid "The backup could not be deleted."
+msgstr "无法删除该备份。"

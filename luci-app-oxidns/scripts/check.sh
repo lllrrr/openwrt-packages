@@ -7,6 +7,14 @@ set -eu
 # root, and the vendored snapshot also gets checked from elsewhere).
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
+# buddycompile vendors this package via pin-sources.py, which strips .github/
+# by design. Workflow assertions are mandatory in a full checkout and skipped
+# in those snapshots; a single flag keeps every such block consistent.
+HAVE_WORKFLOWS=0
+if [ -d .github/workflows ]; then
+	HAVE_WORKFLOWS=1
+fi
+
 # Shared config-lib lives at /usr/libexec on a device; offline suites point
 # the scripts at the repo copy (audit fix O1 test wiring).
 OXIDNS_CONFIG_LIB="$PWD/root/usr/libexec/oxidns-config-lib"
@@ -2553,10 +2561,12 @@ sh -n scripts/release-check.sh
 # self-contained: it fetches the core from the pinned upstream artifacts and
 # verifies them against runtime-pins.json, with no SDK/toolchain or other repo.
 sh -n scripts/fetch-core-assets.sh
-grep -q 'fetch-core-assets.sh' .github/workflows/standalone-release.yml
-grep -qF "'v*.*.*'" .github/workflows/standalone-release.yml
 grep -q 'runtime-pins.json' scripts/fetch-core-assets.sh
-grep -q 'sha256sum -c SHA256SUMS.core' .github/workflows/standalone-release.yml
+if [ "$HAVE_WORKFLOWS" = 1 ]; then
+	grep -q 'fetch-core-assets.sh' .github/workflows/standalone-release.yml
+	grep -qF "'v*.*.*'" .github/workflows/standalone-release.yml
+	grep -q 'sha256sum -c SHA256SUMS.core' .github/workflows/standalone-release.yml
+fi
 # The offline manifest decoder uses node, so keep it inside HAVE_NODE to let
 # minimal hosts reach the intentional exit-2 at the end of this script.
 if [ "$HAVE_NODE" = 1 ]; then
@@ -2878,38 +2888,65 @@ CHANGELOG_VERSION="$(sed -n 's/^## \[\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)\]
 	echo "CHANGELOG.md newest version ($CHANGELOG_VERSION) != PKG_VERSION ($ROOT_VERSION)" >&2
 	exit 1
 }
-grep -qF 'tag="v$VERSION"' .github/workflows/standalone-release.yml || {
-	echo "release workflow must tag vX.Y.Z (single namespace)" >&2; exit 1;
-}
-if grep -qE "^[[:space:]]+tags:" .github/workflows/release.yml; then
-	echo "release.yml must not trigger on tag pushes (collides with standalone-release.yml)" >&2
-	exit 1
-fi
-# Manual release must publish ONE lineage per tag, never a mix of source-built
-# quick packages and buddycompile firmware-built apks, and must reject a stale
-# rolling buddy-latest that does not match the requested version.
-RELEASE_WF=".github/workflows/release.yml"
-if grep -Eq 'cp apks/\*\.apk|cp "\$\{quick_files\[@\]\}"' "$RELEASE_WF"; then
-	echo "release.yml must not merge quick and buddy lineages in one dist" >&2
-	exit 1
-fi
-for pat in "type: choice" "default: 'source'" \
-	"steps.version.outputs.provenance == 'source'" \
-	"steps.version.outputs.provenance == 'buddy'" \
-	'expected="luci-app-oxidns-${pkg_version}-"' \
-	'[ "$apk_count" != "$sum_count" ]'; do
-	grep -Fq -- "$pat" "$RELEASE_WF" || {
-		echo "release.yml missing single-lineage guard: $pat" >&2
-		exit 1
+# All workflow assertions below read THIS repo's .github/workflows/*.yml.
+# The buddycompile snapshot strips .github/ deliberately (pin-sources.py
+# ALWAYS_SKIP), so skip loudly there instead of failing on absent files.
+if [ "$HAVE_WORKFLOWS" = 1 ]; then
+	grep -qF 'tag="v$VERSION"' .github/workflows/standalone-release.yml || {
+		echo "release workflow must tag vX.Y.Z (single namespace)" >&2; exit 1;
 	}
-done
-if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
-	for wf in .github/workflows/*.yml; do
-		python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1], encoding="utf-8"))' "$wf" || {
-			echo "invalid workflow YAML: $wf" >&2
+	if grep -qE "^[[:space:]]+tags:" .github/workflows/release.yml; then
+		echo "release.yml must not trigger on tag pushes (collides with standalone-release.yml)" >&2
+		exit 1
+	fi
+	# Manual release must publish ONE lineage per tag, never a mix of source-built
+	# quick packages and buddycompile firmware-built apks, and must reject a stale
+	# rolling buddy-latest that does not match the requested version.
+	RELEASE_WF=".github/workflows/release.yml"
+	if grep -Eq 'cp apks/\*\.apk|cp "\$\{quick_files\[@\]\}"' "$RELEASE_WF"; then
+		echo "release.yml must not merge quick and buddy lineages in one dist" >&2
+		exit 1
+	fi
+	for pat in "type: choice" "default: 'source'" \
+		"steps.version.outputs.provenance == 'source'" \
+		"steps.version.outputs.provenance == 'buddy'" \
+		'expected="luci-app-oxidns-${pkg_version}-"' \
+		'[ "$apk_count" != "$sum_count" ]'; do
+		grep -Fq -- "$pat" "$RELEASE_WF" || {
+			echo "release.yml missing single-lineage guard: $pat" >&2
 			exit 1
 		}
 	done
+	if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
+		for wf in .github/workflows/*.yml; do
+			python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1], encoding="utf-8"))' "$wf" || {
+				echo "invalid workflow YAML: $wf" >&2
+				exit 1
+			}
+		done
+	fi
+
+	# [workflow hardening] every action must be pinned to a full 40-hex SHA with a
+	# trailing '# vX' comment, every job must declare a timeout, and the default
+	# GITHUB_TOKEN must be read-only (write scopes are granted per publish job).
+	for workflow in .github/workflows/*.yml; do
+		if grep -E '^[[:space:]]+uses: ' "$workflow" | grep -vE '@[0-9a-f]{40} # v[0-9]+$'; then
+			echo "$workflow has an unpinned action (need a full SHA + '# vX' comment)" >&2
+			exit 1
+		fi
+		jobs_count="$(awk '/^jobs:$/{f=1;next} f && /^  [a-z][a-z0-9-]*:$/{c++} END{print c+0}' "$workflow")"
+		timeouts_count="$(grep -Ec '^    timeout-minutes:' "$workflow")"
+		[ "$jobs_count" -eq "$timeouts_count" ] || {
+			echo "$workflow: $jobs_count jobs but $timeouts_count timeout-minutes" >&2
+			exit 1
+		}
+		grep -q '^permissions:$' "$workflow" || {
+			echo "$workflow missing top-level permissions" >&2
+			exit 1
+		}
+	done
+else
+	echo "skip .github workflow assertions (workflows are not vendored here)"
 fi
 root_version_re="$(printf '%s' "$ROOT_VERSION" | sed 's/\./\\./g')"
 for readme in README.md README.en.md; do
@@ -2922,34 +2959,6 @@ for readme in README.md README.en.md; do
 		exit 1
 	}
 done
-# These two blocks assert properties of THIS repo's GitHub workflows. The
-# buddycompile snapshot vendors the package with .github/ deliberately stripped
-# (pin-sources.py ALWAYS_SKIP), so the files are absent there by design: skip
-# loudly instead of failing a check that cannot possibly read them.
-if [ -d .github/workflows ]; then
-
-# [workflow hardening] every action must be pinned to a full 40-hex SHA with a
-# trailing '# vX' comment, every job must declare a timeout, and the default
-# GITHUB_TOKEN must be read-only (write scopes are granted per publish job).
-for workflow in .github/workflows/*.yml; do
-	if grep -E '^[[:space:]]+uses: ' "$workflow" | grep -vE '@[0-9a-f]{40} # v[0-9]+$'; then
-		echo "$workflow has an unpinned action (need a full SHA + '# vX' comment)" >&2
-		exit 1
-	fi
-	jobs_count="$(awk '/^jobs:$/{f=1;next} f && /^  [a-z][a-z0-9-]*:$/{c++} END{print c+0}' "$workflow")"
-	timeouts_count="$(grep -Ec '^    timeout-minutes:' "$workflow")"
-	[ "$jobs_count" -eq "$timeouts_count" ] || {
-		echo "$workflow: $jobs_count jobs but $timeouts_count timeout-minutes" >&2
-		exit 1
-	}
-	grep -q '^permissions:$' "$workflow" || {
-		echo "$workflow missing top-level permissions" >&2
-		exit 1
-	}
-done
-else
-	echo "skip .github workflow assertions (workflows are not vendored here)"
-fi
 
 # [licenses] core carries the upstream license, rules use a valid SPDX
 # expression, and the vendored Ace BSD-3-Clause license ships in metadata.
@@ -3854,12 +3863,14 @@ grep -q 'create_apk_legacy' scripts/build-luci-package.sh || {
 grep -q 'APK_TOOL' scripts/build-luci-package.sh || {
 	echo "build-luci-package.sh must honour APK_TOOL for native apk builds" >&2; exit 1;
 }
-grep -q 'alpine:3.23' .github/workflows/standalone-release.yml || {
-	echo "standalone release must build apks with apk-tools 3.x (alpine:3.23)" >&2; exit 1;
-}
-grep -q '"ADBd"' .github/workflows/standalone-release.yml || {
-	echo "standalone release must assert ADBd apk header" >&2; exit 1;
-}
+if [ "$HAVE_WORKFLOWS" = 1 ]; then
+	grep -q 'alpine:3.23' .github/workflows/standalone-release.yml || {
+		echo "standalone release must build apks with apk-tools 3.x (alpine:3.23)" >&2; exit 1;
+	}
+	grep -q '"ADBd"' .github/workflows/standalone-release.yml || {
+		echo "standalone release must assert ADBd apk header" >&2; exit 1;
+	}
+fi
 
 # [C8 rpcd domain split] The 6.7k-line backend is now a thin loader + five
 # pure-function domain libraries. Guard the contract: no function may be

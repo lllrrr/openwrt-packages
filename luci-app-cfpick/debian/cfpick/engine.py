@@ -73,7 +73,8 @@ class Engine:
         # 节点完成时已提前归档历史/写 DDNS 的节点名（收尾 _commit 跳过，避免重复）。
         self.early_committed = set()
         self._early_ddns_reports = []
-        # 复测阈值命中的节点（保留旧结果、不参与本次复测），写入任务日志明细。
+        # 跳过阈值命中的节点（正常测试/复测都适用：保留旧结果、不参与本次测试），
+        # 写入任务日志明细。
         self.threshold_kept = []
         # Diagnostic for the last download attempt (curl rc / HTTP code /
         # bytes / average speed) so a failed IP's log line says why.  The
@@ -1158,14 +1159,16 @@ class Engine:
         return url, fallback_url
 
     def _retest_threshold_gate(self, nodes):
-        """复测阈值：先下载实测每个节点当前最优 IP；超过阈值的节点沿用上次结果。
+        """跳过阈值：先下载实测每个节点当前最优 IP；超过阈值的节点沿用上次结果。
 
-        返回仍需复测的节点列表；超过阈值的节点记入 ``self.threshold_kept``。
+        正常测试与复测共用这套逻辑：先「预测」当前最优 IP 是否仍然达标，
+        达标就不必再拉取候选、跑完整一轮延迟/下载测试。返回仍需测试的节点
+        列表；超过阈值的节点记入 ``self.threshold_kept``。
         """
         threshold = float(self.cfg.get("retest_threshold", 0) or 0)
-        if (threshold <= 0 or self.mode != "retest" or self.refresh
-                or not self.dl_enabled):
+        if threshold <= 0 or self.refresh or not self.dl_enabled:
             return nodes
+        action = "复测" if self.mode == "retest" else "测速"
         remaining = []
         self.threshold_kept = []
         download_details = []
@@ -1185,11 +1188,12 @@ class Engine:
             speed = self._download_one(node, cur_ip, tag, url)
             if speed <= 0 and fallback_url and url != fallback_url:
                 speed = self._download_one(node, cur_ip, tag + "-cf", fallback_url)
-            self.log.log("复测阈值 [%s]：当前最优 IP %s 实测 %.2f MB/s（阈值 %.2f MB/s）" % (
-                node["name"], cur_ip, speed, threshold))
+            self.log.log("%s阈值 [%s]：当前最优 IP %s 实测 %.2f MB/s（阈值 %.2f MB/s）" % (
+                action, node["name"], cur_ip, speed, threshold))
             if speed > threshold:
                 old = rows[0]
-                self.log.log("复测阈值 [%s]：超过阈值，跳过本次复测，沿用上次结果" % node["name"])
+                self.log.log("%s阈值 [%s]：超过阈值，跳过本次%s，沿用上次结果" % (
+                    action, node["name"], action))
                 # 跳过的节点本次也做了下载实测，同样写入历史（用本次实测速度；
                 # 快速复测按原规则不写历史）。
                 if not self.quick:
@@ -1198,8 +1202,8 @@ class Engine:
                         latency=old.latency, speed=speed, region=old.region,
                         node=node["name"], node_id=str(node.get("id") or ""))
                     result.append_history([hist_row], result.now_text())
-                    self.log.log("提前归档 [%s]：当前最优 IP 超过复测阈值，写入历史（本次实测 %.2f MB/s）" % (
-                        node["name"], speed))
+                    self.log.log("提前归档 [%s]：当前最优 IP 超过%s阈值，写入历史（本次实测 %.2f MB/s）" % (
+                        node["name"], action, speed))
                     # 概览任务列表来自 downloads.tsv：跳过节点也要记一条，页面
                     # 才看得到本轮的测速记录（IP 标 best）。
                     download_details.append({
@@ -1229,7 +1233,8 @@ class Engine:
         return remaining
 
     def _threshold_all_kept_result(self):
-        """全部节点都因复测阈值跳过：保留上次结果，任务按成功收尾。"""
+        """全部节点都因跳过阈值而保留：沿用上次结果，任务按成功收尾。"""
+        action = "复测" if self.mode == "retest" else "测速"
         self.task_details = list(self.threshold_kept)
         best = max(self.threshold_kept,
                    key=lambda item: (item.get("speed", 0), -item.get("latency", 0)),
@@ -1240,7 +1245,8 @@ class Engine:
                 "latency": best["latency"], "speed": best["speed"],
             }
         self.task_ddns = "沿用"
-        self.log.log("复测阈值：全部节点当前最优 IP 均超过阈值，本次不复测（沿用上次结果）")
+        self.log.log("%s阈值：全部节点当前最优 IP 均超过阈值，本次不%s（沿用上次结果）" % (
+            action, action))
         return 0
 
     def _download_phase(self, node, rows):
@@ -1687,9 +1693,10 @@ class Engine:
             nodes = self._nodes()
             self._assign_ports(nodes)
             lock.write_state(phase="latency", core_type=self.core_type)
-            # 复测阈值：复测前先下载实测每个节点当前最优 IP，超过阈值的节点
-            # 不再复测（沿用上次结果）；全部跳过则本次直接成功结束。
-            if self.mode == "retest" and not self.refresh:
+            # 跳过阈值（正常测试与复测共用）：先下载实测每个节点当前最优 IP，
+            # 超过阈值的节点不再全量测试（沿用上次结果）；全部跳过则本次直接
+            # 成功结束，不拉取候选、不写回。
+            if not self.refresh:
                 nodes = self._retest_threshold_gate(nodes)
                 if not nodes:
                     return self._threshold_all_kept_result()

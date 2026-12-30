@@ -62,6 +62,8 @@ function errorMessages() {
 			'config.restore_failed': _('The previous configuration could not be restored.'),
 			'config.backup_missing': _('The selected backup no longer exists.'),
 			'config.backup_invalid': _('The selected file is not a valid network configuration backup.'),
+			'config.backup_in_use': _('The rollback snapshot is in use by a pending configuration change.', 'switch-manager'),
+			'config.backup_delete_failed': _('The backup could not be deleted.', 'switch-manager'),
 			'config.invalid_backup': _('The backup name is invalid.'),
 			'config.state_failed': _('The rollback state could not be saved.'),
 			'config.timer_failed': _('The rollback timer could not be started.'),

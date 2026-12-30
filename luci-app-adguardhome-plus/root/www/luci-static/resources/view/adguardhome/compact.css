@@ -977,8 +977,96 @@
 	color: var(--agh-muted);
 }
 
+/* ------------------------------------------------------------------ */
+/* LuCI package update                                                  */
+/* ------------------------------------------------------------------ */
+
+.agh-luci-update-content {
+	padding: 0.75rem 1.25rem 1.2rem;
+	box-sizing: border-box;
+}
+
+.agh-luci-update-card > h3 {
+	padding-bottom: 0.55rem;
+}
+
+.agh-luci-update-meta {
+	display: flex;
+	flex-direction: column;
+	gap: 0.3rem;
+	margin-bottom: 0.65rem;
+}
+
+.agh-luci-update-row {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 0.35rem 0.75rem;
+}
+
+.agh-luci-update-label {
+	min-width: 5.5rem;
+	flex: 0 0 auto;
+	color: var(--agh-muted);
+	font-size: 0.82rem;
+}
+
+.agh-luci-update-value {
+	color: var(--agh-strong);
+	font-size: 0.88rem;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.agh-luci-update-link {
+	color: var(--agh-accent);
+	font-size: 0.82rem;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+	text-decoration: none;
+}
+
+.agh-luci-update-link:hover,
+.agh-luci-update-link:focus-visible {
+	text-decoration: underline;
+}
+
+.agh-luci-update-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.agh-luci-update-actions > .btn {
+	width: auto;
+	flex: 0 1 auto;
+	margin: 0;
+}
+
+.agh-luci-update-actions .agh-update-btn-install:disabled {
+	background: var(--agh-surface-2);
+	border-color: var(--agh-border);
+	color: var(--agh-faint);
+	opacity: 1;
+}
+
+.agh-luci-update-status {
+	display: block;
+	margin-top: 0.45rem;
+	color: var(--agh-muted);
+	font-size: 0.85rem;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+.agh-luci-update-status:empty {
+	display: none;
+}
+
 @media (max-width: 760px) {
 	.agh-backup-content,
+	.agh-luci-update-content,
 	.agh-card-content {
 		padding: 0.75rem;
 	}
@@ -1099,7 +1187,8 @@
 		padding: 0 12px;
 	}
 
-	.agh-backup-content {
+	.agh-backup-content,
+	.agh-luci-update-content {
 		padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
 	}
 }

@@ -2,9 +2,9 @@
 
 简体中文 | [English](README.en.md)
 
-一个面向 OpenWrt / LuCI 的 AdGuard Home 管理插件：在 LuCI 中完成基础设置、核心更新、YAML 配置编辑、日志查看以及核心 / 配置的备份与恢复。前端使用 LuCI JavaScript 编写，后端是运行在 LuCI ucode 运行时上的 rpcd 模块，配合 BusyBox 工具完成下载、校验和回滚，不依赖 Python，也不依赖外部服务。
+一个面向 OpenWrt / LuCI 的 AdGuard Home 管理插件：在 LuCI 中完成基础设置、核心更新、YAML 配置编辑、日志查看以及核心 / 配置的备份与恢复，并支持插件自身的 LuCI 更新。前端使用 LuCI JavaScript 编写，后端是运行在 LuCI ucode 运行时上的 rpcd 模块，配合 BusyBox 工具完成下载、校验和回滚，不依赖 Python，也不依赖外部服务。
 
-插件入口位于 **服务 → AdGuard Home**（`admin/services/AdGuardHome`），包含「概览」「基本设置」「手动设置」「备份管理」「运行日志」五个页面。
+插件入口位于 **服务 → AdGuard Home**（`admin/services/AdGuardHome`），包含「概览」「基本设置」「手动设置」「备份升级」「运行日志」五个页面。
 
 > 本插件不包含 AdGuard Home 核心二进制文件。可以首次在「概览 → 内核操作」中下载官方核心，也可以手动放置或上传核心文件。官方核心项目地址：<https://github.com/AdguardTeam/AdGuardHome>。
 
@@ -117,7 +117,7 @@ apk del luci-app-adguardhome-plus        # OpenWrt 25.12+
 - 可在页面中修改 AdGuard Home 网页登录密码（bcrypt 哈希）。
 - 可切换详细日志（verbose），无需手动编辑配置。
 
-### 备份管理
+### 备份升级
 
 - 每次核心更新前自动备份核心和 YAML 配置，保留最近 3 份自动备份。
 - 手动核心备份与手动 YAML 备份各保留最近 3 份。
@@ -125,6 +125,7 @@ apk del luci-app-adguardhome-plus        # OpenWrt 25.12+
 - 恢复前校验备份文件和核心版本；服务启动失败时自动回滚到操作前的文件。
 - 支持旧版本插件遗留的核心备份。
 - 存在备份时在按钮上方显示备份文件的存放路径。
+- 「LuCI 更新」区域显示当前安装版本、最新 Release 版本和项目地址，支持检查更新、自动下载并安装 `.apk` / `.ipk`（同步中文语言包），并在安装前校验 SHA-256。
 
 ### 运行日志
 
@@ -148,11 +149,12 @@ apk del luci-app-adguardhome-plus        # OpenWrt 25.12+
 2. 修改后点击「保存并应用」。配置会先校验，再写入并重载服务。
 3. 若提示配置在磁盘上已变化，请先点击「重新载入配置」再保存，避免覆盖他人的修改。
 
-### 备份管理
+### 备份升级
 
 1. 页面顶部显示当前核心和配置文件是否存在，以及是否有任务正在运行。
 2. 使用「创建核心备份」「创建配置备份」生成手动备份。
 3. 在时间线中按需恢复核心、配置或两者；删除操作不可撤销。
+4. 在下方「LuCI 更新」区域点击「检查更新」，发现新版本后点击「安装更新」，安装完成会自动刷新页面。
 
 ## 界面
 
@@ -193,7 +195,7 @@ luci-app-adguardhome-plus/
 │   │   ├── overview.js           # 概览：运行状态、服务控制、内核操作
 │   │   ├── base.js               # 基本设置
 │   │   ├── manual.js             # YAML 编辑
-│   │   ├── backup.js             # 备份管理
+│   │   ├── backup.js             # 备份升级（备份记录与 LuCI 更新）
 │   │   ├── log.js                # 运行日志
 │   │   ├── status.js             # 共享状态条与版本提示
 │   │   ├── theme.js              # 主题检测
@@ -214,7 +216,7 @@ luci-app-adguardhome-plus/
 
 ## 依赖
 
-- 运行时：`luci-base`、`rpcd-mod-ucode`、`ucode-mod-uloop`、`uclient-fetch`、`jsonfilter`、`flock`、`ca-bundle`、`tar`，以及一个 TLS 后端（默认 `libustream-mbedtls`）。
+- 运行时：`luci-base`、`rpcd-mod-ucode`、`ucode-mod-uloop`、`uclient-fetch`、`jsonfilter`、`flock`、`ca-bundle`、`curl`、`tar`，以及一个 TLS 后端（默认 `libustream-mbedtls`）。
 - 系统自带：BusyBox 的 `tar`、`gzip`、`sha256sum`、`nft` 等基础命令。
 - 可选：AdGuard Home 核心本体（插件不包含）。
 
