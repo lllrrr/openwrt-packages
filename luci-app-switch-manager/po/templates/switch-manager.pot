@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-switch-manager 1.9.0\n"
+"Project-Id-Version: luci-app-switch-manager 1.9.1\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-09 00:00+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
@@ -970,6 +970,14 @@ msgstr ""
 
 msgctxt "switch-manager"
 msgid "Package installation failed"
+msgstr ""
+
+msgctxt "switch-manager"
+msgid "Update process ended unexpectedly"
+msgstr ""
+
+msgctxt "switch-manager"
+msgid "Update timed out"
 msgstr ""
 
 msgctxt "switch-manager"

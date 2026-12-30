@@ -8,7 +8,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-adguardhome-plus
-PKG_VERSION:=1.0.2
+PKG_VERSION:=1.0.6
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only
@@ -65,6 +65,7 @@ define Package/luci-app-adguardhome-plus/install
 	chmod 0755 $(1)/etc/init.d/AdGuardHome \
 		$(1)/etc/uci-defaults/40_luci-AdGuardHome \
 		$(1)/usr/libexec/adguardhome-update \
+		$(1)/usr/libexec/adguardhome-update-status \
 		$(1)/usr/share/AdGuardHome/*.sh
 	sh $(CURDIR)/scripts/stamp-release.sh \
 		$(1)/www/luci-static/resources/view/adguardhome/status.js \

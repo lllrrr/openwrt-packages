@@ -2,6 +2,7 @@
 'require view';
 'require form';
 'require rpc';
+'require view/adguardhome/config as configForm';
 
 var callInterfaces = rpc.declare({
 	object: 'luci.adguardhome',
@@ -29,11 +30,13 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			callInterfaces().catch(function() { return { interfaces: [] }; }),
-			callRedirectStatus().catch(function() { return {}; })
+			callRedirectStatus().catch(function() { return {}; }),
+			configForm.prepare()
 		]).then(function(results) {
 			return {
 				interfaces: results[0].interfaces || [],
-				httpport: results[1].httpport || ''
+				httpport: results[1].httpport || '',
+				configMissing: results[2].missing
 			};
 		});
 	},
@@ -44,6 +47,8 @@ return view.extend({
 		var effectivePort = data.httpport || '';
 
 		m = new form.Map('AdGuardHome');
+		if (data.configMissing)
+			m.readonly = true;
 
 		s = m.section(
 			form.TypedSection,
@@ -136,9 +141,15 @@ return view.extend({
 
 		return m.render().then(function(node) {
 			node.classList.add('agh-page');
-			return E([E('link', {
-				'rel': 'stylesheet', 'href': L.resource('view/adguardhome/compact.css')
-			}), node]);
+			var children = [
+				E('link', {
+					'rel': 'stylesheet', 'href': L.resource('view/adguardhome/compact.css')
+				})
+			];
+			if (data.configMissing)
+				children.push(configForm.warning());
+			children.push(node);
+			return E(children);
 		});
 	}
 });

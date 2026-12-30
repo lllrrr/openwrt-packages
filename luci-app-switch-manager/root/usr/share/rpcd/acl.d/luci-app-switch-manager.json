@@ -5,6 +5,9 @@
 			"file": {
 				"/usr/libexec/switch-manager-update": [
 					"exec"
+				],
+				"/usr/libexec/switch-manager-update-status": [
+					"exec"
 				]
 			},
 			"ubus": {
@@ -29,6 +32,9 @@
 		"write": {
 			"file": {
 				"/usr/libexec/switch-manager-update": [
+					"exec"
+				],
+				"/usr/libexec/switch-manager-update-status": [
 					"exec"
 				]
 			},

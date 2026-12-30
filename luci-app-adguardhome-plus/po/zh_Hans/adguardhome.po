@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-adguardhome-plus 1.0.2\n"
+"Project-Id-Version: luci-app-adguardhome-plus 1.0.6\n"
 "Report-Msgid-Bugs-To: https://github.com/Arthur97172/luci-app-adguardhome-plus/issues\n"
 "POT-Creation-Date: 2026-12-08 00:00+0000\n"
 "PO-Revision-Date: 2026-12-08 00:00+0000\n"
@@ -643,6 +643,9 @@ msgstr "磁盘上的配置已变化，请重新读取后再保存。"
 msgid "Unable to read runtime log"
 msgstr "无法读取运行日志"
 
+msgid "AdGuardHome configuration is missing; restore /etc/config/AdGuardHome."
+msgstr "AdGuardHome 配置文件缺失，请恢复 /etc/config/AdGuardHome。"
+
 msgid "Switching"
 msgstr "正在切换"
 
@@ -792,6 +795,12 @@ msgstr "文件校验失败"
 
 msgid "Package installation failed"
 msgstr "软件包安装失败"
+
+msgid "Update process ended unexpectedly"
+msgstr "更新进程意外结束"
+
+msgid "Update timed out"
+msgstr "更新超时"
 
 msgid "Update command failed"
 msgstr "更新命令执行失败"

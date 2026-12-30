@@ -4,15 +4,29 @@
 # LuCI AdGuard Home Plus self-update helper.
 #
 # Usage:
+#   adguardhome-update version
 #   adguardhome-update check
 #   adguardhome-update install <current-version>
 #   adguardhome-update reinstall <current-version> [allow-downgrade]
+#   adguardhome-update install-bg <current-version>
+#   adguardhome-update reinstall-bg <current-version> [allow-downgrade]
+#   adguardhome-update status
 #
 # Output is a small line protocol consumed by the backup view:
 #   OK
 #   PM=apk|opkg
+#   VERSION=<installed-version>
 #   LATEST=<tag>
 #   I18N=0|1
+#
+# Background actions return immediately with:
+#   OK
+#   STATE=started
+# and write the final result atomically to RESULT_FILE. While the worker is
+# running, `status` prints:
+#   PENDING
+#   STATE=running
+# Otherwise `status` prints the final OK/ERROR result above.
 #
 # On failure:
 #   ERROR=<code>
@@ -25,8 +39,11 @@ umask 077
 REPO="Arthur97172/luci-app-adguardhome-plus"
 API_URL="https://api.github.com/repos/$REPO/releases/latest"
 LOCKFILE="/tmp/adguardhome-luci-update.lock"
+RESULT_FILE="/tmp/adguardhome-luci-update.result"
 
 ACTION="${1:-}"
+MODE=""
+BACKGROUND=0
 CURRENT=""
 ALLOW_DOWNGRADE=0
 TAG=""
@@ -35,13 +52,16 @@ ASSET_COUNT=0
 PM=""
 I18N_INSTALLED=0
 MAIN_NAME=""
+MAIN_ID=""
 MAIN_URL=""
 MAIN_DIGEST=""
 I18N_NAME=""
+I18N_ID=""
 I18N_URL=""
 I18N_DIGEST=""
 TMPDIR=""
 LOCKDIR=""
+LOCK_HANDOFF=0
 
 fail() {
 	printf 'ERROR=%s\n' "$1"
@@ -54,9 +74,21 @@ fail() {
 
 cleanup() {
 	[ -n "$TMPDIR" ] && rm -rf "$TMPDIR" 2>/dev/null
-	[ -n "$LOCKDIR" ] && rm -rf "$LOCKDIR" 2>/dev/null
+	if [ -n "$LOCKDIR" ] && [ "$LOCK_HANDOFF" != "1" ]; then
+		rm -rf "$LOCKDIR" 2>/dev/null
+	fi
 }
 trap cleanup EXIT INT TERM HUP
+
+worker_finish() {
+	_out_file="${RESULT_FILE}.tmp"
+	if [ ! -s "$_out_file" ] || ! grep -qE '^(OK|ERROR=)' "$_out_file" 2>/dev/null; then
+		printf 'ERROR=exec_failed\n' >> "$_out_file"
+	fi
+	mv -f "$_out_file" "$RESULT_FILE" 2>/dev/null
+	[ -n "$TMPDIR" ] && rm -rf "$TMPDIR" 2>/dev/null
+	[ -n "$LOCKDIR" ] && rm -rf "$LOCKDIR" 2>/dev/null
+}
 
 validate_version() {
 	case "$1" in
@@ -113,6 +145,17 @@ acquire_lock() {
 	printf '%s\n' "$$" > "$LOCKDIR/pid"
 }
 
+lock_is_held() {
+	if command -v flock >/dev/null 2>&1; then
+		if ( exec 9>"$LOCKFILE" 2>/dev/null && flock -n 9 ) 2>/dev/null; then
+			return 1
+		fi
+		return 0
+	fi
+	_pid=$(cat "${LOCKFILE}.d/pid" 2>/dev/null)
+	[ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null
+}
+
 detect_pm() {
 	if command -v apk >/dev/null 2>&1; then
 		PM="apk"
@@ -129,11 +172,50 @@ detect_pm() {
 	fi
 }
 
+# Normalize v1.0.4-1 and 1.0.4-1 to the release tag format 1.0.4-r1.
+normalize_installed_version() {
+	_ver="${1#v}"
+	case "$_ver" in
+		*-[0-9]*) _ver="${_ver%-*}-r${_ver##*-}" ;;
+	esac
+	printf '%s' "$_ver"
+}
+
+# Return the version of the installed WebUI code, falling back to package metadata.
+read_installed_version() {
+	_status="/www/luci-static/resources/view/adguardhome/status.js"
+	_ver=""
+	if [ -f "$_status" ]; then
+		_ver=$(sed -n "s/^var pluginVersion = '\([^']*\)';$/\1/p" "$_status" 2>/dev/null | sed -n '1p')
+		_ver=$(normalize_installed_version "$_ver")
+	fi
+	if ! validate_version "$_ver"; then
+		_ver=""
+		if [ "$PM" = "apk" ]; then
+			_ver=$(apk list -I luci-app-adguardhome-plus 2>/dev/null | \
+				sed -n 's/^luci-app-adguardhome-plus-\([0-9][0-9A-Za-z.-]*\) .*/\1/p' | head -n 1)
+		elif [ "$PM" = "opkg" ]; then
+			_ver=$(opkg list-installed 2>/dev/null | \
+				awk '$1 == "luci-app-adguardhome-plus" { print $3; exit }')
+		fi
+		_ver=$(normalize_installed_version "$_ver")
+	fi
+	if validate_version "$_ver"; then
+		printf '%s' "$_ver"
+	fi
+}
+
 # Prefer IPv4 for GitHub (more reliable on routers without working IPv6),
 # then fall back to the system default address selection.
 fetch_curl() {
 	curl -4 -fsSL --connect-timeout 12 --max-time 45 --retry 1 --retry-delay 1 "$@" 2>/dev/null ||
 	curl -fsSL --connect-timeout 12 --max-time 45 --retry 1 --retry-delay 1 "$@" 2>/dev/null
+}
+
+# Release assets may be slow on constrained router uplinks; allow more time.
+fetch_asset_curl() {
+	curl -4 -fsSL --connect-timeout 12 --max-time 180 --retry 1 --retry-delay 1 "$@" 2>/dev/null ||
+	curl -fsSL --connect-timeout 12 --max-time 180 --retry 1 --retry-delay 1 "$@" 2>/dev/null
 }
 
 fetch_release() {
@@ -144,9 +226,9 @@ fetch_release() {
 	[ -n "$RELEASE_JSON" ] || fail network
 	TAG=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.tag_name' 2>/dev/null | sed -n '1p')
 	validate_version "$TAG" || fail invalid_release
-	_urls=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.assets[*].browser_download_url' 2>/dev/null) || fail invalid_release
-	[ -n "$_urls" ] || fail invalid_release
-	ASSET_COUNT=$(printf '%s\n' "$_urls" | grep -c .)
+	_names=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.assets[*].name' 2>/dev/null) || fail invalid_release
+	[ -n "$_names" ] || fail invalid_release
+	ASSET_COUNT=$(printf '%s\n' "$_names" | grep -c .)
 	[ "$ASSET_COUNT" -gt 0 ] || fail invalid_release
 }
 
@@ -156,9 +238,12 @@ pick_asset() {
 	while [ "$_i" -lt "$ASSET_COUNT" ]; do
 		_name=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e "@.assets[$_i].name" 2>/dev/null)
 		if [ "$_name" = "$_want" ]; then
-			_url=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e "@.assets[$_i].browser_download_url" 2>/dev/null)
+			_id=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e "@.assets[$_i].id" 2>/dev/null)
 			_digest=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e "@.assets[$_i].digest" 2>/dev/null)
-			printf '%s|%s\n' "$_url" "$_digest"
+			case "$_id" in
+				''|*[!0-9]*) return 0 ;;
+			esac
+			printf '%s|%s\n' "$_id" "$_digest"
 			return 0
 		fi
 		_i=$((_i + 1))
@@ -175,16 +260,23 @@ prepare_assets() {
 		I18N_NAME="luci-i18n-adguardhome-plus-zh-cn_${TAG}_all.ipk"
 	fi
 	_main_pick=$(pick_asset "$MAIN_NAME")
-	MAIN_URL=${_main_pick%%|*}
+	MAIN_ID=${_main_pick%%|*}
 	MAIN_DIGEST=${_main_pick#*|}
-	_expected="https://github.com/${REPO}/releases/download/${TAG}/${MAIN_NAME}"
-	[ "$MAIN_URL" = "$_expected" ] || fail asset_missing "$MAIN_NAME"
+	case "$MAIN_ID" in
+		''|*[!0-9]*) fail asset_missing "$MAIN_NAME" ;;
+	esac
+	# Use the API asset endpoint rather than browser_download_url: it does not
+	# depend on the often-unreachable github.com download host and redirects to
+	# the GitHub release asset CDN.
+	MAIN_URL="https://api.github.com/repos/${REPO}/releases/assets/${MAIN_ID}"
 	if [ "$I18N_INSTALLED" -eq 1 ]; then
 		_i18n_pick=$(pick_asset "$I18N_NAME")
-		I18N_URL=${_i18n_pick%%|*}
+		I18N_ID=${_i18n_pick%%|*}
 		I18N_DIGEST=${_i18n_pick#*|}
-		_expected="https://github.com/${REPO}/releases/download/${TAG}/${I18N_NAME}"
-		[ "$I18N_URL" = "$_expected" ] || fail asset_missing "$I18N_NAME"
+		case "$I18N_ID" in
+			''|*[!0-9]*) fail asset_missing "$I18N_NAME" ;;
+		esac
+		I18N_URL="https://api.github.com/repos/${REPO}/releases/assets/${I18N_ID}"
 	fi
 }
 
@@ -193,7 +285,8 @@ download_asset() {
 	_dest="$2"
 	_name="$3"
 	_digest="$4"
-	if ! fetch_curl \
+	if ! fetch_asset_curl \
+		-H 'Accept: application/octet-stream' \
 		-H 'User-Agent: luci-app-adguardhome-plus-update' \
 		-o "$_dest" "$_url"; then
 		fail download_failed "$_name"
@@ -219,15 +312,17 @@ install_packages() {
 		set -- "$_main_file"
 	fi
 	if [ "$PM" = "apk" ]; then
-		if [ "$ACTION" = "reinstall" ]; then
-			_out=$(apk add --allow-untrusted --force-reinstall "$@" 2>&1)
+		# The package and its dependencies are already local; avoid refreshing
+		# remote repository indexes while installing it.
+		if [ "$MODE" = "reinstall" ]; then
+			_out=$(apk add --no-network --allow-untrusted --force-reinstall "$@" 2>&1)
 			_rc=$?
 		else
-			_out=$(apk add --allow-untrusted "$@" 2>&1)
+			_out=$(apk add --no-network --allow-untrusted "$@" 2>&1)
 			_rc=$?
 		fi
 	else
-		if [ "$ACTION" = "reinstall" ]; then
+		if [ "$MODE" = "reinstall" ]; then
 			_out=$(opkg install --force-reinstall --force-downgrade "$@" 2>&1)
 			_rc=$?
 		else
@@ -248,56 +343,97 @@ clear_luci_cache() {
 }
 
 case "$ACTION" in
-	check|install|reinstall) ;;
+	version|check) MODE="$ACTION"; BACKGROUND=0 ;;
+	install|reinstall) MODE="$ACTION"; BACKGROUND=0 ;;
+	install-bg|reinstall-bg) MODE="${ACTION%-bg}"; BACKGROUND=1 ;;
+	status)
+		if [ -f "$RESULT_FILE" ]; then
+			cat "$RESULT_FILE"
+		elif lock_is_held; then
+			printf 'PENDING\nSTATE=running\n'
+		else
+			printf 'ERROR=worker_lost\n'
+		fi
+		exit 0
+		;;
 	*) fail invalid_action ;;
 esac
 
-if [ "$ACTION" = "install" ] || [ "$ACTION" = "reinstall" ]; then
-	CURRENT="${2:-}"
-	validate_version "$CURRENT" || fail invalid_version
-fi
-if [ "$ACTION" = "reinstall" ]; then
-	[ "${3:-0}" = "1" ] && ALLOW_DOWNGRADE=1
-fi
-
-if [ "$ACTION" != "check" ]; then
-	acquire_lock
-fi
-
-detect_pm
-fetch_release
-
-if [ "$ACTION" = "install" ]; then
-	if ! ver_gt "$TAG" "$CURRENT"; then
-		fail no_update
-	fi
-elif [ "$ACTION" = "reinstall" ]; then
-	if [ "$ALLOW_DOWNGRADE" != "1" ] && ver_gt "$CURRENT" "$TAG"; then
-		printf 'ERROR=downgrade_required\nLATEST=%s\n' "$TAG"
-		exit 1
-	fi
-fi
-
-prepare_assets
-
-if [ "$ACTION" = "check" ]; then
-	printf 'OK\nPM=%s\nLATEST=%s\nI18N=%s\n' "$PM" "$TAG" "$I18N_INSTALLED"
+if [ "$MODE" = "version" ]; then
+	detect_pm
+	_installed=$(read_installed_version)
+	printf 'OK\nPM=%s\nVERSION=%s\n' "$PM" "$_installed"
 	exit 0
 fi
 
-TMPDIR=$(mktemp -d /tmp/adguardhome-update.XXXXXX 2>/dev/null) || fail tmp_failed
-[ -d "$TMPDIR" ] || fail tmp_failed
-chmod 700 "$TMPDIR" 2>/dev/null || true
-
-_main_file="$TMPDIR/$MAIN_NAME"
-download_asset "$MAIN_URL" "$_main_file" "$MAIN_NAME" "$MAIN_DIGEST"
-
-_i18n_file=""
-if [ "$I18N_INSTALLED" -eq 1 ]; then
-	_i18n_file="$TMPDIR/$I18N_NAME"
-	download_asset "$I18N_URL" "$_i18n_file" "$I18N_NAME" "$I18N_DIGEST"
+if [ "$MODE" = "install" ] || [ "$MODE" = "reinstall" ]; then
+	CURRENT="${2:-}"
+	validate_version "$CURRENT" || fail invalid_version
+fi
+if [ "$MODE" = "reinstall" ]; then
+	[ "${3:-0}" = "1" ] && ALLOW_DOWNGRADE=1
 fi
 
-install_packages "$_main_file" "$_i18n_file"
-clear_luci_cache
-printf 'OK\nPM=%s\nLATEST=%s\nI18N=%s\n' "$PM" "$TAG" "$I18N_INSTALLED"
+run_action() {
+	detect_pm
+	fetch_release
+
+	if [ "$MODE" = "install" ]; then
+		if ! ver_gt "$TAG" "$CURRENT"; then
+			fail no_update
+		fi
+	elif [ "$MODE" = "reinstall" ]; then
+		if [ "$ALLOW_DOWNGRADE" != "1" ] && ver_gt "$CURRENT" "$TAG"; then
+			printf 'ERROR=downgrade_required\nLATEST=%s\n' "$TAG"
+			exit 1
+		fi
+	fi
+
+	prepare_assets
+
+	if [ "$MODE" = "check" ]; then
+		_installed=$(read_installed_version)
+		printf 'OK\nPM=%s\nLATEST=%s\nI18N=%s\nVERSION=%s\n' "$PM" "$TAG" "$I18N_INSTALLED" "$_installed"
+		return 0
+	fi
+
+	TMPDIR=$(mktemp -d /tmp/adguardhome-update.XXXXXX 2>/dev/null) || fail tmp_failed
+	[ -d "$TMPDIR" ] || fail tmp_failed
+	chmod 700 "$TMPDIR" 2>/dev/null || true
+
+	_main_file="$TMPDIR/$MAIN_NAME"
+	download_asset "$MAIN_URL" "$_main_file" "$MAIN_NAME" "$MAIN_DIGEST"
+
+	_i18n_file=""
+	if [ "$I18N_INSTALLED" -eq 1 ]; then
+		_i18n_file="$TMPDIR/$I18N_NAME"
+		download_asset "$I18N_URL" "$_i18n_file" "$I18N_NAME" "$I18N_DIGEST"
+	fi
+
+	install_packages "$_main_file" "$_i18n_file"
+	clear_luci_cache
+	_installed=$(read_installed_version)
+	printf 'OK\nPM=%s\nLATEST=%s\nI18N=%s\nVERSION=%s\n' "$PM" "$TAG" "$I18N_INSTALLED" "$_installed"
+}
+
+if [ "$BACKGROUND" = "1" ]; then
+	acquire_lock
+	rm -f "$RESULT_FILE" "${RESULT_FILE}.tmp" 2>/dev/null
+	LOCK_HANDOFF=1
+	(
+		trap 'worker_finish' EXIT
+		trap 'exit 1' INT TERM HUP
+		run_action
+	) >"${RESULT_FILE}.tmp" 2>&1 </dev/null &
+	_worker_pid=$!
+	if [ -n "$LOCKDIR" ]; then
+		printf '%s\n' "$_worker_pid" > "$LOCKDIR/pid" 2>/dev/null || true
+	fi
+	printf 'OK\nSTATE=started\n'
+	exit 0
+fi
+
+if [ "$MODE" != "check" ]; then
+	acquire_lock
+fi
+run_action

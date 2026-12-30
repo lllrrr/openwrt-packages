@@ -7,6 +7,7 @@
 'require view/adguardhome/status as status';
 
 var UPDATE_SCRIPT = '/usr/libexec/adguardhome-update';
+var UPDATE_STATUS_SCRIPT = '/usr/libexec/adguardhome-update-status';
 
 var callHistory = rpc.declare({
 	object: 'luci.adguardhome',
@@ -42,12 +43,16 @@ function compareUpdateVersion(a, b) {
 	return 0;
 }
 
+function normalizeInstalledVersion(version) {
+	var match = String(version || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-r?(\d+))?$/);
+	if (!match)
+		return null;
+	return match[1] + '.' + match[2] + '.' + match[3] + '-r' + (match[4] || '1');
+}
+
 function installedReleaseVersion() {
 	var raw = String(status.pluginVersion || '').trim();
-	var match = raw.replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-r?(\d+))?$/);
-	if (!match)
-		return raw;
-	return match[1] + '.' + match[2] + '.' + match[3] + '-r' + (match[4] || '1');
+	return normalizeInstalledVersion(raw) || raw;
 }
 
 function parseUpdateResponse(stdout, code) {
@@ -65,15 +70,22 @@ function parseUpdateResponse(stdout, code) {
 		if (eq > 0)
 			info[line.substring(0, eq)] = line.substring(eq + 1);
 	});
+	if (code === 0 && okFlag && info.STATE === 'started') {
+		return { ok: true, started: true };
+	}
 	if (code === 0 && okFlag) {
 		return {
 			ok: true,
 			data: {
 				pm: info.PM || null,
 				latest: info.LATEST || null,
+				version: info.VERSION || null,
 				i18nInstalled: info.I18N === '1'
 			}
 		};
+	}
+	if (code === 0 && info.STATE === 'running') {
+		return { ok: false, pending: true, error: 'pending', detail: '', latest: null };
 	}
 	return {
 		ok: false,
@@ -83,11 +95,55 @@ function parseUpdateResponse(stdout, code) {
 	};
 }
 
-function runLuciUpdate(action, extraArgs) {
-	return fs.exec('/bin/sh', [ UPDATE_SCRIPT, action ].concat(extraArgs || [])).then(function(res) {
+function runLuciUpdateCommand(script, extraArgs) {
+	return fs.exec('/bin/sh', [ script ].concat(extraArgs || [])).then(function(res) {
 		return parseUpdateResponse(res.stdout, res.code);
 	}).catch(function() {
 		return { ok: false, error: 'exec_failed', detail: '', latest: null };
+	});
+}
+
+function runLuciUpdate(action, extraArgs) {
+	return runLuciUpdateCommand(UPDATE_SCRIPT, [ action ].concat(extraArgs || []));
+}
+
+function waitForLuciUpdateResult() {
+	return new Promise(function(resolve) {
+		var attempts = 0;
+		function finish(result) {
+			resolve(result || { ok: false, error: 'exec_failed', detail: '', latest: null });
+		}
+		function poll() {
+			attempts++;
+			if (attempts > 900) {
+				finish({ ok: false, error: 'timeout', detail: '', latest: null });
+				return;
+			}
+			runLuciUpdateCommand(UPDATE_STATUS_SCRIPT, []).then(function(res) {
+				if (res && res.pending) {
+					window.setTimeout(poll, 1000);
+					return;
+				}
+				// exec_failed here is a transient RPC failure while polling, not a
+				// final worker result; keep polling until the worker reports back.
+				if (res && !res.ok && res.error === 'exec_failed') {
+					window.setTimeout(poll, 1000);
+					return;
+				}
+				finish(res);
+			}).catch(function() {
+				window.setTimeout(poll, 1000);
+			});
+		}
+		window.setTimeout(poll, 500);
+	});
+}
+
+function runLuciUpdateBackground(action, extraArgs) {
+	return runLuciUpdate(action, extraArgs).then(function(res) {
+		if (res && res.started)
+			return waitForLuciUpdateResult();
+		return res;
 	});
 }
 
@@ -210,7 +266,10 @@ return view.extend({
 		var backupPath = E('p', { 'class': 'agh-backup-path', 'hidden': 'hidden' });
 
 		var installedVersion = installedReleaseVersion();
-		var luciUpdate = { checked: false, latest: null, busy: false, status: '' };
+		var luciUpdate = {
+			checked: false, latest: null, busy: false, status: '',
+			versionLoaded: false, versionLoading: false
+		};
 		var updateErrorLabels = {
 			network: _('Unable to reach GitHub'),
 			invalid_release: _('Invalid release information'),
@@ -224,6 +283,8 @@ return view.extend({
 			download_failed: _('Download failed'),
 			checksum_failed: _('Checksum verification failed'),
 			install_failed: _('Package installation failed'),
+			worker_lost: _('Update process ended unexpectedly'),
+			timeout: _('Update timed out'),
 			exec_failed: _('Update command failed')
 		};
 		function luciUpdateErrorText(err, detail) {
@@ -238,6 +299,30 @@ return view.extend({
 		}
 		var installedEl = E('span', { 'class': 'agh-luci-update-value agh-update-installed' }, installedVersion);
 		var latestEl = E('span', { 'class': 'agh-luci-update-value agh-update-latest' });
+
+		function applyBackendInstalledVersion(version) {
+			var normalized = normalizeInstalledVersion(version);
+			if (!normalized)
+				return false;
+			installedVersion = normalized;
+			installedEl.textContent = normalized;
+			return true;
+		}
+		// Ask the backend for the actual installed WebUI version. Once per page load,
+		// falling back to the compile-time constant when the backend call fails.
+		function loadInstalledVersion(force) {
+			if (luciUpdate.versionLoading || (!force && luciUpdate.versionLoaded))
+				return;
+			luciUpdate.versionLoaded = true;
+			luciUpdate.versionLoading = true;
+			runLuciUpdate('version', []).then(function(res) {
+				luciUpdate.versionLoading = false;
+				if (res && res.ok && res.data && res.data.version)
+					applyBackendInstalledVersion(res.data.version);
+			}).catch(function() {
+				luciUpdate.versionLoading = false;
+			});
+		}
 		var updateStatusEl = E('span', { 'class': 'agh-luci-update-status', 'role': 'status' });
 		var projectLinkEl = E('a', {
 			'class': 'agh-luci-update-link', 'href': status.repositoryURL,
@@ -268,8 +353,8 @@ return view.extend({
 			setUpdateStatus(_('Updating…'));
 			syncUpdateButtons();
 			var task = hasNewer
-				? runLuciUpdate('install', [ installedVersion ])
-				: runLuciUpdate('reinstall', [ installedVersion, allowDowngrade ? '1' : '0' ]);
+				? runLuciUpdateBackground('install-bg', [ installedVersion ])
+				: runLuciUpdateBackground('reinstall-bg', [ installedVersion, allowDowngrade ? '1' : '0' ]);
 			task.then(function(res) {
 				if (!hasNewer && res && !res.ok && res.error === 'downgrade_required') {
 					luciUpdate.busy = false;
@@ -292,6 +377,8 @@ return view.extend({
 					syncUpdateButtons();
 					return;
 				}
+				if (!(res.data && applyBackendInstalledVersion(res.data.version)))
+					loadInstalledVersion(true);
 				setUpdateStatus(_('Update installed — reloading…'));
 				window.setTimeout(function() {
 					try { window.location.reload(); } catch (e) {}
@@ -324,6 +411,8 @@ return view.extend({
 				luciUpdate.checked = true;
 				luciUpdate.latest = (res.data && res.data.latest) || null;
 				latestEl.textContent = luciUpdate.latest || '';
+				if (res.data && res.data.version)
+					applyBackendInstalledVersion(res.data.version);
 				if (luciUpdate.latest && compareUpdateVersion(luciUpdate.latest, installedVersion) > 0)
 					setUpdateStatus(_('Update available'));
 				else
@@ -344,6 +433,7 @@ return view.extend({
 			startLuciUpdate(false);
 		};
 		syncUpdateButtons();
+		loadInstalledVersion();
 
 		function updateControls() {
 			var writable = !readonly && history != null;

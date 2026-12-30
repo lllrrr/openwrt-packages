@@ -219,18 +219,26 @@ return baseclass.extend({
 		var details = E('details', { 'class': 'agh-status-details', 'open': 'open' }, [summary, rows]);
 		var node = E('div', { 'class': 'cbi-section agh-status-card' }, [details]);
 
-		function setWebPort(port) {
-			var valid = /^[0-9]+$/.test(port) && +port >= 1 && +port <= 65535;
-			portBadge.textContent = valid ? String(+port) : _('Status unavailable');
-			webButton.disabled = !valid;
-			webButton.onclick = valid ? function() {
+		var webPort = '3000';
+
+		function syncWebButton(running) {
+			var valid = /^[0-9]+$/.test(webPort) && +webPort >= 1 && +webPort <= 65535;
+			var enabled = valid && running === true;
+			portBadge.textContent = valid ? String(+webPort) : _('Status unavailable');
+			webButton.disabled = !enabled;
+			webButton.onclick = enabled ? function() {
 				var host = window.location.hostname;
 				if (host.indexOf(':') >= 0 && host.charAt(0) !== '[')
 					host = '[' + host + ']';
-				window.open('http://' + host + ':' + port + '/');
+				window.open('http://' + host + ':' + webPort + '/');
 			} : null;
 		}
-		setWebPort('3000');
+
+		function setWebPort(port, running) {
+			webPort = port;
+			syncWebButton(running);
+		}
+		setWebPort('3000', false);
 
 		// On phones the status header folds into one line; it stays expanded
 		// on wider screens.
@@ -338,6 +346,7 @@ return baseclass.extend({
 				setBadge(serviceBadge, running ? _('RUNNING') : _('NOT RUNNING'), running);
 			else
 				setBadge(serviceBadge, _('Checking service…'), 'pending');
+			syncWebButton(running === true);
 			setBadge(redirectBadge, label, 'pending');
 		}
 
@@ -383,6 +392,7 @@ return baseclass.extend({
 					return;
 				var info = results[0];
 				var running = coreIsRunning(results[1], info.binpath);
+				setWebPort(info.httpport || '3000', running);
 				if (onState)
 					onState(info, running);
 				// Recover switching feedback after navigation or an apply from another page.
@@ -401,7 +411,6 @@ return baseclass.extend({
 					remember();
 				}
 				setBadge(serviceBadge, running ? _('RUNNING') : _('NOT RUNNING'), running);
-				setWebPort(info.httpport || '3000');
 				var active = info.redirected && running && info.mode === info.applied_mode;
 				var label = modeLabel(info.mode);
 				if (!info.enabled)
@@ -414,6 +423,7 @@ return baseclass.extend({
 				if (currentGeneration !== generation)
 					return;
 				stable = 0;
+				syncWebButton(false);
 				if (onState)
 					onState(null);
 				if (pending) {

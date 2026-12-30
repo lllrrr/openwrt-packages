@@ -3,6 +3,7 @@
 'require form';
 'require poll';
 'require rpc';
+'require view/adguardhome/config as configForm';
 
 var callRuntimeLog = rpc.declare({
 	object: 'luci.adguardhome',
@@ -58,13 +59,22 @@ function localizeTimestamps(content) {
 
 return view.extend({
 	load: function() {
-		return callRuntimeLog(0, '').catch(function() {
-			return { error: true, localtime: false, content: '', offset: 0 };
+		return Promise.all([
+			configForm.prepare(),
+			callRuntimeLog(0, '').catch(function() {
+				return { error: true, localtime: false, content: '', offset: 0 };
+			})
+		]).then(function(results) {
+			var initialLog = results[1];
+			initialLog.configMissing = results[0].missing;
+			return initialLog;
 		});
 	},
 
 	render: function(initialLog) {
 		var m = new form.Map('AdGuardHome');
+		if (initialLog.configMissing)
+			m.readonly = true;
 		var s = m.section(form.TypedSection, 'AdGuardHome');
 		s.anonymous = true;
 		s.addremove = false;
@@ -232,10 +242,13 @@ return view.extend({
 			settingsFields.hidden = true;
 			settingsCard.insertBefore(logControls, settingsFields);
 			settingsCard.insertBefore(logArea, logControls);
-			var page = E('div', { 'class': 'agh-page' }, [
-				E('link', { 'rel': 'stylesheet', 'href': L.resource('view/adguardhome/compact.css') }),
-				settingsNode
-			]);
+			var pageChildren = [
+				E('link', { 'rel': 'stylesheet', 'href': L.resource('view/adguardhome/compact.css') })
+			];
+			if (initialLog.configMissing)
+				pageChildren.push(configForm.warning());
+			pageChildren.push(settingsNode);
+			var page = E('div', { 'class': 'agh-page' }, pageChildren);
 
 			if (initialLog.error)
 				message.textContent = _('Unable to read runtime log');

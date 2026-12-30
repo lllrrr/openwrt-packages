@@ -5,15 +5,29 @@
 # LuCI Switch Manager self-update helper.
 #
 # Usage:
+#   switch-manager-update installed
 #   switch-manager-update check
 #   switch-manager-update install <current-version>
 #   switch-manager-update reinstall <current-version> [allow-downgrade]
+#   switch-manager-update install-bg <current-version>
+#   switch-manager-update reinstall-bg <current-version> [allow-downgrade]
+#   switch-manager-update status
 #
 # Output is a small line protocol consumed by update.js:
 #   OK
 #   PM=apk|opkg
+#   INSTALLED=<version>
 #   LATEST=<tag>
 #   I18N=0|1
+#
+# Background actions return immediately with:
+#   OK
+#   STATE=started
+# and write the final result atomically to RESULT_FILE. While the worker is
+# running, the status helper prints:
+#   PENDING
+#   STATE=running
+# Otherwise it prints the final OK/ERROR result above.
 #
 # On failure:
 #   ERROR=<code>
@@ -25,23 +39,31 @@ umask 077
 
 REPO="Arthur97172/luci-app-switch-manager"
 API_URL="https://api.github.com/repos/$REPO/releases/latest"
+LOCKFILE="/tmp/switch-manager-update.lock"
+RESULT_FILE="/tmp/switch-manager-update.result"
 
 ACTION="${1:-}"
+MODE=""
+BACKGROUND=0
 CURRENT=""
 ALLOW_DOWNGRADE=0
 TAG=""
-URLS=""
-DIGESTS=""
+RELEASE_JSON=""
+ASSET_COUNT=0
 PM=""
+INSTALLED=""
 I18N_INSTALLED=0
 MAIN_NAME=""
+MAIN_ID=""
 MAIN_URL=""
 MAIN_DIGEST=""
 I18N_NAME=""
+I18N_ID=""
 I18N_URL=""
 I18N_DIGEST=""
 TMPDIR=""
 LOCKDIR=""
+LOCK_HANDOFF=0
 
 fail() {
 	printf 'ERROR=%s\n' "$1"
@@ -54,9 +76,21 @@ fail() {
 
 cleanup() {
 	[ -n "$TMPDIR" ] && rm -rf "$TMPDIR" 2>/dev/null
-	[ -n "$LOCKDIR" ] && rm -rf "$LOCKDIR" 2>/dev/null
+	if [ -n "$LOCKDIR" ] && [ "$LOCK_HANDOFF" != "1" ]; then
+		rm -rf "$LOCKDIR" 2>/dev/null
+	fi
 }
 trap cleanup EXIT INT TERM HUP
+
+worker_finish() {
+	_out_file="${RESULT_FILE}.tmp"
+	if [ ! -s "$_out_file" ] || ! grep -qE '^(OK|ERROR=)' "$_out_file" 2>/dev/null; then
+		printf 'ERROR=exec_failed\n' >> "$_out_file"
+	fi
+	mv -f "$_out_file" "$RESULT_FILE" 2>/dev/null
+	[ -n "$TMPDIR" ] && rm -rf "$TMPDIR" 2>/dev/null
+	[ -n "$LOCKDIR" ] && rm -rf "$LOCKDIR" 2>/dev/null
+}
 
 validate_version() {
 	case "$1" in
@@ -95,11 +129,11 @@ ver_gt() {
 
 acquire_lock() {
 	if command -v flock >/dev/null 2>&1; then
-		exec 9>/tmp/switch-manager-update.lock 2>/dev/null || fail tmp_failed
+		exec 9>"$LOCKFILE" 2>/dev/null || fail tmp_failed
 		flock -n 9 || fail busy
 		return 0
 	fi
-	LOCKDIR="/tmp/switch-manager-update.lock.d"
+	LOCKDIR="${LOCKFILE}.d"
 	if mkdir "$LOCKDIR" 2>/dev/null; then
 		printf '%s\n' "$$" > "$LOCKDIR/pid"
 		return 0
@@ -111,6 +145,17 @@ acquire_lock() {
 	rm -rf "$LOCKDIR" 2>/dev/null
 	mkdir "$LOCKDIR" 2>/dev/null || fail busy
 	printf '%s\n' "$$" > "$LOCKDIR/pid"
+}
+
+lock_is_held() {
+	if command -v flock >/dev/null 2>&1; then
+		if ( exec 9>"$LOCKFILE" 2>/dev/null && flock -n 9 ) 2>/dev/null; then
+			return 1
+		fi
+		return 0
+	fi
+	_pid=$(cat "${LOCKFILE}.d/pid" 2>/dev/null)
+	[ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null
 }
 
 detect_pm() {
@@ -129,32 +174,63 @@ detect_pm() {
 	fi
 }
 
+detect_installed() {
+	INSTALLED=""
+	if [ "$PM" = "apk" ]; then
+		_line=$(apk info luci-app-switch-manager 2>/dev/null | sed -n '1p')
+		_line=${_line#luci-app-switch-manager-}
+		INSTALLED=${_line%% *}
+	elif [ "$PM" = "opkg" ]; then
+		INSTALLED=$(opkg list-installed 2>/dev/null | awk '$1 == "luci-app-switch-manager" { print $3; exit }')
+	fi
+	validate_version "$INSTALLED" || INSTALLED=""
+}
+
+# Metadata requests run synchronously from the LuCI RPC call, so keep the
+# overall worst-case time below the default 20-second RPC timeout.
+fetch_curl() {
+	curl -4 -fsSL --connect-timeout 5 --max-time 8 "$@" 2>/dev/null ||
+	curl -fsSL --connect-timeout 5 --max-time 8 "$@" 2>/dev/null
+}
+
+# Release assets may be slow on constrained router uplinks; installation runs
+# in the background so downloads can take substantially longer than an RPC.
+fetch_asset_curl() {
+	curl -4 -fsSL --connect-timeout 12 --max-time 180 --retry 1 --retry-delay 1 "$@" 2>/dev/null ||
+	curl -fsSL --connect-timeout 12 --max-time 180 --retry 1 --retry-delay 1 "$@" 2>/dev/null
+}
+
 fetch_release() {
-	_json=$(curl -fsSL --connect-timeout 8 --max-time 20 \
+	RELEASE_JSON=$(fetch_curl \
 		-H 'Accept: application/vnd.github+json' \
 		-H 'User-Agent: luci-app-switch-manager-update' \
-		"$API_URL" 2>/dev/null) || fail network
-	[ -n "$_json" ] || fail network
-	TAG=$(printf '%s' "$_json" | jsonfilter -e '@.tag_name' 2>/dev/null | sed -n '1p')
+		"$API_URL") || fail network
+	[ -n "$RELEASE_JSON" ] || fail network
+	TAG=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.tag_name' 2>/dev/null | sed -n '1p')
 	validate_version "$TAG" || fail invalid_release
-	URLS=$(printf '%s' "$_json" | jsonfilter -e '@.assets[*].browser_download_url' 2>/dev/null) || fail invalid_release
-	DIGESTS=$(printf '%s' "$_json" | jsonfilter -e '@.assets[*].digest' 2>/dev/null) || true
-	[ -n "$URLS" ] || fail invalid_release
+	_names=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e '@.assets[*].name' 2>/dev/null) || fail invalid_release
+	[ -n "$_names" ] || fail invalid_release
+	ASSET_COUNT=$(printf '%s\n' "$_names" | grep -c .)
+	[ "$ASSET_COUNT" -gt 0 ] || fail invalid_release
 }
 
 pick_asset() {
 	_want="$1"
-	_idx=0
-	printf '%s\n' "$URLS" | {
-		while IFS= read -r _line; do
-			_idx=$((_idx + 1))
-			if [ "${_line##*/}" = "$_want" ]; then
-				_digest=$(printf '%s\n' "$DIGESTS" | sed -n "${_idx}p")
-				printf '%s|%s\n' "$_line" "$_digest"
-				break
-			fi
-		done
-	}
+	_i=0
+	while [ "$_i" -lt "$ASSET_COUNT" ]; do
+		_name=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e "@.assets[$_i].name" 2>/dev/null)
+		if [ "$_name" = "$_want" ]; then
+			_id=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e "@.assets[$_i].id" 2>/dev/null)
+			_digest=$(printf '%s' "$RELEASE_JSON" | jsonfilter -e "@.assets[$_i].digest" 2>/dev/null)
+			case "$_id" in
+				''|*[!0-9]*) return 0 ;;
+			esac
+			printf '%s|%s\n' "$_id" "$_digest"
+			return 0
+		fi
+		_i=$((_i + 1))
+	done
+	return 0
 }
 
 prepare_assets() {
@@ -166,16 +242,23 @@ prepare_assets() {
 		I18N_NAME="luci-i18n-switch-manager-zh-cn_${TAG}_all.ipk"
 	fi
 	_main_pick=$(pick_asset "$MAIN_NAME")
-	MAIN_URL=${_main_pick%%|*}
+	MAIN_ID=${_main_pick%%|*}
 	MAIN_DIGEST=${_main_pick#*|}
-	_expected="https://github.com/${REPO}/releases/download/${TAG}/${MAIN_NAME}"
-	[ "$MAIN_URL" = "$_expected" ] || fail asset_missing "$MAIN_NAME"
+	case "$MAIN_ID" in
+		''|*[!0-9]*) fail asset_missing "$MAIN_NAME" ;;
+	esac
+	# Use the API asset endpoint rather than browser_download_url: it does not
+	# depend on the often-unreachable github.com download host and redirects to
+	# the GitHub release asset CDN.
+	MAIN_URL="https://api.github.com/repos/${REPO}/releases/assets/${MAIN_ID}"
 	if [ "$I18N_INSTALLED" -eq 1 ]; then
 		_i18n_pick=$(pick_asset "$I18N_NAME")
-		I18N_URL=${_i18n_pick%%|*}
+		I18N_ID=${_i18n_pick%%|*}
 		I18N_DIGEST=${_i18n_pick#*|}
-		_expected="https://github.com/${REPO}/releases/download/${TAG}/${I18N_NAME}"
-		[ "$I18N_URL" = "$_expected" ] || fail asset_missing "$I18N_NAME"
+		case "$I18N_ID" in
+			''|*[!0-9]*) fail asset_missing "$I18N_NAME" ;;
+		esac
+		I18N_URL="https://api.github.com/repos/${REPO}/releases/assets/${I18N_ID}"
 	fi
 }
 
@@ -184,22 +267,22 @@ download_asset() {
 	_dest="$2"
 	_name="$3"
 	_digest="$4"
-	if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 60 \
+	if ! fetch_asset_curl \
+		-H 'Accept: application/octet-stream' \
 		-H 'User-Agent: luci-app-switch-manager-update' \
-		-o "$_dest" "$_url" 2>/dev/null; then
+		-o "$_dest" "$_url"; then
 		fail download_failed "$_name"
 	fi
 	[ -s "$_dest" ] || fail download_failed "$_name"
 	_hex=""
 	case "$_digest" in
 		sha256:*) _hex=${_digest#sha256:} ;;
-		*)        _hex="$_digest" ;;
+		*)        _hex="" ;;
 	esac
-	if printf '%s\n' "$_hex" | grep -Eq '^[0-9A-Fa-f]{64}$'; then
-		_expected=$(printf '%s' "$_hex" | tr 'A-F' 'a-f')
-		_actual=$(sha256sum "$_dest" 2>/dev/null | awk '{print $1}')
-		[ "$_actual" = "$_expected" ] || fail checksum_failed "$_name"
-	fi
+	printf '%s\n' "$_hex" | grep -Eq '^[0-9A-Fa-f]{64}$' || fail checksum_failed "$_name"
+	_expected=$(printf '%s' "$_hex" | tr 'A-F' 'a-f')
+	_actual=$(sha256sum "$_dest" 2>/dev/null | awk '{print $1}')
+	[ -n "$_actual" ] && [ "$_actual" = "$_expected" ] || fail checksum_failed "$_name"
 }
 
 install_packages() {
@@ -211,15 +294,17 @@ install_packages() {
 		set -- "$_main_file"
 	fi
 	if [ "$PM" = "apk" ]; then
-		if [ "$ACTION" = "reinstall" ]; then
-			_out=$(apk add --allow-untrusted --force-reinstall "$@" 2>&1)
+		# The package and its dependencies are already local; avoid refreshing
+		# remote repository indexes while installing it.
+		if [ "$MODE" = "reinstall" ]; then
+			_out=$(apk add --no-network --allow-untrusted --force-reinstall "$@" 2>&1)
 			_rc=$?
 		else
-			_out=$(apk add --allow-untrusted "$@" 2>&1)
+			_out=$(apk add --no-network --allow-untrusted "$@" 2>&1)
 			_rc=$?
 		fi
 	else
-		if [ "$ACTION" = "reinstall" ]; then
+		if [ "$MODE" = "reinstall" ]; then
 			_out=$(opkg install --force-reinstall --force-downgrade "$@" 2>&1)
 			_rc=$?
 		else
@@ -242,57 +327,98 @@ clear_luci_cache() {
 }
 
 case "$ACTION" in
-	check|install|reinstall) ;;
+	installed|check) MODE="$ACTION"; BACKGROUND=0 ;;
+	install|reinstall) MODE="$ACTION"; BACKGROUND=0 ;;
+	install-bg|reinstall-bg) MODE="${ACTION%-bg}"; BACKGROUND=1 ;;
+	status)
+		if [ -f "$RESULT_FILE" ]; then
+			cat "$RESULT_FILE"
+		elif lock_is_held; then
+			printf 'PENDING\nSTATE=running\n'
+		else
+			printf 'ERROR=worker_lost\n'
+		fi
+		exit 0
+		;;
 	*) fail invalid_action ;;
 esac
 
-if [ "$ACTION" = "install" ] || [ "$ACTION" = "reinstall" ]; then
+if [ "$MODE" = "install" ] || [ "$MODE" = "reinstall" ]; then
 	CURRENT="${2:-}"
 	validate_version "$CURRENT" || fail invalid_version
 fi
-if [ "$ACTION" = "reinstall" ]; then
+if [ "$MODE" = "reinstall" ]; then
 	[ "${3:-0}" = "1" ] && ALLOW_DOWNGRADE=1
 fi
 
-if [ "$ACTION" != "check" ]; then
+run_action() {
+	detect_pm
+
+	if [ "$MODE" = "installed" ]; then
+		detect_installed
+		printf 'OK\nPM=%s\nINSTALLED=%s\n' "$PM" "$INSTALLED"
+		return 0
+	fi
+
+	detect_installed
+	fetch_release
+
+	if [ "$MODE" = "install" ]; then
+		if ! ver_gt "$TAG" "$CURRENT"; then
+			fail no_update
+		fi
+	elif [ "$MODE" = "reinstall" ]; then
+		if [ "$ALLOW_DOWNGRADE" != "1" ] && ver_gt "$CURRENT" "$TAG"; then
+			printf 'ERROR=downgrade_required\nLATEST=%s\n' "$TAG"
+			exit 1
+		fi
+	fi
+
+	prepare_assets
+
+	if [ "$MODE" = "check" ]; then
+		printf 'OK\nPM=%s\nLATEST=%s\nI18N=%s\nINSTALLED=%s\n' "$PM" "$TAG" "$I18N_INSTALLED" "$INSTALLED"
+		return 0
+	fi
+
+	TMPDIR=$(mktemp -d /tmp/switch-manager-update.XXXXXX 2>/dev/null) || fail tmp_failed
+	[ -d "$TMPDIR" ] || fail tmp_failed
+	chmod 700 "$TMPDIR" 2>/dev/null || true
+
+	_main_file="$TMPDIR/$MAIN_NAME"
+	download_asset "$MAIN_URL" "$_main_file" "$MAIN_NAME" "$MAIN_DIGEST"
+
+	_i18n_file=""
+	if [ "$I18N_INSTALLED" -eq 1 ]; then
+		_i18n_file="$TMPDIR/$I18N_NAME"
+		download_asset "$I18N_URL" "$_i18n_file" "$I18N_NAME" "$I18N_DIGEST"
+	fi
+
+	install_packages "$_main_file" "$_i18n_file"
+	clear_luci_cache
+	detect_installed
+	printf 'OK\nPM=%s\nLATEST=%s\nI18N=%s\nINSTALLED=%s\n' "$PM" "$TAG" "$I18N_INSTALLED" "$INSTALLED"
+}
+
+if [ "$BACKGROUND" = "1" ]; then
 	acquire_lock
-fi
-
-detect_pm
-fetch_release
-
-if [ "$ACTION" = "install" ]; then
-	if ! ver_gt "$TAG" "$CURRENT"; then
-		fail no_update
+	rm -f "$RESULT_FILE" "${RESULT_FILE}.tmp" 2>/dev/null
+	LOCK_HANDOFF=1
+	(
+		trap 'worker_finish' EXIT
+		trap 'exit 1' INT TERM HUP
+		run_action
+	) >"${RESULT_FILE}.tmp" 2>&1 </dev/null &
+	_worker_pid=$!
+	if [ -n "$LOCKDIR" ]; then
+		printf '%s\n' "$_worker_pid" > "$LOCKDIR/pid" 2>/dev/null || true
 	fi
-elif [ "$ACTION" = "reinstall" ]; then
-	if [ "$ALLOW_DOWNGRADE" != "1" ] && ver_gt "$CURRENT" "$TAG"; then
-		printf 'ERROR=downgrade_required\nLATEST=%s\n' "$TAG"
-		exit 1
-	fi
-fi
-
-prepare_assets
-
-if [ "$ACTION" = "check" ]; then
-	printf 'OK\nPM=%s\nLATEST=%s\nI18N=%s\n' "$PM" "$TAG" "$I18N_INSTALLED"
+	printf 'OK\nSTATE=started\n'
 	exit 0
 fi
 
-TMPDIR="/tmp/switch-manager-update.$$"
-rm -rf "$TMPDIR" 2>/dev/null
-mkdir "$TMPDIR" 2>/dev/null || fail tmp_failed
-chmod 700 "$TMPDIR" 2>/dev/null || true
-
-_main_file="$TMPDIR/$MAIN_NAME"
-download_asset "$MAIN_URL" "$_main_file" "$MAIN_NAME" "$MAIN_DIGEST"
-
-_i18n_file=""
-if [ "$I18N_INSTALLED" -eq 1 ]; then
-	_i18n_file="$TMPDIR/$I18N_NAME"
-	download_asset "$I18N_URL" "$_i18n_file" "$I18N_NAME" "$I18N_DIGEST"
+if [ "$MODE" = "install" ] || [ "$MODE" = "reinstall" ]; then
+	acquire_lock
 fi
 
-install_packages "$_main_file" "$_i18n_file"
-clear_luci_cache
-printf 'OK\nPM=%s\nLATEST=%s\nI18N=%s\n' "$PM" "$TAG" "$I18N_INSTALLED"
+run_action

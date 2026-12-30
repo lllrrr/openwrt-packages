@@ -509,10 +509,18 @@
 	text-align: center;
 }
 
-.agh-weblink:hover,
-.agh-weblink:focus {
+.agh-weblink:not(:disabled):hover,
+.agh-weblink:not(:disabled):focus {
 	background: var(--agh-accent);
 	color: var(--agh-bg);
+}
+
+.agh-weblink:disabled {
+	border-color: var(--agh-border);
+	background: var(--agh-surface-2);
+	color: var(--agh-faint);
+	opacity: 1;
+	cursor: not-allowed;
 }
 
 /* ------------------------------------------------------------------ */

@@ -9,11 +9,13 @@
 'require switch-manager.js.dialog as dialog';
 
 var UPDATE_SCRIPT = '/usr/libexec/switch-manager-update';
+var UPDATE_STATUS_SCRIPT = '/usr/libexec/switch-manager-update-status';
 var VERSION = '@@PKG_VERSION@@';
 var PROJECT_URL = 'https://github.com/Arthur97172/luci-app-switch-manager';
 var VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?$/;
 
 var state = {
+	installed: null,
 	checked: false,
 	latest: null,
 	busy: false,
@@ -25,6 +27,9 @@ function validVersion(value) {
 }
 
 function currentVersion() {
+	if (validVersion(state.installed))
+		return state.installed;
+
 	return validVersion(VERSION) ? VERSION : '';
 }
 
@@ -84,6 +89,17 @@ function parseResponse(stdout, code) {
 			info[line.substring(0, eq)] = line.substring(eq + 1);
 	});
 
+	if (code === 0 && okFlag && info.STATE === 'started') {
+		return {
+			ok: true,
+			started: true,
+			status: 'OK',
+			verified: true,
+			error: null,
+			data: null
+		};
+	}
+
 	if (code === 0 && okFlag) {
 		return {
 			ok: true,
@@ -92,9 +108,23 @@ function parseResponse(stdout, code) {
 			error: null,
 			data: {
 				pm: info.PM || null,
+				installed: validVersion(info.INSTALLED) ? info.INSTALLED : null,
 				latest: info.LATEST || null,
 				i18nInstalled: info.I18N === '1'
 			}
+		};
+	}
+
+	if (code === 0 && info.STATE === 'running') {
+		return {
+			ok: false,
+			pending: true,
+			status: 'PENDING',
+			verified: true,
+			error: 'pending',
+			detail: '',
+			latest: null,
+			data: null
 		};
 	}
 
@@ -121,11 +151,76 @@ function failure(code, detail, latest) {
 	};
 }
 
-function run(action, extraArgs) {
-	return fs.exec(UPDATE_SCRIPT, [ action ].concat(extraArgs || [])).then(function(res) {
+function sleep(ms) {
+	return new Promise(function(resolve) {
+		window.setTimeout(resolve, ms);
+	});
+}
+
+function runScript(script, args) {
+	return fs.exec(script, args || []).then(function(res) {
 		return parseResponse(res && res.stdout, res && res.code);
 	}).catch(function() {
 		return failure('exec_failed');
+	});
+}
+
+function run(action, extraArgs) {
+	return runScript(UPDATE_SCRIPT, [ action ].concat(extraArgs || []));
+}
+
+function runStatus() {
+	return runScript(UPDATE_STATUS_SCRIPT, []);
+}
+
+function waitUpdateResult() {
+	// Poll the standalone status helper so installation can take longer than
+	// the LuCI RPC timeout and keeps working while the package is replaced.
+	var attempts = 0;
+
+	function next() {
+		if (attempts >= 900)
+			return Promise.resolve(failure('timeout'));
+
+		var delay = attempts === 0 ? 500 : 1000;
+		attempts++;
+
+		return sleep(delay).then(function() {
+			return runStatus().then(function(res) {
+				if (res && res.pending)
+					return next();
+
+				// exec_failed here is a transient RPC failure while polling,
+				// not a final worker result; keep polling until it reports back.
+				if (res && !res.ok && res.error === 'exec_failed')
+					return next();
+
+				return res || failure('exec_failed');
+			});
+		});
+	}
+
+	return next();
+}
+
+function runBackground(action, extraArgs) {
+	return run(action, extraArgs).then(function(res) {
+		if (res && res.started)
+			return waitUpdateResult();
+
+		return res;
+	});
+}
+
+function installedVersion() {
+	return run('installed', []).then(function(res) {
+		if (!res || !res.ok || !res.data || !validVersion(res.data.installed))
+			return null;
+
+		state.installed = res.data.installed;
+		return state.installed;
+	}).catch(function() {
+		return null;
 	});
 }
 
@@ -139,7 +234,7 @@ function install(version) {
 	if (!validVersion(current))
 		return Promise.resolve(failure('invalid_version'));
 
-	return run('install', [ current ]);
+	return runBackground('install-bg', [ current ]);
 }
 
 function reinstall(version, allowDowngrade) {
@@ -148,7 +243,7 @@ function reinstall(version, allowDowngrade) {
 	if (!validVersion(current))
 		return Promise.resolve(failure('invalid_version'));
 
-	return run('reinstall', [ current, allowDowngrade ? '1' : '0' ]);
+	return runBackground('reinstall-bg', [ current, allowDowngrade ? '1' : '0' ]);
 }
 
 function errorText(err, detail) {
@@ -165,6 +260,8 @@ function errorText(err, detail) {
 		download_failed: _('Download failed', 'switch-manager'),
 		checksum_failed: _('Checksum verification failed', 'switch-manager'),
 		install_failed: _('Package installation failed', 'switch-manager'),
+		worker_lost: _('Update process ended unexpectedly', 'switch-manager'),
+		timeout: _('Update timed out', 'switch-manager'),
 		exec_failed: _('Update command failed', 'switch-manager'),
 		downgrade_required: _('Current version is newer than latest release. Downgrade and reinstall?', 'switch-manager')
 	};
@@ -214,6 +311,25 @@ function build() {
 		setStatus(_('Error: %s', 'switch-manager').format(errorText(err, detail)));
 	}
 
+	function applyInstalled(version) {
+		if (!validVersion(version))
+			return false;
+
+		state.installed = version;
+
+		if (installedNode.textContent !== version)
+			installedNode.textContent = version;
+
+		if (state.checked && state.latest && !state.busy) {
+			if (compareVersion(state.latest, version) > 0)
+				setStatus(_('Update available', 'switch-manager'));
+			else
+				setStatus(_('Already up to date', 'switch-manager'));
+		}
+
+		return true;
+	}
+
 	checkButton.addEventListener('click', function() {
 		if (state.busy)
 			return;
@@ -239,9 +355,11 @@ function build() {
 
 			state.checked = true;
 			state.latest = res.data && res.data.latest ? res.data.latest : null;
+			if (res.data)
+				applyInstalled(res.data.installed);
 			latestNode.textContent = state.latest || '';
 
-			if (state.latest && compareVersion(state.latest, installed) > 0)
+			if (state.latest && compareVersion(state.latest, currentVersion()) > 0)
 				setStatus(_('Update available', 'switch-manager'));
 			else
 				setStatus(_('Already up to date', 'switch-manager'));
@@ -262,7 +380,7 @@ function build() {
 			return;
 
 		var hasNewer = state.checked && state.latest &&
-			compareVersion(state.latest, installed) > 0;
+			compareVersion(state.latest, currentVersion()) > 0;
 
 		state.busy = true;
 		setStatus(_('Updating…', 'switch-manager'));
@@ -326,15 +444,20 @@ function build() {
 				return;
 			}
 
-			setStatus(_('Update installed — reloading…', 'switch-manager'));
-			window.setTimeout(function() {
-				try {
-					window.location.reload();
-				}
-				catch (e) {
-					// Reload is best-effort; the package is already installed.
-				}
-			}, 1200);
+			installedVersion().then(function(version) {
+				if (version)
+					applyInstalled(version);
+
+				setStatus(_('Update installed — reloading…', 'switch-manager'));
+				window.setTimeout(function() {
+					try {
+						window.location.reload();
+					}
+					catch (e) {
+						// Reload is best-effort; the package is already installed.
+					}
+				}, 1200);
+			});
 		}).catch(function() {
 			state.busy = false;
 			errorStatus('exec_failed');
@@ -350,6 +473,11 @@ function build() {
 	});
 
 	syncButtons();
+
+	installedVersion().then(function(version) {
+		if (version)
+			applyInstalled(version);
+	});
 
 	return [
 		E('h3', { 'class': 'sm-section-title' }, _('LuCI Update', 'switch-manager')),
@@ -370,6 +498,7 @@ function build() {
 
 return baseclass.extend({
 	build: build,
+	installedVersion: installedVersion,
 	check: check,
 	install: install,
 	reinstall: reinstall,
