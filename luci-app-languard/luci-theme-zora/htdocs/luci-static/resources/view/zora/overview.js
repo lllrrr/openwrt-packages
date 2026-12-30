@@ -596,18 +596,27 @@ return view.extend({
 		this.zproxymap = zproxymap.create(this); this.zdevtimeline = zdevtimeline.create(this);
 
 		if (this.surface === 'settings') {
-			return Promise.all([safeCall(zrpc.hydrateRemotePrefs()), safeCall(zrpc.callCapabilities()), safeCall(zrpc.callList('0'))]).then(function(r) {
-				var cap = r[1] || {}, inv = r[2] || {};
-				if (!Object.keys(cap).length && !Object.keys(inv).length) { self.themeOnly = true; return []; }
-				self.capabilities = cap;
-				self.applyRemotePrefs(r[0]);
-				return [];
+			return safeCall(zrpc.callCapabilities()).then(function(cap) {
+				cap = cap || {};
+				if (Object.keys(cap).length) self._applyLiveCapabilities(cap);
+				return Promise.all([safeCall(zrpc.hydrateRemotePrefs()), safeCall(zrpc.callList('0'))]).then(function(r) {
+					var inv = r[1] || {};
+					if (!Object.keys(cap).length && !Object.keys(inv).length) { self.themeOnly = true; return []; }
+					self.capabilities = cap;
+					self.applyRemotePrefs(r[0]);
+					return [];
+				});
 			});
 		}
 		this.dashboardLoaded = true;
 		var prevVisible = {};
 		this.layout.forEach(function(w) { prevVisible[w.id] = w.visible !== false; });
-		return safeCall(zrpc.hydrateRemotePrefs()).then(function(rp) {
+		return Promise.all([safeCall(zrpc.hydrateRemotePrefs()), safeCall(zrpc.callCapabilities())]).then(function(initial) {
+			var rp = initial[0], cap = initial[1] || {};
+			if (Object.keys(cap).length) {
+				self.capabilities = cap;
+				self._applyLiveCapabilities(cap);
+			}
 			var hasRp = !!(rp && typeof rp === 'object' && Object.keys(rp).length > 0);
 			if (hasRp) {
 				self.applyRemotePrefs(rp, prevVisible);
@@ -629,6 +638,26 @@ return view.extend({
 		});
 	},
 
+	_applyLiveCapabilities: function(caps) {
+		if (!caps || typeof caps !== 'object' || !Object.keys(caps).length) return;
+		var ok = caps.supports_1s_sampling === true;
+		if (typeof zrpc.setLive1sSupport === 'function') zrpc.setLive1sSupport(ok);
+		this._supports1s = ok;
+		if (this.settingsCtrl && caps) this.settingsCtrl.caps = caps;
+		if (window.ZoraShell && typeof window.ZoraShell.applyLive1sSupportUI === 'function') window.ZoraShell.applyLive1sSupportUI(ok);
+		var cur = zrpc.getPollIntervalSec();
+		if (cur !== this.pollSec) {
+			this.pollSec = cur;
+			this.pollTick = 0;
+			if (this.surface === 'dashboard') this.updateClientsHeader();
+		}
+	},
+
+	wants1sSampling: function() {
+		return !this.livePaused && !document.hidden && this.pollSec === 1
+			&& !!(this.capabilities && this.capabilities.supports_1s_sampling === true);
+	},
+
 	applyRemotePrefs: function(remotePrefs, prevVisible) {
 		if (!remotePrefs || typeof remotePrefs !== 'object') remotePrefs = {};
 		var hasLS = function(k) { try { return !!localStorage.getItem(k); } catch (e) { return false; } };
@@ -646,7 +675,7 @@ return view.extend({
 		}
 		if (remotePrefs.poll_sec !== undefined && remotePrefs.poll_sec !== null && remotePrefs.poll_sec !== '') {
 			var pSec = Number(remotePrefs.poll_sec);
-			var pNorm = (pSec === 2 || pSec === 5 || pSec === 10) ? pSec : 2;
+			var pNorm = (pSec === 1 || pSec === 2 || pSec === 5 || pSec === 10) ? pSec : 2;
 			this.pollSec = (typeof zrpc.setPollIntervalSec === 'function') ? zrpc.setPollIntervalSec(pNorm, true) : pNorm;
 		}
 		if (remotePrefs.slow_poll_sec !== undefined && remotePrefs.slow_poll_sec !== null && remotePrefs.slow_poll_sec !== '') {
@@ -713,7 +742,7 @@ return view.extend({
 		var cs = this.trafficRange === 'custom' ? (this.customStart || '') : '', ce = this.trafficRange === 'custom' ? (this.customEnd || '') : '';
 		var reqSeq = ++this._trafficReqSeq;
 		this._fastInFlight = true;
-		this._fastPromise = safeCall(zrpc.callTrafficLive(this.trafficRange, '', cs, ce)).then(function(res) {
+		this._fastPromise = safeCall(zrpc.callTrafficLive(this.trafficRange, '', cs, ce, undefined, undefined, { want_1s: self.wants1sSampling() })).then(function(res) {
 			self._fastInFlight = false; self._fastPromise = null;
 			if (reqSeq === self._trafficReqSeq) {
 				self.trafficClients = res || {}; self.trafficTrend = self.trafficClients;
@@ -771,6 +800,7 @@ return view.extend({
 					var snapRes = res[snapIdx] || {};
 					if (snapWants.length > 0) {
 						self.capabilities = snapRes.capabilities || {};
+						self._applyLiveCapabilities(self.capabilities);
 						var mods = snapRes.modules;
 						if (mods) {
 							if (self.zwidgets) self.zwidgets.ingestSnapshot(snapRes);
@@ -779,7 +809,10 @@ return view.extend({
 							if (self.zdevtimeline && mods.device_timeline) self.zdevtimeline.ingest(mods.device_timeline);
 							if (mods.ingress_radar) self.ingressRadar = mods.ingress_radar;
 						}
-					} else self.capabilities = snapRes;
+					} else {
+						self.capabilities = snapRes;
+						self._applyLiveCapabilities(self.capabilities);
+					}
 				}
 				if (appsIdx >= 0) { self.appStats = res[appsIdx] || {}; self.updateAppsHeader(); }
 				if (qosListIdx >= 0) self.qosRules = (res[qosListIdx] && res[qosListIdx].rules) || [];
@@ -879,6 +912,7 @@ return view.extend({
 		this.dashWrapEl.appendChild(this.gridEl);
 		this.settingsWrapEl = E('div', { 'id': 'zora-surface-settings', 'hidden': 'hidden' });
 		this.settingsCtrl = zsettings.create({
+			ov: this,
 			section: this.settingsSection,
 			onBack: function() { self.switchSurface('dashboard', false); },
 			onSectionChange: function(sec) { self.settingsSection = sec; self.syncUrlHash(); },
@@ -1818,7 +1852,7 @@ return view.extend({
 		this.updateClientsHeader(); this.updateTrendHeader();
 		var reqCs = this.trafficRange === 'custom' ? this.customStart : '', reqCe = this.trafficRange === 'custom' ? this.customEnd : '';
 		var reqSeq = ++this._trafficReqSeq;
-		return safeCall(zrpc.callTrafficLive(this.trafficRange, '', reqCs, reqCe)).then(function(r) {
+		return safeCall(zrpc.callTrafficLive(this.trafficRange, '', reqCs, reqCe, undefined, undefined, { want_1s: self.wants1sSampling() })).then(function(r) {
 			if (reqSeq !== self._trafficReqSeq) return;
 			self.trafficClients = r || {}; self.trafficTrend = self.trafficClients;
 			if (self.zlivechart && self.trafficRange !== 'yesterday' && self.trafficRange !== 'custom') {
@@ -5423,9 +5457,10 @@ return view.extend({
 		this.renderTrendDrawerBody();
 
 		var keyStr = String((item.pt && item.pt.key) || '').trim();
-		var rpcCall = /^\d{4}-\d{2}-\d{2}\s+\d{2}$/.test(keyStr) ? zrpc.callTrafficLive('custom', '', keyStr, keyStr)
-			: (/^\d{4}-\d{2}-\d{2}$/.test(keyStr) ? zrpc.callTrafficLive('day', keyStr, '', '')
-			: zrpc.callTrafficLive(this.trafficRange || 'today', '', this.trafficRange === 'custom' ? (this.customStart || '') : '', this.trafficRange === 'custom' ? (this.customEnd || '') : ''));
+		var wantOpts = { want_1s: this.wants1sSampling() };
+		var rpcCall = /^\d{4}-\d{2}-\d{2}\s+\d{2}$/.test(keyStr) ? zrpc.callTrafficLive('custom', '', keyStr, keyStr, undefined, undefined, wantOpts)
+			: (/^\d{4}-\d{2}-\d{2}$/.test(keyStr) ? zrpc.callTrafficLive('day', keyStr, '', '', undefined, undefined, wantOpts)
+			: zrpc.callTrafficLive(this.trafficRange || 'today', '', this.trafficRange === 'custom' ? (this.customStart || '') : '', this.trafficRange === 'custom' ? (this.customEnd || '') : '', undefined, undefined, wantOpts));
 		safeCall(rpcCall).then(function(res) {
 			if (reqSeq !== self._trendDrawerSeq || !self.trendDrawerEl || !self.trendDrawerEl.classList.contains('is-open')) return;
 			self._trendDrawerData = { idx: clampedIdx, item: item, res: res || {}, loading: false };

@@ -1011,13 +1011,7 @@ impl ZoraDispatcher {
             read_json_typed(&self.state_path("apps.json")).unwrap_or_default();
         let now = now_unix_secs();
         let today = format_local_day(now as i64);
-        let (ledger, _) = crate::app_ledger::load_ledger(
-            &self.tmp_path("zora-appstats.json"),
-            &self.state_path("appstats.json"),
-            &self.tmp_path("zora-devapps.json"),
-            &self.state_path("devapps.json"),
-            &today,
-        );
+        let ledger = self.load_ledger_merged_range(&today, Some(&today), Some(&today));
         let report_day = if ledger.days.contains_key(&today) || ledger.day.is_empty() {
             today.clone()
         } else {
@@ -1151,16 +1145,9 @@ impl ZoraDispatcher {
         let today = format_local_day(now);
         let yday = format_local_day(now - 86_400);
         let policy = read_storage_policy(&self.cfg.state_dir);
-        let hourly_days = crate::state::app_hourly_keep_days(policy.app_days);
+        let hourly_days = self.app_hourly_keep_days(policy.app_days);
         let hourly_cutoff = shift_day(&today, hourly_days.saturating_sub(1) as i64)
             .unwrap_or_else(|| today.clone());
-        let (ledger, _migrated) = crate::app_ledger::load_ledger(
-            &self.tmp_path("zora-appstats.json"),
-            &self.state_path("appstats.json"),
-            &self.tmp_path("zora-devapps.json"),
-            &self.state_path("devapps.json"),
-            &today,
-        );
 
         // Resolve date bounds for today / yesterday / week / custom.
         let effective_range = match range {
@@ -1193,6 +1180,12 @@ impl ZoraDispatcher {
                 requested_hour: false,
             },
         };
+
+        let ledger = self.load_ledger_merged_range(
+            &today,
+            Some(&effective_range.start_day),
+            Some(&effective_range.end_day),
+        );
 
         // A range is hourly-capable only when every selected day either has exact hour
         // buckets or is a fresh (within hourly retention) empty day. Daily-only legacy/folded
@@ -1582,6 +1575,11 @@ impl ZoraDispatcher {
                 avail_set.insert(dk.clone());
             }
         }
+        for dk in self.history_db_distinct_days() {
+            if valid_strict_day(&dk).is_some() {
+                avail_set.insert(dk);
+            }
+        }
         if valid_strict_day(&today).is_some() {
             avail_set.insert(today.clone());
         }
@@ -1735,13 +1733,7 @@ impl ZoraDispatcher {
             stream_find_app_ips(&self.state_path("app_ips.json"), &cname, &canon_app);
 
         let lookup = DeviceLookup::build(self);
-        let (ledger, _) = crate::app_ledger::load_ledger(
-            &self.tmp_path("zora-appstats.json"),
-            &self.state_path("appstats.json"),
-            &self.tmp_path("zora-devapps.json"),
-            &self.state_path("devapps.json"),
-            &today,
-        );
+        let ledger = self.load_ledger_merged_range(&today, None, None);
 
         let mut resolved_ip = req_ip;
         let mut resolved_mac = req_mac.clone();
@@ -2204,13 +2196,14 @@ impl ZoraDispatcher {
         let now_i64 = now as i64;
         let today = format_local_day(now_i64);
         let yday = format_local_day(now_i64 - 86_400);
-        let (ledger, _) = crate::app_ledger::load_ledger(
-            &self.tmp_path("zora-appstats.json"),
-            &self.state_path("appstats.json"),
-            &self.tmp_path("zora-devapps.json"),
-            &self.state_path("devapps.json"),
-            &today,
-        );
+        let week_cutoff = crate::app_ledger::shift_day(&today, 6)
+            .unwrap_or_else(|| today.clone());
+        let (start_day, end_day) = match range {
+            "yesterday" => (yday.as_str(), yday.as_str()),
+            "week" => (week_cutoff.as_str(), today.as_str()),
+            _ => (today.as_str(), today.as_str()),
+        };
+        let ledger = self.load_ledger_merged_range(&today, Some(start_day), Some(end_day));
         let lookup = DeviceLookup::build(self);
 
         let mut resolved_mac = normalize_mac(&param_str(params, "mac", "")).unwrap_or_default();
@@ -2253,8 +2246,6 @@ impl ZoraDispatcher {
         }
 
         let resolved_name = lookup.resolve_display_name(&resolved_ip, &resolved_mac);
-        let week_cutoff = crate::app_ledger::shift_day(&today, 6)
-            .unwrap_or_else(|| today.clone());
         let mut target_days: Vec<String> = Vec::new();
         match range {
             "yesterday" => target_days.push(yday.clone()),
@@ -3820,6 +3811,122 @@ mod tests {
             assert_eq!(r["fallback_daily_only"], false);
             assert_app_dev_conservation(&r);
         }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn test_rpc_appstats_db_merge_no_double_count_and_90d_hourly_range() {
+        let (root, state, tmp) = temp_dirs("db-merge");
+        let now = now_unix_secs();
+        let today = format_local_day(now as i64);
+        let old_day = crate::app_ledger::shift_day(&today, 20).unwrap();
+        let folded_day = crate::app_ledger::shift_day(&today, 100).unwrap();
+        let mac = "aa:bb:cc:dd:ee:01";
+        fs::write(
+            state.join("storage_policy.json"),
+            r#"{"app_days":180}"#,
+        )
+        .unwrap();
+        let appstats = json!({
+            "v": 2, "day": today, "updated": now,
+            "days": {
+                today.clone(): {
+                    "devs": { mac: { "ip": "192.168.1.10", "mac": mac } },
+                    "hours": {
+                        "09": { mac: { "AppA": { "b": 500, "u": 50, "d": 450, "dd": 450, "du": 50, "m": 1 } } },
+                        "10": { mac: { "AppA": { "b": 400, "u": 40, "d": 360, "dd": 360, "du": 40, "m": 1 } } }
+                    }
+                },
+                old_day.clone(): {
+                    "devs": { mac: { "ip": "192.168.1.10", "mac": mac } },
+                    "hours": {
+                        "10": { mac: { "AppA": { "b": 700, "u": 70, "d": 630, "dd": 630, "du": 70, "m": 1 } } },
+                        "15": { mac: { "AppA": { "b": 300, "u": 30, "d": 270, "dd": 270, "du": 30, "m": 1 } } }
+                    }
+                },
+                folded_day.clone(): {
+                    "devs": { mac: { "ip": "192.168.1.10", "mac": mac } },
+                    "hours": {
+                        "09": { mac: { "AppB": { "b": 400, "u": 40, "d": 360, "dd": 360, "du": 40, "m": 1 } } },
+                        "10": { mac: { "AppB": { "b": 600, "u": 60, "d": 540, "dd": 540, "du": 60, "m": 1 } } }
+                    }
+                }
+            },
+            "proxy": {}, "node": {}, "ph": {}, "pdays": {},
+            "_min": { "key": "", "k": 0, "devs": {} }
+        });
+        fs::write(state.join("appstats.json"), appstats.to_string()).unwrap();
+        let disp = make_dispatcher(&state, &tmp).await;
+        // Import creates DB; force checkpoint folds 100-day-old hourly day into daily.
+        disp.flush_history_db(now, true);
+        assert!(state.join("history.db").exists());
+
+        // Simulate hot RAM/tmpfs ledger with updated current hour 10 (1500) while DB has old snapshot 400.
+        let hot = json!({
+            "v": 2, "day": today, "updated": now + 5,
+            "days": {
+                today.clone(): {
+                    "devs": { mac: { "ip": "192.168.1.10", "mac": mac } },
+                    "hours": {
+                        "09": { mac: { "AppA": { "b": 500, "u": 50, "d": 450, "dd": 450, "du": 50, "m": 1 } } },
+                        "10": { mac: { "AppA": { "b": 1500, "u": 150, "d": 1350, "dd": 1350, "du": 150, "m": 1 } } }
+                    }
+                }
+            },
+            "proxy": {}, "node": {}, "ph": {}, "pdays": {},
+            "_min": { "key": "", "k": 0, "devs": {} }
+        });
+        fs::write(tmp.join("zora-appstats.json"), hot.to_string()).unwrap();
+
+        // DB hour 09 + JSON hour 10 override -> 500 + 1500 = 2000 (no double count of hour 10).
+        let today_res = disp.rpc_appstats(&json!({"range": "today"}));
+        assert_eq!(today_res["total_bytes"], json!(2000));
+        assert_eq!(today_res["hourly_available"], json!(true));
+        assert_eq!(today_res["hourly_days"], json!(90));
+        assert_app_dev_conservation(&today_res);
+        let dev = disp.rpc_devapps(&json!({"ip": "192.168.1.10", "range": "today"}));
+        assert_eq!(dev["total_bytes"], json!(2000));
+
+        // Unflushed in-RAM ledger delta must appear immediately without double-counting DB/hot.
+        disp.record_app_flow_deltas(
+            now + 5,
+            &[crate::scheduler::FlowDeltaEvent {
+                dev_ip: "192.168.1.10".to_string(),
+                dst_ip: "1.1.1.1".to_string(),
+                domain: "mem.example".to_string(),
+                app: "AppZ".to_string(),
+                up: 100,
+                dn: 400,
+                is_proxy: false,
+                outbound: String::new(),
+                node: String::new(),
+            }],
+        );
+        let today_mem = disp.rpc_appstats(&json!({"range": "today"}));
+        assert_eq!(today_mem["total_bytes"], json!(2500));
+        assert_app_dev_conservation(&today_mem);
+
+        // 20-day-old hourly day stays queryable with exact hour range.
+        let range = disp.rpc_appstats(&json!({
+            "range": "custom",
+            "start": format!("{old_day} 12"),
+            "end": format!("{old_day} 15")
+        }));
+        assert_eq!(range["hourly_available"], json!(true));
+        assert_eq!(range["fallback_daily_only"], json!(false));
+        assert_eq!(range["total_bytes"], json!(300));
+        assert_app_dev_conservation(&range);
+
+        // 100-day-old day folded losslessly to daily -> honest daily fallback on hour bounds.
+        let folded = disp.rpc_appstats(&json!({
+            "range": "custom",
+            "start": format!("{folded_day} 09"),
+            "end": format!("{folded_day} 10")
+        }));
+        assert_eq!(folded["hourly_available"], json!(false));
+        assert_eq!(folded["fallback_daily_only"], json!(true));
+        assert_eq!(folded["total_bytes"], json!(1000));
+        assert_app_dev_conservation(&folded);
         let _ = fs::remove_dir_all(&root);
     }
 

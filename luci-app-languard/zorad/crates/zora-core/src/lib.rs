@@ -3,6 +3,7 @@
 //! declarative nftables/dnsmasq reconciliation, and pooled Honk HTTP/1.1 client.
 
 pub mod app_ledger;
+pub mod history_db;
 pub mod honk;
 pub mod netlink;
 pub mod params;
@@ -285,6 +286,7 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
                 s("end_at"),
                 s("start_ts"),
                 s("end_ts"),
+                s("want_1s"),
             ],
         ),
         MethodSpec::new("liveflows", vec![s("limit"), s("mode"), s("ip")]),

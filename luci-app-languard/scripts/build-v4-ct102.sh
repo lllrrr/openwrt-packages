@@ -185,6 +185,8 @@ run_container_build() {
 
                 # 3. Build static x86_64-unknown-linux-musl binary
                 echo \"==> Building binary (profile=\${BUILD_PROFILE}, target=x86_64-unknown-linux-musl)\"
+                export CC_x86_64_unknown_linux_musl=musl-gcc
+                export AR_x86_64_unknown_linux_musl=ar
                 cargo build --profile \"\${BUILD_PROFILE}\" --target x86_64-unknown-linux-musl --bin zorad
 
                 # 4. Install stripped artifact, verify static linking, and emit checksum

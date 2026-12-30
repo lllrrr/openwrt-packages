@@ -19,7 +19,7 @@ use crate::state::{
 };
 
 pub const APP_LEDGER_VERSION: u32 = 2;
-pub const APP_LEDGER_HOURLY_MAX_DAYS: usize = 7;
+pub const APP_LEDGER_HOURLY_MAX_DAYS: usize = 90;
 
 pub fn is_zero_u64(v: &u64) -> bool {
     *v == 0

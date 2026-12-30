@@ -97,10 +97,21 @@ function declareMap(defs) {
 
 var rpcApi = declareMap(RPC_DEFS);
 var _callTrafficLive = rpc.declare({ object: 'zora.core', method: 'trafficlive', params: ['range', 'day', 'start_at', 'end_at', 'start_ts', 'end_ts'] });
-function callTrafficLive(range, a, b) {
-	if (arguments.length === 3 || (arguments.length === 2 && range !== 'day'))
-		return _callTrafficLive(range, undefined, undefined, undefined, a, b);
-	return _callTrafficLive.apply(null, arguments);
+var _callTrafficLiveV4 = rpc.declare({ object: 'zora.core', method: 'trafficlive', params: ['range', 'day', 'start_at', 'end_at', 'start_ts', 'end_ts', 'want_1s'] });
+function callTrafficLive() {
+	var args = Array.prototype.slice.call(arguments), opts = null;
+	if (args.length && args[args.length - 1] && typeof args[args.length - 1] === 'object') opts = args.pop();
+	var base;
+	if (args.length === 3 || (args.length === 2 && args[0] !== 'day'))
+		base = [args[0], undefined, undefined, undefined, args[1], args[2]];
+	else base = args.slice();
+	while (base.length && base[base.length - 1] === undefined) base.pop();
+	if (opts && opts.want_1s) {
+		var full = base.slice();
+		while (full.length < 6) full.push(undefined);
+		return _callTrafficLiveV4.apply(null, full.concat(['1']));
+	}
+	return _callTrafficLive.apply(null, base);
 }
 var _callDnsLog = rpc.declare({ object: 'zora.core', method: 'dnslog', params: ['q', 'client', 'status', 'qtype', 'offset', 'limit'] });
 function callDnsLog(opts) {
@@ -318,8 +329,9 @@ function normalizeBentoLayout(parsed) {
 }
 
 var _remotePrefsCache = {}, _remotePrefsUpdatedAt = 0, _prefsSyncTimer = null;
+var _live1sSupported = false;
 var REMOTE_CADENCE_SPEC = {
-	poll_sec: { tiers: [1, 2, 5], def: 2 },
+	poll_sec: { tiers: [1, 2, 5, 10], def: 2 },
 	slow_poll_sec: { tiers: [5, 15, 30], def: 15 },
 	dns_poll_sec: { tiers: [0, 1, 3, 10], def: 3 },
 	history_poll_sec: { tiers: [5, 15, 30], def: 15 },
@@ -384,9 +396,10 @@ function hydrateRemotePrefs() {
 		if (newer) {
 			if (p.poll_sec !== undefined && p.poll_sec !== null && p.poll_sec !== '') {
 				var pp = Number(p.poll_sec);
-				var ppNorm = (pp === 2 || pp === 5 || pp === 10) ? pp : 2;
+				var ppNorm = (pp === 1 || pp === 2 || pp === 5 || pp === 10) ? pp : 2;
 				_remotePrefsCache.poll_sec = ppNorm; p.poll_sec = ppNorm;
-				if (ppNorm !== getPollIntervalSec()) setPollIntervalSec(ppNorm, true);
+				if (ppNorm !== readCadenceSec(POLL_STORAGE_KEY, [1, 2, 5, 10], 2))
+					writeCadenceSec(POLL_STORAGE_KEY, 'poll_sec', [1, 2, 5, 10], 2, ppNorm, true);
 			}
 			if (p.slow_poll_sec !== undefined && p.slow_poll_sec !== null && p.slow_poll_sec !== '') {
 				var sp = Number(p.slow_poll_sec);
@@ -506,8 +519,24 @@ function writeCadenceSec(storageKey, prefKey, allowed, fallback, sec, skipRemote
 	}
 	return v;
 }
-function getPollIntervalSec() { return readCadenceSec(POLL_STORAGE_KEY, [2, 5, 10], 2); }
-function setPollIntervalSec(sec, skipRemote) { return writeCadenceSec(POLL_STORAGE_KEY, 'poll_sec', [2, 5, 10], 2, sec, skipRemote); }
+function setLive1sSupport(flag) {
+	_live1sSupported = !!flag;
+	if (!_live1sSupported) {
+		try {
+			if (Number(localStorage.getItem(POLL_STORAGE_KEY)) === 1) localStorage.setItem(POLL_STORAGE_KEY, '2');
+		} catch (e) {}
+	}
+}
+function supports1sSampling() { return _live1sSupported; }
+function getPollIntervalSec() {
+	var raw = readCadenceSec(POLL_STORAGE_KEY, [1, 2, 5, 10], 2);
+	return (raw === 1 && !_live1sSupported) ? 2 : raw;
+}
+function setPollIntervalSec(sec, skipRemote) {
+	var n = Number(sec);
+	if (n === 1 && !_live1sSupported) n = 2;
+	return writeCadenceSec(POLL_STORAGE_KEY, 'poll_sec', [1, 2, 5, 10], 2, n, skipRemote);
+}
 function getSlowPollIntervalSec() { return readCadenceSec(SLOW_POLL_STORAGE_KEY, [5, 15, 30], 15); }
 function setSlowPollIntervalSec(sec, skipRemote) { return writeCadenceSec(SLOW_POLL_STORAGE_KEY, 'slow_poll_sec', [5, 15, 30], 15, sec, skipRemote); }
 function getDnsPollSec() { return readCadenceSec(DNS_POLL_STORAGE_KEY, [0, 1, 3, 10], 3); }
@@ -830,6 +859,7 @@ var extras = {
 	hydrateRemotePrefs: hydrateRemotePrefs, syncRemotePrefs: syncRemotePrefs,
 	loadBentoLayout: loadBentoLayout, saveBentoLayout: saveBentoLayout, resetBentoLayout: resetBentoLayout,
 	getPollIntervalSec: getPollIntervalSec, setPollIntervalSec: setPollIntervalSec,
+	setLive1sSupport: setLive1sSupport, supports1sSampling: supports1sSampling,
 	getSlowPollIntervalSec: getSlowPollIntervalSec, setSlowPollIntervalSec: setSlowPollIntervalSec,
 	getDnsPollSec: getDnsPollSec, setDnsPollSec: setDnsPollSec,
 	getHistoryPollSec: getHistoryPollSec, setHistoryPollSec: setHistoryPollSec,

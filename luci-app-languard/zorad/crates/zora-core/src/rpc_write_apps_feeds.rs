@@ -3016,6 +3016,11 @@ impl ZoraDispatcher {
             }
             Ok(((), ch))
         });
+        for (old, new) in rename_map {
+            if old != new {
+                self.history_rename_app(old, new);
+            }
+        }
         // 2. app_ips.json
         let ips_path = self.state_path("app_ips.json");
         if ips_path.exists() {
@@ -3195,6 +3200,7 @@ impl ZoraDispatcher {
                 let ch = ledger.delete_app(&del_name);
                 Ok(((), ch))
             });
+            self.history_delete_app(&del_name);
         }
 
         append_evlog(
@@ -3515,8 +3521,9 @@ impl ZoraDispatcher {
         };
 
         doc.insert("apps".to_string(), Value::Array(apps));
+        let mut preset_renames = HashMap::new();
         if is_curated {
-            let _ = seed_presets_in_doc(&mut doc);
+            preset_renames = seed_presets_in_doc(&mut doc);
         } else {
             normalize_apps_doc(&mut doc);
         }
@@ -3538,6 +3545,7 @@ impl ZoraDispatcher {
             return err_resp(e);
         }
         self.invalidate_path(&apps_path);
+        self.migrate_renamed_app_files(&preset_renames);
 
         append_evlog(
             &self.cfg.tmp_dir,
@@ -5471,4 +5479,127 @@ game.example.gg\tBetaGame\t2
             "reconcile_zora_block should remove 90-zora-block.nft when all blocks are cleared"
         );
     }
+    #[tokio::test]
+    async fn test_appseed_rename_and_appdel_sync_history_db_no_ghost_resurrection() {
+        let env = TestEnv::new("db_app_lifecycle");
+        let now = now_unix_secs();
+        let today = format_local_day(now as i64);
+        let mac = "aa:bb:cc:dd:ee:01";
+        let row = |b: u64| json!({ "b": b, "u": b / 10, "d": b - b / 10, "dd": b - b / 10, "du": b / 10, "pd": 0, "pu": 0, "m": 1 });
+        write_json_atomic(
+            &env.state.join("apps.json"),
+            &json!({
+                "seq": 2,
+                "apps": [
+                    { "id": 1, "name": "GhostCustom", "class": "other", "sigs": [{ "host": "ghost.example" }] },
+                    { "id": 2, "name": "wechat", "class": "social", "sigs": [{ "host": "wechat.com" }] }
+                ]
+            }),
+            0o644,
+        )
+        .unwrap();
+        write_json_atomic(
+            &env.state.join("appstats.json"),
+            &json!({
+                "v": 2, "day": today, "updated": now,
+                "days": {
+                    today.clone(): {
+                        "devs": { mac: { "ip": "192.168.1.10", "mac": mac } },
+                        "hours": {
+                            "09": { mac: {
+                                "GhostCustom": row(700),
+                                "wechat": row(1000),
+                                "微信": row(2000)
+                            } }
+                        },
+                        "lasts": { mac: { "GhostCustom": now, "wechat": now, "微信": now } }
+                    }
+                },
+                "proxy": {}, "node": {}, "ph": {}, "pdays": {},
+                "_min": { "key": "", "k": 0, "devs": {} }
+            }),
+            0o644,
+        )
+        .unwrap();
+
+        let disp = env.dispatcher(false).await;
+        // Import created history.db with all three rows (wechat + 微信 collision).
+        assert!(env.state.join("history.db").exists());
+
+        // appseed renames custom alias "wechat" -> preset "微信", merging old+new in RAM/JSON/DB.
+        assert_eq!(disp.rpc_appseed()["success"], true);
+        let app_res = disp.rpc_appstats(&json!({"range": "today"}));
+        assert_eq!(app_res["total_bytes"], json!(3700));
+        let app_names: Vec<&str> = app_res["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a["name"].as_str())
+            .collect();
+        assert!(!app_names.contains(&"wechat"), "old rename must not resurrect from DB");
+        let wechat = app_res["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == "微信")
+            .unwrap();
+        assert_eq!(wechat["bytes"], json!(3000));
+        let dev_res = disp.rpc_devapps(&json!({"ip": "192.168.1.10", "range": "today"}));
+        assert_eq!(dev_res["total_bytes"], json!(3700));
+        assert!(!dev_res["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["name"] == "wechat"));
+        let sum_apps: u64 = app_res["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["bytes"].as_u64().unwrap())
+            .sum();
+        let sum_dev: u64 = app_res["dev"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["bytes"].as_u64().unwrap())
+            .sum();
+        assert_eq!(sum_apps, 3700);
+        assert_eq!(sum_dev, sum_apps);
+
+        // appdel removes GhostCustom from RAM/JSON/DB; no resurrection on reads or after checkpoint.
+        let del = disp.rpc_appdel(&json!({"name": "GhostCustom", "confirm": "yes"}));
+        assert_eq!(del["success"], true);
+        let after_del = disp.rpc_appstats(&json!({"range": "today"}));
+        assert_eq!(after_del["total_bytes"], json!(3000));
+        assert!(!after_del["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["name"] == "GhostCustom"));
+        let dev_del = disp.rpc_devapps(&json!({"ip": "192.168.1.10", "range": "today"}));
+        assert_eq!(dev_del["total_bytes"], json!(3000));
+
+        disp.flush_history_db(now, true);
+        let after_ckpt = disp.rpc_appstats(&json!({"range": "today"}));
+        assert_eq!(after_ckpt["total_bytes"], json!(3000));
+        assert!(!after_ckpt["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["name"] == "GhostCustom"));
+        let dev_ckpt = disp.rpc_devapps(&json!({"ip": "192.168.1.10", "range": "today"}));
+        assert_eq!(dev_ckpt["total_bytes"], json!(3000));
+        {
+            let guard = disp.history_db.lock().unwrap();
+            let db = guard.as_ref().unwrap();
+            let db_ledger = db.load_app_ledger_range(Some(&today), Some(&today));
+            let day = &db_ledger.days[&today];
+            let apps = day.app_rows();
+            assert!(!apps.contains_key("wechat"));
+            assert!(!apps.contains_key("GhostCustom"));
+            assert_eq!(apps["微信"].b, 3000);
+            assert!(!day.lasts[mac].contains_key("GhostCustom"));
+        }
+    }
+
 }

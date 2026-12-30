@@ -2412,6 +2412,7 @@ impl ZoraDispatcher {
 
         let appstat = sd.join("appstats.json");
         let appips = sd.join("app_ips.json");
+        let history_db_flash = crate::history_db::history_db_paths(sd);
 
         let traffic_flash = vec![sd.join("traffic_history.json"), sd.join("traffic_mins.json")];
         let traffic_tmpfs = vec![
@@ -2587,6 +2588,31 @@ impl ZoraDispatcher {
             Some(&presence_flash),
             Some(&presence_tmpfs),
             format!("25h slots · 300 events · {}d offline", pol.presence_days),
+            None,
+            false,
+            &mut seen_flash,
+            &mut seen_tmpfs,
+        );
+
+        // 5b. history_db (SQLite WAL long-term history: main + -wal + -shm)
+        push_item(
+            &mut items,
+            "history_db",
+            "flash",
+            Some(&history_db_flash),
+            None,
+            format!(
+                "{}d(1m) · {}d(1h) · {}d(1d) · {}d apps ({}d hourly) · {}d events",
+                pol.traffic_1m_days,
+                pol.traffic_1h_days,
+                pol.traffic_1d_days,
+                pol.app_days,
+                crate::state::app_hourly_keep_days_with_sqlite(
+                    pol.app_days,
+                    self.history_db_active()
+                ),
+                pol.presence_days
+            ),
             None,
             false,
             &mut seen_flash,
@@ -5274,7 +5300,8 @@ mod tests {
         assert_eq!(res["ok"], true);
         assert_eq!(res["running"], true);
 
-        let expected_flash = appstats_json.len() as u64 + 11 + 2; // appstats + traffic_history + fakeip
+        let db_bytes = crate::history_db::db_total_bytes(&state_dir.join(crate::history_db::HISTORY_DB_FILE));
+        let expected_flash = appstats_json.len() as u64 + 11 + 2 + db_bytes; // appstats + traffic_history + fakeip + history.db
         assert_eq!(res["flash_total_bytes"].as_u64().unwrap(), expected_flash);
         assert_eq!(res["tmpfs_total_bytes"].as_u64().unwrap(), 9);
 
@@ -5362,9 +5389,10 @@ mod tests {
         assert_eq!(res["success"], true);
         assert_eq!(res["policy"]["dns_log_max_rows"], 1200);
         assert_eq!(res["policy"]["flow_log_max_rows"], 3500);
+        let db_bytes = crate::history_db::db_total_bytes(&state_dir.join(crate::history_db::HISTORY_DB_FILE));
         assert_eq!(
             res["flash_total_bytes"].as_u64().unwrap(),
-            dns_flash_sz + flow_flash_sz
+            dns_flash_sz + flow_flash_sz + db_bytes
         );
         assert_eq!(
             res["tmpfs_total_bytes"].as_u64().unwrap(),
@@ -5692,8 +5720,8 @@ mod tests {
         )
         .unwrap();
 
-        let before = snapshot_tree(&state_dir);
         let d = build_dispatcher(&state_dir, &tmp_dir).await;
+        let before = snapshot_tree(&state_dir);
         let res = d.rpc_adguardstatus();
         let after = snapshot_tree(&state_dir);
 
@@ -6180,7 +6208,8 @@ mod tests {
         let flow_item = items.iter().find(|i| i["id"] == "flow_log").unwrap();
         assert_eq!(dns_item["flash_bytes"], 42);
         assert_eq!(flow_item["flash_bytes"], 77);
-        assert_eq!(res["flash_total_bytes"], 42 + 77);
+        let db_bytes = crate::history_db::db_total_bytes(&state_dir.join(crate::history_db::HISTORY_DB_FILE));
+        assert_eq!(res["flash_total_bytes"], 42 + 77 + db_bytes);
 
         let ev = d.rpc_evloglist(&json!({"source": "auth"}));
         let ev_items = ev["entries"].as_array().unwrap();

@@ -30,6 +30,16 @@ pub const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
 pub fn app_hourly_keep_days(app_days: u64) -> usize {
     app_days.clamp(1, 7) as usize
 }
+
+/// Effective hourly retention when the v4 SQLite history engine is active.
+/// Lifts the legacy 7-day cap up to 90 days; older days fold losslessly to daily.
+pub fn app_hourly_keep_days_with_sqlite(app_days: u64, sqlite_active: bool) -> usize {
+    if sqlite_active {
+        app_days.clamp(1, 90) as usize
+    } else {
+        app_hourly_keep_days(app_days)
+    }
+}
 /// Buffer size for streaming typed JSON reads (never loads multi-MB files into a single `String`).
 const STREAM_BUF_BYTES: usize = 16 * 1024;
 /// Cap on non-feed recent entries retained inside `BlockedIpsSummary` (for `ingressradar`).
@@ -256,12 +266,21 @@ macro_rules! ignore_json_map {
 
 /// Wrapper that deserializes a JSON object into `Some(T)` and skips any non-object value
 /// (`null`, bool, number, string, array) with zero heap allocation into `None`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MaybeObj<T>(pub Option<T>);
 
 impl<T> Default for MaybeObj<T> {
     fn default() -> Self {
         Self(None)
+    }
+}
+
+impl<T: Serialize> Serialize for MaybeObj<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match &self.0 {
+            Some(v) => v.serialize(serializer),
+            None => serializer.serialize_none(),
+        }
     }
 }
 
@@ -707,6 +726,177 @@ pub fn de_bool_map_or_empty<'de, D: Deserializer<'de>>(
     de: D,
 ) -> Result<HashMap<String, bool>, D::Error> {
     de.deserialize_any(BoolMapVisitor)
+}
+
+// ---------- Pure-RAM Honk/Conntrack/Traffic Hot-Path State ----------
+
+/// Incremental per-flow byte baseline retained in RAM (never persisted to tmpfs).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct SeenFlowBytes {
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub u: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub d: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub t: u64,
+}
+
+/// WAN interface byte counter baseline retained in RAM.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct TrafficBaseline {
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub rx: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub tx: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub ts: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct TrafficBpsSlim {
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub du: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub dd: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub pu: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub pd: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct TrafficRingSampleSlim {
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub ts: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_opt_number"
+    )]
+    pub dt: Option<serde_json::Number>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_opt_u64_lenient"
+    )]
+    pub dt_ms: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_opt_u64_lenient"
+    )]
+    pub dn: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_opt_u64_lenient"
+    )]
+    pub up: Option<u64>,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub dd: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub du: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub pd: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub pu: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_opt_u64_lenient"
+    )]
+    pub bdd: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_opt_u64_lenient"
+    )]
+    pub bdu: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_opt_u64_lenient"
+    )]
+    pub bpd: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_opt_u64_lenient"
+    )]
+    pub bpu: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct LenientU64(pub u64);
+
+impl<'de> Deserialize<'de> for LenientU64 {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        de_u64_lenient(de).map(Self)
+    }
+}
+
+impl Serialize for LenientU64 {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(self.0)
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct TrafficLiveSlim {
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub ts: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub dt: u64,
+    #[serde(default, deserialize_with = "de_u64_lenient")]
+    pub dt_ms: u64,
+    #[serde(default, deserialize_with = "de_map_or_empty")]
+    pub bps: HashMap<String, MaybeObj<TrafficBpsSlim>>,
+    #[serde(default, deserialize_with = "de_u64_map_or_empty")]
+    pub conns: HashMap<String, u64>,
+    #[serde(default, deserialize_with = "de_opt_map")]
+    pub direct_conns: Option<HashMap<String, LenientU64>>,
+    #[serde(default, deserialize_with = "de_opt_map")]
+    pub proxy_conns: Option<HashMap<String, LenientU64>>,
+    #[serde(default, deserialize_with = "de_bool_map_or_empty")]
+    pub capped: HashMap<String, bool>,
+    #[serde(default, deserialize_with = "de_vec_or_empty")]
+    pub ring: Vec<TrafficRingSampleSlim>,
+}
+
+impl TrafficLiveSlim {
+    /// Validate a disk-seeded live snapshot against the same 120s freshness guard used
+    /// on startup and normalize legacy `dt`/`dt_ms` units.
+    pub(crate) fn normalize_fresh_seed(mut self, now_sec: u64) -> Option<Self> {
+        if self.ts == 0 || now_sec.saturating_sub(self.ts) > 120 {
+            return None;
+        }
+        if self.dt_ms == 0 {
+            self.dt_ms = self.dt.max(1).saturating_mul(1000);
+        }
+        if self.dt == 0 && self.dt_ms > 0 {
+            self.dt = ((self.dt_ms + 500) / 1000).max(1);
+        }
+        Some(self)
+    }
+}
+
+/// In-process RAM state for the `honkpoll` hot path. All incremental flow baselines,
+/// WAN counters, live rates, and the live ring live here; only throttled snapshots
+/// of `live` are mirrored to `/tmp/zora-traffic-live.json` for external inspectors.
+#[derive(Debug, Default)]
+pub(crate) struct TrafficRamState {
+    pub seen: HashMap<String, SeenFlowBytes>,
+    pub ct: HashMap<String, SeenFlowBytes>,
+    pub wan: Option<TrafficBaseline>,
+    pub live: TrafficLiveSlim,
+    /// Monotonic milliseconds of the previous sample (None after cold/disk seeding).
+    pub last_sample_ms: Option<u64>,
+    /// Monotonic milliseconds of the last throttled live snapshot write.
+    pub last_live_snapshot_write_ms: u64,
+    /// Bumped on every accepted sample so cached trafficlive snapshots refresh truthfully.
+    pub generation: u64,
+    /// Bumped only by `trafficreset` so in-flight honkpoll samples can discard safely.
+    pub reset_epoch: u64,
 }
 
 struct Maybe4Way(Option<[u64; 4]>);

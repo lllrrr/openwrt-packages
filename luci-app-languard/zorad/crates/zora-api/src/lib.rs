@@ -6,7 +6,7 @@ use std::fmt;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{broadcast, watch};
 
@@ -60,6 +60,12 @@ pub trait RpcDispatcher: Send + Sync {
         params: serde_json::Value,
     ) -> Result<serde_json::Value, RpcDispatchError>;
     async fn ws_snapshot(&self) -> serde_json::Value;
+    /// Optional hint that a live subscriber currently wants 1s sampling (no-op by default).
+    fn note_live_demand(&self, _want_1s: bool) {}
+    /// Whether the dispatcher currently has an active 1s live subscriber demand.
+    fn wants_1s_broadcast(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -117,12 +123,14 @@ where
     let pub_dispatcher = Arc::clone(&dispatcher);
     let pub_tx = ws_tx;
     let pub_latest = Arc::clone(&state.latest_ws_tick);
-    let interval_ms = cfg.ws_broadcast_interval_ms.max(100);
+    let base_interval_ms = cfg.ws_broadcast_interval_ms.max(100);
+    let wake_ms = base_interval_ms.min(1_000);
 
     let publisher = tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_millis(interval_ms));
+        let mut ticker = tokio::time::interval(Duration::from_millis(wake_ms));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut seq: u64 = 0;
+        let mut last_broadcast: Option<Instant> = None;
         loop {
             tokio::select! {
                 changed = stop_rx.changed() => {
@@ -133,8 +141,20 @@ where
                 _ = ticker.tick() => {
                     // Zero wasted CPU when no WebSocket client is connected.
                     if pub_tx.receiver_count() == 0 {
+                        last_broadcast = None;
                         continue;
                     }
+                    let desired_ms = if pub_dispatcher.wants_1s_broadcast() {
+                        base_interval_ms.min(1_000)
+                    } else {
+                        base_interval_ms
+                    };
+                    let due = last_broadcast
+                        .is_none_or(|t| t.elapsed() >= Duration::from_millis(desired_ms.saturating_sub(15)));
+                    if !due {
+                        continue;
+                    }
+                    last_broadcast = Some(Instant::now());
                     seq += 1;
                     let snapshot = Arc::new(pub_dispatcher.ws_snapshot().await);
                     let tick = WsBroadcastTick { seq, snapshot };

@@ -210,6 +210,14 @@ impl SliceLatency {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct TickSnapshot {
     pub ts: u64,
+    /// Actual sample interval in milliseconds (0 => legacy default 2s).
+    #[serde(default)]
+    pub dt_ms: u64,
+    /// Exact raw bytes observed in this interval (used for lossless rollups when dt_ms > 0).
+    #[serde(default)]
+    pub dn_bytes: u64,
+    #[serde(default)]
+    pub up_bytes: u64,
     pub dn_bps: u64,
     pub up_bps: u64,
     pub clients: Vec<SliceClient>,
@@ -368,6 +376,8 @@ struct MinuteAccumulator {
     ts: u64,
     bucket_sec: u32,
     last_ts: u64,
+    last_tick_ms: u64,
+    explicit_elapsed_ms: u64,
     samples: u32,
     dn_bytes: u64,
     up_bytes: u64,
@@ -389,6 +399,8 @@ impl MinuteAccumulator {
             ts: bucket_ts,
             bucket_sec: bucket_sec.max(1),
             last_ts: bucket_ts,
+            last_tick_ms: 0,
+            explicit_elapsed_ms: 0,
             samples: 0,
             dn_bytes: 0,
             up_bytes: 0,
@@ -406,15 +418,35 @@ impl MinuteAccumulator {
     }
 
     fn feed(&mut self, snap: &TickSnapshot, latency: Option<SliceLatency>, max_flows: usize) {
-        let tick_sec = TICK_INTERVAL_SEC as u128;
+        let tick_ms = if snap.dt_ms > 0 {
+            snap.dt_ms as u128
+        } else {
+            (TICK_INTERVAL_SEC as u128) * 1000
+        };
+        let scale = |bps: u64| -> u128 { (bps as u128).saturating_mul(tick_ms) / 1000 };
+        let tick_ms_u64 = tick_ms.min(u64::MAX as u128) as u64;
+        self.last_tick_ms = tick_ms_u64;
+        if snap.dt_ms > 0 {
+            self.explicit_elapsed_ms = self.explicit_elapsed_ms.saturating_add(tick_ms_u64);
+        }
         self.samples = self.samples.saturating_add(1);
         self.last_ts = self.last_ts.max(snap.ts);
+        let total_dn = if snap.dt_ms > 0 {
+            snap.dn_bytes as u128
+        } else {
+            snap.dn_bps as u128 * (TICK_INTERVAL_SEC as u128)
+        };
+        let total_up = if snap.dt_ms > 0 {
+            snap.up_bytes as u128
+        } else {
+            snap.up_bps as u128 * (TICK_INTERVAL_SEC as u128)
+        };
         self.dn_bytes = self
             .dn_bytes
-            .saturating_add(snap.dn_bps.saturating_mul(TICK_INTERVAL_SEC));
+            .saturating_add(total_dn.min(u64::MAX as u128) as u64);
         self.up_bytes = self
             .up_bytes
-            .saturating_add(snap.up_bps.saturating_mul(TICK_INTERVAL_SEC));
+            .saturating_add(total_up.min(u64::MAX as u128) as u64);
         self.max_tick_clients = self
             .max_tick_clients
             .max(snap.total_clients.max(snap.clients.len()));
@@ -436,19 +468,19 @@ impl MinuteAccumulator {
             }
             acc.total_bytes = acc
                 .total_bytes
-                .saturating_add((c.total_bps as u128).saturating_mul(tick_sec));
+                .saturating_add(scale(c.total_bps));
             acc.direct_bytes = acc
                 .direct_bytes
-                .saturating_add((c.direct_bps as u128).saturating_mul(tick_sec));
+                .saturating_add(scale(c.direct_bps));
             acc.proxy_bytes = acc
                 .proxy_bytes
-                .saturating_add((c.proxy_bps as u128).saturating_mul(tick_sec));
+                .saturating_add(scale(c.proxy_bps));
             acc.dn_bytes = acc
                 .dn_bytes
-                .saturating_add((c.dn_bps as u128).saturating_mul(tick_sec));
+                .saturating_add(scale(c.dn_bps));
             acc.up_bytes = acc
                 .up_bytes
-                .saturating_add((c.up_bps as u128).saturating_mul(tick_sec));
+                .saturating_add(scale(c.up_bps));
             acc.bytes = acc.bytes.saturating_add(c.bytes);
             for a in &c.apps {
                 let aacc = acc.apps.entry(a.app.clone()).or_default();
@@ -457,19 +489,19 @@ impl MinuteAccumulator {
                 }
                 aacc.dn_bytes = aacc
                     .dn_bytes
-                    .saturating_add((a.dn_bps as u128).saturating_mul(tick_sec));
+                    .saturating_add(scale(a.dn_bps));
                 aacc.up_bytes = aacc
                     .up_bytes
-                    .saturating_add((a.up_bps as u128).saturating_mul(tick_sec));
+                    .saturating_add(scale(a.up_bps));
                 aacc.total_bytes = aacc
                     .total_bytes
-                    .saturating_add((a.total_bps as u128).saturating_mul(tick_sec));
+                    .saturating_add(scale(a.total_bps));
                 aacc.direct_bytes = aacc
                     .direct_bytes
-                    .saturating_add((a.direct_bps as u128).saturating_mul(tick_sec));
+                    .saturating_add(scale(a.direct_bps));
                 aacc.proxy_bytes = aacc
                     .proxy_bytes
-                    .saturating_add((a.proxy_bps as u128).saturating_mul(tick_sec));
+                    .saturating_add(scale(a.proxy_bps));
                 aacc.bytes = aacc.bytes.saturating_add(a.bytes);
                 aacc.is_direct |= a.is_direct;
                 aacc.is_proxy |= a.is_proxy;
@@ -488,7 +520,7 @@ impl MinuteAccumulator {
             }
             acc.total_bytes = acc
                 .total_bytes
-                .saturating_add((a.total_bps as u128).saturating_mul(tick_sec));
+                .saturating_add(scale(a.total_bps));
         }
 
         let flow_acc_cap = max_flows.saturating_mul(6).max(300);
@@ -508,10 +540,10 @@ impl MinuteAccumulator {
             acc.is_final |= f.is_final;
             acc.dn_bytes = acc
                 .dn_bytes
-                .saturating_add((f.dn_bps as u128).saturating_mul(tick_sec));
+                .saturating_add(scale(f.dn_bps));
             acc.up_bytes = acc
                 .up_bytes
-                .saturating_add((f.up_bps as u128).saturating_mul(tick_sec));
+                .saturating_add(scale(f.up_bps));
             acc.bytes = acc.bytes.saturating_add(f.bytes);
         }
 
@@ -524,12 +556,19 @@ impl MinuteAccumulator {
         let bsec = self.bucket_sec.max(1) as u64;
         let elapsed_sec: u64 = if sealed {
             bsec
+        } else if self.explicit_elapsed_ms > 0 {
+            self.explicit_elapsed_ms.div_ceil(1000).clamp(1, bsec)
         } else {
-            self.last_ts
+            let last_ms = self
+                .last_tick_ms
+                .max(TICK_INTERVAL_SEC * 1000);
+            let elapsed_ms = self
+                .last_ts
                 .saturating_sub(self.ts)
-                .saturating_add(TICK_INTERVAL_SEC)
-                .max((self.samples as u64).saturating_mul(TICK_INTERVAL_SEC))
-                .clamp(TICK_INTERVAL_SEC, bsec)
+                .saturating_mul(1000)
+                .saturating_add(last_ms)
+                .max((self.samples as u64).saturating_mul(last_ms));
+            elapsed_ms.div_ceil(1000).clamp(1, bsec)
         };
         let div = elapsed_sec as u128;
         let total_clients = self
@@ -1688,9 +1727,257 @@ fn stratified_truncate_flows(
 /// Empty frames are skipped; duplicate / <2s ticks coalesce by replacing the last frame.
 pub fn record_tick_snapshot_with_limits(
     ring: &mut VecDeque<TickSnapshot>,
+    snap: TickSnapshot,
+    max_frames: usize,
+    max_flows: usize,
+) {
+    record_tick_snapshot_with_limits_and_window(ring, snap, max_frames, max_flows, 0);
+}
+
+/// Merge two ticks that landed in the same wall-clock second (`prev.ts == cur.ts`)
+/// without losing delta bytes or per-client/app/flow visibility.
+fn merge_same_second_snapshot(prev: TickSnapshot, cur: TickSnapshot) -> TickSnapshot {
+    let prev_dt = if prev.dt_ms > 0 {
+        prev.dt_ms
+    } else {
+        TICK_INTERVAL_SEC.saturating_mul(1000)
+    };
+    let cur_dt = if cur.dt_ms > 0 {
+        cur.dt_ms
+    } else {
+        TICK_INTERVAL_SEC.saturating_mul(1000)
+    };
+    let combined_dt = prev_dt.saturating_add(cur_dt).max(1);
+    let prev_dn = if prev.dt_ms > 0 || prev.dn_bytes > 0 {
+        prev.dn_bytes
+    } else {
+        prev.dn_bps.saturating_mul(TICK_INTERVAL_SEC)
+    };
+    let prev_up = if prev.dt_ms > 0 || prev.up_bytes > 0 {
+        prev.up_bytes
+    } else {
+        prev.up_bps.saturating_mul(TICK_INTERVAL_SEC)
+    };
+    let cur_dn = if cur.dt_ms > 0 || cur.dn_bytes > 0 {
+        cur.dn_bytes
+    } else {
+        cur.dn_bps.saturating_mul(TICK_INTERVAL_SEC)
+    };
+    let cur_up = if cur.dt_ms > 0 || cur.up_bytes > 0 {
+        cur.up_bytes
+    } else {
+        cur.up_bps.saturating_mul(TICK_INTERVAL_SEC)
+    };
+    let dn_bytes = prev_dn.saturating_add(cur_dn);
+    let up_bytes = prev_up.saturating_add(cur_up);
+    let bytes_to_bps = |bytes: u64| -> u64 {
+        ((bytes as u128).saturating_mul(1000) / (combined_dt as u128)).min(u64::MAX as u128) as u64
+    };
+    let weighted_to_bps = |weighted: u128| -> u64 {
+        (weighted / (combined_dt as u128)).min(u64::MAX as u128) as u64
+    };
+
+    #[derive(Default)]
+    struct MergedClientApp {
+        class: String,
+        dn_w: u128,
+        up_w: u128,
+        total_w: u128,
+        direct_w: u128,
+        proxy_w: u128,
+        bytes: u64,
+        is_direct: bool,
+        is_proxy: bool,
+        flows: u32,
+    }
+    #[derive(Default)]
+    struct MergedClient {
+        name: String,
+        total_w: u128,
+        direct_w: u128,
+        proxy_w: u128,
+        dn_w: u128,
+        up_w: u128,
+        bytes: u64,
+        apps: HashMap<String, MergedClientApp>,
+    }
+    let mut clients_map: HashMap<String, MergedClient> =
+        HashMap::with_capacity(prev.clients.len() + cur.clients.len());
+    for (clients, dt) in [(prev.clients, prev_dt as u128), (cur.clients, cur_dt as u128)] {
+        for c in clients {
+            let entry = clients_map.entry(c.ip).or_default();
+            if entry.name.trim().is_empty() && !c.name.trim().is_empty() {
+                entry.name = c.name;
+            }
+            entry.total_w = entry
+                .total_w
+                .saturating_add((c.total_bps as u128).saturating_mul(dt));
+            entry.direct_w = entry
+                .direct_w
+                .saturating_add((c.direct_bps as u128).saturating_mul(dt));
+            entry.proxy_w = entry
+                .proxy_w
+                .saturating_add((c.proxy_bps as u128).saturating_mul(dt));
+            entry.dn_w = entry
+                .dn_w
+                .saturating_add((c.dn_bps as u128).saturating_mul(dt));
+            entry.up_w = entry
+                .up_w
+                .saturating_add((c.up_bps as u128).saturating_mul(dt));
+            entry.bytes = entry.bytes.saturating_add(c.bytes);
+            for a in c.apps {
+                let aentry = entry.apps.entry(a.app).or_default();
+                if aentry.class.is_empty() || (aentry.class == "other" && !a.class.is_empty()) {
+                    aentry.class = a.class;
+                }
+                aentry.dn_w = aentry
+                    .dn_w
+                    .saturating_add((a.dn_bps as u128).saturating_mul(dt));
+                aentry.up_w = aentry
+                    .up_w
+                    .saturating_add((a.up_bps as u128).saturating_mul(dt));
+                aentry.total_w = aentry
+                    .total_w
+                    .saturating_add((a.total_bps as u128).saturating_mul(dt));
+                aentry.direct_w = aentry
+                    .direct_w
+                    .saturating_add((a.direct_bps as u128).saturating_mul(dt));
+                aentry.proxy_w = aentry
+                    .proxy_w
+                    .saturating_add((a.proxy_bps as u128).saturating_mul(dt));
+                aentry.bytes = aentry.bytes.saturating_add(a.bytes);
+                aentry.is_direct |= a.is_direct;
+                aentry.is_proxy |= a.is_proxy;
+                aentry.flows = aentry.flows.max(a.flows);
+            }
+        }
+    }
+    let clients: Vec<SliceClient> = clients_map
+        .into_iter()
+        .map(|(ip, c)| SliceClient {
+            ip,
+            name: c.name,
+            total_bps: weighted_to_bps(c.total_w),
+            direct_bps: weighted_to_bps(c.direct_w),
+            proxy_bps: weighted_to_bps(c.proxy_w),
+            dn_bps: weighted_to_bps(c.dn_w),
+            up_bps: weighted_to_bps(c.up_w),
+            bytes: c.bytes,
+            apps: c
+                .apps
+                .into_iter()
+                .map(|(app, a)| SliceClientApp {
+                    app,
+                    class: a.class,
+                    dn_bps: weighted_to_bps(a.dn_w),
+                    up_bps: weighted_to_bps(a.up_w),
+                    total_bps: weighted_to_bps(a.total_w),
+                    bytes: a.bytes,
+                    direct_bps: weighted_to_bps(a.direct_w),
+                    proxy_bps: weighted_to_bps(a.proxy_w),
+                    is_direct: a.is_direct,
+                    is_proxy: a.is_proxy,
+                    flows: a.flows,
+                })
+                .collect(),
+        })
+        .collect();
+
+    let mut apps_map: HashMap<String, (String, u128)> =
+        HashMap::with_capacity(prev.apps.len() + cur.apps.len());
+    for (apps, dt) in [(prev.apps, prev_dt as u128), (cur.apps, cur_dt as u128)] {
+        for a in apps {
+            let entry = apps_map
+                .entry(a.app)
+                .or_insert_with(|| (String::new(), 0u128));
+            if entry.0.is_empty() || (entry.0 == "other" && !a.class.is_empty()) {
+                entry.0 = a.class;
+            }
+            entry.1 = entry
+                .1
+                .saturating_add((a.total_bps as u128).saturating_mul(dt));
+        }
+    }
+    let apps: Vec<SliceApp> = apps_map
+        .into_iter()
+        .map(|(app, (class, total_w))| SliceApp {
+            app,
+            class,
+            total_bps: weighted_to_bps(total_w),
+        })
+        .collect();
+
+    #[derive(Default)]
+    struct MergedFlow {
+        is_final: bool,
+        dn_w: u128,
+        up_w: u128,
+        bytes: u64,
+    }
+    let mut flows_map: HashMap<(String, String, String, String, bool), MergedFlow> =
+        HashMap::with_capacity(prev.flows.len() + cur.flows.len());
+    for (flows, dt) in [(prev.flows, prev_dt as u128), (cur.flows, cur_dt as u128)] {
+        for f in flows {
+            let entry = flows_map
+                .entry((f.src_ip, f.target, f.app, f.route, f.is_direct))
+                .or_default();
+            entry.is_final |= f.is_final;
+            entry.dn_w = entry
+                .dn_w
+                .saturating_add((f.dn_bps as u128).saturating_mul(dt));
+            entry.up_w = entry
+                .up_w
+                .saturating_add((f.up_bps as u128).saturating_mul(dt));
+            entry.bytes = entry.bytes.saturating_add(f.bytes);
+        }
+    }
+    let flows: Vec<SliceFlow> = flows_map
+        .into_iter()
+        .map(|((src_ip, target, app, route, is_direct), f)| SliceFlow {
+            src_ip,
+            target,
+            app,
+            route,
+            is_direct,
+            is_final: f.is_final,
+            dn_bps: weighted_to_bps(f.dn_w),
+            up_bps: weighted_to_bps(f.up_w),
+            bytes: f.bytes,
+        })
+        .collect();
+
+    let total_clients = prev
+        .total_clients
+        .max(cur.total_clients)
+        .max(clients.len());
+    let total_apps = prev.total_apps.max(cur.total_apps).max(apps.len());
+    let total_flows = prev.total_flows.max(cur.total_flows).max(flows.len());
+
+    TickSnapshot {
+        ts: cur.ts,
+        dt_ms: combined_dt,
+        dn_bytes,
+        up_bytes,
+        dn_bps: bytes_to_bps(dn_bytes),
+        up_bps: bytes_to_bps(up_bytes),
+        clients,
+        apps,
+        flows,
+        total_clients,
+        total_apps,
+        total_flows,
+    }
+}
+
+/// Variant of [`record_tick_snapshot_with_limits`] that also evicts frames older than
+/// `retain_secs` so mixed 1s/2s sampling preserves the full configured time window even
+/// when the frame ceiling is sized for 1s ticks.
+pub fn record_tick_snapshot_with_limits_and_window(
+    ring: &mut VecDeque<TickSnapshot>,
     mut snap: TickSnapshot,
     max_frames: usize,
     max_flows: usize,
+    retain_secs: u64,
 ) {
     if max_frames == 0 {
         ring.clear();
@@ -1698,6 +1985,18 @@ pub fn record_tick_snapshot_with_limits(
     }
     if snap.is_empty() {
         return;
+    }
+    if let Some(last) = ring.back() {
+        if snap.ts < last.ts {
+            return;
+        }
+        if snap.ts == last.ts {
+            if let Some(prev) = ring.pop_back() {
+                snap = merge_same_second_snapshot(prev, snap);
+            }
+        } else if snap.ts.saturating_sub(last.ts) < 2 && snap.dt_ms == 0 && last.dt_ms == 0 {
+            ring.pop_back();
+        }
     }
     let flow_cap = max_flows.clamp(MINUTE_MIN_FLOWS, MINUTE_MAX_FLOWS);
     snap.total_clients = snap.total_clients.max(snap.clients.len());
@@ -1727,15 +2026,31 @@ pub fn record_tick_snapshot_with_limits(
     snap.apps.truncate(TOP_APPS);
     snap.flows = stratified_truncate_flows(snap.flows, &snap.clients, flow_cap, true);
 
-    if let Some(last) = ring.back() {
-        if snap.ts < last.ts {
-            return;
-        }
-        if snap.ts == last.ts || snap.ts.saturating_sub(last.ts) < 2 {
-            ring.pop_back();
+    ring.push_back(snap);
+    resize_snapshot_ring_with_window(ring, max_frames, retain_secs);
+}
+
+/// Trim oldest frames from the front of the snapshot ring by time window (`retain_secs`
+/// anchored to the newest frame timestamp) and frame ceiling (`max_frames`).
+pub fn resize_snapshot_ring_with_window(
+    ring: &mut VecDeque<TickSnapshot>,
+    max_frames: usize,
+    retain_secs: u64,
+) {
+    if max_frames == 0 {
+        ring.clear();
+        return;
+    }
+    if retain_secs > 0 {
+        if let Some(last_ts) = ring.back().map(|f| f.ts) {
+            let cutoff = last_ts.saturating_sub(retain_secs);
+            while ring.len() > 1
+                && ring.front().map(|f| f.ts < cutoff).unwrap_or(false)
+            {
+                ring.pop_front();
+            }
         }
     }
-    ring.push_back(snap);
     while ring.len() > max_frames {
         ring.pop_front();
     }
@@ -1743,9 +2058,7 @@ pub fn record_tick_snapshot_with_limits(
 
 /// Trim oldest frames from the front of the 2s snapshot ring until `ring.len() <= max_frames`.
 pub fn resize_snapshot_ring(ring: &mut VecDeque<TickSnapshot>, max_frames: usize) {
-    while ring.len() > max_frames {
-        ring.pop_front();
-    }
+    resize_snapshot_ring_with_window(ring, max_frames, 0);
 }
 
 /// Sort/truncate Top-N lists and record one contiguous tick into the bounded ring
@@ -3082,6 +3395,9 @@ mod tests {
         let rolled1 = mring.record_tick(
             &TickSnapshot {
                 ts: 1202,
+                dt_ms: 0,
+                dn_bytes: 0,
+                up_bytes: 0,
                 dn_bps: 100,
                 up_bps: 20,
                 clients: vec![c10_t1],
@@ -3123,6 +3439,9 @@ mod tests {
         let rolled2 = mring.record_tick(
             &TickSnapshot {
                 ts: 1210,
+                dt_ms: 0,
+                dn_bytes: 0,
+                up_bytes: 0,
                 dn_bps: 300,
                 up_bps: 60,
                 clients: vec![c10_t2, client("192.168.1.11", 50)],
@@ -3200,6 +3519,9 @@ mod tests {
         mring.record_tick(
             &TickSnapshot {
                 ts: 3010,
+                dt_ms: 0,
+                dn_bytes: 0,
+                up_bytes: 0,
                 dn_bps: 200,
                 up_bps: 40,
                 clients: vec![c1],
@@ -3228,6 +3550,9 @@ mod tests {
         assert!(mring.record_tick(
             &TickSnapshot {
                 ts: 3070,
+                dt_ms: 0,
+                dn_bytes: 0,
+                up_bytes: 0,
                 dn_bps: 400,
                 up_bps: 80,
                 clients: vec![c2, c3],
@@ -3300,6 +3625,9 @@ mod tests {
             mring.record_tick(
                 &TickSnapshot {
                     ts,
+                    dt_ms: 0,
+                    dn_bytes: 0,
+                    up_bytes: 0,
                     dn_bps: 100 + m * 50,
                     up_bps: 20,
                     clients: vec![client("192.168.1.10", 100 + m * 50)],
@@ -3603,6 +3931,9 @@ mod tests {
             mring.record_tick(
                 &TickSnapshot {
                     ts: base_ts + m * 60 + 5,
+                    dt_ms: 0,
+                    dn_bytes: 0,
+                    up_bytes: 0,
                     dn_bps: 100 + m * 10,
                     up_bps: 20,
                     clients: vec![client("192.168.1.50", 120 + m * 10)],
@@ -3957,6 +4288,9 @@ mod tests {
         mring.record_tick(
             &TickSnapshot {
                 ts: 1804,
+                dt_ms: 0,
+                dn_bytes: 0,
+                up_bytes: 0,
                 dn_bps: 3000,
                 up_bps: 600,
                 clients: vec![c],
@@ -4138,6 +4472,9 @@ mod tests {
             mring.record_tick(
                 &TickSnapshot {
                     ts: base_ts + 60 + i * 2,
+                    dt_ms: 0,
+                    dn_bytes: 0,
+                    up_bytes: 0,
                     dn_bps: 300,
                     up_bps: 0,
                     clients: vec![c],
@@ -4283,6 +4620,9 @@ mod tests {
             mring_inner.record_tick(
                 &TickSnapshot {
                     ts: base_ts + 60 + i * 2,
+                    dt_ms: 0,
+                    dn_bytes: 0,
+                    up_bytes: 0,
                     dn_bps: 300,
                     up_bps: 0,
                     clients: vec![c_hot],
@@ -4472,7 +4812,9 @@ mod tests {
             read_only: false,
         };
         let disp = ZoraDispatcher::new(cfg, geoip, ebpf);
-        let pol = disp.rpc_storagepolicyset(&json!({ "payload": { "timeslice_archive_days": 30 } }));
+        let pol = disp
+            .rpc_storagepolicyset(&json!({ "payload": { "timeslice_archive_days": 30 } }))
+            .await;
         assert_eq!(pol["success"], true);
 
         let base_ts: u64 = 1_767_000_000;
@@ -4510,6 +4852,9 @@ mod tests {
                 mring.record_tick(
                     &TickSnapshot {
                         ts: base_ts + 60 + i * 2,
+                        dt_ms: 0,
+                        dn_bytes: 0,
+                        up_bytes: 0,
                         dn_bps: 300,
                         up_bps: 0,
                         clients: vec![c_hot],
@@ -4567,6 +4912,142 @@ mod tests {
         assert!(ips.contains(&"192.168.1.20"), "hot ring client missing");
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_snapshot_ring_1s_to_2s_transition_preserves_full_window() {
+        let mut ring: VecDeque<TickSnapshot> = VecDeque::new();
+        let base = 10_000u64;
+        // 300 one-second frames fill the 5-minute (300s) window at 1s cadence.
+        for i in 0..300u64 {
+            record_tick_snapshot_with_limits_and_window(
+                &mut ring,
+                TickSnapshot {
+                    ts: base + i,
+                    dt_ms: 1000,
+                    dn_bps: 100,
+                    up_bps: 10,
+                    ..TickSnapshot::default()
+                },
+                300,
+                50,
+                300,
+            );
+        }
+        assert_eq!(ring.len(), 300);
+        assert_eq!(ring.front().unwrap().ts, base);
+        assert_eq!(ring.back().unwrap().ts, base + 299);
+
+        // First idle 2s tick must not cut history to 150 frames; full 300s window stays intact.
+        record_tick_snapshot_with_limits_and_window(
+            &mut ring,
+            TickSnapshot {
+                ts: base + 301,
+                dt_ms: 2000,
+                dn_bps: 200,
+                up_bps: 20,
+                ..TickSnapshot::default()
+            },
+            300,
+            50,
+            300,
+        );
+        assert_eq!(ring.len(), 300);
+        assert_eq!(ring.front().unwrap().ts, base + 1);
+        assert_eq!(ring.back().unwrap().ts, base + 301);
+        assert_eq!(ring.back().unwrap().ts - ring.front().unwrap().ts, 300);
+    }
+
+    #[test]
+    fn test_same_second_tick_snapshot_merges_bytes_and_entities() {
+        let mut ring: VecDeque<TickSnapshot> = VecDeque::new();
+        let mut c1 = client("192.168.1.10", 2000);
+        c1.dn_bps = 2000;
+        c1.bytes = 1000;
+        let mut c2 = client("192.168.1.10", 6000);
+        c2.dn_bps = 6000;
+        c2.bytes = 3000;
+        let mut c3 = client("192.168.1.20", 2000);
+        c3.dn_bps = 2000;
+        c3.bytes = 1000;
+
+        record_tick_snapshot_with_limits_and_window(
+            &mut ring,
+            TickSnapshot {
+                ts: 5000,
+                dt_ms: 500,
+                dn_bytes: 1000,
+                up_bytes: 200,
+                dn_bps: 2000,
+                up_bps: 400,
+                clients: vec![c1],
+                apps: vec![SliceApp {
+                    app: "YouTube".to_string(),
+                    class: "video".to_string(),
+                    total_bps: 2000,
+                }],
+                flows: vec![flow("192.168.1.10", "yt.example", 2000, 1000)],
+                total_clients: 1,
+                total_apps: 1,
+                total_flows: 1,
+            },
+            300,
+            50,
+            300,
+        );
+        record_tick_snapshot_with_limits_and_window(
+            &mut ring,
+            TickSnapshot {
+                ts: 5000,
+                dt_ms: 500,
+                dn_bytes: 4000,
+                up_bytes: 800,
+                dn_bps: 8000,
+                up_bps: 1600,
+                clients: vec![c2, c3],
+                apps: vec![SliceApp {
+                    app: "YouTube".to_string(),
+                    class: "video".to_string(),
+                    total_bps: 6000,
+                }],
+                flows: vec![
+                    flow("192.168.1.10", "yt.example", 6000, 3000),
+                    flow("192.168.1.20", "cdn.example", 2000, 1000),
+                ],
+                total_clients: 2,
+                total_apps: 1,
+                total_flows: 2,
+            },
+            300,
+            50,
+            300,
+        );
+
+        assert_eq!(ring.len(), 1);
+        let merged = ring.back().unwrap();
+        assert_eq!(merged.ts, 5000);
+        assert_eq!(merged.dt_ms, 1000);
+        assert_eq!(merged.dn_bytes, 5000);
+        assert_eq!(merged.up_bytes, 1000);
+        assert_eq!(merged.dn_bps, 5000);
+        assert_eq!(merged.up_bps, 1000);
+        assert_eq!(merged.total_clients, 2);
+        assert_eq!(merged.clients.len(), 2);
+        let merged_c1 = merged.clients.iter().find(|c| c.ip == "192.168.1.10").unwrap();
+        assert_eq!(merged_c1.bytes, 4000);
+        assert_eq!(merged_c1.dn_bps, 4000);
+        let merged_c3 = merged.clients.iter().find(|c| c.ip == "192.168.1.20").unwrap();
+        assert_eq!(merged_c3.bytes, 1000);
+        assert_eq!(merged_c3.dn_bps, 1000);
+        assert_eq!(merged.apps[0].total_bps, 4000);
+        let merged_f1 = merged
+            .flows
+            .iter()
+            .find(|f| f.src_ip == "192.168.1.10")
+            .unwrap();
+        assert_eq!(merged_f1.bytes, 4000);
+        assert_eq!(merged_f1.dn_bps, 2000);
+        assert_eq!(merged_f1.up_bps, 2000);
     }
 
     #[test]

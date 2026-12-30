@@ -308,6 +308,7 @@ async fn handle_ws_connection(
 
     let mut rx = state.ws_tx.subscribe();
     let mut delta_enabled = true;
+    let mut want_1s = false;
     let mut last_sent: Option<(u64, Arc<Value>)> = None;
     let mut ticks_since_full: u32 = 0;
     let mut force_full = true;
@@ -317,6 +318,9 @@ async fn handle_ws_connection(
             msg = rx.recv() => {
                 match msg {
                     Ok(WsBroadcastTick { seq, snapshot }) => {
+                        if want_1s {
+                            state.dispatcher.note_live_demand(true);
+                        }
                         let send_full = force_full
                             || !delta_enabled
                             || last_sent.is_none()
@@ -391,6 +395,30 @@ async fn handle_ws_connection(
                                     if !delta || delta != delta_enabled {
                                         delta_enabled = delta;
                                         force_full = true;
+                                    }
+                                }
+                                let want_flag = val
+                                    .get("want_1s")
+                                    .and_then(Value::as_bool)
+                                    .or_else(|| {
+                                        val.get("interval")
+                                            .and_then(Value::as_u64)
+                                            .map(|v| v == 1)
+                                    })
+                                    .or_else(|| {
+                                        val.get("poll_sec")
+                                            .and_then(Value::as_u64)
+                                            .map(|v| v == 1)
+                                    })
+                                    .or_else(|| {
+                                        val.get("sample_sec")
+                                            .and_then(Value::as_u64)
+                                            .map(|v| v == 1)
+                                    });
+                                if let Some(flag) = want_flag {
+                                    want_1s = flag;
+                                    if flag {
+                                        state.dispatcher.note_live_demand(true);
                                     }
                                 }
                             }

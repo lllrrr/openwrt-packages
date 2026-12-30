@@ -9,7 +9,7 @@
 //!
 //! STRICT INVARIANT: Zero disk writes and zero multi-MB `serde_json::Value` DOMs.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -25,7 +25,7 @@ use crate::honk::{HonkNodeHealth, ProxyEngineInfo, DEFAULT_HONK_ADDR};
 use crate::params::{param_bool, param_i64, param_str, param_usize};
 use crate::rpc::{is_non_proxy_ob, is_yyyy_mm_dd, top_hosts_json, val_u64, ZoraDispatcher};
 use crate::state::{
-    de_map_or_empty, de_opt_bool, de_opt_f64, de_opt_map, de_opt_u64_lenient,
+    de_map_or_empty, de_opt_bool, de_opt_f64, de_opt_map,
     de_string_or_default, de_u64_lenient, de_u64_map_or_empty, de_vec_or_empty, format_local_day,
     format_local_hour, local_day_start_ts, now_unix_secs, parse_day_ts, read_json_typed,
     read_storage_policy, MaybeObj, MAX_READ_BYTES,
@@ -67,23 +67,57 @@ impl ZoraDispatcher {
             }
         };
 
-        let live: TrafficLiveRingOnlySlim =
-            read_json_typed(&self.tmp_path("zora-traffic-live.json")).unwrap_or_default();
+        let live = self.current_live_traffic();
         let mut ring_min_ts: Option<i64> = None;
-        for item in &live.ring {
-            if let Some(p) = item.0.as_ref() {
-                if let Some(t) = p.ts.filter(|&t| t > 0) {
-                    ring_min_ts = Some(ring_min_ts.map_or(t, |prev| prev.min(t)));
-                }
+        for p in &live.ring {
+            if p.ts > 0 {
+                let t = p.ts as i64;
+                ring_min_ts = Some(ring_min_ts.map_or(t, |prev| prev.min(t)));
             }
         }
 
         let mpts = self.load_traffic_mins_merged();
-        let hist: TrafficHistTotalsSlim =
+        let mut hist: TrafficHistTotalsSlim =
             read_json_typed::<TrafficHistTotalsSlim>(&self.tmp_path("zora-traffic-hist.json"))
                 .filter(|h| h.hours.is_some() || h.days.is_some())
                 .or_else(|| read_json_typed(&self.state_path("traffic_history.json")))
                 .unwrap_or_default();
+        {
+            let guard = self
+                .history_db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_ref() {
+                let db_hours = db.load_traffic_hours();
+                if !db_hours.is_empty() {
+                    let hours = hist.hours.get_or_insert_with(HashMap::new);
+                    for row in db_hours {
+                        hours.entry(row.key).or_insert(MaybeObj(Some(
+                            TrafficTotalsBucketSlim {
+                                dd: row.dd,
+                                du: row.du,
+                                pd: row.pd,
+                                pu: row.pu,
+                            },
+                        )));
+                    }
+                }
+                let db_days = db.load_traffic_days();
+                if !db_days.is_empty() {
+                    let days = hist.days.get_or_insert_with(HashMap::new);
+                    for row in db_days {
+                        days.entry(row.key).or_insert(MaybeObj(Some(
+                            TrafficTotalsBucketSlim {
+                                dd: row.dd,
+                                du: row.du,
+                                pd: row.pd,
+                                pu: row.pu,
+                            },
+                        )));
+                    }
+                }
+            }
+        }
 
         let mut earliest: Option<i64> = None;
         let mut consider_ts = |t: Option<i64>| {
@@ -165,11 +199,19 @@ impl ZoraDispatcher {
         match res {
             "1s" => {
                 let mut raw_1s: Vec<(TrafficSeriesPt, f64)> = Vec::new();
-                for item in &live.ring {
-                    let Some(p) = item.0.as_ref() else { continue };
-                    let Some(t) = p.ts else { continue };
+                for p in &live.ring {
+                    if p.ts == 0 {
+                        continue;
+                    }
+                    let t = p.ts as i64;
                     if t >= s_ts && t <= e_ts {
-                        let pdt = p.dt.filter(|v| v.is_finite() && *v >= 1.0).unwrap_or(1.0);
+                        let pdt = p
+                            .dt_ms
+                            .filter(|&ms| ms > 0)
+                            .map(|ms| ms as f64 / 1000.0)
+                            .or_else(|| p.dt.as_ref().and_then(|n| n.as_f64()))
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .unwrap_or(1.0);
                         let dd = p
                             .bdd
                             .unwrap_or_else(|| ((p.dd as f64) * pdt).round() as u64);
@@ -543,15 +585,33 @@ impl ZoraDispatcher {
         let (_, _, _, hr, _) = local_ymdh_min(now);
         let now_hour = format!("{hr:02}");
 
-        let hist = read_traffic_hist_for_ip(&self.tmp_path("zora-traffic-hist.json"), &norm_ip)
+        let mut hist = read_traffic_hist_for_ip(&self.tmp_path("zora-traffic-hist.json"), &norm_ip)
             .filter(|h| !h.days.is_empty() || !h.hours.is_empty())
             .or_else(|| {
                 read_traffic_hist_for_ip(&self.state_path("traffic_history.json"), &norm_ip)
             })
             .unwrap_or_default();
+        {
+            let guard = self
+                .history_db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_ref() {
+                for row in db.load_traffic_hours() {
+                    let dev_arr = row.dev.get(&norm_ip).copied();
+                    hist.hours.entry(row.key).or_insert(dev_arr);
+                }
+                for row in db.load_traffic_days() {
+                    let dev_arr = row.dev.get(&norm_ip).copied();
+                    hist.days.entry(row.key).or_insert(dev_arr);
+                }
+            }
+        }
 
-        let has_live =
-            check_live_has_device(&self.tmp_path("zora-traffic-live.json"), &norm_ip);
+        let live = self.current_live_traffic();
+        let has_live = live.ts > 0
+            || live.bps.contains_key(&norm_ip)
+            || live.conns.contains_key(&norm_ip);
 
         let mut dkeys: Vec<String> = hist
             .days
@@ -1718,7 +1778,26 @@ impl ZoraDispatcher {
             }
         }
 
-        pts
+        let mut by_t: BTreeMap<i64, TrafficMinTuple> =
+            pts.into_iter().map(|p| (p.t, p)).collect();
+        {
+            let guard = self
+                .history_db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_ref() {
+                for row in db.load_traffic_mins() {
+                    by_t.entry(row.ts).or_insert(TrafficMinTuple {
+                        t: row.ts,
+                        dd: row.dd,
+                        du: row.du,
+                        pd: row.pd,
+                        pu: row.pu,
+                    });
+                }
+            }
+        }
+        by_t.into_values().collect()
     }
 
     fn load_wp_mins_merged(&self) -> Vec<WpMinTuple> {
@@ -1771,36 +1850,6 @@ impl ZoraDispatcher {
 // =============================================================================
 // Zero-DOM streaming models & custom serde visitors
 // =============================================================================
-
-#[derive(Debug, Default, Deserialize)]
-struct TrafficLiveRingOnlySlim {
-    #[serde(default, deserialize_with = "de_vec_or_empty")]
-    ring: Vec<MaybeObj<TrafficRingPtSlim>>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct TrafficRingPtSlim {
-    #[serde(default, deserialize_with = "de_opt_i64_lenient")]
-    ts: Option<i64>,
-    #[serde(default, deserialize_with = "de_opt_f64")]
-    dt: Option<f64>,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    dd: u64,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    du: u64,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    pd: u64,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    pu: u64,
-    #[serde(default, deserialize_with = "de_opt_u64_lenient")]
-    bdd: Option<u64>,
-    #[serde(default, deserialize_with = "de_opt_u64_lenient")]
-    bdu: Option<u64>,
-    #[serde(default, deserialize_with = "de_opt_u64_lenient")]
-    bpd: Option<u64>,
-    #[serde(default, deserialize_with = "de_opt_u64_lenient")]
-    bpu: Option<u64>,
-}
 
 #[derive(Debug, Default, Deserialize)]
 struct TrafficHistTotalsSlim {
@@ -2631,124 +2680,6 @@ fn read_traffic_hist_for_ip(path: &Path, target_ip: &str) -> Option<DeviceTraffi
     let reader = BufReader::with_capacity(TELEMETRY_STREAM_BUF, file);
     let mut de = serde_json::Deserializer::from_reader(reader);
     TrafficHistForIpSeed { target_ip }.deserialize(&mut de).ok()
-}
-
-struct MapHasKeySeed<'a> {
-    target_key: &'a str,
-}
-
-impl<'de> DeserializeSeed<'de> for MapHasKeySeed<'_> {
-    type Value = bool;
-
-    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
-        de.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for MapHasKeySeed<'_> {
-    type Value = bool;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a map keyed by IP")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut found = false;
-        while let Some(k) = map.next_key::<String>()? {
-            if k == self.target_key {
-                found = true;
-            }
-            let _ = map.next_value::<IgnoredAny>()?;
-        }
-        Ok(found)
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-        while seq.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(false)
-    }
-
-    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-}
-
-struct LiveHasDeviceSeed<'a> {
-    target_ip: &'a str,
-}
-
-impl<'de> DeserializeSeed<'de> for LiveHasDeviceSeed<'_> {
-    type Value = bool;
-
-    fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Self::Value, D::Error> {
-        de.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for LiveHasDeviceSeed<'_> {
-    type Value = bool;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a live traffic JSON object")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut has_live = false;
-        while let Some(k) = map.next_key::<String>()? {
-            match k.as_str() {
-                "ts" => {
-                    if map.next_value::<LenientU64>()?.0 > 0 {
-                        has_live = true;
-                    }
-                }
-                "bps" | "conns" => {
-                    if map.next_value_seed(MapHasKeySeed {
-                        target_key: self.target_ip,
-                    })? {
-                        has_live = true;
-                    }
-                }
-                _ => {
-                    let _ = map.next_value::<IgnoredAny>()?;
-                }
-            }
-        }
-        Ok(has_live)
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-        while seq.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(false)
-    }
-
-    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(false)
-    }
-}
-
-fn check_live_has_device(path: &Path, target_ip: &str) -> bool {
-    let Ok(file) = File::open(path) else {
-        return false;
-    };
-    let Ok(meta) = file.metadata() else {
-        return false;
-    };
-    if !meta.is_file() || meta.len() > MAX_READ_BYTES {
-        return false;
-    }
-    let reader = BufReader::with_capacity(TELEMETRY_STREAM_BUF, file);
-    let mut de = serde_json::Deserializer::from_reader(reader);
-    LiveHasDeviceSeed { target_ip }
-        .deserialize(&mut de)
-        .unwrap_or(false)
 }
 
 // =============================================================================
@@ -3870,4 +3801,60 @@ mod tests {
         assert_eq!(arr_res["flows"][0]["outbound"], "unknown");
         assert_eq!(arr_res["by_dscp"][0]["name"], "cs0");
     }
+    #[tokio::test]
+    async fn test_rpc_trafficseries_reads_history_db_after_json_files_removed() {
+        let dir = TestDir::new("trafficseries-db-only");
+        let state = dir.path().join("state");
+        let tmp = dir.path().join("tmp");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+        let now = now_unix_secs() as i64;
+        let today = format_local_day(now);
+        let yday = format_local_day(now - 86400);
+        let hr = format_local_hour(now - 3600);
+        let min_ts = ((now - 120) / 60) * 60;
+        fs::write(
+            state.join("traffic_history.json"),
+            json!({
+                "hours": {
+                    hr: { "dd": 1234, "du": 100, "pd": 50, "pu": 5 }
+                },
+                "days": {
+                    today.clone(): { "dd": 1234, "du": 100, "pd": 50, "pu": 5 },
+                    yday.clone(): { "dd": 5000, "du": 500, "pd": 250, "pu": 25 }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            state.join("traffic_mins.json"),
+            json!({ "v": 1, "last_flush": now, "pts": [[min_ts, 900, 90, 40, 4]] }).to_string(),
+        )
+        .unwrap();
+        let disp = build_telemetry_dispatcher(&state, &tmp).await;
+        assert!(state.join("history.db").exists());
+        // Remove original JSON files so reads must come from SQLite.
+        let _ = fs::remove_file(state.join("traffic_history.json"));
+        let _ = fs::remove_file(state.join("traffic_mins.json"));
+        let _ = fs::remove_file(tmp.join("zora-traffic-hist.json"));
+        let _ = fs::remove_file(tmp.join("zora-traffic-mins.json"));
+
+        let r1m = disp.rpc_trafficseries(&json!({"span": "1h"}));
+        assert_eq!(r1m["resolution"], "1m");
+        assert!(r1m["totals"]["dd"].as_u64().unwrap() >= 900);
+        let r1h = disp.rpc_trafficseries(&json!({"span": "7d", "max_points": 60}));
+        assert_eq!(r1h["resolution"], "1h");
+        assert_eq!(r1h["totals"]["dd"], 1234);
+        let r1d = disp.rpc_trafficseries(&json!({"span": "90d"}));
+        assert_eq!(r1d["resolution"], "1d");
+        assert_eq!(r1d["totals"]["dd"], 6234);
+
+        // rpc_trafficlive historical range also falls back to SQLite days when JSON is gone.
+        let tl = disp.build_trafficlive(&json!({"range": "7d"}));
+        let daily = tl["daily"].as_array().unwrap();
+        assert!(daily.iter().any(|d| d["day"] == today && d["dd"] == 1234));
+        assert!(daily.iter().any(|d| d["day"] == yday && d["dd"] == 5000));
+    }
+
 }

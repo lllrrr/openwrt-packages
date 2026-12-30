@@ -1062,31 +1062,21 @@ impl ZoraDispatcher {
             .cloned()
             .unwrap_or_default();
 
-        // Load live conns & capped map and evaluate 85% hysteresis soft conntrack cap.
-        let live_path = self.tmp_path("zora-traffic-live.json");
-        let mut live_doc = read_json_object_fresh(&live_path);
-        let live_exists = live_path.is_file();
+        // Load live conns & capped map from RAM and evaluate 85% hysteresis soft conntrack cap.
+        let live = self.current_live_traffic();
+        let live_exists = live.ts > 0
+            || !live.conns.is_empty()
+            || !live.capped.is_empty()
+            || self.tmp_path("zora-traffic-live.json").is_file();
 
-        let conns: HashMap<String, u64> = live_doc
-            .get("conns")
-            .and_then(Value::as_object)
-            .map(|m| {
-                m.iter()
-                    .filter_map(|(k, v)| v.as_u64().map(|n| (k.clone(), n)))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let conns: HashMap<String, u64> = live.conns.clone();
 
-        let mut capped: BTreeSet<String> = live_doc
-            .get("capped")
-            .and_then(Value::as_object)
-            .map(|m| {
-                m.iter()
-                    .filter(|(_, v)| v.as_bool() == Some(true))
-                    .map(|(k, _)| k.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut capped: BTreeSet<String> = live
+            .capped
+            .iter()
+            .filter(|(_, v)| **v)
+            .map(|(k, _)| k.clone())
+            .collect();
 
         let trusted_proxies = load_trusted_proxy_cidrs(&self.state_path("trusted_proxies.json"));
         let mut cap_changed = false;
@@ -1128,13 +1118,7 @@ impl ZoraDispatcher {
         }
 
         if cap_changed && live_exists {
-            let mut capped_map = Map::new();
-            for ip in &capped {
-                capped_map.insert(ip.clone(), Value::Bool(true));
-            }
-            live_doc.insert("capped".to_string(), Value::Object(capped_map));
-            let _ = write_json_atomic(&live_path, &Value::Object(live_doc), 0o644);
-            self.invalidate_path(&live_path);
+            self.replace_live_capped_set(&capped);
         }
 
         let lan = self.read_lan_info();
@@ -1341,19 +1325,7 @@ impl ZoraDispatcher {
     }
 
     fn clear_capped_ip(&self, ip: &str) {
-        let live_path = self.tmp_path("zora-traffic-live.json");
-        if !live_path.is_file() {
-            return;
-        }
-        let mut live = read_json_object_fresh(&live_path);
-        let removed = live
-            .get_mut("capped")
-            .and_then(Value::as_object_mut)
-            .is_some_and(|m| m.remove(ip).is_some());
-        if removed {
-            let _ = write_json_atomic(&live_path, &Value::Object(live), 0o644);
-            self.invalidate_path(&live_path);
-        }
+        self.clear_live_capped_ip(ip);
     }
 
     fn detect_dnsmasq_upstream(&self) -> String {
@@ -3710,14 +3682,19 @@ mod tests {
             .await;
         assert_eq!(res["success"], true);
 
-        let live_path = td.tmp_dir().join("zora-traffic-live.json");
+        let set_live = |conns: u64, capped: bool| {
+            let mut ram = d.traffic_ram.lock().unwrap();
+            ram.live.ts = now_unix_secs();
+            ram.live.conns = HashMap::from([("192.168.1.88".to_string(), conns)]);
+            ram.live.capped = if capped {
+                HashMap::from([("192.168.1.88".to_string(), true)])
+            } else {
+                HashMap::new()
+            };
+            ram.generation = ram.generation.wrapping_add(1);
+        };
         // 1) Reach high watermark (100 >= 100) -> cap engages.
-        write_json_atomic(
-            &live_path,
-            &json!({"conns": {"192.168.1.88": 100}, "capped": {}}),
-            0o644,
-        )
-        .unwrap();
+        set_live(100, false);
         let rec1 = d.reconcile_zora_limit().await.unwrap();
         assert_eq!(rec1["capped_count"], 1);
         assert!(rec1["script"]
@@ -3726,12 +3703,7 @@ mod tests {
             .contains("zora-ctcap:192.168.1.88"));
 
         // 2) Drop to 90 (inside hysteresis band > 85) -> remains capped.
-        write_json_atomic(
-            &live_path,
-            &json!({"conns": {"192.168.1.88": 90}, "capped": {"192.168.1.88": true}}),
-            0o644,
-        )
-        .unwrap();
+        set_live(90, true);
         let rec2 = d.reconcile_zora_limit().await.unwrap();
         assert_eq!(rec2["capped_count"], 1);
         assert!(rec2["script"]
@@ -3740,12 +3712,7 @@ mod tests {
             .contains("zora-ctcap:192.168.1.88"));
 
         // 3) Drop to 85 (<= floor(100 * 0.85)) -> cap releases.
-        write_json_atomic(
-            &live_path,
-            &json!({"conns": {"192.168.1.88": 85}, "capped": {"192.168.1.88": true}}),
-            0o644,
-        )
-        .unwrap();
+        set_live(85, true);
         let rec3 = d.reconcile_zora_limit().await.unwrap();
         assert_eq!(rec3["capped_count"], 0);
         assert_eq!(rec3["removed"], true);

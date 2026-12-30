@@ -339,6 +339,7 @@ var STORAGE_ALIASES = {
 	flow_log: 'flow_log', flowlog: 'flow_log', flow_history: 'flow_log',
 	wan_pulse: 'wan_pulse', wanpulse: 'wan_pulse', latency: 'wan_pulse', latency_pulse: 'wan_pulse',
 	timeslice_archive: 'timeslice_archive', timeslice_1m_archive: 'timeslice_archive', ts_archive: 'timeslice_archive',
+	history_db: 'history_db', historydb: 'history_db', 'history-db': 'history_db', sqlite: 'history_db',
 	legacy: 'legacy', obsolete: 'legacy', orphan: 'legacy'
 };
 function getStorageItemMeta(id) {
@@ -357,6 +358,7 @@ function getStorageItemMeta(id) {
 		flow_log:  [L('连接流历史日志', 'Flow History Log'),  L('已完成连接的四元组、应用、路由与流量环形日志', 'Searchable ring log of completed flows with app, route, and traffic')],
 		wan_pulse: [L('延迟监测', 'Latency Pulse'),           L('WAN/DNS/代理延迟与公网 IP 变更历史', 'WAN/DNS/Proxy latency & public IP change history')],
 		timeslice_archive: [L('时刻透视磁盘归档', 'Time-Slice Disk Archive'), L('按天 gzip 压缩的 1 分钟时刻透视历史归档（可安全清理）', 'Daily gzip-compressed 1m Time-Slice historical archive (safe to clear)')],
+		history_db: [L('SQLite 历史库', 'SQLite History DB'), L('长周期流量、应用与在线状态 WAL 数据库（90 天小时级）', 'Long-term traffic, app & presence WAL database (90d hourly)')],
 		legacy:    [L('历史遗留缓存', 'Obsolete Legacy Files'), L('旧版本残留数据文件，可安全清理', 'Leftover files from earlier versions, safe to clear')]
 	};
 	return defs[c] ? { name: defs[c][0], desc: defs[c][1] } : null;
@@ -1267,6 +1269,10 @@ return baseclass.extend({
 		var curHistPoll = getHistoryPollSec();
 		var curSiteProbe = getSiteProbeSec();
 		var curEvlogPoll = getEvlogPollSec();
+		var caps = this.getCaps ? this.getCaps() : {};
+		var supports1s = !!(caps && caps.supports_1s_sampling === true)
+			|| (typeof zrpc.supports1sSampling === 'function' && zrpc.supports1sSampling());
+		var pollTiers = supports1s ? [1, 2, 5, 10] : [2, 5, 10];
 		var fmtSecOpt = function(sec, defVal) {
 			if (sec === 0) return { v: 0, l: zi18n.t('studio.poll_off') };
 			return { v: sec, l: L(sec + ' 秒' + (sec === defVal ? ' (默认)' : ''), sec + 's' + (sec === defVal ? ' (Default)' : '')) };
@@ -1379,8 +1385,8 @@ return baseclass.extend({
 				segBtns([{ v: 'auto', l: L('跟随系统', 'Auto') }, { v: 'zh', l: '中文' }, { v: 'en', l: 'English' }], 'data-set-lang', curLangPref) +
 			'</div><div class="zora-field-hint">' + esc(L('即时切换，无需「保存并应用」，后台自动同步至 OpenWrt。', 'Switches instantly with no Save & Apply needed; syncs to OpenWrt in the background.')) + '</div></div>' +
 			'<div><div class="zora-field-label">' + esc(zi18n.t('studio.poll_interval')) + '</div><div class="seg-control">' +
-				segBtns([2, 5, 10].map(function(sec) { return fmtSecOpt(sec, 2); }), 'data-set-poll', curPoll) +
-			'</div><div class="zora-field-hint">' + esc(L('控制实时流量曲线、终端速率、活跃连接与终端/应用抽屉的前端刷新间隔（后端采样周期固定 2 秒）。', 'Controls frontend refresh interval for Real-Time chart, Client rates, Live Flows & open Inspector drawers (backend samples every 2s).')) + '</div></div>' +
+				segBtns(pollTiers.map(function(sec) { return fmtSecOpt(sec, 2); }), 'data-set-poll', curPoll) +
+			'</div><div class="zora-field-hint">' + esc(zi18n.t('studio.poll_hint')) + '</div></div>' +
 			'<div><div class="zora-field-label">' + esc(zi18n.t('studio.slow_poll_interval')) + '</div><div class="seg-control">' +
 				segBtns([5, 15, 30].map(function(sec) { return fmtSecOpt(sec, 15); }), 'data-set-slow-poll', curSlowPoll) +
 			'</div><div class="zora-field-hint">' + esc(L('控制网关状态、代理拓扑、终端活动、应用排行、分流与安全概览卡片的轮询周期。', 'Controls Gateway, Topology, Activity, Apps, Auto-Direct & Security overview cards.')) + '</div></div>' +
@@ -5561,6 +5567,7 @@ return baseclass.extend({
 				bodyEl.innerHTML = parts.listHtml;
 				self.bindStorageHandlers();
 			}
+			if (typeof self._syncTs1mEst === 'function') self._syncTs1mEst();
 		});
 	},
 
@@ -6789,6 +6796,7 @@ return baseclass.extend({
 			});
 		}
 
+		self._syncTs1mEst = null;
 		var stPolicyBox = document.getElementById('zora-st-policy-box');
 		if (stPolicyBox) {
 			var ST_PRESETS = {
@@ -6915,24 +6923,59 @@ return baseclass.extend({
 					tsA:  getSpVal('zora-sp-ts-archive', 0)
 				};
 			};
-			// Empirically calibrated x86_64-musl VmRSS & gzip archive model (R^2 >= 0.998)
+			var getBudgetCaps = function() {
+				var st = (self.sysData && self.sysData.storage) || self.storageData || null;
+				var caps = (self.getCaps && self.getCaps()) || {};
+				var capsLoaded = Object.keys(caps).length > 0;
+				var supports1s = !!(caps && caps.supports_1s_sampling === true)
+					|| !!(zrpc && typeof zrpc.supports1sSampling === 'function' && zrpc.supports1sSampling())
+					|| !!(zrpc && typeof zrpc.supportsLive1s === 'function' && zrpc.supportsLive1s());
+				var hasItems = !!(st && Array.isArray(st.items));
+				var hasHistoryDb = hasItems && st.items.some(function(i) { return !!(i && i.id === 'history_db'); });
+				var hasSqlite = hasHistoryDb || supports1s || !hasItems;
+				var has1s = supports1s || (!capsLoaded && hasSqlite);
+				return { hasSqlite: hasSqlite, has1s: has1s };
+			};
+			// Empirically calibrated x86_64-musl (mallocng) VmRSS, SQLite WAL & gzip archive model (R^2 >= 0.998)
 			var calcPolicyBudget = function(p) {
+				var opts = arguments[1] || getBudgetCaps();
+				var hasSqlite = opts.hasSqlite !== false;
+				var has1s = opts.has1s !== undefined ? !!opts.has1s : hasSqlite;
 				var d1m = p['1m'], d1h = p['1h'], d1d = p['1d'], dld = p.ld, dapp = p.app, dpr = p.pr, ddh = p.dh, dwp = p.wp;
 				var kb = p.kb, ev = p.ev, dl = p.dl, fl = p.fl;
 				var m2s = p.ts2s, bsec = normBsec(p.bsec), hours = p.tsH, flows = p.tsF, archiveDays = p.tsA;
 
-				// General logs & history: heap RSS + tmpfs JSONL ring copies + cached history
-				var genRam = (dl * 0.000445) + (fl * 0.000470) + (ev * 0.00028) +
-					((dl * 0.000203) + (fl * 0.000275)) +
-					(d1m * 0.0612 + d1h * 0.0276 + dapp * 0.025 + ddh * 0.012 + dwp * 0.040) / 1024;
-				var genFlash = (dl * 0.0000282) + (fl * 0.0000573) +
-					(d1m * 0.0612 + d1h * 0.0276 + d1d * 0.0015 + dld * 0.008 + dapp * 0.025 + dpr * 0.004 + ddh * 0.012 + dwp * 0.040) / 1024 +
-					(kb * 2) / 1024 + (ev * 0.00022) + 0.3;
+				// General RAM: ring logs + TrafficRamState (+live.json) + SQLite VmRSS (cache_size=-2000) / legacy JSON
+				var ringLogRam = (dl * 0.000445) + (fl * 0.000470) + (ev * 0.00028) +
+					((dl * 0.000203) + (fl * 0.000275));
+				var histRam = hasSqlite
+					? (3.40 + 0.0018 * dapp + (ddh * 12 + dwp * 40) / 1024)
+					: ((d1m * 60.96 + d1h * 26.16 + Math.min(dapp, 7) * 128.8 + Math.max(0, dapp - 7) * 25.09 + ddh * 12 + dwp * 40) / 1024);
+				var genRam = ringLogRam + 0.41 + histRam;
+				var genRamPeak = ringLogRam + 1.89 + histRam;
 
-				// Time-Slice 2s ring (typical ~50 concurrent home flows vs 32-client saturated peak)
+				// General Flash: ring logs gz + misc logs + SQLite (history.db+wal+shm, 90d hourly fold) + coexisting JSON checkpoints
+				var miscFlash = (dl * 0.0000282) + (fl * 0.0000573) +
+					(dld * 8 + ddh * 12 + dwp * 40) / 1024 + (kb * 2) / 1024 + (ev * 0.00022) + 0.30;
+				var sqliteFlash = 0;
+				var jsonFlash = 0;
+				if (hasSqlite) {
+					var appHr = Math.min(dapp, 90);
+					var appFold = Math.max(0, dapp - 90);
+					sqliteFlash = 0.40 + (d1m * 44.44 + d1h * 32.57 + d1d * 1.36 + appHr * 203.48 + appFold * 47.72 + dpr * 8.16) / 1024;
+					jsonFlash = (d1m * 60.96 + d1h * 26.16 + d1d * 1.11 + appHr * 128.8 + appFold * 25.09 + dpr * 6.51) / 1024;
+				} else {
+					var appHrV3 = Math.min(dapp, 7);
+					var appFoldV3 = Math.max(0, dapp - 7);
+					jsonFlash = (d1m * 60.96 + d1h * 26.16 + d1d * 1.11 + appHrV3 * 128.8 + appFoldV3 * 25.09 + dpr * 6.51) / 1024;
+				}
+				var genFlash = miscFlash + sqliteFlash + jsonFlash;
+
+				// Time-Slice 2s / 1s ring (typical 2s steady 15c×4a vs saturated 32c×8a; 2× frames when 1s enabled)
 				var effF_2s = Math.min(flows, 50);
-				var ram2sTyp = (m2s * 30 * (12.8 + effF_2s * 0.253)) / 1024;
-				var ram2sPeak = (m2s * 30 * (29.1 + flows * 0.253)) / 1024;
+				var ram2sTyp = (m2s * 30 * (14.33 + effF_2s * 0.238)) / 1024;
+				var peakFpm = has1s ? 60 : 30;
+				var ram2sPeak = (m2s * peakFpm * (50.21 + flows * 0.245)) / 1024;
 
 				// Time-Slice aggregated ring (hourly flush oscillates 1.0x -> 2.0x fph when archiving)
 				var fph = 3600 / bsec;
@@ -6949,18 +6992,20 @@ return baseclass.extend({
 				var diskTsPeak = archiveDays > 0 ? (perDayPeak * archiveDays) : 0;
 
 				var ramTotal = Math.max(0.5, genRam + ram2sTyp + ramAggTyp);
-				var ramPeak = Math.max(0.5, genRam + ram2sPeak + ramAggPeak);
+				var ramPeak = Math.max(0.5, genRamPeak + ram2sPeak + ramAggPeak);
 				var diskTotal = Math.max(0, genFlash + diskTsTyp);
 				var diskPeak = Math.max(0, genFlash + diskTsPeak);
 				return {
-					genRam: genRam,
-					ram2s: ram2sTyp, ram2sPeak: ram2sPeak,
-					ramAgg: ramAggTyp, ramAggPeak: ramAggPeak,
+					genRam: genRam, genRamPeak: genRamPeak,
+					ram2s: ram2sTyp, ram2sTyp: ram2sTyp, ram2sPeak: ram2sPeak,
+					ramAgg: ramAggTyp, ramAggTyp: ramAggTyp, ramAggPeak: ramAggPeak,
 					ramTotal: ramTotal, ramPeak: ramPeak,
-					genDisk: genFlash,
-					diskPerDay: perDayTyp, diskPerDayPeak: perDayPeak,
-					diskArchive: diskTsTyp, diskArchivePeak: diskTsPeak,
-					diskTotal: diskTotal, diskPeak: diskPeak
+					genDisk: genFlash, genFlash: genFlash,
+					sqliteFlash: sqliteFlash, jsonFlash: jsonFlash,
+					diskPerDay: perDayTyp, perDayTyp: perDayTyp, diskPerDayPeak: perDayPeak, perDayPeak: perDayPeak,
+					diskArchive: diskTsTyp, diskTsTyp: diskTsTyp, diskArchivePeak: diskTsPeak, diskTsPeak: diskTsPeak,
+					diskTotal: diskTotal, diskPeak: diskPeak,
+					hasSqlite: hasSqlite, has1s: has1s
 				};
 			};
 			var getRouterRamMb = function() {
@@ -7061,8 +7106,9 @@ return baseclass.extend({
 				});
 				if (customEl) customEl.hidden = matchedTier;
 
-				var est = calcPolicyBudget(cur);
-				var base = calcPolicyBudget(savedPolicy);
+				var budgetCaps = getBudgetCaps();
+				var est = calcPolicyBudget(cur, budgetCaps);
+				var base = calcPolicyBudget(savedPolicy, budgetCaps);
 
 				var ramValEl = document.getElementById('zora-ts-calc-ram-val');
 				var ramPctEl = document.getElementById('zora-ts-calc-ram-pct');
@@ -7126,6 +7172,7 @@ return baseclass.extend({
 					}
 				}
 			};
+			self._syncTs1mEst = syncTs1mEst;
 			var syncPresetHighlight = function() {
 				var cur = readPolicy();
 				syncTs1mEst(cur);

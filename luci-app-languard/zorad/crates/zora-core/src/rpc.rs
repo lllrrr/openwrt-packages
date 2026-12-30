@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use tokio::process::Command;
 use tokio::time::{timeout, Duration};
@@ -32,8 +32,8 @@ use crate::params::{param_bool, param_csv, param_i64, param_str, param_usize};
 use crate::ringlog::{DnsLogEntry, FlowLogEntry, PersistentRingLog};
 use crate::snapshot::SnapshotHub;
 use crate::state::{
-    adaptive_memory_limits_kb, de_bool_map_or_empty, de_bool_or_false, de_dev_4way_map,
-    de_map_or_empty, de_opt_bool, de_opt_map, de_opt_number, de_opt_string, de_opt_u64_lenient,
+    adaptive_memory_limits_kb, de_bool_or_false, de_dev_4way_map,
+    de_opt_bool, de_opt_map, de_opt_string,
     de_string_or_default, de_u64_lenient, de_u64_map_or_empty, de_vec_or_empty, collect_lan_devs,
     detect_wan_dev, detect_wan_devs, extract_ep_ip, format_local_day, format_local_hour,
     is_excluded_lan_dev, is_private_or_special_ip, is_private_or_special_ipv6,
@@ -47,13 +47,16 @@ use crate::state::{
     read_uci_section_exists, read_uci_static_hosts, read_uptime_secs, read_wg_uapi_socket,
     scan_procs, snapshot_2s_cap, statvfs_storage, udp_port_listening, JsonFileCache, MaybeObj,
     MemoryCredibility,
-    ProcEntry, SummaryCache, TelemetryTruncation,
+    ProcEntry, SummaryCache, TelemetryTruncation, TrafficLiveSlim, TrafficRamState,
 };
-use crate::write_util::{append_evlog, read_json_object_fresh};
+use crate::write_util::{append_evlog, read_json_object_fresh, write_json_atomic};
 use crate::wal::{
     WalConfig, WalDnsSample, WalIpSample, WalStatus, WalStore, WAL_COMPACT_BYTES,
 };
 use crate::{is_allowed_external, is_write_method, ubus_method_specs};
+
+/// How long a 1s sampling demand stays active after the last subscriber request.
+pub(crate) const LIVE_1S_DEMAND_TTL_MS: u64 = 15_000;
 
 /// Runtime path configuration for [`ZoraDispatcher`]. All paths are strictly read-only in M1
 /// except the isolated tmpfs WAL directory (`wal_dir`).
@@ -136,6 +139,18 @@ pub struct ZoraDispatcher {
     pub(crate) last_watermark_evict_ts: AtomicU64,
     pub(crate) last_timeslice_archive_ts: AtomicU64,
     pub(crate) honk_pending_legacy_cleaned: AtomicBool,
+    /// Pure-RAM honkpoll state: seen/ct/wan baselines + live rates/ring.
+    pub(crate) traffic_ram: Mutex<TrafficRamState>,
+    /// Long-term SQLite WAL history engine (None in --read-only when no DB exists).
+    pub(crate) history_db: Arc<Mutex<Option<crate::history_db::HistoryDb>>>,
+    /// Monotonic epoch seconds of the last history.db batched checkpoint.
+    pub(crate) last_history_db_flush_ts: AtomicU64,
+    /// Async serializer preventing overlapping `rpc_honkpoll` executions from racing on RAM baselines.
+    pub(crate) honkpoll_lock: tokio::sync::Mutex<()>,
+    /// Monotonic milliseconds of the last active 1s live-sampling demand.
+    pub(crate) last_1s_demand_ms: AtomicU64,
+    /// Monotonic anchor for sub-second sample dt and demand TTL math.
+    pub(crate) started_at: Instant,
 }
 
 impl ZoraDispatcher {
@@ -192,6 +207,30 @@ impl ZoraDispatcher {
                 sp.timeslice_bucket_sec,
             ),
         ));
+        let mut traffic_ram = TrafficRamState::default();
+        let now_sec = now_unix_secs();
+        if let Some(live) =
+            read_json_typed::<TrafficLiveSlim>(&cfg.tmp_dir.join("zora-traffic-live.json"))
+                .and_then(|l| l.normalize_fresh_seed(now_sec))
+        {
+            traffic_ram.live = live;
+        }
+        let mut history_db = None;
+        let history_path = cfg.state_dir.join(crate::history_db::HISTORY_DB_FILE);
+        if !cfg.read_only {
+            match crate::history_db::HistoryDb::open_writable(&history_path) {
+                Ok(mut db) => {
+                    if let Err(e) = db.import_json_if_needed(&cfg.state_dir, &cfg.tmp_dir, now_sec)
+                    {
+                        warn!(error = %e, "history.db JSON import failed");
+                    }
+                    history_db = Some(db);
+                }
+                Err(e) => warn!(error = %e, "history.db open failed"),
+            }
+        } else if history_path.is_file() {
+            history_db = crate::history_db::HistoryDb::open_read_only_existing(&history_path);
+        }
         Self {
             cfg,
             cache,
@@ -222,6 +261,12 @@ impl ZoraDispatcher {
             last_watermark_evict_ts: AtomicU64::new(0),
             last_timeslice_archive_ts: AtomicU64::new(0),
             honk_pending_legacy_cleaned: AtomicBool::new(false),
+            traffic_ram: Mutex::new(traffic_ram),
+            history_db: Arc::new(Mutex::new(history_db)),
+            last_history_db_flush_ts: AtomicU64::new(now_sec),
+            honkpoll_lock: tokio::sync::Mutex::new(()),
+            last_1s_demand_ms: AtomicU64::new(0),
+            started_at: Instant::now(),
         }
     }
 
@@ -237,6 +282,372 @@ impl ZoraDispatcher {
     /// Returns `true` while the in-process `logread -f` brute-force watcher child is alive.
     pub fn logread_alive(&self) -> bool {
         self.logread_alive.load(Ordering::Acquire)
+    }
+
+    /// Monotonic milliseconds since this dispatcher was constructed (never wall-clock jitter).
+    pub(crate) fn mono_ms(&self) -> u64 {
+        self.started_at.elapsed().as_millis().min(u64::MAX as u128) as u64
+    }
+
+    /// Mark an active 1s live-sampling demand at the current monotonic instant.
+    pub(crate) fn note_1s_demand(&self) {
+        self.note_1s_demand_at(self.mono_ms());
+    }
+
+    pub(crate) fn note_1s_demand_at(&self, now_ms: u64) {
+        self.last_1s_demand_ms.store(now_ms.max(1), Ordering::Release);
+    }
+
+    pub(crate) fn is_1s_demand_active(&self) -> bool {
+        self.is_1s_demand_active_at(self.mono_ms())
+    }
+
+    pub(crate) fn is_1s_demand_active_at(&self, now_ms: u64) -> bool {
+        let last = self.last_1s_demand_ms.load(Ordering::Acquire);
+        last > 0 && now_ms.saturating_sub(last) <= LIVE_1S_DEMAND_TTL_MS
+    }
+
+    /// Actual scheduler sample cadence at a given monotonic instant: 1s while demanded, else 2s.
+    #[cfg(test)]
+    pub(crate) fn active_live_sample_sec_at(&self, now_ms: u64) -> u64 {
+        if self.is_1s_demand_active_at(now_ms) {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Actual scheduler sample cadence right now: 1s while a subscriber demands it, else 2s.
+    pub(crate) fn active_live_sample_sec(&self) -> u64 {
+        if self.is_1s_demand_active() {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Return the authoritative live traffic snapshot from RAM (lazy-seeding from an existing
+    /// tmpfs snapshot only when RAM has never been populated, e.g. offline tests or a fresh boot).
+    pub(crate) fn current_live_traffic(&self) -> TrafficLiveSlim {
+        let disk_path = self.tmp_path("zora-traffic-live.json");
+        let mut ram = self
+            .traffic_ram
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if ram.live.ts == 0
+            && ram.live.bps.is_empty()
+            && ram.live.conns.is_empty()
+            && ram.live.ring.is_empty()
+        {
+            if let Some(live) = read_json_typed::<TrafficLiveSlim>(&disk_path)
+                .and_then(|l| l.normalize_fresh_seed(now_unix_secs()))
+            {
+                ram.live = live;
+            }
+        }
+        ram.live.clone()
+    }
+
+    /// Flush the current in-RAM live traffic snapshot to `/tmp/zora-traffic-live.json`
+    /// for external inspectors. Throttling is enforced by callers; this method always writes.
+    pub(crate) fn flush_live_traffic_snapshot(&self) -> bool {
+        if self.cfg.read_only {
+            return false;
+        }
+        let path = self.tmp_path("zora-traffic-live.json");
+        let doc = {
+            let ram = self
+                .traffic_ram
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if ram.live.ts == 0
+                && ram.live.bps.is_empty()
+                && ram.live.conns.is_empty()
+                && ram.live.ring.is_empty()
+            {
+                return false;
+            }
+            serde_json::to_value(&ram.live).unwrap_or(Value::Null)
+        };
+        if write_json_atomic(&path, &doc, 0o644).is_ok() {
+            self.cache.invalidate(&path);
+            let now_ms = self.mono_ms();
+            let mut ram = self
+                .traffic_ram
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            ram.last_live_snapshot_write_ms = now_ms;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Replace the in-RAM capped-client set and mirror the live snapshot when it changed.
+    pub(crate) fn replace_live_capped_set(
+        &self,
+        capped: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        let _ = self.current_live_traffic();
+        let new_map: HashMap<String, bool> =
+            capped.iter().map(|ip| (ip.clone(), true)).collect();
+        let changed = {
+            let mut ram = self
+                .traffic_ram
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if ram.live.capped == new_map {
+                false
+            } else {
+                ram.live.capped = new_map;
+                ram.generation = ram.generation.wrapping_add(1);
+                true
+            }
+        };
+        if changed {
+            self.flush_live_traffic_snapshot();
+        }
+        changed
+    }
+
+    pub(crate) fn clear_live_capped_ip(&self, ip: &str) {
+        let _ = self.current_live_traffic();
+        let removed = {
+            let mut ram = self
+                .traffic_ram
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let removed = ram.live.capped.remove(ip).is_some();
+            if removed {
+                ram.generation = ram.generation.wrapping_add(1);
+            }
+            removed
+        };
+        if removed {
+            self.flush_live_traffic_snapshot();
+        }
+    }
+
+    /// Reset pure-RAM traffic state (used by `trafficreset`).
+    pub(crate) fn reset_traffic_ram_state(&self) {
+        let mut ram = self
+            .traffic_ram
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        ram.seen.clear();
+        ram.ct.clear();
+        ram.wan = None;
+        ram.live = TrafficLiveSlim::default();
+        ram.last_sample_ms = None;
+        ram.last_live_snapshot_write_ms = 0;
+        ram.generation = ram.generation.wrapping_add(1);
+        ram.reset_epoch = ram.reset_epoch.wrapping_add(1);
+        drop(ram);
+        self.flow_rates_2s
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.honk_pending_mem
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// True when the SQLite history engine is available (writable, or read-only existing DB).
+    pub(crate) fn history_db_active(&self) -> bool {
+        self.history_db
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false)
+    }
+
+    /// Effective app hourly retention: lifted to 90 days when SQLite history is active.
+    pub(crate) fn app_hourly_keep_days(&self, app_days: u64) -> usize {
+        crate::state::app_hourly_keep_days_with_sqlite(app_days, self.history_db_active())
+    }
+
+    /// Flush pending telemetry to SQLite in one batched transaction (unit-test sync helper).
+    #[cfg(test)]
+    pub(crate) fn flush_history_db(&self, now: u64, force: bool) {
+        if self.cfg.read_only {
+            return;
+        }
+        let last = self.last_history_db_flush_ts.load(Ordering::Acquire);
+        if !force && last > 0 && now.saturating_sub(last) < 900 {
+            return;
+        }
+        let policy = crate::state::read_storage_policy(&self.cfg.state_dir);
+        let mut guard = self
+            .history_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(db) = guard.as_mut() {
+            match db.flush_checkpoint(&self.cfg.state_dir, &self.cfg.tmp_dir, now, &policy, force) {
+                Ok(()) => {
+                    self.last_history_db_flush_ts
+                        .store(now.max(1), Ordering::Release);
+                }
+                Err(e) => warn!(error = %e, "history.db checkpoint failed"),
+            }
+        }
+    }
+
+    /// Offload batched SQLite checkpoint (and shutdown TRUNCATE + incremental_vacuum)
+    /// to Tokio's blocking pool so the 2-thread async worker pool never stalls.
+    pub(crate) async fn flush_history_db_async(&self, now: u64, force: bool) {
+        if self.cfg.read_only {
+            return;
+        }
+        let last = self.last_history_db_flush_ts.load(Ordering::Acquire);
+        if !force && last > 0 && now.saturating_sub(last) < 900 {
+            return;
+        }
+        let db_arc = Arc::clone(&self.history_db);
+        let state_dir = self.cfg.state_dir.clone();
+        let tmp_dir = self.cfg.tmp_dir.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let policy = crate::state::read_storage_policy(&state_dir);
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                db.flush_checkpoint(&state_dir, &tmp_dir, now, &policy, force)
+                    .map(|()| true)
+            } else {
+                Ok(false)
+            }
+        })
+        .await;
+        match res {
+            Ok(Ok(true)) => {
+                self.last_history_db_flush_ts
+                    .store(now.max(1), Ordering::Release);
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(e)) => warn!(error = %e, "history.db checkpoint failed"),
+            Err(e) => warn!(error = %e, "history.db checkpoint blocking task failed"),
+        }
+    }
+
+    /// Offload SQLite retention pruning + incremental_vacuum to Tokio's blocking pool.
+    pub(crate) async fn apply_history_db_retention_async(
+        &self,
+        now: u64,
+        policy: crate::state::StoragePolicy,
+    ) {
+        if self.cfg.read_only {
+            return;
+        }
+        let db_arc = Arc::clone(&self.history_db);
+        let res = tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                db.apply_retention(now, &policy)
+            } else {
+                Ok(())
+            }
+        })
+        .await;
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => warn!(error = %e, "history.db retention failed"),
+            Err(e) => warn!(error = %e, "history.db retention blocking task failed"),
+        }
+    }
+
+    /// Offload SQLite table clear + WAL TRUNCATE + VACUUM to Tokio's blocking pool.
+    pub(crate) async fn clear_history_db_target_async(&self, target: &str) -> u64 {
+        if self.cfg.read_only {
+            return 0;
+        }
+        let db_arc = Arc::clone(&self.history_db);
+        let target = target.to_string();
+        match tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                db.clear_target(&target).unwrap_or(0)
+            } else {
+                0
+            }
+        })
+        .await
+        {
+            Ok(freed) => freed,
+            Err(e) => {
+                warn!(error = %e, "history.db clear blocking task failed");
+                0
+            }
+        }
+    }
+
+    pub(crate) fn history_delete_app(&self, name: &str) {
+        if self.cfg.read_only || name.is_empty() {
+            return;
+        }
+        let mut guard = self
+            .history_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(db) = guard.as_mut() {
+            if let Err(e) = db.delete_app(name) {
+                warn!(error = %e, app = name, "history.db delete_app failed");
+            }
+        }
+    }
+
+    pub(crate) fn history_rename_app(&self, old: &str, new: &str) {
+        if self.cfg.read_only || old.is_empty() || new.is_empty() || old == new {
+            return;
+        }
+        let mut guard = self
+            .history_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(db) = guard.as_mut() {
+            if let Err(e) = db.rename_app(old, new) {
+                warn!(error = %e, old, new, "history.db rename_app failed");
+            }
+        }
+    }
+
+    /// Load the hot JSON ledger and seamlessly merge SQLite historical days/ranges without
+    /// double-counting overlapping day/hour/row keys (JSON/hot wins for each exact key).
+    pub(crate) fn load_ledger_merged_range(
+        &self,
+        today: &str,
+        start_day: Option<&str>,
+        end_day: Option<&str>,
+    ) -> crate::app_ledger::AppLedgerDoc {
+        let (mut ledger, _) = crate::app_ledger::load_ledger(
+            &self.tmp_path("zora-appstats.json"),
+            &self.state_path("appstats.json"),
+            &self.tmp_path("zora-devapps.json"),
+            &self.state_path("devapps.json"),
+            today,
+        );
+        if let Some(mem) =
+            crate::scheduler::appstats_memory_ledger(&self.cfg.state_dir, &self.cfg.tmp_dir)
+        {
+            crate::history_db::merge_hot_ledger(&mut ledger, mem);
+        }
+        let guard = self
+            .history_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(db) = guard.as_ref() {
+            let db_doc = db.load_app_ledger_range(start_day, end_day);
+            crate::history_db::merge_ledger_history(&mut ledger, db_doc);
+        }
+        ledger
+    }
+
+    pub(crate) fn history_db_distinct_days(&self) -> Vec<String> {
+        let guard = self
+            .history_db
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_ref()
+            .map(|db| db.distinct_app_days())
+            .unwrap_or_default()
     }
 
     /// Synchronously flush dirty kernel eBPF IP counters and DNS samples to the Delta WAL.
@@ -342,6 +753,16 @@ impl ZoraDispatcher {
                 .unwrap_or_else(|e| e.into_inner());
             g.stat_key = None;
             g.snapshot = Arc::new(BlockedDomainsSnapshot::default());
+            {
+                let mut ring = self
+                    .snapshot_ring
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                crate::timeslice::resize_snapshot_ring(
+                    &mut ring,
+                    crate::timeslice::SNAPSHOT_RING_CAP,
+                );
+            }
         }
         let pressure = memory_pressure_label_for_limits(rss_kb, soft_limit_kb, hard_limit_kb);
         if !self.cfg.read_only {
@@ -916,12 +1337,9 @@ impl ZoraDispatcher {
             "knownadd" => Ok(self.rpc_knownadd(&params)),
             "evlogclear" => Ok(self.rpc_evlogclear()),
             "evlogdebug" => Ok(self.rpc_evlogdebug(&params)),
-            "storageclean" => Ok(self.rpc_storageclean(&params)),
-            "storagepolicyset" => Ok(self.rpc_storagepolicyset(&params)),
             "importconfig" => Ok(self.rpc_importconfig(&params)),
             "importfile" => Ok(self.rpc_importfile(&params)),
             "wallpaperupload" => Ok(self.rpc_wallpaperupload(&params)),
-            "trafficreset" => Ok(self.rpc_trafficreset()),
             // M3A Notify / Alerts / Auto-Ban / Trusted Proxies (sync)
             "notifyadd" => Ok(self.rpc_notifyadd(&params)),
             "notifydel" => Ok(self.rpc_notifydel(&params)),
@@ -962,6 +1380,9 @@ impl ZoraDispatcher {
         match method {
             // M3A async
             "featuresset" => Box::pin(async move { Ok(self.rpc_featuresset(&params).await) }),
+            "storageclean" => Box::pin(async move { Ok(self.rpc_storageclean(&params).await) }),
+            "storagepolicyset" => Box::pin(async move { Ok(self.rpc_storagepolicyset(&params).await) }),
+            "trafficreset" => Box::pin(async move { Ok(self.rpc_trafficreset().await) }),
             "wallpaperrefresh" => Box::pin(async move { Ok(self.rpc_wallpaperrefresh(&params).await) }),
             "updateapply" => Box::pin(async move { Ok(self.rpc_updateapply(&params).await) }),
             "notifytest" => Box::pin(async move { Ok(self.rpc_notifytest(&params).await) }),
@@ -1287,6 +1708,8 @@ impl ZoraDispatcher {
             "mem_mb": mem_mb,
             "mem_total_mb": mem_mb,
             "recommend_full": recommend_full,
+            "supports_1s_sampling": !self.cfg.read_only,
+            "live_sample_sec": if self.cfg.read_only { 2 } else { self.active_live_sample_sec() },
             "ebpf": {
                 "active": ebpf_st.active,
                 "degraded_reason": ebpf_st.degraded_reason,
@@ -1772,6 +2195,11 @@ impl ZoraDispatcher {
     // 5. trafficlive
     // =========================================================================
     async fn rpc_trafficlive(&self, params: &Value) -> Value {
+        let want_1s = param_bool(params, "want_1s", false)
+            || param_str(params, "poll_sec", "") == "1";
+        if want_1s {
+            self.note_1s_demand();
+        }
         let range = param_str(params, "range", "today");
         let day_raw = param_str(params, "day", "");
         let day_sel = if is_yyyy_mm_dd(&day_raw) {
@@ -1785,10 +2213,18 @@ impl ZoraDispatcher {
             .or_else(|| (!start_at.is_empty()).then(|| start_at.parse::<i64>().ok()).flatten());
         let e_ts = param_i64(params, "end_ts")
             .or_else(|| (!end_at.is_empty()).then(|| end_at.parse::<i64>().ok()).flatten());
+        let live_generation = {
+            let ram = self
+                .traffic_ram
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            ram.generation
+        };
         let cache_key = format!(
-            "{range}|{day_sel}|{start_at}|{end_at}|{}|{}",
+            "{range}|{day_sel}|{start_at}|{end_at}|{}|{}|{live_generation}|{}",
             s_ts.map(|v| v.to_string()).unwrap_or_default(),
             e_ts.map(|v| v.to_string()).unwrap_or_default(),
+            if want_1s { 1 } else { 0 },
         );
         self.snapshots
             .trafficlive
@@ -1812,13 +2248,54 @@ impl ZoraDispatcher {
         let e_ts = param_i64(params, "end_ts")
             .or_else(|| (!end_at.is_empty()).then(|| end_at.parse::<i64>().ok()).flatten());
 
-        let live: TrafficLiveSlim =
-            read_json_typed(&self.tmp_path("zora-traffic-live.json")).unwrap_or_default();
-        let hist: TrafficHistSlim =
+        let live = self.current_live_traffic();
+        let mut hist: TrafficHistSlim =
             read_json_typed::<TrafficHistSlim>(&self.tmp_path("zora-traffic-hist.json"))
                 .filter(|h| h.hours.is_some() || h.days.is_some())
                 .or_else(|| read_json_typed(&self.state_path("traffic_history.json")))
                 .unwrap_or_default();
+        {
+            let guard = self
+                .history_db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_ref() {
+                let db_hours = db.load_traffic_hours();
+                if !db_hours.is_empty() {
+                    let hours = hist.hours.get_or_insert_with(HashMap::new);
+                    for row in db_hours {
+                        hours.entry(row.key).or_insert(MaybeObj(Some(
+                            TrafficBucketSlim {
+                                dd: row.dd,
+                                du: row.du,
+                                pd: row.pd,
+                                pu: row.pu,
+                                wrx: row.wrx,
+                                wtx: row.wtx,
+                                dev: row.dev,
+                            },
+                        )));
+                    }
+                }
+                let db_days = db.load_traffic_days();
+                if !db_days.is_empty() {
+                    let days = hist.days.get_or_insert_with(HashMap::new);
+                    for row in db_days {
+                        days.entry(row.key).or_insert(MaybeObj(Some(
+                            TrafficBucketSlim {
+                                dd: row.dd,
+                                du: row.du,
+                                pd: row.pd,
+                                pu: row.pu,
+                                wrx: row.wrx,
+                                wtx: row.wtx,
+                                dev: row.dev,
+                            },
+                        )));
+                    }
+                }
+            }
+        }
         let limits = self.cache.load_object_or_empty(&self.state_path("limits.json"));
         let names = self.load_normalized_names();
         let known = self.cache.load_object_or_empty(&self.state_path("known_devices.json"));
@@ -2175,7 +2652,8 @@ impl ZoraDispatcher {
             "ct_max": read_u64_file(Path::new("/proc/sys/net/netfilter/nf_conntrack_max")).unwrap_or(262144),
         });
 
-        let live_ring: Vec<TrafficRingSampleSlim> = if !is_hist { live.ring } else { Vec::new() };
+        let live_ring = if !is_hist { live.ring } else { Vec::new() };
+        let sample_sec = self.active_live_sample_sec();
 
         json!({
             "success": true,
@@ -2188,6 +2666,9 @@ impl ZoraDispatcher {
             "end_ts": e_ts,
             "ts": now,
             "sample_ts": live.ts,
+            "sample_sec": sample_sec,
+            "dt": live.dt,
+            "dt_ms": live.dt_ms,
             "wan_dev": detect_wan_dev(),
             "lan_dev": lan_info.primary_dev,
             "lan_devs": lan_info.devs,
@@ -3072,42 +3553,109 @@ impl ZoraDispatcher {
             dev_by_mac.insert(dv.mac.clone(), dv);
         }
 
-        let live: Option<TrafficLiveNoRingSlim> =
-            read_json_typed(&self.tmp_path("zora-traffic-live.json"));
-        let live_fresh = live
-            .as_ref()
-            .map(|l| l.ts > 0 && now.saturating_sub(l.ts) <= 120)
-            .unwrap_or(false);
-        let live_bps = if live_fresh {
-            live.as_ref().map(|l| &l.bps)
-        } else {
-            None
-        };
-        let live_conns = if live_fresh {
-            live.as_ref().map(|l| &l.conns)
-        } else {
-            None
-        };
+        let live = self.current_live_traffic();
+        let live_fresh = live.ts > 0 && now.saturating_sub(live.ts) <= 120;
+        let live_bps = if live_fresh { Some(&live.bps) } else { None };
+        let live_conns = if live_fresh { Some(&live.conns) } else { None };
 
         let hist: Option<TrafficHistHoursSlim> =
             read_json_typed::<TrafficHistHoursSlim>(&self.tmp_path("zora-traffic-hist.json"))
                 .filter(|h| h.hours.is_some())
                 .or_else(|| read_json_typed(&self.state_path("traffic_history.json")));
         let mut bytes_by_ip: HashMap<String, u64> = HashMap::new();
+        let mut candidate_hours: HashSet<String> = HashSet::new();
+        let mut seen_h = HashSet::new();
+        for h in 0..=24 {
+            let hkey = format_local_hour(now as i64 - h * 3600);
+            if seen_h.insert(hkey.clone()) {
+                candidate_hours.insert(hkey.clone());
+            }
+        }
+        let mut json_hour_keys: HashSet<String> = HashSet::new();
         if let Some(hours) = hist.as_ref().and_then(|h| h.hours.as_ref()) {
-            let mut seen_h = HashSet::new();
-            for h in 0..=24 {
-                let hkey = format_local_hour(now as i64 - h * 3600);
-                if seen_h.insert(hkey.clone()) {
-                    if let Some(hb) = hours.get(&hkey).and_then(|m| m.0.as_ref()) {
-                        for (ip, arr) in &hb.dev {
-                            let s: u64 = arr.iter().copied().sum();
-                            *bytes_by_ip.entry(ip.clone()).or_insert(0) += s;
-                        }
+            for hkey in &candidate_hours {
+                if let Some(hb) = hours.get(hkey).and_then(|m| m.0.as_ref()) {
+                    json_hour_keys.insert(hkey.clone());
+                    for (ip, arr) in &hb.dev {
+                        let s: u64 = arr.iter().copied().sum();
+                        *bytes_by_ip.entry(ip.clone()).or_insert(0) += s;
                     }
                 }
             }
         }
+        {
+            let guard = self
+                .history_db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_ref() {
+                let min_hour = format_local_hour(now as i64 - 24 * 3600);
+                for row in db.load_traffic_hours_since(&min_hour) {
+                    if !candidate_hours.contains(&row.key)
+                        || json_hour_keys.contains(&row.key)
+                    {
+                        continue;
+                    }
+                    for (ip, arr) in &row.dev {
+                        let s: u64 = arr.iter().copied().sum();
+                        *bytes_by_ip.entry(ip.clone()).or_insert(0) += s;
+                    }
+                }
+            }
+        }
+
+        let mut merged_events: Vec<PresenceEventSlim> = doc.events.clone();
+        {
+            let mut seen_ev: HashSet<String> = merged_events
+                .iter()
+                .map(|ev| {
+                    format!(
+                        "{}|{}|{}|{}|{}|{}|{}|{}",
+                        ev.ts,
+                        ev.kind.as_deref().unwrap_or(""),
+                        ev.mac,
+                        ev.ip,
+                        ev.name,
+                        ev.vendor,
+                        ev.duration_s,
+                        ev.inferred
+                    )
+                })
+                .collect();
+            let guard = self
+                .history_db
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_ref() {
+                for ev in db.load_presence_events(None, 300) {
+                    let key = format!(
+                        "{}|{}|{}|{}|{}|{}|{}|{}",
+                        ev.ts,
+                        ev.kind,
+                        ev.mac,
+                        ev.ip,
+                        ev.name,
+                        ev.vendor,
+                        ev.duration_s,
+                        ev.inferred
+                    );
+                    if seen_ev.insert(key) {
+                        merged_events.push(PresenceEventSlim {
+                            ts: ev.ts,
+                            kind: Some(ev.kind),
+                            mac: ev.mac,
+                            ip: ev.ip,
+                            name: ev.name,
+                            vendor: ev.vendor,
+                            duration_s: ev.duration_s,
+                            inferred: ev.inferred,
+                        });
+                    }
+                }
+            }
+        }
+        merged_events.sort_by_key(|e| Reverse(e.ts));
+        merged_events.truncate(300);
 
         let ev_cutoff = now.saturating_sub(86400);
         let devs_obj = doc.devs.as_ref();
@@ -3178,7 +3726,7 @@ impl ZoraDispatcher {
         let mut events_out: Vec<Value> = Vec::new();
         let mut ev_count_by_mac: HashMap<String, usize> = HashMap::new();
         let mut events_24h: usize = 0;
-        for ev in &doc.events {
+        for ev in &merged_events {
             let emac = normalize_mac(&ev.mac).unwrap_or_else(|| ev.mac.clone());
             if suppressed_ghost_macs.contains(&emac) {
                 continue;
@@ -5663,6 +6211,16 @@ impl RpcDispatcher for ZoraDispatcher {
             "ebpf": ebpf,
         })
     }
+
+    fn note_live_demand(&self, want_1s: bool) {
+        if want_1s {
+            self.note_1s_demand();
+        }
+    }
+
+    fn wants_1s_broadcast(&self) -> bool {
+        !self.cfg.read_only && self.is_1s_demand_active()
+    }
 }
 
 // =============================================================================
@@ -5677,111 +6235,6 @@ struct DnsIpEntrySlim {
     t: u64,
     #[serde(default, deserialize_with = "de_string_or_default")]
     a: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct TrafficBpsSlim {
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    du: u64,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    dd: u64,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    pu: u64,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    pd: u64,
-}
-
-#[derive(Debug, Default, Deserialize, Serialize)]
-struct TrafficRingSampleSlim {
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    ts: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "de_opt_number"
-    )]
-    dt: Option<serde_json::Number>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "de_opt_u64_lenient"
-    )]
-    dn: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "de_opt_u64_lenient"
-    )]
-    up: Option<u64>,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    dd: u64,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    du: u64,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    pd: u64,
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    pu: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "de_opt_u64_lenient"
-    )]
-    bdd: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "de_opt_u64_lenient"
-    )]
-    bdu: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "de_opt_u64_lenient"
-    )]
-    bpd: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "de_opt_u64_lenient"
-    )]
-    bpu: Option<u64>,
-}
-
-#[derive(Debug, Default, Clone, Copy)]
-struct LenientU64(u64);
-
-impl<'de> Deserialize<'de> for LenientU64 {
-    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-        de_u64_lenient(de).map(Self)
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct TrafficLiveSlim {
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    ts: u64,
-    #[serde(default, deserialize_with = "de_map_or_empty")]
-    bps: HashMap<String, MaybeObj<TrafficBpsSlim>>,
-    #[serde(default, deserialize_with = "de_u64_map_or_empty")]
-    conns: HashMap<String, u64>,
-    #[serde(default, deserialize_with = "de_opt_map")]
-    direct_conns: Option<HashMap<String, LenientU64>>,
-    #[serde(default, deserialize_with = "de_opt_map")]
-    proxy_conns: Option<HashMap<String, LenientU64>>,
-    #[serde(default, deserialize_with = "de_bool_map_or_empty")]
-    capped: HashMap<String, bool>,
-    #[serde(default, deserialize_with = "de_vec_or_empty")]
-    ring: Vec<TrafficRingSampleSlim>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct TrafficLiveNoRingSlim {
-    #[serde(default, deserialize_with = "de_u64_lenient")]
-    ts: u64,
-    #[serde(default, deserialize_with = "de_map_or_empty")]
-    bps: HashMap<String, MaybeObj<TrafficBpsSlim>>,
-    #[serde(default, deserialize_with = "de_u64_map_or_empty")]
-    conns: HashMap<String, u64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -5866,7 +6319,7 @@ pub(crate) struct PresenceDevFull {
     pub(crate) slots: HashMap<String, u64>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub(crate) struct PresenceEventSlim {
     #[serde(default, deserialize_with = "de_u64_lenient")]
     pub(crate) ts: u64,
@@ -7594,6 +8047,8 @@ mod tests {
         )
         .unwrap();
 
+        let rw_disp = build_test_dispatcher_with_read_only(sd, td, false).await;
+        rw_disp.flush_history_db(now_unix_secs(), true);
         let state_before = snapshot_tree(sd);
         let tmp_before = snapshot_tree(td);
 
@@ -7723,7 +8178,6 @@ mod tests {
         assert_eq!(blocked_err.code, 403);
 
         // 12. Shadow --read-only enforcement across schema, HTTP RpcDispatcher, UbusHandler, and dispatch_rpc
-        let rw_disp = build_test_dispatcher_with_read_only(sd, td, false).await;
         assert_eq!(RpcDispatcher::schema(&rw_disp)["read_only"], false);
         assert_eq!(RpcDispatcher::schema(&disp)["read_only"], true);
 
@@ -8017,9 +8471,12 @@ mod tests {
         let td = tmp_td.path();
 
         // Case 1: direct_conns & proxy_conns present (including proxy-only and mixed devices).
+        let now_live = now_unix_secs();
         fs::write(
             td.join("zora-traffic-live.json"),
-            r#"{"ts":1700000100,"dt":2,"bps":{},"conns":{"192.168.1.10":5,"192.168.1.20":4},"direct_conns":{"192.168.1.10":2},"proxy_conns":{"192.168.1.10":3,"192.168.1.20":4},"capped":{},"ring":[]}"#,
+            format!(
+                r#"{{"ts":{now_live},"dt":2,"bps":{{}},"conns":{{"192.168.1.10":5,"192.168.1.20":4}},"direct_conns":{{"192.168.1.10":2}},"proxy_conns":{{"192.168.1.10":3,"192.168.1.20":4}},"capped":{{}},"ring":[]}}"#
+            ),
         )
         .unwrap();
 
@@ -8048,7 +8505,9 @@ mod tests {
         let tmp_td2 = TestDir::new("tl-conns-legacy-tmp");
         fs::write(
             tmp_td2.path().join("zora-traffic-live.json"),
-            r#"{"ts":1700000100,"dt":2,"bps":{},"conns":{"192.168.1.30":6},"capped":{},"ring":[]}"#,
+            format!(
+                r#"{{"ts":{now_live},"dt":2,"bps":{{}},"conns":{{"192.168.1.30":6}},"capped":{{}},"ring":[]}}"#
+            ),
         )
         .unwrap();
 
@@ -8190,6 +8649,20 @@ mod tests {
         let disp = build_test_dispatcher(sd, td).await;
         let snap = disp.load_blocked_domains_snapshot();
         assert_eq!(snap.blocked.len(), 1);
+        // Seed >150 snapshot frames (e.g. expanded 1s ring) to verify only hard watermark trims it.
+        {
+            let mut sring = disp.snapshot_ring.lock().unwrap();
+            for i in 0..260u64 {
+                sring.push_back(crate::timeslice::TickSnapshot {
+                    ts: 10_000 + i,
+                    dt_ms: 1000,
+                    dn_bytes: 100,
+                    dn_bps: 100,
+                    ..crate::timeslice::TickSnapshot::default()
+                });
+            }
+            assert_eq!(sring.len(), 260);
+        }
 
         let evlog_path = td.join("zora-events.log");
         let evlog_lines = || -> usize {
@@ -8219,6 +8692,7 @@ mod tests {
             assert!(guard.stat_key.is_some());
             assert_eq!(guard.snapshot.blocked.len(), 1);
         }
+        assert_eq!(disp.snapshot_ring.lock().unwrap().len(), 260);
 
         // Within 120s soft cooldown -> skipped, no additional evlog spam.
         assert!(!disp.enforce_memory_watermark_for_limits(soft_2g + 4096, soft_2g, hard_2g, 2055));
@@ -8233,7 +8707,8 @@ mod tests {
             assert!(guard.stat_key.is_some());
         }
 
-        // Crossing hard watermark (>245 MiB) enforces 60s hard cooldown, then evicts blocked cache.
+        // Crossing hard watermark (>245 MiB) enforces 60s hard cooldown, then evicts blocked cache
+        // and trims snapshot_ring down to SNAPSHOT_RING_CAP (150 frames).
         assert!(!disp.enforce_memory_watermark_for_limits(hard_2g + 512, soft_2g, hard_2g, 2179));
         assert_eq!(evlog_lines(), 2);
         assert!(disp.enforce_memory_watermark_for_limits(hard_2g + 512, soft_2g, hard_2g, 2180));
@@ -8242,6 +8717,12 @@ mod tests {
             let guard = disp.blocked_domains_cache.lock().unwrap();
             assert!(guard.stat_key.is_none());
             assert!(guard.snapshot.blocked.is_empty());
+        }
+        {
+            let sring = disp.snapshot_ring.lock().unwrap();
+            assert_eq!(sring.len(), crate::timeslice::SNAPSHOT_RING_CAP);
+            assert_eq!(sring.front().map(|f| f.ts), Some(10_000 + 110));
+            assert_eq!(sring.back().map(|f| f.ts), Some(10_000 + 259));
         }
 
         // 256/512 MB router tier: soft = 96 MiB, hard = 128 MiB.
@@ -8348,9 +8829,9 @@ mod tests {
         let sd = state_td.path();
         let td = tmp_td.path();
         fs::write(sd.join("version"), "3.10.1\n").unwrap();
-        let before = snapshot_tree(sd);
 
-        let disp = build_test_dispatcher(sd, td).await;
+        let disp = build_test_dispatcher_with_read_only(sd, td, true).await;
+        let before = snapshot_tree(sd);
         // Pre-seed bounded in-memory caches for network-probing RPCs so the test stays 100% offline.
         if let Ok(mut g) = disp.stun_cache.lock() {
             *g = Some((
