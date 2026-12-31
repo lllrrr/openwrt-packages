@@ -1299,7 +1299,7 @@ validate_config_file() {
 		printf 'oxidns binary not found or not executable: %s' "$OXIDNS_BIN"
 		return 1
 	fi
-	mkdir -p "$WORKING_DIR"
+	# Read-only validation: never create directories on the target filesystem.
 	"$OXIDNS_BIN" check -c "$FILE" -d "$WORKING_DIR" 2>&1
 }
 
@@ -1444,7 +1444,6 @@ core_api_reload() {
 	AR_BEFORE_COMPLETED="$(probe_json_field "$AR_STATE" '@.last_completed_ms')"
 	if [ "$AR_HTTP" != "200" ]; then
 		rm -f "$AR_AUTH" "$AR_BODY" "$AR_STATE" "$AR_CODE"
-		trap - EXIT HUP INT TERM
 		AR_STATUS="unavailable"
 		AR_DETAIL="the core API is not reachable at $AR_HOST (HTTP ${AR_HTTP:-none})"
 		return 1
@@ -1457,7 +1456,6 @@ core_api_reload() {
 		AR_MSG="$(probe_json_field "$AR_BODY" '@.message')"
 		[ -n "$AR_MSG" ] || AR_MSG="$(tr -d '\r' <"$AR_BODY" 2>/dev/null | cut -c1-200)"
 		rm -f "$AR_AUTH" "$AR_BODY" "$AR_STATE" "$AR_CODE"
-		trap - EXIT HUP INT TERM
 		AR_STATUS="error"
 		case "$AR_HTTP" in
 			409) AR_DETAIL="another reload is already in progress; try again shortly" ;;
@@ -1491,7 +1489,6 @@ core_api_reload() {
 	AR_SUCCESS="$(probe_json_field "$AR_STATE" '@.last_success_ms')"
 	AR_COMPLETED="$(probe_json_field "$AR_STATE" '@.last_completed_ms')"
 	rm -f "$AR_AUTH" "$AR_BODY" "$AR_STATE" "$AR_CODE"
-	trap - EXIT HUP INT TERM
 	# The core records completion and success in the same millisecond on a
 	# successful reload; a failed reload updates completion but keeps the old
 	# success timestamp and fills last_error.
@@ -1547,14 +1544,12 @@ wait_for_core_api_ready() {
 		case "$WAIT_API_CODE" in
 			2??)
 				rm -f "$WAIT_API_AUTH"
-				trap - EXIT HUP INT TERM
 				return 0
 				;;
 		esac
 		[ "$WAIT_API_TRY" -lt 20 ] && sleep 1
 	done
 	rm -f "$WAIT_API_AUTH"
-	trap - EXIT HUP INT TERM
 	WAIT_API_DETAIL="the core API at $WAIT_API_BASE is not ready (HTTP ${WAIT_API_CODE:-none} after ${WAIT_API_TRY}s)"
 	return 1
 }
@@ -1595,7 +1590,6 @@ run_with_config_lock() {
 		CONFIG_ACTION_RC=$?
 	fi
 	release_dir_lock "$CORE_PROGRESS_DIR/config-operation.lock"
-	trap - EXIT HUP INT TERM
 	return "$CONFIG_ACTION_RC"
 }
 

@@ -13,8 +13,11 @@
 # (PREWARM_LOCK_PID_GRACE) so a concurrent acquirer is not robbed of its lock.
 # A live pid older than PREWARM_LOCK_STALE_AGE is reclaimable even if recycled
 # by the kernel. The complete pid payload is prepared in a claim file before
-# mkdir and published atomically; steal/release commit with rmdir so a takeover
-# cannot be overwritten. Callers fail open when this library is unavailable.
+# mkdir and published atomically; steal/release commit by atomically renaming
+# the whole lock directory aside, verifying the pid inside the renamed copy and
+# only then removing it. No pid deletion ever precedes the atomic commit point,
+# so contending reclaimers cannot produce two simultaneous holders. Callers fail
+# open when this library is unavailable.
 #
 # Contract:
 # prewarm_lock_acquire <label>   0 = acquired (or lock disabled), 1 = busy
@@ -45,15 +48,23 @@ prewarm_lock_read_field() {  # $1 = line number
 	sed -n "${1}p" "$PREWARM_LOCK_DIR/pid" 2>/dev/null || true
 }
 
-# Remove an EMPTY lock directory as the atomic commit point of a steal/release.
-# rmdir fails if another acquirer published a pid in the meantime. Some
-# sandboxed hosts deny rmdir(2) even on empty directories; there, rename the
-# empty dir aside (atomic) before deleting the renamed copy.
-prewarm_lock_remove_dir() {
-	rmdir "$1" 2>/dev/null && return 0
-	[ -z "$(ls -A "$1" 2>/dev/null)" ] || return 1
-	trash="$1.stale.$$.$(date +%s 2>/dev/null || printf '0')"
-	mv "$1" "$trash" 2>/dev/null || return 1
+# Atomically take ownership of the lock directory by renaming it aside. Only
+# one contender can rename the same directory; the others fail with ENOENT and
+# treat the lock as busy. Verify the pid inside the renamed copy BEFORE deleting
+# it so a takeover between our read and our rename can never wipe a new owner.
+prewarm_lock_take() {  # $1 = expected pid
+	[ -d "$PREWARM_LOCK_DIR" ] || return 1
+	trash="${PREWARM_LOCK_DIR}.stale.$$.$(date +%s 2>/dev/null || printf '0')"
+	mv "$PREWARM_LOCK_DIR" "$trash" 2>/dev/null || return 1
+	if [ -n "$1" ] && [ "$(sed -n '1p' "$trash/pid" 2>/dev/null || true)" != "$1" ]; then
+		# The directory changed hands between our read and our rename:
+		# restore it if vacant and never delete the new owner's lock.
+		if [ ! -e "$PREWARM_LOCK_DIR" ]; then
+			mv "$trash" "$PREWARM_LOCK_DIR" 2>/dev/null && return 1
+		fi
+		rm -rf "$trash" 2>/dev/null || true
+		return 1
+	fi
 	rm -rf "$trash" 2>/dev/null || true
 	return 0
 }
@@ -90,14 +101,8 @@ prewarm_lock_steal() {
 			fi
 			;;
 	esac
-	# Do not remove a directory another acquirer has already taken over.
-	cur="$(prewarm_lock_read_field 1)"
-	[ "$cur" = "$pid" ] || return 1
-	rm -f "$PREWARM_LOCK_DIR/pid" 2>/dev/null || true
-	# Empty-dir removal is the atomic commit point: it fails if a claim
-	# appeared in the meantime, so this steal can never delete a new owner.
-	prewarm_lock_remove_dir "$PREWARM_LOCK_DIR" || return 1
-	return 0
+	# Atomic directory rename + pid verification is the single commit point.
+	prewarm_lock_take "$pid"
 }
 
 prewarm_lock_acquire() {  # $1 = owner label
@@ -142,10 +147,6 @@ prewarm_lock_acquire() {  # $1 = owner label
 }
 
 prewarm_lock_release() {
-	[ -d "$PREWARM_LOCK_DIR" ] || return 0
-	if [ "$(prewarm_lock_read_field 1)" = "$$" ]; then
-		rm -f "$PREWARM_LOCK_DIR/pid" 2>/dev/null || true
-		prewarm_lock_remove_dir "$PREWARM_LOCK_DIR" || true
-	fi
+	prewarm_lock_take "$$" || true
 	return 0
 }

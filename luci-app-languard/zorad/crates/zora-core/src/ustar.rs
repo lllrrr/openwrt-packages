@@ -87,6 +87,7 @@ pub(crate) fn read_tar_gz_with_limits<R: Read>(
     let mut seen = BTreeSet::new();
     let mut total_bytes = 0usize;
     let mut header = [0u8; BLOCK_SIZE];
+    let mut pending_long_path: Option<String> = None;
 
     loop {
         if !read_exact_or_eof(&mut gz, &mut header)? {
@@ -99,7 +100,7 @@ pub(crate) fn read_tar_gz_with_limits<R: Read>(
 
         let name_raw = read_cstr(&header[0..100]);
         let prefix_raw = read_cstr(&header[345..500]);
-        let full_raw = if prefix_raw.is_empty() {
+        let header_path = if prefix_raw.is_empty() {
             name_raw
         } else {
             format!("{prefix_raw}/{name_raw}")
@@ -109,6 +110,43 @@ pub(crate) fn read_tar_gz_with_limits<R: Read>(
         let mode = (parse_octal(&header[100..108])? as u32) & 0o777;
         let mtime = parse_octal(&header[136..148])?;
 
+        // GNU LongLink ('L') and PAX extended headers ('x'/'g') carry >100-byte paths
+        // for the immediately following entry.
+        if matches!(typeflag, b'L' | b'x' | b'g') {
+            const MAX_EXT_HDR_BYTES: usize = 4096;
+            if size > MAX_EXT_HDR_BYTES {
+                return Err(format!(
+                    "tar extended header exceeds {MAX_EXT_HDR_BYTES}B cap"
+                ));
+            }
+            let mut ext_data = vec![0u8; size];
+            gz.read_exact(&mut ext_data)
+                .map_err(|e| format!("truncated tar extended header: {e}"))?;
+            let rem = size % BLOCK_SIZE;
+            if rem != 0 {
+                let mut pad = [0u8; BLOCK_SIZE];
+                gz.read_exact(&mut pad[..BLOCK_SIZE - rem])
+                    .map_err(|e| format!("truncated tar extended header padding: {e}"))?;
+            }
+            if typeflag == b'L' {
+                let nul_end = ext_data
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(ext_data.len());
+                let p = String::from_utf8_lossy(&ext_data[..nul_end]).into_owned();
+                if !p.is_empty() {
+                    pending_long_path = Some(p);
+                }
+            } else if typeflag == b'x' {
+                if let Some(p) = parse_pax_path(&ext_data) {
+                    pending_long_path = Some(p);
+                }
+            }
+            continue;
+        }
+
+        let full_raw = pending_long_path.take().unwrap_or(header_path);
+
         // Directories (typeflag '5') have zero payload; skip them safely after validating.
         if typeflag == b'5' {
             let trimmed = full_raw.trim_end_matches('/');
@@ -117,7 +155,7 @@ pub(crate) fn read_tar_gz_with_limits<R: Read>(
             }
             continue;
         }
-        // Only regular files ('0' or '\0') are permitted; reject symlinks/hardlinks/devices/PAX.
+        // Only regular files ('0' or '\0') are permitted; reject symlinks/hardlinks/devices.
         if typeflag != b'0' && typeflag != 0 {
             return Err(format!(
                 "unsupported tar entry type '{}' for '{}'",
@@ -231,6 +269,27 @@ fn parse_octal(slot: &[u8]) -> Result<u64, String> {
     u64::from_str_radix(s, 8).map_err(|e| format!("invalid tar octal field '{s}': {e}"))
 }
 
+fn parse_pax_path(data: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(data).ok()?;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let sp = rest.find(' ')?;
+        let len: usize = rest[..sp].parse().ok()?;
+        if len == 0 || len > rest.len() {
+            break;
+        }
+        let rec = &rest[sp + 1..len];
+        let rec = rec.strip_suffix('\n').unwrap_or(rec);
+        if let Some(val) = rec.strip_prefix("path=") {
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+        rest = &rest[len..];
+    }
+    None
+}
+
 fn read_cstr(slot: &[u8]) -> String {
     let end = slot.iter().position(|&b| b == 0).unwrap_or(slot.len());
     String::from_utf8_lossy(&slot[..end]).into_owned()
@@ -316,5 +375,50 @@ mod tests {
         write_tar_gz(&mut buf, &entries).unwrap();
         let err = read_tar_gz_with_limits(&buf[..], 10, 1024, 4096).unwrap_err();
         assert!(err.contains("exceeds per-entry cap"), "{err}");
+    }
+
+    #[test]
+    fn test_ustar_supports_gnu_longlink_and_pax_path() {
+        let long_path = format!(
+            "zora-4.5.2-rc1/luci-theme-zora/htdocs/luci-static/resources/zora/overview/{}.js",
+            "long_name_".repeat(5)
+        );
+        assert!(long_path.len() > 100);
+        let mut raw_tar = Vec::new();
+        let long_bytes = format!("{long_path}\0").into_bytes();
+        let mut lhdr = [0u8; BLOCK_SIZE];
+        lhdr[..13].copy_from_slice(b"././@LongLink");
+        write_octal(&mut lhdr[100..108], 0o644, 7);
+        write_octal(&mut lhdr[124..136], long_bytes.len() as u64, 11);
+        lhdr[148..156].fill(b' ');
+        lhdr[156] = b'L';
+        lhdr[257..263].copy_from_slice(b"ustar ");
+        let lsum: u32 = lhdr.iter().map(|&b| u32::from(b)).sum();
+        write_octal(&mut lhdr[148..155], u64::from(lsum), 6);
+        lhdr[155] = b' ';
+        raw_tar.extend_from_slice(&lhdr);
+        raw_tar.extend_from_slice(&long_bytes);
+        let lrem = long_bytes.len() % BLOCK_SIZE;
+        if lrem != 0 {
+            raw_tar.extend_from_slice(&vec![0u8; BLOCK_SIZE - lrem]);
+        }
+        write_ustar_header(&mut raw_tar, "truncated_placeholder.js", 0o644, 5, 1).unwrap();
+        raw_tar.extend_from_slice(b"hello");
+        raw_tar.extend_from_slice(&[0u8; BLOCK_SIZE - 5]);
+        raw_tar.extend_from_slice(&[0u8; BLOCK_SIZE * 2]);
+
+        let mut gz_buf = Vec::new();
+        {
+            let mut enc = GzEncoder::new(&mut gz_buf, Compression::default());
+            enc.write_all(&raw_tar).unwrap();
+            enc.finish().unwrap();
+        }
+        let decoded = read_tar_gz(&gz_buf[..]).unwrap();
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].path, long_path);
+        assert_eq!(decoded[0].data, b"hello");
+
+        let pax = b"28 path=a/b/pax_long_file.js\n";
+        assert_eq!(parse_pax_path(pax).as_deref(), Some("a/b/pax_long_file.js"));
     }
 }

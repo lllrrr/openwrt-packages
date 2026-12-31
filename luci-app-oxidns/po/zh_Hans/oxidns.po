@@ -2102,3 +2102,21 @@ msgstr "正在重启 OxiDNS..."
 
 msgid "OxiDNS restarted; the new settings are now active."
 msgstr "OxiDNS 已重启，新设置现已生效。"
+
+msgid "Core uploads are disabled; enable them in Settings and grant the upload ACL groups."
+msgstr "内核上传已禁用；请在设置中启用并授予上传 ACL 组权限。"
+
+msgid "The uploaded core does not match this device architecture or pinned checksum."
+msgstr "上传的内核与本机架构或固定校验和不匹配。"
+
+msgid "The uploaded core is not a valid OxiDNS ELF binary."
+msgstr "上传的文件不是有效的 OxiDNS ELF 二进制。"
+
+msgid "The uploaded core path is not allowed."
+msgstr "上传内核的路径不被允许。"
+
+msgid "The uploaded archive contains unsafe paths or file types."
+msgstr "上传的压缩包含有不安全的路径或文件类型。"
+
+msgid "Managing WebUI credentials requires the luci-app-oxidns-credentials ACL group."
+msgstr "管理 WebUI 凭据需要 luci-app-oxidns-credentials ACL 组权限。"

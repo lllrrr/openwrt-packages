@@ -18,7 +18,7 @@ use tokio::time::{timeout, Duration};
 use crate::honk::{
     extract_cmdline_flag_value, parse_yaml_scalar, singbox_config_candidates, ProxyEngineInfo,
 };
-use crate::rpc::{val_u64, ZoraDispatcher};
+use crate::rpc::{parse_cake_qdisc, val_u64, ZoraDispatcher};
 use crate::schedule::{insert_sched_mode_fields, rule_days, rule_mode, sched_rule_active};
 use crate::state::{
     clean_geo_ip, de_opt_bool, de_opt_u64_lenient, de_string_or_default, detect_wan_dev,
@@ -459,19 +459,20 @@ impl ZoraDispatcher {
     // 7. tagview
     // =========================================================================
     pub(crate) async fn rpc_tagview(&self) -> Value {
-        let (rules, classes) = if self.cfg.run_nft_selfcheck {
+        let (rules, classes, qos_engine, qdisc, diffserv, dscp_aware) = if self.cfg.run_nft_selfcheck {
             let wan_dev = detect_wan_dev();
-            let tc_args = ["-s", "class", "show", "dev", wan_dev.as_str()];
-            let (nft_raw, tc_raw) = tokio::join!(
+            let tc_class_args = ["-s", "class", "show", "dev", wan_dev.as_str()];
+            let tc_qdisc_args = ["-s", "qdisc", "show", "dev", wan_dev.as_str()];
+            let (nft_raw, tc_class_raw, tc_qdisc_raw) = tokio::join!(
                 run_cmd_bounded("nft", &["list", "table", "inet", "zora_tag"], CMD_TIMEOUT),
-                run_cmd_bounded("tc", &tc_args, CMD_TIMEOUT),
+                run_cmd_bounded("tc", &tc_class_args, CMD_TIMEOUT),
+                run_cmd_bounded("tc", &tc_qdisc_args, CMD_TIMEOUT),
             );
-            (
-                parse_tagview_nft_rules(&nft_raw),
-                parse_tagview_tc_classes(&tc_raw),
-            )
+            let (cls, eng, qd, ds, aware) =
+                parse_tagview_qos_queues(&tc_qdisc_raw, &tc_class_raw);
+            (parse_tagview_nft_rules(&nft_raw), cls, eng, qd, ds, aware)
         } else {
-            (Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), "none", "none", String::new(), false)
         };
 
         let lan_info = self.read_lan_info();
@@ -529,6 +530,10 @@ impl ZoraDispatcher {
             "running": true,
             "rules": rules,
             "classes": classes,
+            "qos_engine": qos_engine,
+            "qdisc": qdisc,
+            "diffserv": diffserv,
+            "dscp_aware": dscp_aware,
             "dscp": dscp_list,
             "total_flows": total_flows,
             "marked_total": marked_total,
@@ -2686,6 +2691,35 @@ fn parse_tagview_nft_rules(raw: &str) -> Vec<Value> {
     rules
 }
 
+fn parse_tagview_qos_queues(
+    qdisc_raw: &str,
+    class_raw: &str,
+) -> (Vec<Value>, &'static str, &'static str, String, bool) {
+    let hfsc_classes = parse_tagview_tc_classes(class_raw);
+    if !hfsc_classes.is_empty() {
+        return (hfsc_classes, "qosmate", "hfsc", String::new(), true);
+    }
+    if let Some(cake) = parse_cake_qdisc(qdisc_raw) {
+        let cls: Vec<Value> = cake
+            .tins
+            .into_iter()
+            .map(|t| {
+                json!({
+                    "cls": t.cls,
+                    "name": t.name,
+                    "packets": t.pkts,
+                    "bytes": t.bytes,
+                    "drops": t.drops,
+                    "av_delay": t.av_delay,
+                    "pk_delay": t.pk_delay,
+                })
+            })
+            .collect();
+        return (cls, "sqm", "cake", cake.mode, cake.dscp_aware);
+    }
+    (Vec::new(), "none", "none", String::new(), false)
+}
+
 fn parse_tagview_tc_classes(raw: &str) -> Vec<Value> {
     let mut classes: HashMap<String, (String, u64, u64)> = HashMap::new();
     let mut pending: Option<String> = None;
@@ -3507,6 +3541,26 @@ mod tests {
         assert_eq!(tc_classes[0]["packets"], 12);
         assert_eq!(tc_classes[1]["cls"], "1:13");
         assert_eq!(tc_classes[1]["name"], "default");
+
+        let cake_qdisc = "\
+qdisc cake 8001: root refcnt 2 bandwidth 50Mbit diffserv4 nat
+ Sent 53964000 bytes 50290 pkt (dropped 12, overlimits 0 requeues 0)
+                  Bulk  Best Effort        Video        Voice
+  pk_delay          2ms         15ms          4ms        350us
+  av_delay        400us          3ms        800us         90us
+  pkts             1200        45000         3200          890
+  bytes         1500000     50000000      2400000        64000
+  drops               0           12            0            0
+";
+        let (cake_cls, eng, qd, ds, aware) = parse_tagview_qos_queues(cake_qdisc, "");
+        assert_eq!(eng, "sqm");
+        assert_eq!(qd, "cake");
+        assert_eq!(ds, "diffserv4");
+        assert!(aware);
+        assert_eq!(cake_cls.len(), 4);
+        assert_eq!(cake_cls[0]["cls"], "cake:voice");
+        assert_eq!(cake_cls[0]["name"], "realtime (highest)");
+        assert_eq!(cake_cls[3]["cls"], "cake:bulk");
     }
 
     #[tokio::test]

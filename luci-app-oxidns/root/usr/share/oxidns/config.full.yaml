@@ -106,7 +106,7 @@ plugins:
     args:
       command: "/usr/libexec/oxidns-geo-verify"
       timeout: "2m"
-      error_mode: fail
+      error_mode: continue
       max_output_bytes: 8192
 
   # 数据源快照：Geo 数据更新后重载 geoip/geosite，不联网。
@@ -131,6 +131,8 @@ plugins:
       - "$learned_cn"
       # prewarm_pool 由 warm-keeper 自创建并写入即时生效，此处 12h 快照兜底同步。
       - "$prewarm_pool"
+      # 固定预热名单随 12h 快照同步到内存，编辑 prewarm.txt 后无需重启。
+      - "$prewarm_fixed"
 
   # Geo 数据源：geosite.dat / geoip.dat 由「资产 → Geo 数据」与每日自动更新维护，OxiDNS 只读。
   - tag: geosite_cn

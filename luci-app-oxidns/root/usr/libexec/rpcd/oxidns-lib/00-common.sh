@@ -455,7 +455,7 @@ sync_warm_rebuild_cron() {
 		grep -v -F "$OXIDNS_REBUILD_CRON_MARKER" "$swrc_file" > "$swrc_tmp" 2>/dev/null || true
 	fi
 	if [ "$swrc_enable" = "1" ] && [ -x "$swrc_keeper" ]; then
-		printf '0 4 * * * %s --rebuild %s\n' \
+		printf '0 4 * * * TZ=Asia/Shanghai %s --rebuild %s\n' \
 			"$swrc_keeper" "$OXIDNS_REBUILD_CRON_MARKER" >> "$swrc_tmp" 2>/dev/null || {
 			rm -f "$swrc_tmp"
 			release_dir_lock "$swrc_lock"
@@ -497,6 +497,11 @@ uci_transaction() {
 			if ! uci -q commit "$TX_PACKAGE"; then
 				UCI_TX_RC=1
 				break
+			fi
+			# oxidns.main.github_token and download_proxy may carry secrets;
+			# keep /etc/config/oxidns root-only like api-auth.env.
+			if [ "$TX_PACKAGE" = "oxidns" ]; then
+				chmod 600 "${UCI_CONFIG_DIR:-/etc/config}/oxidns" 2>/dev/null || true
 			fi
 		done
 	fi

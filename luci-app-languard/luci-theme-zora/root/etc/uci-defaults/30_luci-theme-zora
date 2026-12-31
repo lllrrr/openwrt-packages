@@ -1,4 +1,6 @@
 #!/bin/sh
+[ -f /etc/config/luci ] || exit 0
+uci -q get luci.themes >/dev/null 2>&1 || uci -q set luci.themes=internal
 uci -q batch <<-EOF >/dev/null
 	set luci.themes.Zora=/luci-static/zora
 	commit luci

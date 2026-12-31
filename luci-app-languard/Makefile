@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=zora-core
-PKG_VERSION:=4.5.1
+PKG_VERSION:=4.5.3
 PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0
@@ -32,6 +32,8 @@ define Package/zora-core/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/root/usr/share/rpcd/acl.d/zora-core.json $(1)/usr/share/rpcd/acl.d/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/root/etc/zora/autodirect.json $(1)/etc/zora/
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/root/etc/zora/autodirect-priority.txt $(1)/etc/zora/
+	printf '%s\n' "$(PKG_VERSION)" > $(1)/etc/zora/version
+	chmod 644 $(1)/etc/zora/version
 endef
 
 include $(TOPDIR)/feeds/luci/luci.mk
@@ -68,6 +70,7 @@ cleanup_legacy_v3() {
 
 [ -n "$${IPKG_INSTROOT}" ] || {
 	mkdir -p /etc/zora /etc/zora/uploads /usr/share/nftables.d/ruleset-post
+	chmod 755 /etc/zora 2>/dev/null || true
 	[ -s /etc/zora/blocked_ips.json ] || echo '{}' > /etc/zora/blocked_ips.json
 	[ -s /etc/zora/blocked.json ]     || echo '{}' > /etc/zora/blocked.json
 	[ -s /etc/zora/names.json ]       || echo '{}' > /etc/zora/names.json
@@ -78,8 +81,17 @@ cleanup_legacy_v3() {
 			echo '{"profile":"light","adblock":false,"feeds":false,"dns_learn":false,"dns_radar":false,"appid":false,"game_qos":false,"presence":true,"wg":true}' > /etc/zora/features.json
 		fi
 	fi
-	chmod 600 /etc/zora/*.json 2>/dev/null
+	chmod 600 /etc/zora/*.json 2>/dev/null || true
+	chmod 644 /etc/zora/ui_prefs.json /etc/zora/bing.json /etc/zora/trusted_proxies.json /etc/zora/version /etc/zora/domainblock.* 2>/dev/null || true
+	if [ -x /usr/sbin/zorad ]; then
+		_zv=$$(/usr/sbin/zorad --version 2>/dev/null | awk '{print $$2}' | head -n 1)
+		if [ -n "$$_zv" ]; then
+			printf '%s\n' "$$_zv" > /etc/zora/version
+			chmod 644 /etc/zora/version 2>/dev/null || true
+		fi
+	fi
 	cleanup_legacy_v3
+	rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
 
 	# LuCI logs the socket peer as the client; with a trusted proxy in front
 	# that is the proxy. Teach its login log to use the forwarded address.

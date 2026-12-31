@@ -830,6 +830,26 @@ function normalizeProxyEngineLabel(engineLabel, engine) {
 	return raw;
 }
 
+function proxyStartCmd(caps, info) {
+	var c = (caps && typeof caps === 'object') ? caps : {};
+	var i = (info && typeof info === 'object') ? info : {};
+	var cand = [i.proxy_engine, i.engine, c.proxy_engine, c.proxy_label];
+	var raw = '';
+	for (var idx = 0; idx < cand.length; idx++) {
+		var s = String(cand[idx] || '').trim().toLowerCase();
+		if (s && s !== 'proxy' && s !== 'none') { raw = s; break; }
+	}
+	if (!raw) {
+		var pe = String(i.proxy_engine || c.proxy_engine || '').trim().toLowerCase();
+		if (pe === 'none') return '';
+	}
+	if (raw === 'openclash') return '/etc/init.d/openclash start';
+	if (raw === 'nikki') return '/etc/init.d/nikki start';
+	if (raw === 'mihomo') return '/etc/init.d/mihomo start';
+	if (raw === 'singbox' || raw === 'sing-box' || raw === 'homeproxy') return '/etc/init.d/sing-box start';
+	return '/etc/init.d/honk start';
+}
+
 function isSingboxOldVersion(infoOrVer, reason) {
 	var ver = '';
 	var rsn = '';
@@ -971,15 +991,13 @@ function getDepStatus(depId, caps) {
 	if (id === 'dns_learn') {
 		if (c.dns_learn === true || (c.ebpf && c.ebpf.active === true)) return { status: 'running', info: { ebpf: !!(c.ebpf && c.ebpf.active) } };
 		var dlReason = String(c.dns_learn_reason || '');
-		if (dlReason && !/tcpdump|未安装/i.test(dlReason) && /(未运行|关闭|stopped|disabled)/i.test(dlReason)) {
+		if (dlReason && !/未安装/i.test(dlReason) && /(未运行|关闭|stopped|disabled)/i.test(dlReason)) {
 			return { status: 'stopped', info: {} };
 		}
 		return { status: 'missing', info: {} };
 	}
 	if (id === 'appid') {
-		if (c.has_tcpdump === false) return { status: 'missing', info: { has_tcpdump: false } };
-		if (c.has_tcpdump === true || c.dns_learn === true || (c.ebpf && c.ebpf.active === true)) return { status: 'running', info: { has_tcpdump: true } };
-		if (/tcpdump/i.test(String(c.dns_learn_reason || ''))) return { status: 'missing', info: { has_tcpdump: false } };
+		if (c.dns_learn === true || (c.ebpf && c.ebpf.active === true)) return { status: 'running', info: { ebpf: !!(c.ebpf && c.ebpf.active) } };
 		return { status: 'running', info: {} };
 	}
 	if (id === 'geoip') {
@@ -1062,28 +1080,27 @@ function renderDepGuideHtml(depId, caps, opts) {
 	}
 
 	var cmd = '';
+	var reprobeBtnHtml = (status === 'missing' || status === 'stopped')
+		? ('<button type="button" class="btn-ghost is-xs zora-dep-reprobe" data-zora-reprobe="1"' + (o.reprobeId ? (' id="' + esc(o.reprobeId) + '"') : '') + '>' + esc(L('重新检测', 'Re-detect')) + '</button>')
+		: '';
 	var actionHtml = mountHintHtml;
 	if (!actionHtml && id === 'geoip') {
 		if (status !== 'running') {
-			actionHtml = '<div class="zora-dep-act-row"><button type="button" class="btn-tactile is-xs zora-dep-goto" data-dep-goto="feeds">' + esc(zi18n.t('dep.goto_feeds')) + '</button></div>';
+			actionHtml = '<div class="zora-dep-act-row"><button type="button" class="btn-tactile is-xs zora-dep-goto" data-dep-goto="feeds">' + esc(zi18n.t('dep.goto_feeds')) + '</button>' + reprobeBtnHtml + '</div>';
 		}
 	} else if (!actionHtml && status !== 'running') {
 		if (id === 'qosmate') {
 			cmd = status === 'stopped'
 				? '/etc/init.d/qosmate enable && /etc/init.d/qosmate start'
 				: 'sh -c "$(wget -O - https://raw.githubusercontent.com/hudra0/qosmate/main/install.sh)"';
-		} else if (id === 'autodirect') {
-			if (status === 'stopped') cmd = '/etc/init.d/honk start';
-		} else if (id === 'proxy') {
-			if (status === 'stopped') cmd = '/etc/init.d/honk start';
+		} else if (id === 'autodirect' || id === 'proxy') {
+			if (status === 'stopped') cmd = proxyStartCmd(caps, info);
 		} else if (id === 'wg') {
 			cmd = status === 'stopped'
 				? '/etc/init.d/wg-home start'
 				: 'apk add kmod-wireguard wireguard-tools';
-		} else if (id === 'dns_learn') {
+		} else if (id === 'dns_learn' || id === 'appid') {
 			cmd = '/etc/init.d/zorad restart';
-		} else if (id === 'appid') {
-			cmd = 'apk add tcpdump';
 		} else if (id === 'dnsmasq') {
 			cmd = '/etc/init.d/dnsmasq start';
 		}
@@ -1091,13 +1108,17 @@ function renderDepGuideHtml(depId, caps, opts) {
 			if (o.compact) {
 				actionHtml = '<div class="zora-dep-act-row">' +
 					'<button type="button" class="btn-ghost is-xs zora-dep-copy" data-dep-copy="' + esc(cmd) + '" title="' + esc(cmd) + '">' + esc(zi18n.t(status === 'stopped' ? 'dep.copy_cmd' : 'dep.copy_install')) + '</button>' +
+					reprobeBtnHtml +
 				'</div>';
 			} else {
 				actionHtml = '<div class="zora-dep-cmd-row">' +
 					'<code class="zora-dep-cmd mono" title="' + esc(cmd) + '">' + esc(cmd) + '</code>' +
 					'<button type="button" class="btn-ghost is-xs zora-dep-copy" data-dep-copy="' + esc(cmd) + '">' + esc(zi18n.t('dep.copy_cmd')) + '</button>' +
+					reprobeBtnHtml +
 				'</div>';
 			}
+		} else if (reprobeBtnHtml) {
+			actionHtml = '<div class="zora-dep-act-row">' + reprobeBtnHtml + '</div>';
 		}
 	}
 
@@ -2936,7 +2957,9 @@ return baseclass.extend({
 		}
 		if (same) return;
 		var d = this.data.autodirect || {};
-		var isNonHonk = !!(d.engine && d.engine !== 'honk');
+		var caps = (this.ov && this.ov.capabilities) || {};
+		var effEngine = String(d.engine || caps.proxy_engine || '').trim().toLowerCase();
+		var isNonHonk = !!(effEngine && effEngine !== 'honk');
 		var targetGrp = (d.config && d.config.target_group) ? String(d.config.target_group) : 'AutoDirect';
 		var srcGrp = String((d.src_group || (d.config && d.config.source_group)) || '').trim() || 'Final';
 		var rawGroups = Array.isArray(d.groups) ? d.groups : [];
@@ -2948,8 +2971,10 @@ return baseclass.extend({
 			seenGrp[s] = 1; ordered.push(s);
 		};
 		pushGrp(targetGrp);
-		if (!isNonHonk) pushGrp('direct');
-		rawGroups.forEach(pushGrp);
+		if (!isNonHonk) {
+			pushGrp('direct');
+			rawGroups.forEach(pushGrp);
+		}
 
 		var overlays = document.getElementById('zora-overlays-root') || document.body;
 		var pop = document.createElement('div');
@@ -3118,8 +3143,9 @@ return baseclass.extend({
 			}
 		}
 
-		var engLabel = normalizeProxyEngineLabel(d.engine_label, d.engine);
-		var adEffCaps = buildAutoDirectDepCaps((this.ov && this.ov.capabilities) || {}, d);
+		var caps = (this.ov && this.ov.capabilities) || {};
+		var engLabel = normalizeProxyEngineLabel(d.engine_label || caps.proxy_label, d.engine || caps.proxy_engine);
+		var adEffCaps = buildAutoDirectDepCaps(caps, d);
 		var adDep = (adEffCaps.deps && adEffCaps.deps.autodirect) || d;
 		var adModeKey = resolveAutoDirectModeKey(adDep);
 		if (modeEl) {
@@ -3195,10 +3221,11 @@ return baseclass.extend({
 
 		var patched = safeHtmlPatch(box, '_adSig', adSig, function() {
 			var lastRunStr = lastRun.updated ? fmtTime(lastRun.updated) : (en ? 'Never' : '未运行');
+			var adEngTxt = d.engine_label || caps.proxy_label || (engLabel !== 'Proxy' ? engLabel : (en ? 'Proxy' : '代理'));
 			var summaryHtml = '<div class="zora-ad-summary tabular">' +
 				kv('zora-ad-stat', en ? 'Found' : '新发现', '<strong style="white-space:nowrap;">' + candidates.length + '</strong>', '', en ? 'Recently fell back to proxy and not yet handled' : '最近掉入兜底代理、尚未处理的域名') +
 				kv('zora-ad-stat', en ? 'Queued' : '待测速', '<strong style="white-space:nowrap;">' + priorities.length + '</strong>', '', en ? 'Probed first on the next run for direct reachability' : '下次巡检优先检测直连可达性') +
-				kv('zora-ad-stat', en ? 'Direct' : '已直连', '<strong style="white-space:nowrap;">' + Number(lastRun.members_count || 0) + '</strong>', '', en ? 'Domains synced to the Honk direct group' : '已同步到 Honk 直连分组的域名') +
+				kv('zora-ad-stat', en ? 'Direct' : '已直连', '<strong style="white-space:nowrap;">' + Number(lastRun.members_count || 0) + '</strong>', '', en ? ('Domains synced to the ' + adEngTxt + ' direct group') : ('已同步到 ' + adEngTxt + ' 直连分组的域名')) +
 				kv('zora-ad-stat', en ? 'Checked' : '上次检查', '<strong style="white-space:nowrap;font-size:12px;overflow:hidden;text-overflow:ellipsis;" title="' + esc(lastRunStr) + '">' + esc(lastRunStr) + '</strong>') + '</div>';
 
 			var dryHtml = '', dryRuleTip = L('仅预览检测结果，不修改规则', 'Preview results only; no rule changes');
@@ -3427,7 +3454,7 @@ return baseclass.extend({
 		var modeEl = ov.byId('zora-lf-mode');
 		if (modeEl) {
 			var nextCls = isDirectOnly ? 'badge-pill' : 'badge-pill is-accent';
-			var nextTxt = isDirectOnly ? (en ? 'Direct Only · Conntrack' : '纯直连 · Conntrack') : ((en ? 'Split · ' : '分流 · ') + (d.engine_label || caps.proxy_label || 'Honk'));
+			var nextTxt = isDirectOnly ? (en ? 'Direct Only · Conntrack' : '纯直连 · Conntrack') : ((en ? 'Split · ' : '分流 · ') + (d.engine_label || caps.proxy_label || (en ? 'Proxy' : '代理')));
 			if (modeEl.className !== nextCls) modeEl.className = nextCls;
 			if (modeEl.textContent !== nextTxt) modeEl.textContent = nextTxt;
 		}
@@ -4986,7 +5013,11 @@ return baseclass.extend({
 		var ov = this.ov, box = ov && ov.byId ? ov.byId('zora-aps-body') : null, pill = ov && ov.byId ? ov.byId('zora-aps-pill') : null;
 		if (!box) return;
 		var en = zi18n.isEn();
-		if (!this._extDiscoverTs) { box.innerHTML = emptyBox(esc(zi18n.t('common.loading'))); return; }
+		if (!this._extDiscoverTs) {
+			if (pill) { pill.className = 'badge-pill mono tabular'; pill.textContent = en ? 'Connecting…' : '连接中…'; }
+			box.innerHTML = '<div class="zora-empty"><div class="spinning">' + esc(en ? 'Connecting to AP module…' : '正在连接 AP 模块…') + '</div></div>';
+			return;
+		}
 		if (pill) { pill.className = 'badge-pill'; pill.textContent = en ? 'Offline' : '未启用'; }
 		box.innerHTML = this.renderInactiveCard('aps', en ? 'No AP Module Installed' : '未安装 AP 模块', en ? 'Install an AP module in Settings → Modules' : '请在「设置 → 模块」中安装并启用 AP 模块');
 		this.bindHideButtons(box);

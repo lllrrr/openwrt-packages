@@ -91,7 +91,8 @@ esac
 
 # Never stage artifacts into the repo root or the source tree: doing so could
 # overwrite tracked files (including the pins themselves).
-OUT_ABS="$(cd "$OUT_DIR" 2>/dev/null && pwd -P || printf '%s' "$OUT_DIR")"
+mkdir -p "$OUT_DIR"
+OUT_ABS="$(cd "$OUT_DIR" && pwd -P)"
 ROOT_ABS="$(pwd -P)"
 case "$OUT_ABS" in
 	"$ROOT_ABS" | "$ROOT_ABS/root" | "$ROOT_ABS/root/"*)
@@ -99,8 +100,6 @@ case "$OUT_ABS" in
 		exit 1
 		;;
 esac
-
-mkdir -p "$OUT_DIR"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fetch-core-assets.XXXXXX")"
 cleanup() { rm -rf "$TMP_DIR"; }
 trap cleanup EXIT HUP INT TERM
@@ -131,8 +130,19 @@ validate_tar() {
 		printf 'ERROR: %s contains absolute, traversal or link paths\n' "$label" >&2
 		return 1
 	fi
-	if awk '/^[-d]/ { next } NF { bad = 1 } END { exit bad ? 0 : 1 }' "$verbose"; then
-		printf 'ERROR: %s contains links, devices or special files\n' "$label" >&2
+	if awk '
+		{
+			m = $1
+			if (m !~ /^[-d][-rwx]{9}$/ || m ~ /[sSStT]/) bad = 1
+			size = 0
+			for (i = 2; i <= NF; i++)
+				if ($i ~ /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/) { size = $(i - 1); break }
+			if (size !~ /^[0-9]+$/) bad = 1
+			else { total += size; if (total > 268435456) bad = 1 }
+		}
+		END { exit bad ? 0 : 1 }
+	' "$verbose"; then
+		printf 'ERROR: %s contains links, devices, special modes or oversized entries\n' "$label" >&2
 		return 1
 	fi
 	# The canonical archive must contain the entry points the device expects.
@@ -167,7 +177,7 @@ while IFS="$(printf '\t')" read -r arch rust_target archive_sha binary_sha; do
 	[ -n "$arch" ] || continue
 	asset="oxidns-$rust_target.tar.gz"
 	url="https://github.com/svenshi/oxidns/releases/download/$CORE_TAG/$asset"
-	 staged="$TMP_DIR/$asset"
+	staged="$TMP_DIR/$asset"
 	printf 'fetch-core-assets: %s (%s)\n' "$asset" "$CORE_TAG" >&2
 	download "$url" "$staged"
 

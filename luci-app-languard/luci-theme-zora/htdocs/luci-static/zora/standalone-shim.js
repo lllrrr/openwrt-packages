@@ -1005,27 +1005,66 @@
 	function bootApp(node) {
 		if (_booting || _booted || !node) return;
 		_booting = true;
-		configureWsForNode(node);
-		syncTopbarConnection(node, 'connected');
 		var mount = document.getElementById('view');
+		syncTopbarConnection(node, 'idle');
 
-		Promise.all([
-			L.require('menu-zora'),
-			L.require('view.zora.overview')
-		]).then(function (mods) {
-			_booted = true;
+		/* Single pre-boot auth/connectivity check so a stale token never fires 12+ parallel 401s and trips the 429 lockout. */
+		fetch(node.endpoint + '/api/v1/rpc/capabilities', {
+			method: 'POST',
+			headers: {
+				'Authorization': 'Bearer ' + node.token,
+				'Content-Type': 'application/json'
+			},
+			body: '{}',
+			credentials: 'omit'
+		}).then(function (resp) {
+			if (resp.status === 401) {
+				return parseJsonSafe(resp).then(function (doc) {
+					_booting = false;
+					triggerAuthModal((doc && doc.error) || S('令牌无效或已过期 (HTTP 401)', 'Invalid or expired Bearer token (HTTP 401)'));
+					return false;
+				});
+			}
+			if (resp.status === 429) {
+				var ra = resp.headers && resp.headers.get ? resp.headers.get('Retry-After') : '';
+				_booting = false;
+				triggerAuthModal(S('认证失败次数过多，请稍后重试', 'Too many failed auth attempts, retry later') + (ra ? (' (' + ra + 's)') : ''));
+				return false;
+			}
+			if (!resp.ok) {
+				return parseJsonSafe(resp).then(function (doc) {
+					_booting = false;
+					triggerAuthModal((doc && doc.error) || S('无法连接到路由器接口 (HTTP ' + resp.status + ')', 'Router API returned HTTP ' + resp.status));
+					return false;
+				});
+			}
+			return true;
+		}, function (err) {
 			_booting = false;
-			registerStandaloneCommands();
-			var ViewCls = mods[1];
-			var inst = (typeof ViewCls === 'function') ? new ViewCls() : ViewCls;
-			return Promise.resolve(inst.load ? inst.load() : undefined).then(function (data) {
-				return Promise.resolve(inst.render(data));
-			}).then(function (domNode) {
-				if (mount && domNode) L.dom.content(mount, domNode);
-				if (inst && inst.health && inst.health.hostname) {
-					_discoveredHost = String(inst.health.hostname);
-					syncTopbarConnection(getActiveNode(), 'connected');
-				}
+			triggerAuthModal(S('无法连接路由器：', 'Cannot reach router: ') + ((err && err.message) || String(err)));
+			return false;
+		}).then(function (ok) {
+			if (!ok) return;
+			configureWsForNode(node);
+			syncTopbarConnection(node, 'connected');
+			return Promise.all([
+				L.require('menu-zora'),
+				L.require('view.zora.overview')
+			]).then(function (mods) {
+				_booted = true;
+				_booting = false;
+				registerStandaloneCommands();
+				var ViewCls = mods[1];
+				var inst = (typeof ViewCls === 'function') ? new ViewCls() : ViewCls;
+				return Promise.resolve(inst.load ? inst.load() : undefined).then(function (data) {
+					return Promise.resolve(inst.render(data));
+				}).then(function (domNode) {
+					if (mount && domNode) L.dom.content(mount, domNode);
+					if (inst && inst.health && inst.health.hostname) {
+						_discoveredHost = String(inst.health.hostname);
+						syncTopbarConnection(getActiveNode(), 'connected');
+					}
+				});
 			});
 		}).catch(function (err) {
 			_booting = false;

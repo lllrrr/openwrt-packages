@@ -4,8 +4,7 @@
     "read": {
       "ubus": {
         "system": [
-          "info",
-          "board"
+          "info"
         ],
         "luci-rpc": [
           "getNetworkDevices"
@@ -26,22 +25,10 @@
         ]
       },
       "file": {
-        "/proc/stat": [
-          "read"
-        ],
         "/etc/resolv.conf": [
           "read"
         ],
         "/bin/cat /proc/self/mountinfo": [
-          "exec"
-        ],
-        "/proc/sys/net/netfilter/nf_conntrack_count": [
-          "read"
-        ],
-        "/proc/sys/net/netfilter/nf_conntrack_max": [
-          "read"
-        ],
-        "/usr/libexec/pulse-temperature": [
           "exec"
         ],
         "/etc/board.json": [

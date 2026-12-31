@@ -152,6 +152,10 @@ msgid "Last 1 minute"
 msgstr "최근 1분"
 
 msgctxt "pulse"
+msgid "Last 5 minutes"
+msgstr "최근 5분"
+
+msgctxt "pulse"
 msgid "Limit %s · Used %s"
 msgstr "최대 %s · 사용 %s"
 
@@ -266,6 +270,10 @@ msgstr "시작 중"
 msgctxt "pulse"
 msgid "Stopped"
 msgstr "중지됨"
+
+msgctxt "pulse"
+msgid "Switch time range"
+msgstr "시간 범위 전환"
 
 msgctxt "pulse"
 msgid "System uptime"

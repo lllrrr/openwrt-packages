@@ -357,38 +357,33 @@ api_clear_probe_cache() {  # $1 = qname
 	case "$name" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
 	{ [ -n "${WK_FIXTURE_RECORDS:-}" ] || [ -n "${WK_FIXTURE_CACHE:-}" ] || \
 	  [ -n "${WK_FIXTURE_DETAIL:-}" ] || [ -n "${WK_FIXTURE_VERDICTS:-}" ]; } && return 0
+	health_budget_check || { HEALTH_BUDGET_EXCEEDED=1; return 1; }
 	api_setup || return 1
+	# Targeted single-page scan per cache instance: the probe qname is a stable
+	# fixed domain, so at most one matching entry per instance. Bounded work
+	# keeps the boot health gate deterministic even on large caches.
 	for tag in $CACHE_TAGS; do
-		cursor=""; pages=0
-		while [ "$pages" -lt 25 ]; do
-			pages=$((pages + 1))
-			q="/api/plugins/$tag/entries?limit=200"
-			[ -n "$cursor" ] && q="$q&cursor=$cursor"
-			body="$(api_get "$q")" || break
-			[ -n "$body" ] || break
-			printf '%s\n' "$body" | awk -v want="$name" -v ctag="$tag" '
-				function str(s, key,   pat, seg) {
-					pat = "\"" key "\"[[:space:]]*:[[:space:]]*\""
-					if (!match(s, pat)) return ""
-					seg = substr(s, RSTART + RLENGTH)
-					if (!match(seg, /^[^"]*/)) return ""
-					return substr(seg, RSTART, RLENGTH)
+		health_budget_check || { HEALTH_BUDGET_EXCEEDED=1; break; }
+		body="$(api_get "/api/plugins/$tag/entries?limit=200")" || continue
+		[ -n "$body" ] || continue
+		printf '%s\n' "$body" | awk -v want="$name" -v ctag="$tag" '
+			function str(s, key,   pat, seg) {
+				pat = "\"" key "\"[[:space:]]*:[[:space:]]*\""
+				if (!match(s, pat)) return ""
+				seg = substr(s, RSTART + RLENGTH)
+				if (!match(seg, /^[^"]*/)) return ""
+				return substr(seg, RSTART, RLENGTH)
+			}
+			{
+				n = split($0, parts, /\{/)
+				for (i = 2; i <= n; i++) {
+					blk = parts[i]
+					dom = tolower(str(blk, "domain")); sub(/\.$/, "", dom)
+					id = str(blk, "id")
+					if (dom == want && id != "") print ctag ":" id
 				}
-				{
-					n = split($0, parts, /\{/)
-					for (i = 2; i <= n; i++) {
-						blk = parts[i]
-						dom = tolower(str(blk, "domain")); sub(/\.$/, "", dom)
-						id = str(blk, "id")
-						if (dom == want && id != "") print ctag ":" id
-					}
-				}
-			' | while IFS= read -r spec; do api_delete_entry "$spec"; done
-			next="$(printf '%s' "$body" | sed -n 's/.*"next_cursor"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
-			[ -n "$next" ] || break
-			case "$next" in *[!A-Za-z0-9._:-]*) break ;; esac
-			cursor="$next"
-		done
+			}
+		' | while IFS= read -r spec; do api_delete_entry "$spec"; done
 	done
 	return 0
 }
@@ -441,7 +436,11 @@ publish_pool() {
 		cat "$ACTIVE_FILE" "$FIXED_POOL_FILE" 2>/dev/null | sort -u >> "$WK_POOL_LOG"
 		return 0
 	}
-	[ -n "$CURL_AUTH_FILE" ] || [ -n "${WK_POOL_OUT:-}" ] || return 1
+	if [ -z "${WK_POOL_OUT:-}" ]; then
+		[ -n "$CURL_AUTH_FILE" ] || api_setup || {
+			log "publish_pool: api_setup failed"; return 1;
+		}
+	fi
 	pool_file="$(mktemp "$TMP_ROOT/wk-pool.XXXXXX" 2>/dev/null)" || return 1
 	fixed_src="$FIXED_POOL_FILE"
 	[ -s "$fixed_src" ] || fixed_src="$FIXED_POOL_DEFAULT"
@@ -884,7 +883,11 @@ verdict_cache_commit() {
 	# Same tmp+mv atomic shape as write_state.
 	now="$(date +%s 2>/dev/null || printf '0')"
 	tmp="$VERDICT_CACHE_FILE.tmp.$$"
-	cat "$VERDICT_CACHE_FILE" "$VERDICT_PENDING_FILE" 2>/dev/null | \
+	pending="$VERDICT_PENDING_FILE.snap.$$"
+	# Take the pending file with one atomic rename before merging so concurrent
+	# appends write a fresh pending file instead of being truncated in place.
+	mv "$VERDICT_PENDING_FILE" "$pending" 2>/dev/null || return 1
+	cat "$VERDICT_CACHE_FILE" "$pending" 2>/dev/null | \
 		awk -F'\t' -v now="$now" -v keep=$((VERDICT_CACHE_TTL * 2)) '
 		NF >= 3 && $1 != "" {
 			if ((now - ($3 + 0)) < keep) {
@@ -894,7 +897,7 @@ verdict_cache_commit() {
 		END { for (d in ep) printf "%s\t%s\t%s\n", d, vd[d], ep[d] }
 	' | sort -t"$(printf '\t')" -k3,3nr | head -n "$VERDICT_CACHE_CAP" > "$tmp" 2>/dev/null
 	mv "$tmp" "$VERDICT_CACHE_FILE" 2>/dev/null || rm -f "$tmp" 2>/dev/null
-	: > "$VERDICT_PENDING_FILE" 2>/dev/null
+	rm -f "$pending" "$tmp" 2>/dev/null || true
 	return 0
 }
 
@@ -1154,6 +1157,18 @@ build_active() {
 	return 0
 }
 
+# Boot health gate has a hard wall-clock budget so a slow API or proxy can
+# never stall the keeper indefinitely in CHECKING. On budget exhaustion with a
+# working local listener the gate reports DEGRADED and lets warming proceed.
+HEALTH_MAX_SECONDS="${WK_HEALTH_MAX_SECONDS:-240}"
+HEALTH_STARTED=0
+HEALTH_BUDGET_EXCEEDED=0
+health_budget_check() {
+	[ "$HEALTH_STARTED" -gt 0 ] || return 0
+	now="$(date +%s 2>/dev/null || printf '0')"
+	[ $((now - HEALTH_STARTED)) -lt "$HEALTH_MAX_SECONDS" ]
+}
+
 # End-to-end business probe: clear cached answers for the two stable foreign
 # probe domains, then resolve them through our own listener so the query must
 # traverse seq_main -> cache_* -> forward_abroad and return an answer within
@@ -1165,6 +1180,7 @@ health_probe_upstream() {
 	port="$LISTENER_PORT"; [ -n "$port" ] || port="$(detect_listener_port 2>/dev/null || printf '5335')"
 	DIG_PORT="$port"
 	for name in $HEALTH_PROBE_QNAMES; do
+		health_budget_check || { HEALTH_BUDGET_EXCEEDED=1; return 1; }
 		case "$name" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
 		# Offline hook: assert the clear + dig sequence without a live core.
 		if [ -n "${WK_HEALTH_PROBE_LOG:-}" ]; then
@@ -1197,6 +1213,8 @@ health_probe_upstream() {
 # ---------------------------------------------------------------------------
 health_check() {
 	state="DOWN"
+	HEALTH_BUDGET_EXCEEDED=0
+	HEALTH_STARTED="$(date +%s 2>/dev/null || printf '0')"
 	# Offline test hook (unset in production): "local tcp udp upstream" as 0/1
 	# flags, e.g. WK_HEALTH_RESULT="1 1 1" simulates a full pass (the fourth
 	# upstream flag defaults to 1 when omitted).
@@ -1215,9 +1233,12 @@ health_check() {
 			tcp_ok=1
 		elif command -v curl >/dev/null 2>&1; then
 			for url in $HEALTH_TCP_URLS; do
-				[ -n "$url" ] || continue
+				case "$url" in
+					http://*|https://*) ;;
+					*) continue ;;
+				esac
 				code="$(curl -sS -I -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 6 \
-					"$url" 2>/dev/null || printf '000')"
+					-- "$url" 2>/dev/null || printf '000')"
 				# Only 2xx proves a usable route. 3xx/4xx are typical captive
 				# portal or block-page responses and must not mark health READY.
 				case "$code" in 2??) tcp_ok=1; break ;; esac
@@ -1250,12 +1271,17 @@ health_check() {
 	if [ "$passes" -ge 1 ]; then state="READY"
 	elif [ "$all_ok" = 1 ] || { [ "$local_ok" = 1 ] && { [ "$tcp_ok" = 1 ] || [ "$udp_ok" = 1 ] || [ "$upstream_ok" = 1 ]; }; }; then state="DEGRADED"
 	else state="DOWN"; fi
+	# Exhausting the boot budget with a working local listener degrades rather
+	# than blocking warming forever; DEGRADED is accepted by the boot loop.
+	if [ "$HEALTH_BUDGET_EXCEEDED" = 1 ] && [ "$local_ok" = 1 ]; then
+		state="DEGRADED"
+	fi
 	# While the boot loop is still probing, expose CHECKING instead of a
 	# scary "not ready / paused" badge: the UI polls until READY.
 	boot_flag="${BOOTSTRAPPING:-0}"
 	if [ "$boot_flag" = "1" ] && [ "$state" != "READY" ]; then state="CHECKING"; fi
 	write_state "$HEALTH_FILE" "$state" || true
-	write_state "$HEALTH_DETAIL_FILE" "local=$local_ok tcp=$tcp_ok udp=$udp_ok upstream=$upstream_ok passes=$passes boot=$boot_flag" || true
+	write_state "$HEALTH_DETAIL_FILE" "local=$local_ok tcp=$tcp_ok udp=$udp_ok upstream=$upstream_ok passes=$passes boot=$boot_flag budget=$HEALTH_BUDGET_EXCEEDED" || true
 	log "health=$state (local=$local_ok tcp=$tcp_ok udp=$udp_ok upstream=$upstream_ok passes=$passes boot=$boot_flag)"
 	[ "$state" = "READY" ]
 }
@@ -1566,9 +1592,10 @@ run_cycle_locked() {
 	}
 	# Membership first, then warm: the digs of this cycle must already route
 	# through cache_warm, otherwise this cycle refreshes entries that land in
-	# cache_abroad and the pool stays empty. Failure is non-fatal — without
-	# routing (custom config without the provider) warming still works, it
-	# just shares the abroad instance with user traffic like before.
+	# cache_abroad and the pool stays empty. The auth context is restored here
+	# because build_active cleans it up; warm_active's pre-expiry deletes also
+	# rely on it. Failure is non-fatal so warming still works without routing.
+	api_setup || log "publish_pool: api_setup failed"
 	publish_pool || log "publish_pool failed; warming without pool routing this cycle"
 	warm_active || { log "warm failed"; write_cycle_heartbeat "warm" "warm_failed"; return 1; }
 	return 0
@@ -1622,6 +1649,19 @@ rebuild_warm_pool() {
 	return $rc
 }
 
+run_locked_manual() {  # $1 = label, $2 = function name
+	ensure_state_dir || return 1
+	if ! prewarm_lock_acquire "warm-keeper-$1"; then
+		log "single-flight: another prewarm pass is running; --$1 aborted"
+		return 1
+	fi
+	"$2"; rc=$?
+	verdict_cache_commit
+	api_cleanup
+	prewarm_lock_release
+	return $rc
+}
+
 case "${1:-}" in
 	--once)
 		ensure_state_dir || exit 1
@@ -1639,20 +1679,26 @@ case "${1:-}" in
 	            # lands foreign domains in cache_warm even if the keeper daemon
 	            # is disabled or has not completed its first cycle yet.
 	            ensure_state_dir || exit 1
+	            if ! prewarm_lock_acquire "warm-keeper-publish"; then
+		            log "single-flight: another prewarm pass is running; --publish aborted"
+		            exit 1
+	            fi
 	            if ! api_setup; then
 		            log "publish: api_setup failed"
 		            api_cleanup
+		            prewarm_lock_release
 		            exit 1
 	            fi
 	            publish_pool; rc=$?
 	            verdict_cache_commit
 	            api_cleanup
+	            prewarm_lock_release
 	            exit $rc ;;
 	--rebuild)  rebuild_warm_pool; exit $? ;;
-	--discover) ensure_state_dir && discover; exit $? ;;
+		--discover) run_locked_manual discover discover; exit $? ;;
 	--health)   ensure_state_dir && health_check; exit $? ;;
-	--build)    ensure_state_dir && build_active; exit $? ;;
-	--expiry)   ensure_state_dir && observe_expiry; exit $? ;;
+		--build)    run_locked_manual build build_active; exit $? ;;
+		--expiry)   run_locked_manual expiry observe_expiry; exit $? ;;
 	# Classify a single recorder detail JSON from stdin. Prints one of
 	# "warm" (explicit abroad), "skip" (domestic/blocked/internal) or
 	# "unknown" (fail-closed). Used by offline verdict tests; a text result
@@ -1682,6 +1728,13 @@ load_keeper_settings() {
 			0|1) ENABLED="$value" ;;
 			*)   ENABLED=1 ;;
 		esac
+		if [ -z "${WK_INTERVAL:-}" ]; then
+			ival="$(uci -q get oxidns.prewarm.interval 2>/dev/null || true)"
+			case "$ival" in
+				''|*[!0-9]*) ;;
+				*) INTERVAL="$ival" ;;
+			esac
+		fi
 	fi
 }
 

@@ -144,6 +144,9 @@ replace_in_file() {
 replace_in_file Makefile "^PKG_VERSION:=$CURRENT\$" "PKG_VERSION:=$TARGET"
 for f in README.md README.en.md; do
 	replace_in_file "$f" "build-luci-package.sh $CURRENT" "build-luci-package.sh $TARGET"
+	replace_in_file "$f" "release-trigger.sh $CURRENT" "release-trigger.sh $TARGET"
+	replace_in_file "$f" "e.g. $CURRENT ->" "e.g. $TARGET ->"
+	replace_in_file "$f" "例如 $CURRENT ->" "例如 $TARGET ->"
 	replace_in_file "$f" "git tag v$CURRENT && git push origin v$CURRENT" "git tag v$TARGET && git push origin v$TARGET"
 done
 
@@ -186,6 +189,8 @@ git add Makefile CHANGELOG.md README.md README.en.md
 git commit -m "release: v$TARGET"
 COMMITTED=1
 git "${GIT_AUTH[@]}" push "$REPO_URL" "HEAD:refs/heads/$BRANCH"
+# The branch is now published; a tag failure must not roll back local main.
+RESTORE_ON_FAIL=0
 
 info "creating and pushing tag v$TARGET"
 git tag -a "v$TARGET" -m "OxiDNS v$TARGET (LuCI packages + verified core)"

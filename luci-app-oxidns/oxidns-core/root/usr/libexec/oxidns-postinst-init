@@ -11,6 +11,8 @@ KEEP_ITEMS="
 /etc/oxidns/rules
 /etc/oxidns/api-auth.env
 /etc/oxidns/core
+/etc/oxidns/webui-backup
+/etc/oxidns/webui-backup.prev
 /etc/oxidns/.init-script.sha256
 /etc/config/oxidns
 "
@@ -29,6 +31,9 @@ fi
 if [ -d /lib/upgrade/keep.d ]; then
 	printf '%s\n' $KEEP_ITEMS > /lib/upgrade/keep.d/luci-app-oxidns 2>/dev/null || true
 fi
+# Enforce root-only permissions on the UCI file holding github_token and
+# download_proxy (which may embed credentials).
+[ -f /etc/config/oxidns ] && chmod 600 /etc/config/oxidns 2>/dev/null || true
 if [ -x /etc/oxidns/core/oxidns ] && [ ! -x /usr/bin/oxidns ]; then
 	mkdir -p /usr/bin
 	ln -sf /etc/oxidns/core/oxidns /usr/bin/oxidns

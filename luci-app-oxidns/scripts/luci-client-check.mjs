@@ -595,7 +595,12 @@ pwNode.remove();
 	let pollFn = null, pollId = 0, stopped = 0, deferred = [];
 	window.setInterval = (fn) => { pollFn = fn; return ++pollId; };
 	window.clearInterval = (id) => { if (id === pollId) { stopped++; pollFn = null; } };
-	window.setTimeout = (fn) => { deferred.push(fn); return 1; };
+	// Only capture the 8s coverage refresh; pass through all other timers so
+	// LuCI's RPC Promise chain settles on the real event loop.
+	window.setTimeout = (fn, ms) => {
+		if (ms === 8000 || ms === 0) { deferred.push(fn); return 1; }
+		return realSetTimeout(fn, ms);
+	};
 	try {
 		const beforePoll = calls.length;
 		const bootData = await pwPanel.load();
@@ -610,7 +615,7 @@ pwNode.remove();
 			bootNode.querySelectorAll('.health-chip-ok').length === 2,
 			String(bootNode.querySelectorAll('.health-chip-fail').length));
 		await pollFn();
-		await sleep(20);
+		await sleep(120);
 		check('prewarm: polling continues while health is not ready',
 			!!pollFn && stopped === 0, `stopped=${stopped}`);
 		WARM_HEALTH_OVERRIDE = Object.assign({}, bootStatus, {
@@ -618,7 +623,7 @@ pwNode.remove();
 			last_stage: 'warm', last_reason: ''
 		});
 		await pollFn();
-		await sleep(20);
+		await sleep(120);
 		check('prewarm: READY stops health polling', stopped === 1 && pollFn === null,
 			`stopped=${stopped} timer=${!!pollFn}`);
 		const panel = document.getElementById('oxidns-warm-status-panel');
@@ -707,7 +712,7 @@ pwNode.remove();
 			last_stage: 'warm', last_reason: ''
 		});
 		await pollFn();
-		await sleep(20);
+		await sleep(120);
 		check('prewarm: READY stops polling and schedules the 8s coverage refresh',
 			pollStopped === 3 && !pollFn && !!covFn,
 			`stopped=${pollStopped} coverage=${!!covFn}`);

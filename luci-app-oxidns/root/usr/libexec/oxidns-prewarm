@@ -126,8 +126,12 @@ gate_probe() {
 	command -v curl >/dev/null 2>&1 || return 2
 	GATE_CODE=000
 	for GATE_TRY_URL in $GATE_PROBE_URLS; do
+		case "$GATE_TRY_URL" in
+			http://*|https://*) ;;
+			*) continue ;;
+		esac
 		GATE_CODE="$(curl -sS -I -o /dev/null -w '%{http_code}' \
-			--connect-timeout 3 --max-time 6 "$GATE_TRY_URL" 2>/dev/null || printf '000')"
+			--connect-timeout 3 --max-time 6 -- "$GATE_TRY_URL" 2>/dev/null || printf '000')"
 		case "$GATE_CODE" in
 			2??) return 0 ;;
 		esac
@@ -300,7 +304,8 @@ private_ipv4() {
 		}')" ]
 }
 
-trap cleanup EXIT HUP INT TERM
+trap 'prewarm_lock_release; cleanup' EXIT
+trap 'prewarm_lock_release; cleanup; exit 1' HUP INT TERM
 
 load_settings() {
 	ENABLED=1
@@ -373,14 +378,21 @@ load_settings() {
 }
 
 seed_file() {
-	[ -s "$PREWARM_FILE" ] && [ ! -L "$PREWARM_FILE" ] && return 0
+	# Any existing entry (including a symlink or dangling symlink) belongs to
+	# the operator; never follow or replace it.
+	[ -e "$PREWARM_FILE" ] && return 0
+	[ -L "$PREWARM_FILE" ] && return 0
 	[ ! -L "$PREWARM_DIR" ] || return 1
 	mkdir -p "$PREWARM_DIR" 2>/dev/null || return 1
 	[ -s "$PREWARM_DEFAULT_FILE" ] || return 1
-	if cp "$PREWARM_DEFAULT_FILE" "$PREWARM_FILE" 2>/dev/null; then
+	seed_tmp="$(mktemp "$PREWARM_DIR/.prewarm.seed.XXXXXX" 2>/dev/null)" || return 1
+	if cat "$PREWARM_DEFAULT_FILE" > "$seed_tmp" 2>/dev/null &&
+		chmod 600 "$seed_tmp" 2>/dev/null &&
+		mv -f "$seed_tmp" "$PREWARM_FILE" 2>/dev/null; then
 		log "seeded default domain list"
 		return 0
 	fi
+	rm -f "$seed_tmp" 2>/dev/null || true
 	return 1
 }
 

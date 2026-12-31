@@ -150,6 +150,10 @@ msgid "Last 1 minute"
 msgstr ""
 
 msgctxt "pulse"
+msgid "Last 5 minutes"
+msgstr ""
+
+msgctxt "pulse"
 msgid "Limit %s · Used %s"
 msgstr ""
 
@@ -263,6 +267,10 @@ msgstr ""
 
 msgctxt "pulse"
 msgid "Stopped"
+msgstr ""
+
+msgctxt "pulse"
+msgid "Switch time range"
 msgstr ""
 
 msgctxt "pulse"

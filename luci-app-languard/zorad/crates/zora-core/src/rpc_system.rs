@@ -1326,7 +1326,7 @@ fn utf8_trunc(s: &str, max_bytes: usize) -> &str {
 }
 
 fn fmt_bytes_short(n: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    const UNITS: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
     let mut val = n as f64;
     let mut idx = 0usize;
     while val >= 1024.0 && idx + 1 < UNITS.len() {
@@ -6414,6 +6414,9 @@ mod tests {
             "https://github.com/rheatin/Zora/compare/v4.4.0...v4.5.1"
         );
         assert_eq!(build_compare_url("4.5.1", "4.5.1"), "");
+        assert_eq!(fmt_bytes_short(1024u64.pow(4)), "1.0 TB");
+        assert_eq!(fmt_bytes_short(1024u64.pow(5)), "1.0 PB");
+        assert_eq!(fmt_bytes_short(1024u64.pow(6)), "1.0 EB");
     }
 
     #[tokio::test]

@@ -211,6 +211,12 @@ function show(title, content, options) {
 
 function hide() {
 	ui.hideModal();
+	// LuCI keeps one persistent modal node; clear its content on dismissal so
+	// plaintext credentials are not left in the hidden DOM for other scripts.
+	var overlay = document.getElementById('modal_overlay');
+	var content = overlay && overlay.querySelector('.modal');
+	if (content)
+		content.textContent = '';
 	removeTrap();
 	restoreFocus();
 	var cb = dismissCallback;

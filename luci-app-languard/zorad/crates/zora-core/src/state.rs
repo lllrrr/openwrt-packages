@@ -3538,6 +3538,12 @@ pub fn is_private_or_special_ip(ip: &str) -> bool {
     }
 }
 
+/// Returns true for RFC 2544 benchmark / OpenClash & sing-box Fake-IPv4 range (`198.18.0.0/15`).
+pub fn is_fake_ip_v4(v4: &Ipv4Addr) -> bool {
+    let [a, b, _, _] = v4.octets();
+    a == 198 && (b == 18 || b == 19)
+}
+
 pub fn is_private_or_special_ipv4(v4: &Ipv4Addr) -> bool {
     let [a, b, _, _] = v4.octets();
     a == 0
@@ -3548,6 +3554,7 @@ pub fn is_private_or_special_ipv4(v4: &Ipv4Addr) -> bool {
         || (a == 172 && (16..=31).contains(&b))
         || (a == 100 && (64..=127).contains(&b))
         || (a == 169 && b == 254)
+        || is_fake_ip_v4(v4)
 }
 
 pub fn is_private_or_special_ipv6(v6: &Ipv6Addr) -> bool {

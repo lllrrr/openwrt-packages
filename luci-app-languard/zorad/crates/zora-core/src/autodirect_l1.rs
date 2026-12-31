@@ -5,7 +5,6 @@
 //! supporting Honk, Mihomo/OpenClash, and sing-box adapters.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -16,7 +15,7 @@ use zora_module::{
     ModuleContext, ModuleError, ModuleKind, ModuleLimits, ModuleManifest, ZoraModule,
 };
 
-use crate::state::{now_unix_secs, read_string_bounded};
+use crate::state::{now_unix_secs, read_string_bounded, read_trimmed};
 use crate::write_util::{read_json_object_fresh, write_json_atomic, write_text_atomic};
 
 pub(crate) const AUTODIRECT_MODULE_ID: &str = "zora.autodirect";
@@ -468,6 +467,55 @@ pub(crate) fn append_autodirect_log(path: &Path, line: &str) {
     let _ = write_text_atomic(path, &cur, 0o644);
 }
 
+fn extract_dae_secret(raw: &str) -> Option<String> {
+    for line in raw.lines() {
+        let t = line.trim();
+        if let Some(pos) = t.find("secret:") {
+            let rest = t[pos + 7..].trim();
+            for quote in ['\'', '"'] {
+                if let Some(inner) = rest.strip_prefix(quote) {
+                    if let Some((val, _)) = inner.split_once(quote) {
+                        if !val.is_empty() {
+                            return Some(val.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Resolve Honk API secret dynamically on each call, matching `HonkClient::read_secret()`
+/// precedence so long-lived `AutoDirectModule` / `AutoDirectEngine` instances never latch
+/// a missing or pre-rotation secret from startup.
+pub(crate) fn read_honk_secret_dynamic(state_dir: &Path, tmp_dir: &Path) -> String {
+    if let Some(s) = read_trimmed(&state_dir.join("honk_secret.txt")) {
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    let engine_doc = read_json_object_fresh(&tmp_dir.join("zora-proxy-engine.json"));
+    if let Some(s) = engine_doc.get("secret").and_then(Value::as_str) {
+        let t = s.trim();
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    // Only inspect host `/etc/honk/*.dae` when using the production `/etc/zora` state dir
+    // so unit tests with temporary directories stay hermetic.
+    if state_dir == Path::new("/etc/zora") {
+        for dae_path in ["/etc/honk/inc/auth.dae", "/etc/honk/config.dae"] {
+            if let Some(raw) = read_string_bounded(Path::new(dae_path), 128 * 1024) {
+                if let Some(sec) = extract_dae_secret(&raw) {
+                    return sec;
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 /// In-process AutoDirect engine shared by both the `zora.autodirect` L1 `ZoraModule`
 /// and legacy `autodirect*` RPCs / scheduled patrol.
 #[derive(Debug, Clone)]
@@ -481,17 +529,28 @@ pub(crate) struct AutoDirectEngine {
 
 impl AutoDirectEngine {
     pub(crate) fn new(state_dir: PathBuf, tmp_dir: PathBuf) -> Self {
-        let secret = fs::read_to_string(state_dir.join("honk_secret.txt"))
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
         Self {
             state_dir,
             tmp_dir,
             honk_api_host: "127.0.0.1".to_string(),
             honk_api_port: 9527,
-            honk_secret: secret,
+            honk_secret: None,
         }
+    }
+
+    /// Resolve the active Honk bearer secret dynamically from disk first, falling back to
+    /// an explicit `self.honk_secret` override (e.g. unit tests) when no file provides one.
+    pub(crate) fn effective_honk_secret(&self) -> String {
+        let live = read_honk_secret_dynamic(&self.state_dir, &self.tmp_dir);
+        if !live.is_empty() {
+            return live;
+        }
+        self.honk_secret
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_default()
     }
 
     pub(crate) fn state_path(&self, name: &str) -> PathBuf {
@@ -521,10 +580,8 @@ impl AutoDirectEngine {
             self.honk_api_port,
             Duration::from_secs(4),
         );
-        let auth = self
-            .honk_secret
-            .as_ref()
-            .map(|s| format!("Bearer {s}"));
+        let secret = self.effective_honk_secret();
+        let auth = (!secret.is_empty()).then(|| format!("Bearer {secret}"));
         let mut hdrs: Vec<(&str, &str)> = Vec::new();
         if let Some(ref a) = auth {
             hdrs.push(("Authorization", a.as_str()));
@@ -1085,6 +1142,7 @@ impl ZoraModule for AutoDirectModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn test_splice_honk_autodirect_block_preserves_surrounding_rules() {
@@ -1160,5 +1218,116 @@ mod tests {
         assert_eq!(r2.status, 200);
         assert_eq!(r2.body, b"ok");
         server.join().unwrap();
+    }
+
+    #[test]
+    fn test_honk_secret_dynamic_pickup_and_rotation_without_recreate() {
+        let base = std::env::temp_dir().join(format!(
+            "zora-ad-secret-dyn-{}",
+            std::process::id()
+        ));
+        let state_dir = base.join("state");
+        let tmp_dir = base.join("tmp");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&state_dir).unwrap();
+        fs::create_dir_all(&tmp_dir).unwrap();
+
+        // Construct both engine and L1 module BEFORE honk_secret.txt exists.
+        let mut engine = AutoDirectEngine::new(state_dir.clone(), tmp_dir.clone());
+        let mut module = AutoDirectModule::new(state_dir.clone(), tmp_dir.clone());
+        assert_eq!(engine.effective_honk_secret(), "");
+        assert_eq!(module.engine.effective_honk_secret(), "");
+
+        // Fallback to tmp_dir/zora-proxy-engine.json when honk_secret.txt is absent.
+        fs::write(
+            tmp_dir.join("zora-proxy-engine.json"),
+            r#"{"engine":"honk","secret":"  tmp-fallback-secret  "}"#,
+        )
+        .unwrap();
+        assert_eq!(engine.effective_honk_secret(), "tmp-fallback-secret");
+        assert_eq!(module.engine.effective_honk_secret(), "tmp-fallback-secret");
+
+        // Dynamically pick up newly created honk_secret.txt (takes precedence over tmp json).
+        let secret_path = state_dir.join("honk_secret.txt");
+        fs::write(&secret_path, "first-secret\n").unwrap();
+        assert_eq!(engine.effective_honk_secret(), "first-secret");
+        assert_eq!(module.engine.effective_honk_secret(), "first-secret");
+
+        // Reflect subsequent secret rotation without recreating engine or module.
+        fs::write(&secret_path, "rotated-secret-1\n").unwrap();
+        assert_eq!(engine.effective_honk_secret(), "rotated-secret-1");
+        assert_eq!(module.engine.effective_honk_secret(), "rotated-secret-1");
+
+        // Verify Authorization header on live Honk API calls tracks rotation dynamically.
+        if let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:0") {
+            let port = listener.local_addr().unwrap().port();
+            engine.honk_api_port = port;
+            module.engine.honk_api_port = port;
+
+            let server = std::thread::spawn(move || {
+                let mut seen_auth = Vec::new();
+                let src_body = "routing {\n  # [autodirect]\n  domain(suffix:example.com) -> direct\n  # [/autodirect]\n}\n";
+                for _ in 0..2 {
+                    let (mut sock, _) = listener.accept().unwrap();
+                    for step in 0..2 {
+                        let mut raw = Vec::new();
+                        let mut tmp = [0u8; 512];
+                        while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                            let n = sock.read(&mut tmp).unwrap();
+                            if n == 0 {
+                                break;
+                            }
+                            raw.extend_from_slice(&tmp[..n]);
+                        }
+                        let req_text = String::from_utf8_lossy(&raw);
+                        let auth_line = req_text
+                            .lines()
+                            .find(|l| l.to_ascii_lowercase().starts_with("authorization:"))
+                            .map(|l| l.trim().to_string())
+                            .unwrap_or_default();
+                        seen_auth.push(auth_line);
+
+                        let body = if step == 0 {
+                            r#"{"active_source":"main"}"#
+                        } else {
+                            src_body
+                        };
+                        let conn = if step == 0 { "keep-alive" } else { "close" };
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: {conn}\r\n\r\n{body}",
+                            body.len()
+                        );
+                        sock.write_all(resp.as_bytes()).unwrap();
+                    }
+                }
+                seen_auth
+            });
+
+            let members = vec!["example.com".to_string()];
+            assert!(!engine.honk_sync_members(&members).unwrap());
+
+            fs::write(&secret_path, "rotated-secret-2\n").unwrap();
+            assert!(!module.engine.honk_sync_members(&members).unwrap());
+
+            let seen_auth = server.join().unwrap();
+            assert_eq!(
+                seen_auth,
+                vec![
+                    "Authorization: Bearer rotated-secret-1",
+                    "Authorization: Bearer rotated-secret-1",
+                    "Authorization: Bearer rotated-secret-2",
+                    "Authorization: Bearer rotated-secret-2",
+                ]
+            );
+        }
+
+        // Removing on-disk secret files clears dynamic lookup and honors explicit struct override.
+        fs::remove_file(&secret_path).unwrap();
+        fs::remove_file(tmp_dir.join("zora-proxy-engine.json")).unwrap();
+        assert_eq!(engine.effective_honk_secret(), "");
+        engine.honk_secret = Some("explicit-test-override".to_string());
+        assert_eq!(engine.effective_honk_secret(), "explicit-test-override");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

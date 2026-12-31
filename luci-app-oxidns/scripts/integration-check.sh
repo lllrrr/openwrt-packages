@@ -15,25 +15,67 @@ json_ok() {
 	node -e "const v=JSON.parse(require('fs').readFileSync(0,'utf8')); if (!($1)) process.exit(1);"
 }
 
+# Inspect every member of a gzip tar, including concatenated gzip segments
+# used by gzip-segment .apk packages. GNU tar stops at the first tar EOF on
+# some platforms, so enumerate gzip members explicitly in Python.
 tar_has_member() {
-	tar -tzf "$1" | awk -v member="$2" '
-		{
-			path = $0;
-			sub(/^\.\//, "", path);
-			sub(/\/$/, "", path);
-			if (path == member)
-				found = 1;
-		}
-		END { exit found ? 0 : 1 }
-	'
+	python3 - "$1" "$2" <<'PY'
+import io, re, sys, tarfile, zlib
+archive, want = sys.argv[1:3]
+data = open(archive, 'rb').read()
+pos = 0
+while pos < len(data):
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    chunk = dec.decompress(data[pos:])
+    consumed = len(data) - pos - len(dec.unused_data)
+    if consumed <= 0:
+        break
+    pos += consumed
+    try:
+        with tarfile.open(fileobj=io.BytesIO(chunk), mode='r:') as tf:
+            for m in tf.getmembers():
+                name = re.sub(r'^\./', '', m.name).rstrip('/')
+                if name == want:
+                    sys.exit(0)
+    except tarfile.TarError:
+        pass
+sys.exit(1)
+PY
 }
 
 tar_member_contains() {
-	tar -xOzf "$1" "$2" 2>/dev/null | grep -q "$3"
+	python3 - "$1" "$2" "$3" <<'PY'
+import io, re, sys, tarfile, zlib
+archive, want, pat = sys.argv[1:4]
+data = open(archive, 'rb').read()
+pos = 0
+while pos < len(data):
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    chunk = dec.decompress(data[pos:])
+    consumed = len(data) - pos - len(dec.unused_data)
+    if consumed <= 0:
+        break
+    pos += consumed
+    try:
+        with tarfile.open(fileobj=io.BytesIO(chunk), mode='r:') as tf:
+            for m in tf.getmembers():
+                name = re.sub(r'^\./', '', m.name).rstrip('/')
+                if name == want and m.isfile():
+                    body = tf.extractfile(m).read().decode('utf-8', 'replace')
+                    if re.search(pat, body, re.M):
+                        sys.exit(0)
+    except tarfile.TarError:
+        pass
+sys.exit(1)
+PY
 }
 
 apk_data_has_checksum() {
-	gzip -dc "$1" | grep -q 'APK-TOOLS.checksum.SHA1='
+	tmp="$(mktemp "${TMPDIR:-/tmp}/oxidns-apk-data.XXXXXX")" || return 1
+	gzip -dc "$1" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+	hits="$(grep -c 'APK-TOOLS.checksum.SHA1=' "$tmp" 2>/dev/null || true)"
+	rm -f "$tmp"
+	[ "${hits:-0}" -ge 1 ]
 }
 
 tar_nested_has_member() {
@@ -140,6 +182,8 @@ case "$(readlink -f /etc 2>/dev/null):$(readlink -f /var 2>/dev/null)" in
 esac
 
 INIT_STUB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-init-stub.XXXXXX")"
+OXIDNS_WEBUI_BACKUP_DIR="$INIT_STUB_DIR/webui-backup"
+export OXIDNS_WEBUI_BACKUP_DIR
 printf '#!/bin/sh\nsleep 30\n' > "$INIT_STUB_DIR/oxidns"
 : > "$INIT_STUB_DIR/config.yaml"
 chmod 755 "$INIT_STUB_DIR/oxidns"
@@ -199,7 +243,7 @@ mkdir "$INIT_WEBUI_PATH"
 printf 'previously-misplaced-ui\n' > "$INIT_WEBUI_PATH/index.html"
 init_log_destination_args 1
 test "$(readlink "$INIT_WEBUI_PATH")" = "$INIT_WEBUI_ROOT"
-test "$(cat "$INIT_STUB_DIR"/webui-backup.*/webui/index.html)" = previously-misplaced-ui
+test "$(cat "$OXIDNS_WEBUI_BACKUP_DIR/webui/index.html")" = previously-misplaced-ui
 
 # A custom webui.root is somebody else's layout: do not touch it.
 rm "$INIT_WEBUI_PATH"
@@ -243,7 +287,7 @@ mkdir -p "$LOCK_TEST_DIR/luci-oxidns/core-operation.lock"
 printf '%s\n' "$$" > "$LOCK_TEST_DIR/luci-oxidns/core-operation.lock/pid"
 TMPDIR="$LOCK_TEST_DIR" root/usr/libexec/rpcd/luci.oxidns call core_reinstall | json_ok "v.ok === false && v.code === 'core_operation_busy'"
 rm -rf "$LOCK_TEST_DIR"
-node -e "const all=JSON.parse(require('fs').readFileSync('root/usr/share/rpcd/acl.d/luci-app-oxidns.json','utf8')); const acl=all['luci-app-oxidns']; const read=acl.read.ubus['luci.oxidns']; const write=acl.write.ubus['luci.oxidns']; const diag=all['luci-app-oxidns-diagnostics'].read.ubus['luci.oxidns']; if (!read.includes('config_validate') || write.includes('config_validate')) process.exit(1); for (const m of ['core_update_check','upstream_probe','core_probe','plugin_api_get']) { if (read.includes(m) || write.includes(m) || !diag.includes(m)) process.exit(1); } for (const m of ['status','config_read','settings_read','logs_recent','credentials_status']) { if (!read.includes(m)) process.exit(1); } for (const m of ['config_save','credentials_set','credentials_rotate','prewarm_run']) { if (!write.includes(m)) process.exit(1); }"
+node -e "const all=JSON.parse(require('fs').readFileSync('root/usr/share/rpcd/acl.d/luci-app-oxidns.json','utf8')); const acl=all['luci-app-oxidns']; const read=acl.read.ubus['luci.oxidns']; const write=acl.write.ubus['luci.oxidns']; const diag=all['luci-app-oxidns-diagnostics'].read.ubus['luci.oxidns']; const cred=all['luci-app-oxidns-credentials'].write.ubus['luci.oxidns']; const stage=all['luci-app-oxidns-core-upload-stage'].write; if (!read.includes('config_validate') || write.includes('config_validate')) process.exit(1); for (const m of ['core_update_check','upstream_probe','core_probe','plugin_api_get']) { if (read.includes(m) || write.includes(m) || !diag.includes(m)) process.exit(1); } for (const m of ['status','config_read','settings_read','logs_recent','credentials_status']) { if (!read.includes(m)) process.exit(1); } for (const m of ['config_save','prewarm_run']) { if (!write.includes(m)) process.exit(1); } for (const m of ['credentials_set','credentials_rotate','credentials_generate','credentials_reveal']) { if (write.includes(m) || !cred.includes(m)) process.exit(1); } if (!stage['cgi-io'].includes('upload') || !stage.file['/tmp/oxidns-core-upload-*'].includes('write')) process.exit(1);"
 JSON_ESCAPED="$(printf '%s\n' 'listen: "127.0.0.1:9199"' | awk 'BEGIN { ORS = "" } { if (NR > 1) printf "\\n"; for (i = 1; i <= length($0); i++) { c = substr($0, i, 1); if (c == "\\") printf "\\\\"; else if (c == "\"") printf "\\\""; else if (c == "\t") printf "\\t"; else if (c == "\r") printf "\\r"; else printf "%s", c; } }')"
 test "$JSON_ESCAPED" = 'listen: \"127.0.0.1:9199\"'
 PROGRESS_TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oxidns-progress-test.XXXXXX")"
@@ -488,10 +532,12 @@ ar_has_member "$DIST_DIR/${PKG_BASE}.ipk" data.tar.gz
 ar_member_contains "$DIST_DIR/${PKG_BASE}.ipk" control.tar.gz postinst '#!/bin/sh'
 ar_member_contains "$DIST_DIR/${PKG_BASE}.ipk" control.tar.gz postrm 'luci-indexcache'
 ar_nested_has_member "$DIST_DIR/${PKG_BASE}.ipk" data.tar.gz etc/init.d/oxidns
-# Uninstall must never recreate sysupgrade entries, unpack the bundle or links.
+# Uninstall removes system-level sysupgrade registrations but never unpacks
+# the core bundle or recreates links, and preserves operator data in /etc/oxidns.
+ar_member_contains "$DIST_DIR/${PKG_BASE}.ipk" control.tar.gz postrm 'sysupgrade.conf'
 if ar p "$DIST_DIR/${PKG_BASE}.ipk" control.tar.gz | tar -xOzf - postrm | \
-	grep -q 'sysupgrade.conf\|core-bundle\|oxidns/core/webui\|ln -s'; then
-	echo "postrm must only clear caches and restart rpcd" >&2
+	grep -q 'core-bundle\|oxidns/core/webui\|ln -s'; then
+	echo "postrm must not unpack the core bundle or recreate links" >&2
 	exit 1
 fi
 ar_has_member "$DIST_DIR/${I18N_BASE}.ipk" control.tar.gz

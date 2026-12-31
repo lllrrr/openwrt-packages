@@ -57,9 +57,9 @@
 
 .hd .hd-flow-heading {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .hd .hd-flow-heading h3 {white-space:nowrap}
-.hd .hd-flow-controls {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0}
-.hd .hd-flow-controls .hd-sub {margin:0;font-size:10px}
-.hd .hd-update-status {display:flex;gap:14px;flex-wrap:wrap}
+.hd .hd-flow-heading .hd-flow-range {all:unset;display:inline-flex;align-items:center;min-height:24px;color:var(--hd-muted);font-size:10px;white-space:nowrap;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.hd .hd-flow-heading .hd-flow-range:hover {color:var(--hd-blue)}
+.hd .hd-flow-heading .hd-flow-range:focus-visible {outline:2px solid var(--hd-blue);outline-offset:2px;border-radius:3px}
 .hd .hd-disk-body {display:flex;align-items:center;gap:14px;padding:10px 16px 12px;min-height:100px}
 .hd .hd-disk-ring {--disk-used:0%;width:78px;height:78px;flex:0 0 78px;position:relative;display:grid;place-items:center;border-radius:50%;background:none}
 .hd .hd-disk-ring::before {content:'';position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--hd-blue) var(--disk-used),var(--hd-line) 0);mask:radial-gradient(farthest-side,transparent calc(100% - 11px),#000 0)}
@@ -68,7 +68,7 @@
 .hd .hd-disk-details {min-width:0}
 .hd .hd-disk-used {font-size:13px;font-weight:550;margin-top:6px}
 .hd .hd-disk-details .hd-sub {font-size:10px;margin-top:3px}
-@media(max-width:600px){.hd .hd-disk-body{flex-direction:column;align-items:flex-start;padding:10px 14px;gap:10px}.hd .hd-disk-ring{align-self:center}.hd .hd-flow-controls{gap:6px}}
+@media(max-width:600px){.hd .hd-disk-body{flex-direction:column;align-items:flex-start;padding:10px 14px;gap:10px}.hd .hd-disk-ring{align-self:center}}
 
 @media(min-width:1101px){
  .hd .hd-vitals {grid-template-columns:repeat(var(--hd-card-count,5),minmax(0,1fr));gap:8px}
@@ -92,8 +92,6 @@
 @media(min-width:1101px){
  .hd .hd-flow-heading {flex-wrap:nowrap;gap:10px}
  .hd .hd-flow-heading h3 {width:auto;flex:0 0 auto}
- .hd .hd-flow-controls {flex-wrap:nowrap}
- .hd .hd-flow-controls .hd-sub {white-space:nowrap}
 }
 
 .hd .hd-vitals > [hidden] {display:none!important}

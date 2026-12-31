@@ -47,6 +47,7 @@ if [ -z "$ROOT" ]; then
 fi
 
 SRC="$ROOT/usr/libexec/rpcd/luci.oxidns"
+LIB_DIR="$ROOT/usr/libexec/rpcd/oxidns-lib"
 BB="$ROOT/bin/busybox"
 LOADER="$(ls "$ROOT"/lib/ld-musl-*.so.1 2>/dev/null | head -n 1)"
 WRAP="$WORK/bin"
@@ -54,6 +55,7 @@ FNS="$WORK/fns.sh"
 FAIL=0
 
 [ -f "$SRC" ] || { echo "missing $SRC"; exit 1; }
+[ -d "$LIB_DIR" ] || { echo "missing $LIB_DIR"; exit 1; }
 [ -x "$BB" ] || { echo "missing $BB"; exit 1; }
 [ -n "$LOADER" ] && [ -f "$LOADER" ] || { echo "missing musl loader under $ROOT/lib"; exit 1; }
 
@@ -62,8 +64,8 @@ mkdir -p "$WRAP"
 # awk BEGIN block reading MQ_VAL from ENVIRON; no od/base64/openssl involved).
 # OpenWrt 25.12 busybox ships the awk applet -- every other applet in this list
 # is used by the credential/ELF checks or by the harness itself. Keep this list
-# in sync with the functions sourced below, or the restricted PATH at line 84
-# will hide a dependency and the runtime assertion fails with "awk: not found".
+# in sync with the functions sourced below, or the restricted PATH below will
+# hide a dependency and the runtime assertion fails with "awk: not found".
 for applet in awk dd tr cut cmp mktemp sha256sum head tail cat wc test printf date sort rm uniq; do
 	cat >"$WRAP/$applet" <<EOF
 #!/bin/sh
@@ -72,17 +74,22 @@ EOF
 	chmod +x "$WRAP/$applet"
 done
 
-# Pull the shipped functions verbatim. Random helpers live in the shared
-# oxidns-auth library; rpcd keeps thin wrappers this test also exercises.
+# Pull the shipped functions verbatim from their current libraries: rpcd's
+# loader (luci.oxidns) sources oxidns-lib/*.sh, so the implementations live
+# in the domain libraries, and random helpers live in oxidns-auth.
 AUTH_SRC="$ROOT/usr/libexec/oxidns-auth"
-[ -f "$AUTH_SRC" ] || { echo "missing $AUTH_SRC"; exit 1; }
-awk '/^validate_uploaded_binary\(\) \{/,/^\}/' "$SRC" >"$FNS"
-awk '/^metrics_query_build\(\) \{/,/^\}/' "$SRC" >>"$FNS"
-awk '/^credentials_random_secret\(\) \{/,/^\}/' "$SRC" >>"$FNS"
-awk '/^credentials_random_user\(\) \{/,/^\}/' "$SRC" >>"$FNS"
+CORE_LIB="$LIB_DIR/20-core.sh"
+OBS_LIB="$LIB_DIR/40-observability.sh"
+for dep in "$AUTH_SRC" "$CORE_LIB" "$OBS_LIB"; do
+	[ -f "$dep" ] || { echo "missing $dep"; exit 1; }
+done
+awk '/^validate_uploaded_binary\(\) \{/,/^\}/' "$CORE_LIB" >"$FNS"
+awk '/^metrics_query_build\(\) \{/,/^\}/' "$OBS_LIB" >>"$FNS"
+awk '/^credentials_random_secret\(\) \{/,/^\}/' "$OBS_LIB" >>"$FNS"
+awk '/^credentials_random_user\(\) \{/,/^\}/' "$OBS_LIB" >>"$FNS"
 awk '/^auth_random_secret\(\) \{/,/^\}/' "$AUTH_SRC" >>"$FNS"
 awk '/^auth_random_user\(\) \{/,/^\}/' "$AUTH_SRC" >>"$FNS"
-[ -s "$FNS" ] || { echo "FAIL: could not extract functions from $SRC"; exit 1; }
+[ -s "$FNS" ] || { echo "FAIL: could not extract functions from $LIB_DIR"; exit 1; }
 grep -q 'ars_rounds' "$FNS" || { echo "FAIL: shipped script lacks the busybox random branch"; exit 1; }
 grep -q 'cmp -s' "$FNS" || { echo "FAIL: shipped script lacks the cmp ELF check"; exit 1; }
 

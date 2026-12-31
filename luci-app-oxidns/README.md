@@ -55,6 +55,8 @@ OpenWrt 上的 OxiDNS 管理插件。安装后 `服务 -> OxiDNS` 提供内核�
          password: "${OXIDNS_API_PASS}"
    ```
 
+   设置页填写的 GitHub token 与下载代理（可能含口令）保存在 `/etc/config/oxidns`，该文件固定为 root-only 0600。
+
    管理 API 默认只监听回环：模板为 `127.0.0.1:9199`；首次生成默认配置时探测 LAN IP 写入 `<LAN_IP>:9199`，探测失败回退 `127.0.0.1:9199`，不回退通配监听。Basic Auth 以 Base64 传输凭据，不是加密；远程访问请启用 TLS 或经 VPN 暴露。
 3. 在 `配置 -> 配置文件` 编辑 `config.yaml`：`校验` 只校验编辑器内容，`保存` 只写盘（运行中的内核仍用旧配置），`保存并重启` 写盘后硬重启并等待 API 就绪（使 `log.level` 等启动期设置生效），`保存并重载` 写盘后调用内核 `/api/reload` 原地重载不中断 DNS，`从设备重新加载` 用设备当前文件覆盖编辑器。每次保存前自动备份。
 4. 在 `运行状态` 启动服务并启用开机自启。
@@ -136,7 +138,7 @@ make menuconfig
 make package/luci-app-oxidns/compile V=s
 ```
 
-硬依赖：`oxidns-core`、`v2ray-geoip` / `v2ray-geosite`、`bind-dig`、`coreutils-stat`（精简镜像可回退 `ls -ld`）、`luci-base`、`rpcd`、`jsonfilter`、`uclient-fetch`、`ca-bundle`。产物在 `bin/packages/<架构>/`。支持 x86_64、aarch64、i386 与 ARM hard-float（cortex 映射 armv7，其余映射 armv6）；soft-float ARM 不能直接使用官方 eabihf 内核。MIPS / armv5 等未发布 musl 内核的架构有运行时识别但无发布资产、也无 `runtime-pins.json` pin，`Core` 页的安装/升级返回 `unsupported_target`，上传返回 `upload_pin_mismatch`（fail closed）；此类架构无法通过本插件安装内核，需要固件侧自带对应架构的 `oxidns-core` 与 pin，或使用上述 5 个受支持架构的设备。
+硬依赖：`oxidns-core`、`v2ray-geoip` / `v2ray-geosite`、`bind-dig`、`curl`、`coreutils-stat`（精简镜像可回退 `ls -ld`）、`luci-base`、`rpcd`、`jsonfilter`、`uclient-fetch`、`ca-bundle`。产物在 `bin/packages/<架构>/`。支持 x86_64、aarch64、i386 与 ARM hard-float（cortex 映射 armv7，其余映射 armv6）；soft-float ARM 不能直接使用官方 eabihf 内核。MIPS / armv5 等未发布 musl 内核的架构有运行时识别但无发布资产、也无 `runtime-pins.json` pin，`Core` 页的安装/升级返回 `unsupported_target`，上传返回 `upload_pin_mismatch`（fail closed）；此类架构无法通过本插件安装内核，需要固件侧自带对应架构的 `oxidns-core` 与 pin，或使用上述 5 个受支持架构的设备。
 
 ### 快速打包
 
@@ -147,7 +149,7 @@ git clone https://github.com/NetForgeCN/luci-app-oxidns.git
 cd luci-app-oxidns
 
 # 只打插件，内核到页面安装
-./scripts/build-luci-package.sh 0.5.9 dist
+./scripts/build-luci-package.sh 0.5.18 dist
 
 # 内置内核（按路由器架构选 release 资产），先下载再校验
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
@@ -155,7 +157,7 @@ cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
 EOF
 sha256sum -c sha256sums.txt
-./scripts/build-luci-package.sh 0.5.9 dist-embedded \
+./scripts/build-luci-package.sh 0.5.18 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
 	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
@@ -181,8 +183,8 @@ Release 中的 `.apk` 是 OpenWrt 25.12 的原生 ADB 格式（文件头 `ADBd`�
 一键发版（本地校验 → 提交并推 `main` → 推 `vX.Y.Z` tag 触发 CI → 等待结果）：
 
 ```sh
-./scripts/release-trigger.sh            # 自动 patch+1，例如 0.5.9 -> 0.5.10
-./scripts/release-trigger.sh 0.5.10     # 或指定版本号
+./scripts/release-trigger.sh            # 自动 patch+1，例如 0.5.18 -> 0.5.19
+./scripts/release-trigger.sh 0.5.18     # 或指定版本号
 ./scripts/release-trigger.sh --dry-run  # 只查看计划
 ```
 
@@ -212,6 +214,7 @@ npm run test:unit      # 仅 node:test 单测
 - LuCI 页面、rpcd 后端和 `/etc/init.d/oxidns` 安装在 `/usr`，刷固件时会被覆盖；配置、规则工作副本与内核留在 `/etc`。
 - `/etc/oxidns/config.yaml`、`prewarm.txt`、`rules`、`api-auth.env`、`core` 与 `/etc/config/oxidns` 逐项写入 `/etc/sysupgrade.conf` 与 `/lib/upgrade/keep.d/luci-app-oxidns`；查询审计库位于 tmpfs（`/tmp/oxidns-query.sqlite`），不写闪存、不进备份，升级或重启后自动清零。勾选「保留配置」升级后需重装一次插件以恢复 `/usr` 下的文件。
 - 内核用 `配置 -> 内核` 的 `检查更新` 升级；Geo 数据由配置里的 `geo_download` + cron 更新，二者互不影响。服务启动时会把内核工作目录中的 `webui` 链接到 `/usr/share/oxidns/webui`（仅当 `api.http.webui.root` 指向该受管路径），使内核自升级更新的是实际服务的页面。
+- 信任根策略：默认以 `runtime-pins.json` 的 SHA-256 为唯一信任根（无 pin 即 fail-closed）。手工设置 `option allow_unpinned_release '1'` 后，无固件 pin 时允许按 GitHub 发布条目的 `assets[].digest` 与下载 SHA-256 校验更新；上传核心仍始终要求本机架构 pin。明文 WebUI 凭据读取/轮换由独立 ACL 组 `luci-app-oxidns-credentials` 控制，核心上传暂存与安装分别由 `luci-app-oxidns-core-upload-stage` 与 `luci-app-oxidns-core-upload` 控制，仅授予需要的管理员。
 
 ## 默认路径
 

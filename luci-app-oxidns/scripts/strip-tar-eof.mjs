@@ -22,7 +22,9 @@ function isZeroBlock(offset) {
 	return true;
 }
 
-while (end >= blockSize && isZeroBlock(end - blockSize))
+// A standard tar ends with exactly two zero blocks; strip at most those two
+// so a member's trailing all-zero data block is never mistaken for padding.
+for (let stripped = 0; stripped < 2 && end >= blockSize && isZeroBlock(end - blockSize); stripped++)
 	end -= blockSize;
 
 fs.writeFileSync(output, data.subarray(0, end));

@@ -41,10 +41,6 @@
 					"prewarm_prune",
 					"prewarm_run",
 					"hijack_save",
-					"credentials_generate",
-					"credentials_set",
-					"credentials_reveal",
-					"credentials_rotate",
 					"plugin_api_mutate"
 				]
 			}
@@ -63,15 +59,33 @@
 			}
 		}
 	},
+	"luci-app-oxidns-credentials": {
+		"description": "Allow viewing, generating, setting and rotating the root-only WebUI credentials; grant only to administrators who need plaintext credential access",
+		"write": {
+			"ubus": {
+				"luci.oxidns": [
+					"credentials_generate",
+					"credentials_set",
+					"credentials_reveal",
+					"credentials_rotate"
+				]
+			}
+		}
+	},
 	"luci-app-oxidns-core-upload": {
-		"description": "Allow installing an explicitly uploaded OxiDNS core (requires allow_core_upload=1)",
+		"description": "Allow installing an explicitly uploaded OxiDNS core (requires allow_core_upload=1 and the core-upload-stage group)",
+		"write": {
+			"ubus": {
+				"luci.oxidns": [ "core_upload_install" ]
+			}
+		}
+	},
+	"luci-app-oxidns-core-upload-stage": {
+		"description": "Allow staging an uploaded core file under /tmp; grants temporary file space but not installation",
 		"write": {
 			"cgi-io": [ "upload" ],
 			"file": {
 				"/tmp/oxidns-core-upload-*": [ "write" ]
-			},
-			"ubus": {
-				"luci.oxidns": [ "core_upload_install" ]
 			}
 		}
 	}

@@ -79,17 +79,52 @@ return baseclass.extend({
 			safeCall(zrpc.callQosList()),
 			safeCall(zrpc.callAppList()),
 			safeCall(zrpc.callList('0')),
-			safeCall(zrpc.callCapabilities())
+			safeCall(zrpc.callCapabilities()),
+			safeCall(zrpc.callTagView())
 		]).then(function(res) {
 			if (self.section !== 'qos') return;
 			if (res[4] && typeof res[4] === 'object') self.caps = res[4];
-			self.qosData = { game: res[0] || {}, rules: (res[1] && res[1].rules) || [], apps: (res[2] && res[2].apps) || [], devices: (res[3] && res[3].devices) || [] };
+			var tvRaw = res[5] || {};
+			self.qosData = {
+				game: res[0] || {},
+				rules: (res[1] && res[1].rules) || [],
+				apps: (res[2] && res[2].apps) || [],
+				devices: (res[3] && res[3].devices) || [],
+				tagRules: Array.isArray(tvRaw.rules) ? tvRaw.rules : [],
+				qdisc: String(tvRaw.qdisc || ''),
+				diffserv: String(tvRaw.diffserv || ''),
+				dscpAware: tvRaw.dscp_aware === true
+			};
 			self.paintPreservingScroll(silent, function() { self.paintQos(); });
 		});
 	},
 
 	paintQos: function() {
-		var self = this, q = this.qosData || {}, g = q.game || {}, rules = q.rules || [], apps = q.apps || [], devs = q.devices || [];
+		var self = this, q = this.qosData || {}, g = q.game || {}, rules = q.rules || [], apps = q.apps || [], devs = q.devices || [], tagRules = q.tagRules || [];
+		var hitByKey = {};
+		tagRules.forEach(function(tr) {
+			if (!tr || !tr.tag) return;
+			var k = String(tr.tag);
+			hitByKey[k] = (hitByKey[k] || 0) + (Number(tr.packets) || 0);
+		});
+		var normTagPart = function(s) {
+			return String(s || '').replace(/[\x00-\x1f\x7f\\";{}$`#]/g, '').trim();
+		};
+		var ruleHitPackets = function(r) {
+			if (!tagRules.length) return null;
+			var prefix = (r.action === 'block') ? 'block:' : 'qos:';
+			var appPart = normTagPart(r.app) || 'device';
+			var ipPart = r.ip ? ('@' + normTagPart(r.ip)) : '';
+			var key = prefix + appPart + ipPart;
+			if (hitByKey[key] != null) return hitByKey[key];
+			// Only prefix-match when a comment may have been truncated near the 128-byte UTF-8 cap.
+			if (key.length >= 100) {
+				for (var k in hitByKey) {
+					if (k.length >= 100 && (k.indexOf(key) === 0 || key.indexOf(k) === 0)) return hitByKey[k];
+				}
+			}
+			return 0;
+		};
 		this.qosApps = apps;
 
 		var renderGamePreviewInner = function(pv) {
@@ -170,31 +205,86 @@ return baseclass.extend({
 				fieldRow(L('DSCP 优先级', 'DSCP Class'), '<select class="zora-select" id="zora-q-dscp">' + dscpOpts.map(function(o) { return '<option value="' + o.v + '">' + esc(o.l) + '</option>'; }).join('') + '</select>', { style: 'flex:1 1 200px;' }) +
 				actBtn('+ ' + L('添加规则', 'Add Rule'), 'btn-tactile is-primary', { id: 'zora-q-add', style: 'flex-shrink:0;' }) +
 			'</div><div class="zora-list-stack">' + (rules.length ? rules.map(function(r) {
+				var pkts = ruleHitPackets(r);
+				var hitBadge = (pkts === null) ? '' : dom.badge(pkts + ' pkts', 'is-xs mono tabular' + (pkts > 0 ? ' is-ok' : ''), { title: 'nft table inet zora_tag' });
 				return '<div class="zora-compact-row"><div class="zora-compact-main"><span class="mono" style="font-weight:600;">' + esc(r.ip || L('全部设备', 'All Devices')) + '</span><span>·</span>' +
 					'<strong>' + esc(r.app ? (zrpc.stripEmoji(r.app) || r.app) : L('全部应用', 'All Apps')) + '</strong>' +
 					dom.badge((r.action === 'block' ? 'BLOCK' : (r.dscp || 'cs0')).toUpperCase(), dscpPillCls(r.action === 'block' ? 'BLOCK' : (r.dscp || 'cs0')) + ' mono') +
-					'<span class="zora-muted-note tabular">' + (r.ips || 0) + ' IPs</span></div>' +
+					'<span class="zora-muted-note tabular">' + (r.ips || 0) + ' IPs</span>' + hitBadge + '</div>' +
 					actBtn(L('删除', 'Delete'), 'btn-ghost is-danger-txt', { 'data-del-qos': r.id }) + '</div>';
 			}).join('') : emptyBox(L('暂无 DSCP 规则', 'No DSCP rules'))) + '</div>';
 
-		var qosDepHtml = (zwidgets && typeof zwidgets.renderDepGuideHtml === 'function')
-			? zwidgets.renderDepGuideHtml('qosmate', this.getCaps(), { hideWhenRunning: true })
-			: '';
+		var capsNow = this.getCaps() || {};
+		var sqmActive = (q.qdisc === 'cake') || !!capsNow.sqm;
+		var sqmMode = q.diffserv || '';
+		var qosDepHtml = '';
+		if (q.qdisc === 'cake' && q.dscpAware) {
+			qosDepHtml = '<div class="zora-dep-banner" style="display:flex;align-items:center;gap:10px;padding:10px 14px;">' +
+				dom.badge('SQM · CAKE ' + (sqmMode || 'diffserv'), 'is-ok mono') +
+				'<span class="zora-muted-note">' + esc(L('已检测到 SQM CAKE（' + (sqmMode || 'diffserv') + '），正在消费 inet zora_tag 的 DSCP 标签执行出口优先级排队。', 'SQM CAKE (' + (sqmMode || 'diffserv') + ') detected and consuming inet zora_tag DSCP marks for egress shaping.')) + '</span></div>';
+		} else if (q.qdisc === 'cake' && !q.dscpAware) {
+			qosDepHtml = '<div class="zora-dep-banner" style="display:flex;align-items:center;gap:10px;padding:10px 14px;">' +
+				dom.badge('SQM · ' + (sqmMode || 'besteffort'), 'is-warn mono') +
+				'<span class="zora-muted-note">' + esc(L('检测到 SQM CAKE 但当前为 ' + (sqmMode || 'besteffort') + ' 模式，会忽略 DSCP 标签；请将 SQM 脚本切换为 layer_cake.qos（diffserv）。', 'SQM CAKE is running in ' + (sqmMode || 'besteffort') + ' mode and ignores DSCP tags; switch SQM script to layer_cake.qos (diffserv).')) + '</span></div>';
+		} else if (!sqmActive && zwidgets && typeof zwidgets.renderDepGuideHtml === 'function') {
+			qosDepHtml = zwidgets.renderDepGuideHtml('qosmate', capsNow, { hideWhenRunning: true, reprobeId: 'zora-q-reprobe-qos' });
+		}
 		this.bodyEl.innerHTML = '<div class="zora-settings-grid">' +
-			(qosDepHtml ? ('<div style="grid-column:1 / -1;">' + qosDepHtml + '</div>') : '') +
 			secCard(L('应用特征库', 'App Signatures'), L('管理内置与自定义应用识别特征（域名、IP/CIDR、端口），实时连接页「归类」的规则也会汇总在此', 'Manage built-in & custom AppID signatures (domain, IP/CIDR, port); rules classified from Live Flows appear here'), sigBody, {
 				id: 'zora-sig-mgr-card', style: 'grid-column:1 / -1;', noStack: true,
 				badges: dom.badge(L('已加载 ' + apps.length + ' 个应用', apps.length + ' apps'), 'is-accent tabular', { id: 'zora-app-seed-count' }) + dom.badge('', 'tabular', { id: 'zora-app-custom-count' }),
-				right: '<div class="zora-btn-row">' + actBtn('+ ' + L('新增特征', 'Add Signature'), 'btn-tactile', { id: 'zora-sig-add-toggle' }) + actBtn(L('同步特征库', 'Sync Presets'), 'btn-tactile is-primary', { id: 'zora-app-seed-btn' }) + '</div>'
+				right: '<div class="zora-btn-row">' + actBtn(L('规则订阅 →', 'Feeds →'), 'btn-ghost', { id: 'zora-sig-goto-feeds' }) + actBtn('+ ' + L('新增特征', 'Add Signature'), 'btn-tactile', { id: 'zora-sig-add-toggle' }) + actBtn(L('同步特征库', 'Sync Presets'), 'btn-tactile is-primary', { id: 'zora-app-seed-btn' }) + '</div>'
 			}) +
-			secCard(L('游戏优先', 'Game UDP'), L('每台设备可独立选择 AND/OR 匹配与端口表达式（支持 | / & / !443 / tcp: / len<N）；命中后标记 EF 进入 QoSmate 1:11', 'Per-device AND/OR matching and port expressions (supports | / & / !443 / tcp: / len<N); hits are tagged EF for QoSmate 1:11'), gameBody, {
+			(qosDepHtml ? ('<div id="zora-q-dep-banner" style="grid-column:1 / -1;">' + qosDepHtml + '</div>') : '') +
+			secCard(L('游戏优先', 'Game UDP'), L('每台设备可独立选择 AND/OR 匹配与端口表达式（支持 | / & / !443 / tcp: / len<N）；命中后写入 inet zora_tag 标记 EF，需 QoSmate（1:11）或 SQM CAKE（diffserv）消费后生效排队', 'Per-device AND/OR matching and port expressions (supports | / & / !443 / tcp: / len<N); hits are tagged EF in inet zora_tag for QoSmate (1:11) or SQM CAKE (diffserv)'), gameBody, {
 				badges: dom.badge(hitTotal + ' packets', 'tabular' + (hitTotal > 0 ? ' is-ok' : ''), { title: 'nft chain inet zora_tag post' }) +
 					actBtn(L('? 语法', '? Syntax'), 'btn-ghost is-xs', { id: 'zora-q-game-help-btn', 'aria-expanded': 'false', 'aria-controls': 'zora-q-game-guide' }),
 				right: switchBtn('zora-q-game-sw', !!g.enabled)
 			}) +
-			secCard(L('DSCP 规则', 'DSCP Rules'), L('DSCP 仅对直连流量有效；Honk TPROXY 代理流量会以新 skb 重建', 'DSCP applies to direct traffic only; Honk TPROXY opens a fresh outbound skb'), dscpBody) +
+			secCard(L('DSCP 规则', 'DSCP Rules'), L('inet zora_tag 独立打标，DSCP 仅对直连流量有效；代理流量（Honk / OpenClash / Mihomo / sing-box）会在出站侧以新 skb 重建；需 QoSmate 或 SQM（CAKE diffserv）消费后生效排队整形', 'Standalone inet zora_tag marking — DSCP applies to direct traffic only; proxied traffic (Honk / OpenClash / Mihomo / sing-box) opens a fresh outbound skb; requires QoSmate or SQM (CAKE diffserv) to shape queues'), dscpBody) +
 		'</div>';
 		if (zwidgets && typeof zwidgets.bindDepGuideActions === 'function') zwidgets.bindDepGuideActions(this.bodyEl);
+		var qosReprobeBtn = gEl('zora-q-reprobe-qos');
+		if (qosReprobeBtn) {
+			qosReprobeBtn.addEventListener('click', function(ev) {
+				ev.stopPropagation();
+				if (qosReprobeBtn.disabled) return;
+				var origTxt = qosReprobeBtn.textContent;
+				qosReprobeBtn.disabled = true;
+				qosReprobeBtn.textContent = L('检测中…', 'Detecting...');
+				safeCall(zrpc.callCapabilities()).then(function(cap) {
+					if (!cap || typeof cap !== 'object' || !Object.keys(cap).length) {
+						toast(L('重新检测失败，请稍后重试', 'Re-detection failed'), 'warn');
+						return;
+					}
+					self.caps = cap;
+					var ov = self.ov || (self.opts && self.opts.ov);
+					if (ov) {
+						ov.capabilities = cap;
+						if (typeof ov._applyLiveCapabilities === 'function') ov._applyLiveCapabilities(cap);
+					}
+					var nowQos = !!(cap.qosmate === true || (cap.deps && cap.deps.qosmate && cap.deps.qosmate.status === 'running'));
+					var dirty = !!(typeof self.hasDirtyChanges === 'function' && self.hasDirtyChanges());
+					if (self.section === 'qos') {
+						if (!dirty) self.renderQos(true);
+						else if (nowQos) {
+							var banner = gEl('zora-q-dep-banner');
+							if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
+						}
+					}
+					toast(nowQos
+						? L('已检测到 QoSmate 队列服务', 'QoSmate detected')
+						: L('仍未检测到 QoSmate 运行', 'QoSmate still not detected'),
+						nowQos ? 'ok' : 'info');
+				}).finally(function() {
+					if (qosReprobeBtn && qosReprobeBtn.isConnected) {
+						qosReprobeBtn.disabled = false;
+						qosReprobeBtn.textContent = origTxt;
+					}
+				});
+			});
+		}
+		onClick('zora-sig-goto-feeds', function() { self.switchSection('feeds'); });
 
 		/* ---- Custom Signature Library Manager ---- */
 		var sigCustomCnt = function(list) { return (list || []).filter(function(a) { return a.custom || (Number(a.manual) || 0) > 0; }).length; };
@@ -476,10 +566,13 @@ return baseclass.extend({
 				clearSigLoadTimer();
 				sigDetailPaneEl.removeAttribute('data-sig-pane-app');
 				sigDetailPaneEl.removeAttribute('data-sig-pane-meta');
+				var totalAppsCount = (self.qosApps || []).length;
 				sigDetailPaneEl.innerHTML = '<div class="zora-sig-pane-empty">' + emptyBox(
 					(list && list.length)
 						? L('在左侧选择一个应用以查看和管理其识别规则', 'Select an app on the left to inspect and manage its rules')
-						: (sigState.filter === 'custom' ? L('暂无自定义应用特征', 'No custom app signatures yet') : L('无匹配的应用特征', 'No matching applications'))
+						: (totalAppsCount === 0
+							? L('订阅应用特征源或新增自定义特征后，可在此查看与管理每个应用的域名 / IP / 端口规则', 'Subscribe to an AppID feed or add a custom signature to inspect and manage per-app rules here')
+							: (sigState.filter === 'custom' ? L('暂无自定义应用特征', 'No custom app signatures yet') : L('无匹配的应用特征', 'No matching applications')))
 				) + '</div>';
 				return;
 			}
@@ -551,9 +644,20 @@ return baseclass.extend({
 				return xc !== yc ? (yc - xc) : ((Number(y.bytes) || 0) - (Number(x.bytes) || 0));
 			});
 			if (!list.length) {
-				sigListEl.innerHTML = emptyBox(sigState.filter === 'custom'
-					? L('尚未添加自定义特征，点击右上角「+ 新增特征」或在首页「实时连接」点击「归类」即可创建', 'No custom signatures yet — click "+ Add Signature" or classify a flow on Overview')
-					: L('无匹配的应用特征', 'No matching applications'));
+				var allEmpty = !(self.qosApps && self.qosApps.length);
+				if (allEmpty && !qStr && sigState.filter !== 'custom') {
+					sigListEl.innerHTML = '<div class="zora-empty" style="display:flex;flex-direction:column;align-items:center;gap:8px;">' +
+						'<span>' + esc(L('尚未加载应用特征库，可前往「订阅」启用应用特征源，或点击右上角「同步特征库」', 'No app signatures loaded yet — enable an AppID source in Feeds or click "Sync Presets"')) + '</span>' +
+						actBtn(L('前往订阅 →', 'Open Feeds →'), 'btn-tactile is-xs', { 'data-sig-goto-feeds': '1' }) +
+					'</div>';
+					sigListEl.querySelectorAll('[data-sig-goto-feeds]').forEach(function(b) {
+						b.addEventListener('click', function() { self.switchSection('feeds'); });
+					});
+				} else {
+					sigListEl.innerHTML = emptyBox(sigState.filter === 'custom'
+						? L('尚未添加自定义特征，点击右上角「+ 新增特征」或在首页「实时连接」点击「归类」即可创建', 'No custom signatures yet — click "+ Add Signature" or classify a flow on Overview')
+						: L('无匹配的应用特征', 'No matching applications'));
+				}
 				renderSigDetailPane([]);
 				return;
 			}

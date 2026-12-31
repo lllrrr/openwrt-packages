@@ -1,8 +1,9 @@
 #!/bin/sh /etc/rc.common
 # Procd init script for zorad (Zora v4 pure-Rust + CO-RE eBPF daemon).
-# Start before rpcd (START=12) so primary mode claims zora.core cleanly on boot.
+# Start after network (S20), firewall (S19), block-mount (S40), uhttpd (S50),
+# and dnsmasq (S80) so br-lan/WAN, external history.db mounts, and LAN IPs are ready.
 
-START=11
+START=95
 STOP=85
 USE_PROCD=1
 
@@ -20,6 +21,15 @@ load_zorad_conf() {
 	ZORAD_OOM_SCORE_ADJ="300"
 	ZORAD_EXTRA_ARGS=""
 	[ -r /etc/zora/zorad.conf ] && . /etc/zora/zorad.conf
+	# Normalize CRLF in case zorad.conf was edited or copied from Windows.
+	ZORAD_BIN=$(printf '%s' "$ZORAD_BIN" | tr -d '\r')
+	ZORAD_MODE=$(printf '%s' "$ZORAD_MODE" | tr -d '\r')
+	ZORAD_HTTP=$(printf '%s' "$ZORAD_HTTP" | tr -d '\r')
+	ZORAD_HTTP_BIND=$(printf '%s' "$ZORAD_HTTP_BIND" | tr -d '\r')
+	ZORAD_WEB_DIR=$(printf '%s' "$ZORAD_WEB_DIR" | tr -d '\r')
+	ZORAD_NICE=$(printf '%s' "$ZORAD_NICE" | tr -d '\r')
+	ZORAD_OOM_SCORE_ADJ=$(printf '%s' "$ZORAD_OOM_SCORE_ADJ" | tr -d '\r')
+	ZORAD_EXTRA_ARGS=$(printf '%s' "$ZORAD_EXTRA_ARGS" | tr -d '\r')
 	: "${ZORAD_BIN:=/usr/sbin/zorad}"
 	: "${ZORAD_MODE:=primary}"
 	: "${ZORAD_HTTP:=1}"

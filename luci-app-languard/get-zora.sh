@@ -129,6 +129,11 @@ offline_uninstall() {
 	if [ -x /etc/init.d/zorad ]; then
 		/etc/init.d/zorad stop    >/dev/null 2>&1 || true
 		/etc/init.d/zorad disable >/dev/null 2>&1 || true
+		_w=0
+		while [ "$_w" -lt 15 ] && pidof zorad >/dev/null 2>&1; do
+			sleep 0.2 2>/dev/null || sleep 1
+			_w=$((_w + 1))
+		done
 	fi
 	# Legacy v3 service cleanup for older installations
 	/etc/init.d/zora-watch stop     >/dev/null 2>&1 || true
@@ -167,9 +172,13 @@ offline_uninstall() {
 		uci -q delete luci.themes.Zora || true
 		uci -q commit luci || true
 	fi
-	if [ -f /usr/share/ucode/luci/dispatcher.uc.zora-orig ]; then
-		mv /usr/share/ucode/luci/dispatcher.uc.zora-orig /usr/share/ucode/luci/dispatcher.uc
-		/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+	if [ -f /usr/share/ucode/luci/dispatcher.uc.zora-orig ] && [ ! -L /usr/share/ucode/luci/dispatcher.uc.zora-orig ]; then
+		if [ -f /usr/share/ucode/luci/dispatcher.uc ] && ! grep -qF 'zora-realip: real client address' /usr/share/ucode/luci/dispatcher.uc 2>/dev/null; then
+			rm -f /usr/share/ucode/luci/dispatcher.uc.zora-orig
+		else
+			mv /usr/share/ucode/luci/dispatcher.uc.zora-orig /usr/share/ucode/luci/dispatcher.uc
+			/etc/init.d/uhttpd restart >/dev/null 2>&1 || true
+		fi
 	fi
 
 	echo "==> removing files"
@@ -180,14 +189,11 @@ offline_uninstall() {
 	rm -f  /etc/uci-defaults/30_luci-theme-zora
 	rm -rf /usr/lib/lua/zora
 	rm -f  /usr/share/rpcd/acl.d/zora-core.json /usr/share/rpcd/acl.d/luci-theme-zora.json /usr/share/luci/menu.d/luci-theme-zora.json
-	rm -f  /www/luci-static/resources/menu-zora.js
+	rm -f  /www/zora-panel.html /www/luci-static/resources/menu-zora.js
 	rm -rf /www/luci-static/zora /www/luci-static/resources/zora /www/luci-static/resources/view/zora /usr/share/ucode/luci/template/themes/zora
 	rm -f  /usr/share/nftables.d/ruleset-post/90-zora-block.nft /usr/share/nftables.d/ruleset-post/92-zora-limit.nft
 	rm -f  /etc/honk/inc/zora.dae /etc/sysctl.d/99-zora-ipv6.conf
-	rm -rf /tmp/zora-v4-wal /tmp/zora-presence* /tmp/zora-traffic* /tmp/zora-honk* \
-		/tmp/zora-dns* /tmp/zora-flow* /tmp/zora-login* /tmp/zora-events* \
-		/tmp/zora-timeslice* /tmp/zora-update* /tmp/zora-bing* /tmp/zora-custom-wp* \
-		/tmp/zora-proxy* /tmp/zora-wan* /tmp/zora-devapps* /var/run/zora-* \
+	rm -rf /tmp/zora-* /tmp/zora_* /var/run/zora-* \
 		/tmp/luci-indexcache* /tmp/luci-modulecache
 	nft delete table inet zora_block >/dev/null 2>&1 || true
 	nft delete table inet zora_limit >/dev/null 2>&1 || true

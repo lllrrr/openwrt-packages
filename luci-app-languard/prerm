@@ -24,7 +24,7 @@ cleanup_legacy_v3() {
 				;;
 		esac
 	done
-	rm -f /usr/libexec/rpcd/zora.core /usr/libexec/zora-realip
+	rm -f /usr/libexec/rpcd/zora.core /usr/libexec/zora-realip /usr/sbin/zora-autodirect /usr/sbin/zora-update
 	rm -rf /usr/lib/lua/zora
 }
 

@@ -24,7 +24,7 @@ lucky (reverse proxy) on :1443 · honk (eBPF TPROXY) · wg-home (sing-box)
 qosmate: hfsc + cake on pppoe-wan / ifb-pppoe-wan (do not modify upstream scripts)
 ```
 
-Persistent config lives in `/etc/zora/*.json`; `/etc/zora/version` holds the current version string (`4.5.1`). Long-term telemetry lives in `<state_dir>/history.db` (SQLite WAL), and high-churn rings + compressed timeslice blobs live in `logs.db` (`Tiny` tier places `/tmp/zora-logs.db` on tmpfs) + `timeslice-blobs.db`; hot samples live in `/tmp/zora-*` and `/tmp/zora-v4-wal` on tmpfs to prevent flash wear. Direct router SSH runs on port `8622`; verify file permissions and LF line endings when deploying manually via `scp` or `ssh`. `zorad` is a compiled static musl binary; `luci-theme-zora` has no build step.
+Persistent config lives in `/etc/zora/*.json`; `/etc/zora/version` holds the current version string (`4.5.3`). Long-term telemetry lives in `<state_dir>/history.db` (SQLite WAL), and high-churn rings + compressed timeslice blobs live in `logs.db` (`Tiny` tier places `/tmp/zora-logs.db` on tmpfs) + `timeslice-blobs.db`; hot samples live in `/tmp/zora-*` and `/tmp/zora-v4-wal` on tmpfs to prevent flash wear. Direct router SSH runs on port `8622`; verify file permissions and LF line endings when deploying manually via `scp` or `ssh`. `zorad` is a compiled static musl binary; `luci-theme-zora` has no build step.
 
 ## Non-negotiable constraints
 

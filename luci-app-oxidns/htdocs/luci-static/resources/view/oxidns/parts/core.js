@@ -39,6 +39,11 @@ var BACKEND_ERRORS = {
 	core_update_failed: _('Failed to update the OxiDNS core.'),
 	core_remove_failed: _('Failed to remove the OxiDNS core.'),
 	core_upload_failed: _('Failed to install the uploaded core file.'),
+	core_upload_disabled: _('Core uploads are disabled; enable them in Settings and grant the upload ACL groups.'),
+	upload_pin_mismatch: _('The uploaded core does not match this device architecture or pinned checksum.'),
+	uploaded_core_invalid: _('The uploaded core is not a valid OxiDNS ELF binary.'),
+	invalid_upload_path: _('The uploaded core path is not allowed.'),
+	uploaded_archive_unsafe: _('The uploaded archive contains unsafe paths or file types.'),
 	rpc_unavailable: _('The LuCI backend is unavailable.'),
 	operation_cancelled: _('The operation was cancelled in the browser. The device may still be working; check the status before retrying.')
 };
@@ -262,7 +267,9 @@ function renderCoreError(result) {
 		if (line)
 			children.push(line);
 	}
-	if (detail) {
+	/* Never echo raw backend details (absolute paths, temporary upload paths,
+	 * gate state) except for config_invalid, whose core output is redacted. */
+	if (detail && result && result.code === 'config_invalid') {
 		var detailLine = errorDetailLine(_('Details'), detail, 'small');
 		if (detailLine)
 			children.push(detailLine);

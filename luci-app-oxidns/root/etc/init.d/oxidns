@@ -261,12 +261,12 @@ ensure_recorder_tmpfs() {
 	if grep -qF 'path: "/etc/oxidns/query-recorder.sqlite"' "$REC_FILE" 2>/dev/null; then
 		REC_LOCK="${TMPDIR:-/tmp}/luci-oxidns/recorder-tmpfs.lock"
 		mkdir -p "$(dirname "$REC_LOCK")" 2>/dev/null || true
-		if mkdir "$REC_LOCK" 2>/dev/null; then
+		if acquire_dir_lock "$REC_LOCK"; then
 			sed 's|path: "/etc/oxidns/query-recorder.sqlite"|path: "/tmp/oxidns-query.sqlite"|' \
 				"$REC_FILE" > "$REC_FILE.recorder.$$" 2>/dev/null &&
 				mv -f "$REC_FILE.recorder.$$" "$REC_FILE" 2>/dev/null || \
 				rm -f "$REC_FILE.recorder.$$" 2>/dev/null || true
-			rmdir "$REC_LOCK" 2>/dev/null || true
+			release_dir_lock "$REC_LOCK"
 		fi
 	fi
 	rm -f /etc/oxidns/query-recorder.sqlite \
@@ -313,16 +313,26 @@ prepare_webui_upgrade_path() {
 	# instead of deleting it, so an operator's files are never lost.
 	if [ -e "$upgrade_path" ] || [ -L "$upgrade_path" ]; then
 		[ -d "$upgrade_path" ] && [ ! -L "$upgrade_path" ] || return 1
-		backup_dir="$(mktemp -d "$WORKING_DIR/webui-backup.XXXXXX")" || return 1
+		# Keep operator files in the preserved /etc tree, not volatile /var.
+		backup_root="${OXIDNS_WEBUI_BACKUP_DIR:-/etc/oxidns/webui-backup}"
+		mkdir -p "$(dirname "$backup_root")" 2>/dev/null || return 1
+		backup_dir="$backup_root"
+		prev_dir="$backup_root.prev"
+		if [ -e "$backup_dir" ] || [ -L "$backup_dir" ]; then
+			rm -rf "$prev_dir" 2>/dev/null || true
+			mv "$backup_dir" "$prev_dir" 2>/dev/null || return 1
+		fi
+		mkdir -p "$backup_dir" 2>/dev/null || return 1
 		if ! mv "$upgrade_path" "$backup_dir/"; then
-			rmdir "$backup_dir"
+			rmdir "$backup_dir" 2>/dev/null || true
+			[ -d "$prev_dir" ] && mv "$prev_dir" "$backup_dir"
 			return 1
 		fi
 	fi
 
 	if ! ln -s "$WEBUI_DIR" "$upgrade_path"; then
 		if [ -n "$backup_dir" ] && mv "$backup_dir/webui" "$upgrade_path"; then
-			rmdir "$backup_dir"
+			rmdir "$backup_dir" 2>/dev/null || true
 		fi
 		return 1
 	fi
@@ -336,7 +346,7 @@ start_service() {
 	# rebuild switch are all on; the keeper checks its health gate before
 	# doing anything, so an early-morning DOWN instance is a no-op.
 	cron_enabled=0
-	if [ "$WARM_KEEPER_ENABLED" = "1" ] && [ "$REBUILD_CRON_ENABLED" = "1" ]; then
+	if [ "$PREWARM_ENABLED" = "1" ] && [ "$WARM_KEEPER_ENABLED" = "1" ] && [ "$REBUILD_CRON_ENABLED" = "1" ]; then
 		cron_enabled=1
 	fi
 	sync_warm_rebuild_cron "$cron_enabled" "$WARM_KEEPER_BIN"
@@ -359,7 +369,7 @@ start_service() {
 		echo "could not link OxiDNS WebUI upgrade path: $WORKING_DIR/webui" >&2
 	fi
 
-	procd_open_instance
+	procd_open_instance core
 	procd_set_param command "$PROG" start -c "$CONFIG_PATH" -d "$WORKING_DIR"
 	# [WebUI credentials] The config uses ${OXIDNS_API_USER}/${OXIDNS_API_PASS}.
 	# procd passes only explicitly declared env vars, sourced exclusively from
@@ -387,7 +397,7 @@ start_service() {
 	# seconds in both directions; gating instance creation here would require a
 	# service restart when a switch is turned back on.
 	if [ -x "$PREWARM_BIN" ]; then
-		procd_open_instance
+		procd_open_instance prewarm
 		procd_set_param command "$PREWARM_BIN"
 		procd_set_param respawn 3600 5 5
 		procd_set_param stdout "$LOG_SYSLOG"
@@ -398,7 +408,7 @@ start_service() {
 	# Warm Keeper (phase 2) has its own UCI switch (warm_keeper), independent
 	# of phase 1: turning it off leaves fixed-domain prewarming running.
 	if [ -x "$WARM_KEEPER_BIN" ]; then
-		procd_open_instance
+		procd_open_instance warm_keeper
 		procd_set_param command "$WARM_KEEPER_BIN"
 		procd_set_param respawn 3600 5 5
 		procd_set_param stdout "$LOG_SYSLOG"
@@ -415,15 +425,48 @@ stop_service() {
 	return 0
 }
 
-# Reload: confirm the core actually replaced its instance after SIGHUP and
-# restart it otherwise, so a config change is never left inactive. PID lookup
-# comes from the shared helper, which works without the optional pidof applet.
+# Parse api.http.listen from config.yaml for runtime readiness checks.
+core_api_listen() {
+	awk '
+		/^[^[:space:]#]/ { api = /^api:[[:space:]]*(#.*)?$/; http = 0 }
+		api && /^  [^[:space:]#]/ { http = /^  http:[[:space:]]*(#.*)?$/ }
+		http && /^    listen:/ {
+			sub(/^    listen:[[:space:]]*/, "")
+			sub(/[[:space:]]+#.*$/, "")
+			sub(/[[:space:]]+$/, "")
+			gsub(/["\047]/, "")
+			if ($0 != "") { print $0; exit }
+		}
+	' "$CONFIG_PATH" 2>/dev/null
+}
+
+# Check the core management API with credentials from the root-only file,
+# passed through a 0600 curl config so they never enter argv or logs.
+core_api_ready() {
+	command -v curl >/dev/null 2>&1 || return 1
+	load_api_credentials
+	[ "$AUTH_FILE_SAFE" = 1 ] && [ -n "$API_USER" ] && [ -n "$API_PASS" ] || return 1
+	listen="$(core_api_listen)"
+	[ -n "$listen" ] || listen="127.0.0.1:9199"
+	case "$listen" in *:*) ;; *) listen="127.0.0.1:$listen" ;; esac
+	cfg="${CORE_PROGRESS_DIR}/health-check.$$"
+	mkdir -p "$CORE_PROGRESS_DIR" 2>/dev/null || return 1
+	( umask 077; printf 'user = "%s:%s"\n' "$API_USER" "$API_PASS" > "$cfg" ) || return 1
+	curl -fsS -K "$cfg" --noproxy '*' --connect-timeout 1 --max-time 2 \
+		"http://$listen/api/health" >/dev/null 2>&1
+	rc=$?
+	rm -f "$cfg" 2>/dev/null || true
+	return $rc
+}
+
+# Reload: signal only the core procd instance and confirm it is ready. PID
+# lookup comes from the shared helper, which works without optional pidof.
 reload_service() {
 	local old_pid="" new_pid="" try="" rpc_out=""
 	# Prefer the core API reload path (the same verified state machine as the
 	# LuCI service_reload method): POST /api/reload returns 202 and
 	# /api/reload/status confirms a new completion without dropping traffic.
-	# Fall back to the SIGHUP signal path when rpcd or the API is unavailable.
+	# Fall back to a targeted SIGHUP when rpcd or the API is unavailable.
 	if command -v ubus >/dev/null 2>&1; then
 		rpc_out="$(ubus call luci.oxidns service_reload 2>/dev/null || true)"
 		case "$rpc_out" in
@@ -432,25 +475,24 @@ reload_service() {
 	fi
 
 	old_pid="$(find_core_pid 2>/dev/null || true)"
-	if ! procd_send_signal oxidns; then
-		logger -t oxidns -p daemon.warn "reload signal failed; restarting service"
+	# A dead core cannot be revived by a signal; rebuild the procd instance.
+	if [ -z "$old_pid" ] || ! procd_send_signal oxidns core; then
+		logger -t oxidns -p daemon.warn "core reload unavailable; restarting service"
 		/etc/init.d/oxidns restart
 		return $?
 	fi
-	[ -n "$old_pid" ] || return 0
 	try=0
 	while [ "$try" -lt 3 ]; do
 		try=$((try + 1))
 		sleep 1
 		new_pid="$(find_core_pid 2>/dev/null || true)"
-		if [ -n "$new_pid" ] && [ "$new_pid" != "$old_pid" ]; then
+		[ -n "$new_pid" ] || break
+		# Either a replaced PID or an in-place reload that still serves /api/health.
+		if core_api_ready; then
 			return 0
 		fi
 	done
-	# The core either reloads in place (PID unchanged) or ignored the signal.
-	# Rebuild the procd instance so the new config and the current credential
-	# file (env table) are definitely applied.
-	logger -t oxidns -p daemon.warn "reload signal did not replace the core instance; restarting service"
+	logger -t oxidns -p daemon.warn "core reload did not become ready; restarting service"
 	/etc/init.d/oxidns restart
 }
 

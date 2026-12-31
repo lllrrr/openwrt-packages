@@ -8,7 +8,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-adguardhome-plus
-PKG_VERSION:=1.0.6
+PKG_VERSION:=1.0.7
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only
@@ -200,11 +200,26 @@ define Package/luci-app-adguardhome-plus/postrm
 # or rolling a failed install back. apk registers it as post-deinstall, which
 # only runs on real removal and passes the package version as the argument.
 # Only the opkg upgrade/rollback cases must keep the configuration.
+[ "$${PKG_UPGRADE}" = "1" ] && exit 0
 case "$$1" in
 	upgrade|abort-upgrade|abort-install|disappear)
 		exit 0
 		;;
 esac
+
+# Same-version reinstall (the "Install update" path when the release is already
+# installed) is a remove+install to opkg: it runs postrm as "remove" with no
+# PKG_UPGRADE. The self-update worker holds its own lock across the package
+# manager call, so an active lock means this is an update, not an uninstall.
+if command -v flock >/dev/null 2>&1 && [ -e /tmp/adguardhome-luci-update.lock ]; then
+	if ! ( exec 9>/tmp/adguardhome-luci-update.lock && flock -n 9 ) 2>/dev/null; then
+		exit 0
+	fi
+fi
+if [ -d /tmp/adguardhome-luci-update.lock.d ]; then
+	_agh_pid=$$(cat /tmp/adguardhome-luci-update.lock.d/pid 2>/dev/null)
+	[ -n "$$_agh_pid" ] && kill -0 "$$_agh_pid" 2>/dev/null && exit 0
+fi
 
 # The configuration is registered as a conffile so that upgrades and package
 # reinstalls keep it. Removing the package should leave nothing behind.

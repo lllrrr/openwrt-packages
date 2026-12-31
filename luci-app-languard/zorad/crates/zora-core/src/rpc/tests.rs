@@ -1489,6 +1489,56 @@ class hfsc 1:11 parent 1:1 leaf 8001: sc m1 0bit d 0us m2 50Mbit
     assert_eq!(tiers[4]["overlimits"], 5);
 }
 
+#[test]
+fn test_parse_cake_qdisc_diffserv4_besteffort_and_skip_hfsc_leaves() {
+    let diffserv4 = "\
+qdisc cake 8001: root refcnt 2 bandwidth 50Mbit diffserv4 dual-srchost nat nowash ack-filter
+ Sent 53964000 bytes 50290 pkt (dropped 12, overlimits 0 requeues 0)
+                  Bulk  Best Effort        Video        Voice
+  thresh       3125Kbit       50Mbit       25Mbit    12500Kbit
+  pk_delay          2ms         15ms          4ms        350us
+  av_delay        400us          3ms        800us         90us
+  pkts             1200        45000         3200          890
+  bytes         1500000     50000000      2400000        64000
+  drops               0           12            0            0
+";
+    let tiers = parse_tc_output(diffserv4, "", "up");
+    let ids: Vec<&str> = tiers.iter().filter_map(|t| t["id"].as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["cake:voice", "cake:video", "cake:besteffort", "cake:bulk"]
+    );
+    assert_eq!(tiers[0]["bytes"], 64000);
+    assert_eq!(tiers[0]["pkts"], 890);
+    assert_eq!(tiers[0]["av_delay"], "90us");
+    assert_eq!(tiers[2]["drops"], 12);
+
+    // QoSmate child CAKE leaves (`parent 1:11`) must not be treated as standalone SQM root CAKE.
+    let child_only = "\
+qdisc cake 8001: parent 1:11 bandwidth 50Mbit diffserv4 nat
+ Sent 100 bytes 1 pkt (dropped 0, overlimits 0 requeues 0)
+                  Bulk  Best Effort        Video        Voice
+  pkts                0            1            0            0
+  bytes               0          100            0            0
+";
+    assert!(parse_cake_qdisc(child_only).is_none());
+
+    let besteffort = "\
+qdisc cake 8002: root refcnt 2 bandwidth 100Mbit besteffort triple-isolate nat
+ Sent 1024 bytes 10 pkt (dropped 0, overlimits 0 requeues 0)
+                  Tin 0
+  pk_delay         1ms
+  av_delay       200us
+  pkts              10
+  bytes           1024
+  drops              0
+";
+    let info = parse_cake_qdisc(besteffort).expect("root besteffort parsed");
+    assert_eq!(info.mode, "besteffort");
+    assert!(!info.dscp_aware);
+    assert_eq!(info.tins.len(), 1);
+}
+
 #[tokio::test]
 async fn test_liveflows_sorts_by_live_bps_then_bytes() {
     let state_td = TestDir::new("lf-sort-state");
@@ -2766,4 +2816,44 @@ async fn test_trafficlive_ip_mode_merge_conserves_exact_byte_sum_and_undo() {
     assert!(devs_after
         .iter()
         .all(|d| d.get("merged").and_then(Value::as_bool) != Some(true)));
+}
+
+#[tokio::test]
+async fn test_liveflows_skips_fakeip_and_local_redirect_dnat_conntrack() {
+    let base = std::env::temp_dir().join(format!(
+        "zora-liveflows-openclash-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&base);
+    let sd = base.join("state");
+    let td = base.join("tmp");
+    fs::create_dir_all(&sd).unwrap();
+    fs::create_dir_all(&td).unwrap();
+
+    fs::write(
+        td.join("zora-lan.json"),
+        r#"{"primary_dev":"br-lan","primary_ip":"192.168.1.5","devs":["br-lan"],"subnets":[{"ip":"192.168.1.5","plen":24,"cidr":"192.168.1.0/24"}]}"#,
+    )
+    .unwrap();
+
+    // 1 Fake-IP conntrack row (198.18.0.12), 1 local REDIRECT DNAT row (reply src=192.168.1.5),
+    // and 1 genuine direct WAN row (1.1.1.1) -> liveflows MUST return only the genuine direct row.
+    fs::write(
+        td.join("nf_conntrack"),
+        concat!(
+            "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.20 dst=198.18.0.12 sport=52001 dport=443 packets=10 bytes=5000 src=198.18.0.12 dst=192.168.1.20 sport=443 dport=52001 packets=10 bytes=9000 [ASSURED]\n",
+            "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.20 dst=142.250.1.1 sport=52002 dport=443 packets=10 bytes=4000 src=192.168.1.5 dst=192.168.1.20 sport=7892 dport=52002 packets=10 bytes=8000 [ASSURED]\n",
+            "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.20 dst=1.1.1.1 sport=52003 dport=443 packets=10 bytes=1000 src=1.1.1.1 dst=192.168.1.20 sport=443 dport=52003 packets=10 bytes=2000 [ASSURED]\n",
+        ),
+    )
+    .unwrap();
+
+    let disp = build_test_dispatcher(&sd, &td).await;
+    let none_eng = ProxyEngineInfo::default();
+    let res = Box::pin(disp.build_liveflows(&none_eng, &json!({ "limit": 20, "mode": "all" }))).await;
+    assert_eq!(res["total_active"], 1);
+    let flows = res["flows"].as_array().unwrap();
+    assert_eq!(flows.len(), 1);
+    assert_eq!(flows[0]["dst_ip"], "1.1.1.1");
+    let _ = fs::remove_dir_all(&base);
 }

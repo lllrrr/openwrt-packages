@@ -10,7 +10,6 @@
 var devicesRPC = rpc.declare({object:'luci-rpc',method:'getNetworkDevices',expect:{'':{}}});
 var interfacesRPC = rpc.declare({object:'network.interface',method:'dump',expect:{interface:[]}});
 var infoRPC = rpc.declare({object:'system',method:'info',expect:{'':{}}});
-var boardRPC = rpc.declare({object:'system',method:'board',expect:{'':{}}});
 var mountsRPC = rpc.declare({object:'luci',method:'getMountPoints',expect:{result:[]}});
 function loadStorage(){return Promise.all([fs.exec('/bin/cat',['/proc/self/mountinfo']).then(function(r){if(r.code!==0)throw new Error('Cannot read mount table');return r.stdout;}),mountsRPC()]).then(function(d){return storage.discover(d[0],d[1]);});}
 var builtinPortsRPC=rpc.declare({object:'luci',method:'getBuiltinEthernetPorts',expect:{result:[]},reject:true});
@@ -22,13 +21,18 @@ function portNames(ports,board){
  });
  return Array.from(new Set(names.filter(function(n){return typeof n==='string'&&n;}))).sort(function(a,b){return a.localeCompare(b,'en',{numeric:true});});
 }
+var portRequest=null,portsExpire=0;
 function loadPorts(){
- return L.resolveDefault(builtinPortsRPC(),[]).then(function(ports){
+ // 只缓存板载网口名称. 实时链路, 协商速率和接口归属仍由每次轮询更新.
+ if(portRequest && Date.now()<portsExpire)return portRequest;
+ portsExpire=Date.now()+60000;
+ portRequest=L.resolveDefault(builtinPortsRPC(),[]).then(function(ports){
   if(ports.length)return portNames(ports,null);
   return L.resolveDefault(fs.read('/etc/board.json'),'{}').then(function(raw){
    var board;try{board=JSON.parse(raw);}catch(e){board={};}return portNames([],board);
   });
  });
+ return portRequest;
 }
 function parseDocker(output){
  var lines=output.trim().split('\n'),state=lines.shift();
@@ -41,21 +45,18 @@ function parseDocker(output){
   var kind=stopped?'stopped':item.state==='running'&&!/unhealthy|health: starting/i.test(item.status)?'running':'error';
   var label={created:_('Created','pulse'),exited:_('Stopped','pulse'),paused:_('Paused','pulse'),removing:_('Removing','pulse'),restarting:_('Restarting','pulse'),dead:_('Error','pulse')}[item.state];
   if(item.state==='running')label=/unhealthy/i.test(item.status)?_('Unhealthy','pulse'):/health: starting/i.test(item.status)?_('Starting','pulse'):_('Running','pulse');
-  return {name:item.name,kind:kind,label:label||_('Unknown state','pulse'),status:item.status};
+  // 运行时长也包含在 status 中, 不让它触发列表重建和名称滚动重置.
+  return {name:item.name,kind:kind,label:label||_('Unknown state','pulse')};
  }).sort(function(a,b){return a.name.localeCompare(b.name,'en',{numeric:true});});
  return {state:'ok',containers:containers};
 }
-var dockerCache=null,dockerFetched=0,dockerPending=null;
+// 独立发送, 避免 LuCI 把耗时的 Docker 查询和流量请求合并到同一个 HTTP 响应.
+var dockerRPC=rpc.declare({object:'file',method:'exec',params:['command','params'],nobatch:true,reject:true});
 function loadDocker(){
- if(dockerPending)return dockerPending;
- if(dockerCache&&Date.now()-dockerFetched<10000)return Promise.resolve(dockerCache);
- dockerPending=fs.exec('/usr/libexec/pulse-docker',[]).then(function(result){
+ return dockerRPC('/usr/libexec/pulse-docker',[]).then(function(result){
   if(result.code!==0)throw new Error('Docker query failed');
   return parseDocker(result.stdout||'');
- }).catch(function(){return {state:'unavailable',containers:[]};}).then(function(result){
-  dockerCache=result;dockerFetched=Date.now();dockerPending=null;return result;
- });
- return dockerPending;
+ }).catch(function(){return {state:'unavailable',containers:[]};});
 }
 var zoneRequest=null;
 function loadZones(){
@@ -75,9 +76,9 @@ function networkBadges(names,zones){
 }
 var trafficRPC=rpc.declare({object:'pulse',method:'history',params:['device','traffic_window_ms','compact_vitals']});
 var legacyHistory=false;
-function loadHistory(device) {
+function loadHistory(device, windowMs) {
  // 旧版采样服务拒绝未知参数 (UBUS_STATUS_INVALID_ARGUMENT), 本页后续轮询沿用旧请求.
- var request = legacyHistory ? trafficRPC(device) : trafficRPC(device, TRAFFIC_WINDOW_MS, true).then(function(result) {
+ var request = legacyHistory ? trafficRPC(device) : trafficRPC(device, windowMs || MINUTE_MS, true).then(function(result) {
   if (result !== 2) return result;
   legacyHistory = true;
   return trafficRPC(device);
@@ -86,15 +87,22 @@ function loadHistory(device) {
   return result && typeof result === 'object' ? result : null;
  });
 }
-// 只在初始化时读取偏好, 各个标签页独立保持接口选择.
-function loadTraffic(data,choice){
- var names=visibleDeviceNames(data[0]);
- var device=names.includes(choice)?choice:defaultDevice(names,data[1]);
- return Promise.all([L.resolveDefault(loadHistory(device),null),loadDocker(),loadZones()]).then(function(results){return data.slice(0,10).concat(results);});
+async function loadOverview(disks) {
+ var [devices, interfaces, info, resolv, ports, zones, mounts] = await Promise.all([
+  devicesRPC(), interfacesRPC(), infoRPC(), L.resolveDefault(fs.read('/etc/resolv.conf'),''),
+  loadPorts(), loadZones(), disks
+ ]);
+ return {devices, interfaces, info, resolv, ports, zones, disks:mounts};
+}
+async function loadTraffic(data, choice, windowMs=MINUTE_MS) {
+ var names=visibleDeviceNames(data.devices);
+ var device=names.includes(choice)?choice:defaultDevice(names,data.interfaces);
+ var traffic=await L.resolveDefault(loadHistory(device,windowMs),null);
+ return Object.assign({},data,{traffic,windowMs});
 }
 // Generated from Makefile; generate-version.sh refreshes this on build/deploy.
 var VERSION='1.0.2'; // @pulse-version
-var NS='http://www.w3.org/2000/svg', WINDOW_MS=5*60*1000, TRAFFIC_WINDOW_MS=1*60*1000;
+var NS='http://www.w3.org/2000/svg', MINUTE_MS=60000, WINDOW_MS=5*MINUTE_MS;
 function svg(tag, attrs) { var n=document.createElementNS(NS,tag); Object.keys(attrs||{}).forEach(function(k){n.setAttribute(k,attrs[k]);}); return n; }
 function bytes(v) { if(v==null||!isFinite(v)) return '—'; var u=['B','KB','MB','GB','TB'],i=0; while(v>=1024&&i<4){v/=1024;i++;} return (v<10&&i?v.toFixed(2):v<100&&i?v.toFixed(1):Math.round(v))+' '+u[i]; }
 function rate(v){return v==null?_('Sampling','pulse'):bytes(v)+'/s';}
@@ -153,6 +161,17 @@ function deviceAddresses(name, devices, interfaces, version) {
  }
  return entries;
 }
+function deviceDNS(name,devices,interfaces,resolv) {
+ var networks=deviceNetworks(name,devices,interfaces),dns=[];
+ interfaces.forEach(function(i){
+  if(networks.includes(i.interface))dns=dns.concat(i['dns-server']||[]);
+ });
+ dns=dns.filter(Boolean);
+ if(dns.length)return Array.from(new Set(dns)).join(', ');
+ dns=resolv.split('\n').filter(function(l){return /^\s*nameserver\s/.test(l);})
+  .map(function(l){return l.trim().split(/\s+/)[1];}).filter(Boolean);
+ return dns.length?Array.from(new Set(dns)).join(', ')+' '+_('(system resolver)','pulse'):_('Unavailable','pulse');
+}
 function sortPorts(names,devices,interfaces) {
  var ranks={};
  names.forEach(function(name){
@@ -171,18 +190,21 @@ function trafficScale(peak) {
  var ticks=Math.max(4,Math.ceil(value*1.02/step));
  return {ceiling:step*ticks*divisor,step:step,ticks:ticks,unit:units[unit]};
 }
+// 时间戳精度为秒, 允许跨秒误差. 平滑和绘制必须使用相同的断点.
+function trafficConnected(a,b) {
+ return b.t>a.t && b.t-a.t<=Math.min(2500,(b.interval||1)*1000+1000);
+}
 function visualTraffic(samples) {
  var result=samples.map(function(s){return Object.assign({},s);});
  ['up','down'].forEach(function(key){
   function valid(s){return Number.isFinite(s[key])&&s[key]>=0;}
-  function connected(a,b){return b.t>a.t&&b.t-a.t<=Math.min(2500,(b.interval||1)*1000+1000);}
   samples.forEach(function(sample,i){
    if(!valid(sample)){result[i][key]=null;return;}
    var total=sample[key]*2,weight=2;
    [-1,1].forEach(function(direction){
     var j=i+direction;
     if(j<0||j>=samples.length||!valid(samples[j]))return;
-    if(!connected(samples[Math.min(i,j)],samples[Math.max(i,j)]))return;
+    if(!trafficConnected(samples[Math.min(i,j)],samples[Math.max(i,j)]))return;
     total+=samples[j][key];weight++;
    });
    result[i][key]=total/weight;
@@ -197,11 +219,14 @@ function trafficPeak(samples,key) {
  });
  return peak;
 }
-function markTrafficPeak(host,samples,ceiling) {
+function timePosition(samples,t,windowMs) {
+ return 1-(samples[samples.length-1].t-t)/windowMs;
+}
+function markTrafficPeak(host,samples,ceiling,windowMs) {
  var peaks=['up','down'].map(function(key){return trafficPeak(samples,key);}).filter(Boolean);
  var positions=[];
  peaks.forEach(function(peak){
-  var x=100*(1-(samples[samples.length-1].t-peak.t)/TRAFFIC_WINDOW_MS),y=(175-165*peak.value/ceiling)/180*100;
+  var x=100*timePosition(samples,peak.t,windowMs),y=(175-165*peak.value/ceiling)/180*100;
   var color=peak.key==='up'?'var(--hd-secondary)':'var(--hd-blue)',offset='';
   if(positions.some(function(p){return Math.abs(p.x-x)*(host.clientWidth||650)/100<140&&Math.abs(p.y-y)*(host.clientHeight||180)/100<28;}))
    offset=y<80?';transform:translateY(8px)':';transform:translateY(calc(-100% - 32px))';
@@ -237,22 +262,41 @@ function smoothPath(points) {
  }
  return path;
 }
-function plot(host, samples, keys, colors, id, percent){
+function chartSegments(samples,key,ceiling,windowMs,traffic) {
+ var segments=[],segment=null;
+ samples.forEach(function(s,i){
+  if(!Number.isFinite(s[key])){segment=null;return;}
+  if(!segment || (traffic && !trafficConnected(samples[i-1],s))){
+   segment=[];
+   segments.push(segment);
+  }
+  segment.push([800*timePosition(samples,s.t,windowMs),175-165*Math.min(1,s[key]/ceiling)]);
+ });
+ return segments;
+}
+function plot(host, samples, keys, colors, id, percent, windowMs=WINDOW_MS){
  host.replaceChildren();var w=800,h=180, ceiling=percent?100:Math.max(1,Math.max.apply(null,keys.map(function(k){return max(samples,k);}))*1.15);
  var root=svg('svg',{viewBox:'0 0 '+w+' '+h,preserveAspectRatio:'none','aria-hidden':'true'}),defs=svg('defs');root.appendChild(defs);
  var scale=null;if(keys.length>1){scale=trafficScale(Math.max.apply(null,keys.map(function(k){return max(samples,k);})) );ceiling=scale.ceiling;}
  if(keys.length>1)for(var j=0;j<=scale.ticks;j++)root.appendChild(svg('line',{x1:0,y1:10+j*165/scale.ticks,x2:w,y2:10+j*165/scale.ticks,stroke:'var(--hd-line)','stroke-dasharray':'3 5','stroke-width':1}));
  keys.forEach(function(k,idx){var g=svg('linearGradient',{id:id+idx,x1:0,y1:0,x2:0,y2:1});g.appendChild(svg('stop',{offset:'0%','stop-color':colors[idx],'stop-opacity':'.27'}));g.appendChild(svg('stop',{offset:'100%','stop-color':colors[idx],'stop-opacity':'.015'}));defs.appendChild(g);
- var segments=[],seg=[];samples.forEach(function(s,i){if(s[k]==null){if(seg.length)segments.push(seg);seg=[];return;}seg.push([w*(1-(samples[samples.length-1].t-s.t)/(id==='hd-main'?TRAFFIC_WINDOW_MS:WINDOW_MS)),h-5-(h-15)*Math.min(1,s[k]/ceiling)]);});if(seg.length)segments.push(seg);
+ var segments=chartSegments(samples,k,ceiling,windowMs,id==='hd-main');
  segments.forEach(function(a){var d=id==='hd-main'?smoothPath(a):a.map(function(p,i){return(i?'L':'M')+p[0].toFixed(1)+','+p[1].toFixed(1);}).join(' ');root.appendChild(svg('path',{d:d+' L'+a[a.length-1][0]+','+h+' L'+a[0][0]+','+h+' Z',fill:'url(#'+id+idx+')'}));root.appendChild(svg('path',{d:d,fill:'none',stroke:colors[idx],'stroke-width':1.7,'vector-effect':'non-scaling-stroke','stroke-linejoin':'round'}));});
  });host.appendChild(root);return scale||ceiling;
 }
 return view.extend({
  handleSaveApply:null,handleSave:null,handleReset:null,
- load:function(){var choice=this.deviceChoice=prefs();return Promise.all([devicesRPC(),interfacesRPC(),infoRPC(),boardRPC(),Promise.resolve(''),L.resolveDefault(fs.read('/etc/resolv.conf'),''),L.resolveDefault(loadStorage(),null),Promise.resolve({}),Promise.resolve(null),loadPorts()]).then(function(data){return loadTraffic(data,choice);});},
+ load:async function(){
+  // 各标签页只在初始化时读取一次接口偏好.
+  var choice=this.deviceChoice=prefs();
+  var data=await loadOverview(L.resolveDefault(loadStorage(),null));
+  return loadTraffic(data,choice);
+ },
  render:function(data){
  var history=[],flow=[],drawFlow=[],choice=this.deviceChoice,selected='',latest=data, refs={},storageFetched=Date.now(),optionSignature='';
+ var requestedWindow=MINUTE_MS,requestId=0;
  var select=E('select',{'aria-label':_('Monitored network device','pulse')});
+ var rangeButton=E('button',{type:'button',class:'hd-flow-range'});
  function syncSelection(devices,interfaces) {
   var names=visibleDeviceNames(devices);
   if(choice&&!names.includes(choice)){choice='';try{localStorage.removeItem('pulse.device');}catch(e){}}
@@ -376,12 +420,12 @@ return view.extend({
   var sample=drawFlow.find(function(s){return s.t===hoverTime;});
   if(!sample||!['up','down'].some(function(k){return Number.isFinite(sample[k]);})){hideHover();return;}
   var box=canvas.getBoundingClientRect(),outer=big.getBoundingClientRect();
-  var x=box.left-outer.left+box.width*(1-(flow[flow.length-1].t-sample.t)/TRAFFIC_WINDOW_MS);
+  var x=box.left-outer.left+box.width*timePosition(flow,sample.t,latest.windowMs);
   guide.hidden=false;guide.style.left=x+'px';
   ['up','down'].forEach(function(key,i){var dot=hoverDots[i];dot.hidden=!Number.isFinite(sample[key]);if(dot.hidden)return;
    dot.style.left=x+'px';dot.style.top=(box.top-outer.top+box.height*(175-165*sample[key]/hoverCeiling)/180)+'px';
   });
-  tooltip.hidden=false;text(tooltip,clock(sample.t)+(sample.interval>6?' '+_('(%s-second average)','pulse').format(Math.round(sample.interval)):'')+'\n↑ '+_('Up','pulse')+' '+rate(sample.up)+'\n↓ '+_('Down','pulse')+' '+rate(sample.down));
+  tooltip.hidden=false;text(tooltip,clock(sample.t)+(sample.interval>2.5?' '+_('(%s-second average)','pulse').format(Math.round(sample.interval)):'')+'\n↑ '+_('Up','pulse')+' '+rate(sample.up)+'\n↓ '+_('Down','pulse')+' '+rate(sample.down));
   tooltip.style.left=Math.max(0,Math.min(outer.width-190,x+12))+'px';tooltip.style.top='12px';
  }
 
@@ -458,7 +502,7 @@ return view.extend({
  E('div',{class:'hd-grid hd-middle'},[
  E('section',{class:'hd-card hd-flow-card'},[
   E('div',{class:'hd-card-head'},[
-   E('div',{class:'hd-flow-heading'},[E('h3',{},_('Network traffic','pulse')),E('div',{class:'hd-flow-controls'},[field('chartSub','hd-sub',_('Last 1 minute','pulse'))])]),
+   E('div',{class:'hd-flow-heading'},[E('h3',{},_('Network traffic','pulse')),rangeButton]),
    E('div',{class:'hd-flow-summary'},[
     E('div',{class:'hd-legend'},[E('span',{class:'hd-gray'},['↑ '+_('Up','pulse')+' ',field('upLegend','','—')]),E('span',{class:'hd-blue'},['↓ '+_('Down','pulse')+' ',field('downLegend','','—')])])])
   ]),big,E('div',{class:'hd-axis'},[field('start','',_('Sampling started','pulse')),field('end','',_('Now','pulse'))])]),
@@ -468,13 +512,12 @@ return view.extend({
  githubIcon.appendChild(svg('path',{d:'M12 .297C5.37.297 0 5.67 0 12.297c0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.043-1.61-4.043-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.09-.745.083-.73.083-.73 1.205.084 1.838 1.237 1.838 1.237 1.07 1.835 2.809 1.305 3.495.998.108-.776.418-1.305.762-1.605-2.665-.305-5.467-1.334-5.467-5.93 0-1.31.469-2.381 1.236-3.221-.124-.303-.536-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.52 11.52 0 0 1 12 6.097c1.02.005 2.045.138 3.003.405 2.291-1.552 3.297-1.23 3.297-1.23.655 1.652.243 2.873.12 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.621-5.479 5.921.43.372.823 1.102.823 2.222 0 1.606-.015 2.898-.015 3.293 0 .322.216.694.825.576C20.565 22.092 24 17.597 24 12.297c0-6.627-5.373-12-12-12'}));
  root.appendChild(E('small',{class:'hd-version'},E('a',{href:'https://github.com/w9315273/luci-app-pulse',target:'_blank',rel:'noopener noreferrer','aria-label':'GitHub · Pulse v'+VERSION},[githubIcon,E('span',{},'Pulse v'+VERSION)])));
  root.appendChild(copyNotice);
- var style=E('link',{rel:'stylesheet',href:L.resource('pulse/dashboard.css')+'?v=20261106-upload-teal-1'});root.prepend(style);
+ var style=E('link',{rel:'stylesheet',href:L.resource('pulse/dashboard.css')+'?v='+VERSION+'-range'});root.prepend(style);
  function update(d){
- updateDocker(d[11]);
- latest=d;syncSelection(d[0],d[1]);var devices=d[0],ifs=d[1],info=d[2],dev=devices[selected],now=Date.now();
- var traffic=d[10],flowNow=traffic&&traffic.now||now;
+ latest=d;syncSelection(d.devices,d.interfaces);var devices=d.devices,ifs=d.interfaces,info=d.info,dev=devices[selected],now=Date.now();
+ var traffic=d.traffic,flowNow=traffic&&traffic.now||now;
  var rawFlow=traffic&&traffic.device===selected&&Array.isArray(traffic.samples)?traffic.samples:[];
- flow=rawFlow.filter(function(s){return s.t>=flowNow-TRAFFIC_WINDOW_MS;});
+ flow=rawFlow.filter(function(s){return s.t>=flowNow-d.windowMs;});
  var live=rawFlow.length&&flowNow-rawFlow[rawFlow.length-1].t<=10000?rawFlow[rawFlow.length-1]:{};
  history=traffic&&Array.isArray(traffic.vitals)?traffic.vitals.filter(function(s){return s.t>=flowNow-WINDOW_MS;}):[];
  var sample=history.length&&flowNow-history[history.length-1].t<=10000?history[history.length-1]:{};
@@ -510,16 +553,25 @@ return view.extend({
  text(refs.connectionsPeak,_('Peak %s','pulse').format(knownConnections?max(history,'connections').toLocaleString():'—'));
  plot(refs.connectionsChart,history,['connections'],['var(--hd-blue)'],'hd-connections',false);
  var disk=info.root||{};updateDisk('disk',{total:disk.total*1024,used:disk.used*1024,free:disk.free*1024},_('Root filesystem /','pulse'));
- updateExtraDisks(d[6]);
+ updateExtraDisks(d.disks);
  vitals.style.setProperty('--hd-card-count',Array.from(vitals.children).filter(function(card){return !card.hidden;}).length);
  text(refs.memDetail,bytes(mem.total*(sample.mem||0)/100)+' / '+bytes(mem.total));
  ['down','up'].forEach(function(k){text(refs[k+'Legend'],live[k]==null?'—':rate(live[k]));});
  drawFlow=visualTraffic(flow);
- var scale=plot(canvas,drawFlow,['up','down'],['var(--hd-secondary)','var(--hd-blue)'],'hd-main',false);if(!flow.some(function(s){return s.up!=null;}))canvas.appendChild(E('div',{class:'hd-chart-empty'},!traffic?_('Traffic sampling service unavailable','pulse'):dev?_('Waiting for traffic samples…','pulse'):_('Selected device unavailable','pulse')));
+ var scale=plot(canvas,drawFlow,['up','down'],['var(--hd-secondary)','var(--hd-blue)'],'hd-main',false,d.windowMs);
+ if(!flow.some(function(s){return s.up!=null||s.down!=null;}))canvas.appendChild(E('div',{class:'hd-chart-empty'},!traffic?_('Traffic sampling service unavailable','pulse'):dev?_('Waiting for traffic samples…','pulse'):_('Selected device unavailable','pulse')));
  yaxis.replaceChildren();for(var level=0;level<=scale.ticks;level++)yaxis.appendChild(E('span',{style:'top:'+((10+level*165/scale.ticks)/180*100)+'%'},Number((scale.step*(scale.ticks-level)).toPrecision(12))+' '+scale.unit));
- markTrafficPeak(canvas,drawFlow,scale.ceiling);hoverCeiling=scale.ceiling;renderHover();text(refs.chartSub,_('Last 1 minute','pulse'));text(refs.start,clock((flow.length?flow[flow.length-1].t:flowNow)-TRAFFIC_WINDOW_MS));text(refs.end,clock(flow.length?flow[flow.length-1].t:flowNow));text(refs.sent,bytes(dev&&dev.stats&&dev.stats.tx_bytes));text(refs.received,bytes(dev&&dev.stats&&dev.stats.rx_bytes));
- var names=sortPorts(d[9]||[],devices,ifs);
- var portKey=JSON.stringify([d[12],names.map(function(n){var link=(devices[n]||{}).link||{};return [n,link.carrier,link.speed,deviceNetworks(n,devices,ifs)];})]);
+ markTrafficPeak(canvas,drawFlow,scale.ceiling,d.windowMs);hoverCeiling=scale.ceiling;renderHover();
+ var end=flow.length?flow[flow.length-1].t:flowNow;
+ var rangeLabel=d.windowMs===WINDOW_MS?_('Last 5 minutes','pulse'):_('Last 1 minute','pulse');
+ if(rangeButton.textContent!==rangeLabel){
+  text(rangeButton,rangeLabel);
+  rangeButton.setAttribute('aria-label',rangeLabel+' · '+_('Switch time range','pulse'));
+ }
+ text(refs.start,clock(end-d.windowMs));text(refs.end,clock(end));
+ text(refs.sent,bytes(dev&&dev.stats&&dev.stats.tx_bytes));text(refs.received,bytes(dev&&dev.stats&&dev.stats.rx_bytes));
+ var names=sortPorts(d.ports,devices,ifs);
+ var portKey=JSON.stringify([d.zones,names.map(function(n){var link=(devices[n]||{}).link||{};return [n,link.carrier,link.speed,deviceNetworks(n,devices,ifs)];})]);
  if(portKey!==portSignature){
   portSignature=portKey;if(portNameObserver)portNameObserver.disconnect();
  text(refs.portCount,(names.length===1?_('%s device','pulse'):_('%s devices','pulse')).format(names.length));refs.ports.replaceChildren();
@@ -529,7 +581,7 @@ return view.extend({
    E('div',{class:'hd-port-heading'},[
     portIcon(up),
     E('div',{class:'hd-sub hd-port-summary',tabindex:'0','aria-label':n+(members.length?' '+members.join(', '):'')},[
-     E('span',{class:'hd-container-name-text'},[E('span',{class:'hd-port-name'},n),E('span',{class:'hd-network-tags'},networkBadges(members,d[12]))])
+     E('span',{class:'hd-container-name-text'},[E('span',{class:'hd-port-name'},n),E('span',{class:'hd-network-tags'},networkBadges(members,d.zones))])
     ]),
     E('span',{class:'hd-badge'+(up?'':' hd-down')},up&&link.speed>0?linkRate(link.speed):up?_('Unknown','pulse'):known?_('No link','pulse'):_('Unknown','pulse'))
    ])
@@ -538,23 +590,70 @@ return view.extend({
   if(portNameObserver)refs.ports.querySelectorAll('.hd-port-summary').forEach(function(label){portNameObserver.observe(label);});
  }
 
- var networks=deviceNetworks(selected,devices,ifs),related=ifs.filter(function(i){return networks.includes(i.interface);});var dns=[];related.forEach(function(i){dns=dns.concat(i['dns-server']||[]);});dns=dns.filter(Boolean);var dnsLabel='';if(!dns.length){dns=d[5].split('\n').filter(function(l){return /^\s*nameserver\s/.test(l);}).map(function(l){return l.trim().split(/\s+/)[1];}).filter(Boolean);dnsLabel=dns.length?' '+_('(system resolver)','pulse'):'';}
- updateAddresses('ipv4',dev,deviceAddresses(selected,devices,ifs,4));updateAddresses('ipv6',dev,deviceAddresses(selected,devices,ifs,6));text(refs.dns,dns.length?Array.from(new Set(dns)).join(', ')+dnsLabel:_('Unavailable','pulse'));
+ updateAddresses('ipv4',dev,deviceAddresses(selected,devices,ifs,4));
+ updateAddresses('ipv6',dev,deviceAddresses(selected,devices,ifs,6));
+ text(refs.dns,deviceDNS(selected,devices,ifs,d.resolv));
  var sec=info.uptime||0;text(refs.uptime,(sec>=86400?_('%sd %sh %sm','pulse').format(Math.floor(sec/86400),Math.floor(sec%86400/3600),Math.floor(sec%3600/60)):_('%sh %sm','pulse').format(Math.floor(sec/3600),Math.floor(sec%3600/60))));var state=connectionState(dev);text(refs.connection,state.label);refs.connection.className='hd-stat hd-connection-status hd-status-'+state.kind;
  }
- select.addEventListener('change',function(){choice=select.value;try{if(choice)localStorage.setItem('pulse.device',choice);else localStorage.removeItem('pulse.device');}catch(e){}hideHover();update(latest);loadTraffic(latest,choice).then(update);});
+ // 切换设备或时间范围时复用当前网口信息, 只允许最新请求更新整张快照.
+ async function refresh(trafficOnly){
+  if(document.hidden)return;
+  var id=++requestId,readDisks=!trafficOnly && Date.now()-storageFetched>=15000;
+  try {
+   var overview=trafficOnly?latest:await loadOverview(readDisks?L.resolveDefault(loadStorage(),null):latest.disks);
+   if(id!==requestId || document.hidden)return;
+   var next=await loadTraffic(overview,choice,requestedWindow);
+   if(id!==requestId || document.hidden)return;
+   if(readDisks)storageFetched=Date.now();
+   update(next);
+  } catch(e) {
+   if(id!==requestId || document.hidden)return;
+   text(refs.upLegend,'—');text(refs.downLegend,'—');
+  }
+ }
+ var dockerPending=null;
+ function refreshDocker(){
+  if(document.hidden)return;
+  if(!dockerPending)dockerPending=loadDocker().then(function(result){
+   if(!document.hidden)updateDocker(result);
+  }).finally(function(){dockerPending=null;});
+  return dockerPending;
+ }
+ function onVisibilityChange(){
+  if(!root.isConnected){
+   document.removeEventListener('visibilitychange',onVisibilityChange);
+   poll.remove(refresh);poll.remove(refreshDocker);
+   return;
+  }
+  if(document.hidden){requestId++;hideHover();return;}
+  // 保留用户在 LuCI 中手动暂停刷新的状态.
+  if(poll.active()){refresh();refreshDocker();}
+ }
+ select.addEventListener('change',function(){
+  choice=select.value;
+  try{if(choice)localStorage.setItem('pulse.device',choice);else localStorage.removeItem('pulse.device');}catch(e){}
+  // 先展示已知的新接口地址并清空旧流量, 避免请求期间复制到上一个接口的 IP.
+  hideHover();update(latest);refresh(true);
+ });
+ rangeButton.addEventListener('click',function(){
+  requestedWindow=requestedWindow===MINUTE_MS?WINDOW_MS:MINUTE_MS;
+  hideHover();refresh(true);
+ });
  big.addEventListener('pointermove',function(e){
   var box=canvas.getBoundingClientRect();
   if(!flow.length||e.clientX<box.left||e.clientX>box.right){hideHover();return;}
-  var target=flow[flow.length-1].t-TRAFFIC_WINDOW_MS+(e.clientX-box.left)/box.width*TRAFFIC_WINDOW_MS;
+  var target=flow[flow.length-1].t-latest.windowMs+(e.clientX-box.left)/box.width*latest.windowMs;
   var sample=flow.reduce(function(a,b){return Math.abs(b.t-target)<Math.abs(a.t-target)?b:a;});
-  if(Math.abs(sample.t-target)>3000){hideHover();return;}
+  if(Math.abs(sample.t-target)>1000){hideHover();return;}
   hoverTime=sample.t;renderHover();
  });
  big.addEventListener('pointerleave',hideHover);
 
  update(data);
- poll.add(function(){var diskRequest=Date.now()-storageFetched>=15000?L.resolveDefault(loadStorage(),null).then(function(disks){storageFetched=Date.now();return disks;}):Promise.resolve(latest[6]);return Promise.all([devicesRPC(),interfacesRPC(),infoRPC(),Promise.resolve(latest[3]),Promise.resolve(''),L.resolveDefault(fs.read('/etc/resolv.conf'),''),diskRequest,Promise.resolve({}),Promise.resolve(null),loadPorts()]).then(function(data){return loadTraffic(data,choice);}).then(update).catch(function(){text(refs.upLegend,'—');text(refs.downLegend,'—');});},2);
+ refreshDocker();
+ poll.add(refresh,2);
+ poll.add(refreshDocker,10);
+ document.addEventListener('visibilitychange',onVisibilityChange);
  return root;
  }
 });

@@ -97,7 +97,17 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     if cfg.allowed_origins.is_empty() || cfg.web_dir.is_none() {
-        let file_cfg = ApiConfigFile::load(&cfg.config_path)?;
+        let file_cfg = match ApiConfigFile::load(&cfg.config_path) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::error!(
+                    path = %cfg.config_path.display(),
+                    error = %e,
+                    "api_config.json invalid; falling back to safe defaults"
+                );
+                ApiConfigFile::default()
+            }
+        };
         if cfg.allowed_origins.is_empty() && !file_cfg.allowed_origins.is_empty() {
             cfg.allowed_origins = file_cfg.allowed_origins;
         }
@@ -114,12 +124,22 @@ where
     }
     if cfg.web_dir.is_none() {
         let default_www = std::path::PathBuf::from("/www");
-        if default_www.join("zora-panel.html").is_file() {
+        if default_www.is_dir() {
             cfg.web_dir = Some(default_www);
         }
     }
 
-    let tokens = Arc::new(TokenStore::load_readonly(&cfg.tokens_path)?);
+    let tokens = Arc::new(match TokenStore::load_readonly(&cfg.tokens_path) {
+        Ok(store) => store,
+        Err(e) => {
+            tracing::error!(
+                path = %cfg.tokens_path.display(),
+                error = %e,
+                "api_tokens.json invalid; starting with empty token store"
+            );
+            TokenStore::from_records(Vec::new())
+        }
+    });
     if tokens.is_empty() {
         tracing::warn!(
             path = %cfg.tokens_path.display(),

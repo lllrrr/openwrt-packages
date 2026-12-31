@@ -23,8 +23,9 @@ use crate::state::{
 use crate::write_util::read_json_object_fresh;
 
 use super::helpers::{
-    bucket_at, build_ip_to_mac, check_dnssec_proxy, flow_4tuple_key, infer_node_cc, is_info_pseudo_node, is_yyyy_mm_dd,
-    top_hosts_json, top_hosts_pairs, val_u64, DeviceRow, DnsIpEntrySlim, FlowItem, FlowRate2s,
+    bucket_at, build_ip_to_mac, check_dnssec_proxy, flow_4tuple_key, infer_node_cc,
+    is_info_pseudo_node, is_local_redirect_dnat, is_non_proxy_ob, is_yyyy_mm_dd, top_hosts_json,
+    top_hosts_pairs, val_u64, DeviceRow, DnsIpEntrySlim, FlowItem, FlowRate2s, ProxyFlowDedup,
     TrafficBucketSlim, TrafficHistSlim, FLOW_RATE_2S_FRESH_SEC,
 };
 use super::ZoraDispatcher;
@@ -966,7 +967,7 @@ impl ZoraDispatcher {
             String::new()
         };
 
-        let mut seen_4t: HashSet<String> = HashSet::new();
+        let mut seen_dedup = ProxyFlowDedup::default();
         let mut total_active = 0usize;
         let mut filtered: Vec<FlowItem> = Vec::new();
 
@@ -1024,18 +1025,22 @@ impl ZoraDispatcher {
                 }
             }
             for c in conns {
-                if !lan_info.is_lan_client(&c.src_ip) {
+                let src_ip = crate::state::clean_geo_ip(&c.src_ip);
+                if !lan_info.is_lan_client(&src_ip) {
                     continue;
                 }
-                let k4 = flow_4tuple_key(&c.src_ip, c.src_port, &c.dst_ip, c.dst_port);
-                seen_4t.insert(k4);
-                let domain = resolve_dom(&c.domain, &c.dst_ip);
-                let app = app_matcher.match_flow(&domain, &c.dst_ip).to_string();
-                let dev_name = dev_by_ip.get(&c.src_ip).cloned().unwrap_or_default();
+                let dst_ip = crate::state::clean_geo_ip(&c.dst_ip);
+                seen_dedup.insert_proxy_flow(&c.network, &src_ip, c.src_port, &dst_ip, c.dst_port);
+                let domain = resolve_dom(&c.domain, &dst_ip);
+                let app = app_matcher.match_flow(&domain, &dst_ip).to_string();
+                let dev_name = dev_by_ip.get(&src_ip).cloned().unwrap_or_default();
+                let is_direct = c.is_direct
+                    || is_non_proxy_ob(&c.outbound)
+                    || (!c.node.is_empty() && is_non_proxy_ob(&c.node));
                 push_flow(FlowItem {
-                    src_ip: c.src_ip,
+                    src_ip,
                     src_port: c.src_port,
-                    dst_ip: c.dst_ip,
+                    dst_ip,
                     dst_port: c.dst_port,
                     network: c.network,
                     domain,
@@ -1046,7 +1051,7 @@ impl ZoraDispatcher {
                     dn: c.dn,
                     up_bps: 0,
                     dn_bps: 0,
-                    is_direct: c.is_direct,
+                    is_direct,
                     is_final: c.is_final,
                     dev_name,
                 });
@@ -1056,6 +1061,9 @@ impl ZoraDispatcher {
         for ct in read_conntrack_entries(&self.cfg.conntrack_path) {
             let (lan_ip, rem_ip, is_in) =
                 if lan_info.is_lan_client(&ct.orig_src) && !is_private_or_special_ip(&ct.orig_dst) {
+                    if is_local_redirect_dnat(&ct.rep_src) {
+                        continue;
+                    }
                     (ct.orig_src.clone(), ct.orig_dst.clone(), false)
                 } else if lan_info.is_lan_client(&ct.rep_src)
                     && !is_private_or_special_ip(&ct.orig_src)
@@ -1069,8 +1077,7 @@ impl ZoraDispatcher {
             } else {
                 (ct.orig_sport, ct.orig_dport)
             };
-            let k4 = flow_4tuple_key(&lan_ip, lport, &rem_ip, rport);
-            if !seen_4t.insert(k4) {
+            if !seen_dedup.insert_conntrack_if_new(&ct.proto, &lan_ip, lport, &rem_ip, rport) {
                 continue;
             }
             let (up, dn) = if is_in {

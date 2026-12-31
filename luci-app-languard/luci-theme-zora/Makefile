@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-theme-zora
-PKG_VERSION:=4.5.1
+PKG_VERSION:=4.5.3
 PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0
@@ -56,21 +56,31 @@ endef
 define Package/luci-theme-zora/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
-	uci -q get luci.themes >/dev/null 2>&1 || uci -q set luci.themes=internal
-	uci -q set luci.themes.Zora='/luci-static/zora'
-	uci -q commit luci
+	if command -v uci >/dev/null 2>&1 && [ -f /etc/config/luci ]; then
+		uci -q get luci.themes >/dev/null 2>&1 || uci -q set luci.themes=internal
+		uci -q set luci.themes.Zora='/luci-static/zora'
+		uci -q commit luci
+	fi
+	rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
+	[ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 }
 exit 0
 endef
 
 define Package/luci-theme-zora/prerm
 #!/bin/sh
+ACTION="$${1:-remove}"
 [ -n "$${IPKG_INSTROOT}" ] || {
-	if [ "$$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/zora" ]; then
-		uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'
+	if [ "$$ACTION" != "upgrade" ]; then
+		if command -v uci >/dev/null 2>&1 && [ -f /etc/config/luci ]; then
+			if [ "$$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/zora" ]; then
+				uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'
+			fi
+			uci -q delete luci.themes.Zora
+			uci -q commit luci
+		fi
+		rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
 	fi
-	uci -q delete luci.themes.Zora
-	uci -q commit luci
 }
 exit 0
 endef

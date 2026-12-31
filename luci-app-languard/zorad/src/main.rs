@@ -889,13 +889,23 @@ async fn run_serve(opts: ServeOptions) -> Result<(), String> {
             api_config = %api_cfg.config_path.display(),
             "starting zora-api transport"
         );
+        let http_is_only_transport = ubus_handle.is_none();
         Some(tokio::spawn(async move {
             let res = zora_api::serve(api_cfg, api_dispatcher, http_shutdown).await;
             if let Err(ref e) = res {
-                error!(error = %e, "zora-api exited with error");
-                let _ = tx_fail.send(true);
+                if http_is_only_transport {
+                    error!(error = %e, "zora-api exited with error");
+                    let _ = tx_fail.send(true);
+                    return Err(format!("zora-api failed: {e}"));
+                }
+                // Keep primary zora-ubus (zora.core / LuCI) alive even if external HTTP :9530
+                // fails to bind (e.g. copied zorad.conf IP/port conflict).
+                error!(
+                    error = %e,
+                    "zora-api transport failed; keeping zora-ubus primary transport alive"
+                );
             }
-            res.map_err(|e| format!("zora-api failed: {e}"))
+            Ok(())
         }))
     };
 

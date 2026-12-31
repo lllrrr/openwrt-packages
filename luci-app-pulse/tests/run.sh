@@ -19,7 +19,7 @@ run_check() {
 
 check_shell() {
  for script in install.sh generate-version.sh root/etc/init.d/pulse-traffic \
-  root/etc/uci-defaults/90-pulse-migrate root/usr/libexec/pulse-docker root/usr/libexec/pulse-temperature; do
+  root/etc/uci-defaults/90-pulse-migrate root/usr/libexec/pulse-docker; do
   sh -n "$script" || return 1
  done
 }

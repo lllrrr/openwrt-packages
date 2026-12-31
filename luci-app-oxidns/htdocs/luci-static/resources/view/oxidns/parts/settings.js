@@ -94,10 +94,9 @@ function checked(id) {
 /* 查看类弹窗只展示值，不伪装成可编辑输入框。纯文本 + 复制按钮既保留了
  * 选中复制的能力，也不会让人误以为修改后会写回后端。 */
 function readOnlyValue(value) {
-	return E('span', {
-		'class': 'oxidns-readonly-value',
-		'title': value || ''
-	}, value || '');
+	// Never mirror plaintext credentials into a title attribute: hovering a
+	// hidden or unstyled node would expose them.
+	return E('span', { 'class': 'oxidns-readonly-value' }, value || '');
 }
 
 /* Clipboard write for credential dialogs. Router admin pages are usually plain
@@ -504,11 +503,13 @@ function generateCredentials() {
 			setCredentialStatus(backendMessage(result, _('Could not generate credentials.')), true);
 			return;
 		}
-		applyCredentialStatus(result);
 		setCredentialStatus(_('WebUI credentials generated and activated.'), false);
 		showCredentialsDialog(_('New credentials'),
 			_('These credentials are now active. Copy them before closing this dialog.'),
 			result.username, result.password);
+		// credentials_generate returns the new pair, not the status model;
+		// refresh status so configured / user_masked / rotate stay accurate.
+		Promise.resolve(callCredentialsStatus()).then(applyCredentialStatus).catch(function() {});
 	}).catch(function(err) {
 		setCredentialStatus(backendMessage(err, _('Could not generate credentials.')), true);
 	});
@@ -541,7 +542,7 @@ function rotateCredentials() {
 				return;
 			}
 			setCredentialStatus(_('WebUI credentials rotated.'), false);
-			applyCredentialStatus(result);
+			Promise.resolve(callCredentialsStatus()).then(applyCredentialStatus).catch(function() {});
 			return revealCredentials();
 		}).catch(function(err) {
 			setCredentialStatus(backendMessage(err, _('Failed to rotate the WebUI credentials.')), true);
@@ -591,6 +592,11 @@ return baseclass.extend({
 						'class': 'cbi-value-description'
 					}, credentials.user_masked || '')),
 				]),
+				E('div', {
+					'id': 'oxidns-cred-permission',
+					'class': 'alert-message warning oxidns-status',
+					'style': credentials.code === 'access_denied' ? '' : 'display: none;'
+				}, _('Managing WebUI credentials requires the luci-app-oxidns-credentials ACL group.')),
 				E('div', {
 					'id': 'oxidns-cred-warning',
 					'class': 'alert-message warning oxidns-status',

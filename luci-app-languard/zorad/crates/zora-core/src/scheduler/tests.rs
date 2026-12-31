@@ -4496,3 +4496,335 @@ async fn test_ntp_jump_1970_to_2026_preserves_rates_ttls_throttles_and_bans() {
     let s1 = crate::state::monotonic_secs();
     assert!(m1 >= 1 && m2 >= m1 && s1 >= 1);
 }
+
+#[tokio::test]
+async fn test_openclash_fakeip_redirect_tun_and_udp_multiplex_accuracy() {
+    // 1. RFC 2544 Fake-IP range boundaries (198.18.0.0/15).
+    assert!(crate::state::is_private_or_special_ip("198.18.0.1"));
+    assert!(crate::state::is_private_or_special_ip("198.19.255.254"));
+    assert!(!crate::state::is_private_or_special_ip("198.17.255.255"));
+    assert!(!crate::state::is_private_or_special_ip("198.20.0.1"));
+
+    let dir = TestDir::new("openclash-accuracy");
+    let ct_path = dir.tmp().join("nf_conntrack");
+    write_text_atomic(&ct_path, "", 0o644).unwrap();
+    let disp = build_test_dispatcher(&dir, false).await;
+
+    // Seed conntrack with 5 realistic OpenClash scenarios simultaneously:
+    // (a) Fake-IP + TUN/Redirect flow: LAN -> 198.18.0.12:443 (must be skipped by conntrack)
+    // (b) Local REDIRECT DNAT flow: LAN -> 142.250.1.1:443 with reply src=192.168.1.1 (router IP)
+    //     even when absent from Clash API (e.g. TIME_WAIT after Clash closed it) -> must be skipped
+    // (c) TUN Redir-Host TCP flow with sniffer override: Clash has empty dst_ip="",
+    //     conntrack has real dst=151.101.1.69:443 on same (src_ip, src_port=53001, dst_port=443)
+    //     -> TCP port dedup prevents 2x counting!
+    // (d) Multiplexed UDP (BitTorrent/QUIC): same client src_port=51413 sending to TWO
+    //     different public peers on port 443: 8.8.8.8 (in Clash) + 1.1.1.1 (direct conntrack-only)
+    //     -> BOTH must be counted with zero false drop!
+    // (e) Pure direct TCP flow: LAN -> 93.184.216.34:443 (counted once as direct)
+    let write_ct = |mult: u64| {
+        let body = format!(
+            concat!(
+                "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.42 dst=198.18.0.12 sport=53000 dport=443 packets=10 bytes={b_fake_u} src=198.18.0.12 dst=192.168.1.42 sport=443 dport=53000 packets=20 bytes={b_fake_d} [ASSURED]\n",
+                "ipv4 2 tcp 6 120 TIME_WAIT src=192.168.1.42 dst=142.250.1.1 sport=53099 dport=443 packets=10 bytes={b_redir_u} src=192.168.1.1 dst=192.168.1.42 sport=7892 dport=53099 packets=20 bytes={b_redir_d} [ASSURED]\n",
+                "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.42 dst=151.101.1.69 sport=53001 dport=443 packets=10 bytes={b_tun_u} src=151.101.1.69 dst=192.168.1.42 sport=443 dport=53001 packets=20 bytes={b_tun_d} [ASSURED]\n",
+                "ipv4 2 udp 17 180 src=192.168.1.42 dst=8.8.8.8 sport=51413 dport=443 packets=5 bytes={b_udp_p_u} src=8.8.8.8 dst=192.168.1.42 sport=443 dport=51413 packets=5 bytes={b_udp_p_d} [ASSURED]\n",
+                "ipv4 2 udp 17 180 src=192.168.1.42 dst=1.1.1.1 sport=51413 dport=443 packets=5 bytes={b_udp_d_u} src=1.1.1.1 dst=192.168.1.42 sport=443 dport=51413 packets=5 bytes={b_udp_d_d} [ASSURED]\n",
+                "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.42 dst=93.184.216.34 sport=53002 dport=443 packets=10 bytes={b_dir_u} src=93.184.216.34 dst=192.168.1.42 sport=443 dport=53002 packets=20 bytes={b_dir_d} [ASSURED]\n",
+            ),
+            b_fake_u = 1000 * mult,
+            b_fake_d = 9000 * mult,
+            b_redir_u = 2000 * mult,
+            b_redir_d = 8000 * mult,
+            b_tun_u = 3000 * mult,
+            b_tun_d = 7000 * mult,
+            b_udp_p_u = 400 * mult,
+            b_udp_p_d = 600 * mult,
+            b_udp_d_u = 500 * mult,
+            b_udp_d_d = 1500 * mult,
+            b_dir_u = 1000 * mult,
+            b_dir_d = 4000 * mult,
+        );
+        write_text_atomic(&ct_path, &body, 0o644).unwrap();
+    };
+
+    let mk_clash_conns = |mult: u64| {
+        vec![
+            // Fake-IP proxied TCP flow: Clash reports real domain + empty dst_ip
+            HonkConnection {
+                id: "oc-fakeip".to_string(),
+                src_ip: "192.168.1.42".to_string(),
+                src_port: 53000,
+                dst_ip: String::new(),
+                dst_port: 443,
+                network: "tcp".to_string(),
+                domain: "www.google.com".to_string(),
+                outbound: "Proxy".to_string(),
+                node: "HK-01".to_string(),
+                up: 1000 * mult,
+                dn: 9000 * mult,
+                is_direct: false,
+                is_final: false,
+            },
+            // TUN Redir-Host TCP flow where sniffer overrode destination (empty dst_ip in Clash)
+            HonkConnection {
+                id: "oc-tun-sniff".to_string(),
+                src_ip: "192.168.1.42".to_string(),
+                src_port: 53001,
+                dst_ip: String::new(),
+                dst_port: 443,
+                network: "tcp".to_string(),
+                domain: "github.com".to_string(),
+                outbound: "Proxy".to_string(),
+                node: "HK-01".to_string(),
+                up: 3000 * mult,
+                dn: 7000 * mult,
+                is_direct: false,
+                is_final: false,
+            },
+            // Multiplexed UDP peer #1 via proxy (real dst_ip present)
+            HonkConnection {
+                id: "oc-udp-1".to_string(),
+                src_ip: "192.168.1.42".to_string(),
+                src_port: 51413,
+                dst_ip: "8.8.8.8".to_string(),
+                dst_port: 443,
+                network: "udp".to_string(),
+                domain: "dns.google".to_string(),
+                outbound: "Proxy".to_string(),
+                node: "HK-01".to_string(),
+                up: 400 * mult,
+                dn: 600 * mult,
+                is_direct: false,
+                is_final: false,
+            },
+            // OpenClash ad-block policy group with leaf node REJECT -> non-proxy!
+            HonkConnection {
+                id: "oc-reject".to_string(),
+                src_ip: "192.168.1.42".to_string(),
+                src_port: 53005,
+                dst_ip: String::new(),
+                dst_port: 443,
+                network: "tcp".to_string(),
+                domain: "ads.example.com".to_string(),
+                outbound: "AdBlock".to_string(),
+                node: "REJECT".to_string(),
+                up: 100 * mult,
+                dn: 0,
+                is_direct: false,
+                is_final: false,
+            },
+        ]
+    };
+
+    // Cold baseline poll (t0) using current wall clock so range="today" reads today's bucket.
+    let now = now_unix_secs();
+    write_ct(1);
+    let _ = disp.honkpoll_with_conns_at(now, 100_000, "openclash", &mk_clash_conns(1));
+
+    // Warm poll 2s later (t1): every flow doubles from 1x -> 2x (delta == 1x)
+    write_ct(2);
+    let _ = disp.honkpoll_with_conns_at(now + 2, 102_000, "openclash", &mk_clash_conns(2));
+
+    let tl = zora_api::RpcDispatcher::dispatch(
+        disp.as_ref(),
+        "trafficlive",
+        json!({ "range": "today" }),
+    )
+    .await
+    .unwrap();
+    let devs = tl["devices"].as_array().expect("devices array");
+    let dev = devs
+        .iter()
+        .find(|d| d["ip"] == "192.168.1.42")
+        .expect("192.168.1.42 device row");
+
+    // Expected proxy deltas (counted ONCE, zero conntrack double-count):
+    //   oc-fakeip:    up=1000, dn=9000
+    //   oc-tun-sniff: up=3000, dn=7000
+    //   oc-udp-1:     up=400,  dn=600
+    //   Total proxy:  up=4400, dn=16600
+    assert_eq!(dev["proxy_up"], json!(4400), "proxy_up must match exact Clash delta");
+    assert_eq!(dev["proxy_dn"], json!(16600), "proxy_dn must match exact Clash delta");
+
+    // Expected direct deltas:
+    //   oc-fakeip conntrack (198.18.0.12): SKIPPED (Fake-IP)
+    //   redirect DNAT conntrack (rep_src=192.168.1.1): SKIPPED (local REDIRECT)
+    //   oc-tun-sniff conntrack (151.101.1.69): SKIPPED (TCP port dedup)
+    //   oc-udp-1 conntrack (8.8.8.8): SKIPPED (exact 4-tuple dedup)
+    //   direct UDP peer #2 (1.1.1.1, same src_port=51413): KEPT! up=500, dn=1500
+    //   direct TCP (93.184.216.34): KEPT! up=1000, dn=4000
+    //   oc-reject (leaf=REJECT): non-proxy -> up=100, dn=0
+    //   Total direct: up=1600, dn=5500
+    assert_eq!(dev["direct_up"], json!(1600), "direct_up must exclude Fake-IP/Redirect/TUN dupes while keeping multiplexed UDP peer");
+    assert_eq!(dev["direct_dn"], json!(5500), "direct_dn must exclude Fake-IP/Redirect/TUN dupes while keeping multiplexed UDP peer");
+}
+
+#[tokio::test]
+async fn test_honk_cold_baselines_initial_engine_and_credits_new_conn_after_idle() {
+    let dir = TestDir::new("honk-cold-idle-recovery");
+    write_json_atomic(
+        &dir.tmp().join("zora-lan.json"),
+        &json!({ "primary_dev": "br-lan", "primary_ip": "192.168.1.1" }),
+        0o644,
+    )
+    .unwrap();
+    write_text_atomic(&dir.tmp().join("nf_conntrack"), "", 0o644).unwrap();
+    let disp = build_test_dispatcher(&dir, false).await;
+
+    let mk_conn = |id: &str, sport: u16, up: u64, dn: u64| HonkConnection {
+        id: id.to_string(),
+        src_ip: "192.168.1.42".to_string(),
+        src_port: sport,
+        dst_ip: String::new(),
+        dst_port: 443,
+        network: "tcp".to_string(),
+        domain: "video.example.com".to_string(),
+        outbound: "Proxy".to_string(),
+        node: "HK-01".to_string(),
+        up,
+        dn,
+        is_direct: false,
+        is_final: false,
+    };
+
+    let t_new = now_unix_secs();
+    let t0 = t_new.saturating_sub(242);
+
+    // (a) True cold start (`cold_start == true`) with a pre-existing 5 MB long-lived connection:
+    // MUST be baselined, NOT spiked as a fake 2s burst.
+    let _ = disp.honkpoll_with_conns_at(
+        t0,
+        100_000,
+        "openclash",
+        &[mk_conn("pre-existing", 50001, 1_000_000, 4_000_000)],
+    );
+    {
+        let ram = disp.traffic_ram.lock().unwrap();
+        assert_eq!(ram.seen.len(), 1, "pre-existing flow must be baselined in seen");
+        assert!(
+            ram.live.ring.is_empty(),
+            "true cold start poll must not emit a spike ring point"
+        );
+        assert!(
+            ram.live
+                .bps
+                .get("192.168.1.42")
+                .and_then(|b| b.0.as_ref())
+                .is_none_or(|b| b.pu == 0 && b.pd == 0),
+            "true cold start must not spike pre-existing bytes"
+        );
+    }
+
+    // (b) All connections close and stay idle past HONK_RETAIN_SEC (180s) with polls every 60s
+    // (staying under the 120s cold_start gap) so `prev_seen` drains completely empty while
+    // `openclash` remains active and primed.
+    for step in 1..=4u64 {
+        let t = t0 + step * 60;
+        let t_ms = 100_000 + step * 60_000;
+        let _ = disp.honkpoll_with_conns_at(t, t_ms, "openclash", &[]);
+    }
+    assert!(
+        disp.traffic_ram.lock().unwrap().seen.is_empty(),
+        "prev_seen must be completely empty after idle retention window"
+    );
+
+    // Brand-new 500 KB connection arrives after the idle period -> MUST be accounted cleanly!
+    let t_new_ms = 100_000 + 4 * 60_000 + 2_000;
+    let _ = disp.honkpoll_with_conns_at(
+        t_new,
+        t_new_ms,
+        "openclash",
+        &[mk_conn("fresh-500k", 50002, 100_000, 400_000)],
+    );
+
+    {
+        let ram = disp.traffic_ram.lock().unwrap();
+        let last = ram.live.ring.last().expect("warm poll must emit ring point");
+        assert_eq!(last.bpu, Some(100_000), "fresh 100 KB upload must not be dropped");
+        assert_eq!(last.bpd, Some(400_000), "fresh 400 KB download must not be dropped");
+    }
+
+    // (c) Engine drops to "none" and later returns with a pre-existing 8 MB flow -> MUST baseline
+    // on the first poll of the newly active engine rather than spiking!
+    let _ = disp.honkpoll_with_conns_at(t_new + 2, t_new_ms + 2_000, "none", &[]);
+    let _ = disp.honkpoll_with_conns_at(
+        t_new + 4,
+        t_new_ms + 4_000,
+        "openclash",
+        &[mk_conn("restarted-8m", 50003, 2_000_000, 6_000_000)],
+    );
+    {
+        let ram = disp.traffic_ram.lock().unwrap();
+        let last = ram.live.ring.last().expect("warm poll ring point");
+        assert_eq!(last.bpu, Some(0), "re-activated engine must baseline pre-existing upload");
+        assert_eq!(last.bpd, Some(0), "re-activated engine must baseline pre-existing download");
+    }
+
+    let tl = zora_api::RpcDispatcher::dispatch(
+        disp.as_ref(),
+        "trafficlive",
+        json!({ "range": "today" }),
+    )
+    .await
+    .unwrap();
+    let dev = tl["devices"]
+        .as_array()
+        .expect("devices array")
+        .iter()
+        .find(|d| d["ip"] == "192.168.1.42")
+        .expect("192.168.1.42 device row");
+    assert_eq!(
+        dev["proxy_up"],
+        json!(100_000),
+        "only the post-idle 100 KB upload should be counted (not pre-existing flows)"
+    );
+    assert_eq!(
+        dev["proxy_dn"],
+        json!(400_000),
+        "only the post-idle 400 KB download should be counted (not pre-existing flows)"
+    );
+}
+
+#[tokio::test]
+async fn test_collect_final_watch_deltas_filters_fake_ip_and_private_ipv4() {
+    let dir = TestDir::new("final-watch-fakeip");
+    let disp = build_test_dispatcher(&dir, false).await;
+
+    let mk = |domain: &str, dst_ip: &str| HonkConnection {
+        id: format!("{domain}-{dst_ip}"),
+        src_ip: "192.168.1.42".to_string(),
+        src_port: 50000,
+        dst_ip: dst_ip.to_string(),
+        dst_port: 443,
+        network: "tcp".to_string(),
+        domain: domain.to_string(),
+        outbound: "Final".to_string(),
+        node: "HK-01".to_string(),
+        up: 1000,
+        dn: 2000,
+        is_direct: false,
+        is_final: true,
+    };
+
+    let c_fake1 = mk("", "198.18.0.12");
+    let c_fake2 = mk("", "198.19.12.34");
+    let c_priv = mk("", "192.168.1.50");
+    let c_pub = mk("", "1.1.1.1");
+    let c_dom = mk("example.org", "198.18.0.12");
+
+    let deltas = disp.collect_final_watch_deltas(&[
+        (&c_fake1, 3000),
+        (&c_fake2, 3000),
+        (&c_priv, 3000),
+        (&c_pub, 3000),
+        (&c_dom, 4000),
+    ]);
+
+    assert_eq!(
+        deltas,
+        vec![
+            ("1.1.1.1".to_string(), 3000),
+            ("example.org".to_string(), 4000),
+        ]
+    );
+}

@@ -55,6 +55,8 @@ The UI has four workspaces, with navigation in the LuCI sidebar:
          password: "${OXIDNS_API_PASS}"
    ```
 
+   The GitHub token and download proxy (which may embed credentials) entered on the Settings page are stored in `/etc/config/oxidns`, which is kept root-only 0600.
+
    The management API listens on loopback by default: the template uses `127.0.0.1:9199`; when generating the first default config, the LAN IPv4 address is probed and written as `<LAN_IP>:9199`, falling back to `127.0.0.1:9199` on failure rather than a wildcard bind. Basic Auth sends credentials as Base64, not encryption; use TLS or a VPN before exposing the API remotely.
 3. In `Configuration -> Config File`, edit `config.yaml`: `Validate` only checks the editor content, `Save` only writes the file (the running core keeps its current config), `Save & Restart` writes the file, performs a hard restart and waits for the API to become ready (so startup-only settings such as `log.level` take effect), `Save & Reload` writes and calls `/api/reload` for an in-place reload without dropping DNS, and `Reload from device` replaces the editor with the file on the device. Every save creates a backup.
 4. Open `Runtime`, start the service and enable it at boot.
@@ -136,7 +138,7 @@ make menuconfig
 make package/luci-app-oxidns/compile V=s
 ```
 
-Hard dependencies: `oxidns-core`, `v2ray-geoip` / `v2ray-geosite`, `bind-dig`, `coreutils-stat` (falls back to `ls -ld` on stripped images), `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch`, `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`. Supported targets: x86_64, aarch64, i386 and ARM hard-float (cortex maps to armv7, others to armv6); soft-float ARM cannot use the published eabihf core. Architectures without a published musl core (such as MIPS or armv5) are recognized at runtime but have neither a release asset nor a `runtime-pins.json` pin: installing or upgrading the core from the `Core` page returns `unsupported_target`, and upload returns `upload_pin_mismatch` (fail closed). Such devices cannot install a core through this app; the firmware must supply a matching `oxidns-core` and pin, or use one of the 5 supported architectures.
+Hard dependencies: `oxidns-core`, `v2ray-geoip` / `v2ray-geosite`, `bind-dig`, `curl`, `coreutils-stat` (falls back to `ls -ld` on stripped images), `luci-base`, `rpcd`, `jsonfilter`, `uclient-fetch`, `ca-bundle`. Artifacts appear in `bin/packages/<arch>/`. Supported targets: x86_64, aarch64, i386 and ARM hard-float (cortex maps to armv7, others to armv6); soft-float ARM cannot use the published eabihf core. Architectures without a published musl core (such as MIPS or armv5) are recognized at runtime but have neither a release asset nor a `runtime-pins.json` pin: installing or upgrading the core from the `Core` page returns `unsupported_target`, and upload returns `upload_pin_mismatch` (fail closed). Such devices cannot install a core through this app; the firmware must supply a matching `oxidns-core` and pin, or use one of the 5 supported architectures.
 
 ### Quick packaging
 
@@ -147,7 +149,7 @@ git clone https://github.com/NetForgeCN/luci-app-oxidns.git
 cd luci-app-oxidns
 
 # App only; install the core later from LuCI
-./scripts/build-luci-package.sh 0.5.9 dist
+./scripts/build-luci-package.sh 0.5.18 dist
 
 # App with embedded core (pick the asset for your CPU)
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
@@ -155,7 +157,7 @@ cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
 EOF
 sha256sum -c sha256sums.txt
-./scripts/build-luci-package.sh 0.5.9 dist-embedded \
+./scripts/build-luci-package.sh 0.5.18 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
 	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
@@ -181,8 +183,8 @@ Released `.apk` files are OpenWrt 25.12 **native ADB packages** (`ADBd` header, 
 One-command release (local validation → commit and push `main` → push the `vX.Y.Z` tag to trigger CI → wait for the result):
 
 ```sh
-./scripts/release-trigger.sh            # next patch version, e.g. 0.5.9 -> 0.5.10
-./scripts/release-trigger.sh 0.5.10     # or an explicit version
+./scripts/release-trigger.sh            # next patch version, e.g. 0.5.18 -> 0.5.19
+./scripts/release-trigger.sh 0.5.18     # or an explicit version
 ./scripts/release-trigger.sh --dry-run  # show the plan only
 ```
 
@@ -217,6 +219,7 @@ checks still run.
 - LuCI views, the rpcd backend and `/etc/init.d/oxidns` are installed under `/usr` and replaced by sysupgrade; configuration, the rule working copy and the core stay in `/etc`.
 - Explicit items under `/etc/oxidns` (`config.yaml`, `prewarm.txt`, `rules`, `api-auth.env`, `core`) plus `/etc/config/oxidns` are added to `/etc/sysupgrade.conf` and `/lib/upgrade/keep.d/luci-app-oxidns`. The query recorder lives on tmpfs (`/tmp/oxidns-query.sqlite`), so audit history never fills flash or enters sysupgrade backups and is cleared on reboot or upgrade. After a keep-settings firmware upgrade, reinstall the app once to restore the `/usr` files.
 - Upgrade the core with `Core -> Check Update`; Geo data is refreshed by `geo_download` + cron in the config. On service start, the `webui` directory inside the core's working directory is linked to `/usr/share/oxidns/webui` (only when `api.http.webui.root` points at that managed path), so an in-app core upgrade updates the pages actually served.
+- Trust-root policy: by default `runtime-pins.json` SHA-256 is the sole trust root (fail-closed when no pin exists). Setting `option allow_unpinned_release '1'` allows updates without a firmware pin, verified against GitHub's `assets[].digest` plus the downloaded SHA-256; uploaded cores still always require a pin for the local architecture. Plaintext WebUI credential access is isolated in the `luci-app-oxidns-credentials` ACL group, while core upload staging and installation are split between `luci-app-oxidns-core-upload-stage` and `luci-app-oxidns-core-upload`.
 
 ## Default paths
 

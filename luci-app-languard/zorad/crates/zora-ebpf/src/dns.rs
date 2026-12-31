@@ -457,9 +457,15 @@ pub fn parse_dns_query_event(
                         if ip.is_unspecified() {
                             has_sinkhole = true;
                         }
-                        let s = ip.to_string();
-                        if answers.len() < MAX_QUERY_EVENT_ANSWERS && !answers.contains(&s) {
-                            answers.push(s);
+                        // Exclude RFC 2544 / Clash & sing-box Fake-IPv4 (198.18.0.0/15)
+                        // so synthetic proxy answers never pollute dns_log / logs.db.
+                        let octets = ip.octets();
+                        let is_fake_ip = octets[0] == 198 && (octets[1] & 0xfe) == 18;
+                        if !is_fake_ip {
+                            let s = ip.to_string();
+                            if answers.len() < MAX_QUERY_EVENT_ANSWERS && !answers.contains(&s) {
+                                answers.push(s);
+                            }
                         }
                     }
                     TYPE_AAAA if rdlength == 16 => {
@@ -896,5 +902,58 @@ mod tests {
         query.extend_from_slice(&65u16.to_be_bytes());
         query.extend_from_slice(&CLASS_IN.to_be_bytes());
         assert!(parse_dns_query_event(&query, "192.168.1.80".to_string(), 1_700_000_008, 3).is_none());
+    }
+
+    #[test]
+    fn query_event_filters_fake_ip_v4_answers_only() {
+        // Response mixing Fake-IPv4 (198.18.0.0/15) with real IPv4 answers.
+        let mut pkt = Vec::new();
+        push_header(&mut pkt, 0x3009, 0x8180, 1, 5);
+        push_labels(&mut pkt, "mixed.example.com");
+        pkt.extend_from_slice(&TYPE_A.to_be_bytes());
+        pkt.extend_from_slice(&CLASS_IN.to_be_bytes());
+        // 198.18.0.1 -> Fake-IP (filtered)
+        push_rr_header(&mut pkt, 12, TYPE_A, 4);
+        pkt.extend_from_slice(&[198, 18, 0, 1]);
+        // 198.19.255.254 -> Fake-IP (filtered)
+        push_rr_header(&mut pkt, 12, TYPE_A, 4);
+        pkt.extend_from_slice(&[198, 19, 255, 254]);
+        // 198.17.0.1 -> non-Fake-IP (kept)
+        push_rr_header(&mut pkt, 12, TYPE_A, 4);
+        pkt.extend_from_slice(&[198, 17, 0, 1]);
+        // 198.20.0.1 -> non-Fake-IP (kept)
+        push_rr_header(&mut pkt, 12, TYPE_A, 4);
+        pkt.extend_from_slice(&[198, 20, 0, 1]);
+        // 93.184.216.34 -> public IP (kept)
+        push_rr_header(&mut pkt, 12, TYPE_A, 4);
+        pkt.extend_from_slice(&[93, 184, 216, 34]);
+
+        let ev = parse_dns_query_event(&pkt, "192.168.1.90".to_string(), 1_700_000_009, 3)
+            .expect("mixed response must parse");
+        assert_eq!(ev.status, "allowed");
+        assert_eq!(
+            ev.answers,
+            vec![
+                "198.17.0.1".to_string(),
+                "198.20.0.1".to_string(),
+                "93.184.216.34".to_string(),
+            ]
+        );
+
+        // Pure Fake-IP response keeps query event metadata with empty answers.
+        let mut fake_only = Vec::new();
+        push_header(&mut fake_only, 0x300a, 0x8180, 1, 1);
+        push_labels(&mut fake_only, "proxy.example.com");
+        fake_only.extend_from_slice(&TYPE_A.to_be_bytes());
+        fake_only.extend_from_slice(&CLASS_IN.to_be_bytes());
+        push_rr_header(&mut fake_only, 12, TYPE_A, 4);
+        fake_only.extend_from_slice(&[198, 18, 12, 34]);
+
+        let ev_fake =
+            parse_dns_query_event(&fake_only, "192.168.1.90".to_string(), 1_700_000_010, 3)
+                .expect("pure Fake-IP response must still parse");
+        assert_eq!(ev_fake.domain, "proxy.example.com");
+        assert_eq!(ev_fake.status, "allowed");
+        assert!(ev_fake.answers.is_empty());
     }
 }

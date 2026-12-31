@@ -145,7 +145,8 @@ return baseclass.extend({
 					var on = (self.guardIpCat || '') === c.k;
 					return '<button type="button" class="micro-pill' + (on ? ' is-on' : '') + '" data-ip-cat="' + c.k + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(c.l) + '</button>';
 				}).join('') +
-			'</div><input type="text" class="zora-input" id="zora-g-ip-filter" style="flex:1 1 160px;min-width:140px;" placeholder="' + esc(L('过滤 IP / 备注 / 来源…', 'Filter IP, note, or source...')) + '"></div>' +
+			'</div><input type="text" class="zora-input" id="zora-g-ip-filter" style="flex:1 1 160px;min-width:140px;" placeholder="' + esc(L('过滤 IP / 备注 / 来源…', 'Filter IP, note, or source...')) + '">' +
+				actBtn(L('管理规则订阅 →', 'Feeds →'), 'btn-ghost is-xs', { id: 'zora-g-ip-goto-feeds' }) + '</div>' +
 			'<div class="zora-scroll-table" id="zora-g-ip-list">' + self.renderIpRowsHtml(ips, '') + '</div>';
 
 		/* Card 4: Reusable Block Schedules (Weekly / Monthly / One-time) */
@@ -272,7 +273,9 @@ return baseclass.extend({
 			return !q || (it.ip || '').toLowerCase().indexOf(q) !== -1 || (it.note || '').toLowerCase().indexOf(q) !== -1 ||
 				(it.source || '').toLowerCase().indexOf(q) !== -1 || (it.feed_name || '').toLowerCase().indexOf(q) !== -1;
 		});
-		if (!list.length) return emptyBox(L('暂无匹配的封禁 IP', 'No matching blocked IPs'));
+		if (!list.length) return emptyBox(q
+			? L('暂无匹配的封禁 IP', 'No matching blocked IPs')
+			: L('暂无封禁 IP，可手动添加或前往「订阅」启用威胁情报源', 'No blocked IPs yet — add one above or enable IP feeds in Feeds'));
 		var nowSec = Math.floor(Date.now() / 1000);
 		return list.map(function(r) {
 			var srcTxt = zrpc.stripEmoji(r.feed_name || r.source || 'manual') || 'manual', geoHtml = formatGeoHtml(r.geo, r.cc || r.country_code);
@@ -392,6 +395,7 @@ return baseclass.extend({
 			});
 		});
 		onClick('zora-g-goto-feeds', function() { self.switchSection('feeds'); });
+		onClick('zora-g-ip-goto-feeds', function() { self.switchSection('feeds'); });
 		onClick('zora-g-dom-add', function(btn) {
 			if (btn.disabled) return;
 			var d = gTrim('zora-g-dom-val'); if (!d) return;

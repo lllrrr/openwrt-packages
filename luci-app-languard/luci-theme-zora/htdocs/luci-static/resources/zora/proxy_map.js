@@ -629,9 +629,11 @@ return baseclass.extend({
 				}
 			}, o.l);
 		}));
+		var caps = (this.ov && this.ov.capabilities) || {};
+		var initEngLbl = caps.proxy_label || (en ? 'Proxy' : '代理');
 		return E('div', { 'class': 'bento-inner' }, [
 			E('div', { 'class': 'card-head' }, [
-				E('div', { 'class': 'card-head-left' }, [E('h2', { 'class': 'card-title' }, title), E('span', { 'class': 'badge-pill is-accent', id: 'zora-pm-engine-badge' }, 'Honk')]),
+				E('div', { 'class': 'card-head-left' }, [E('h2', { 'class': 'card-title' }, title), E('span', { 'class': 'badge-pill is-accent', id: 'zora-pm-engine-badge' }, initEngLbl)]),
 				E('div', { 'class': 'card-head-right' }, [modeSeg, zoomBtn])
 			]),
 			E('div', { 'class': 'bento-body zora-pm-body', id: 'zora-proxy-map-body' })

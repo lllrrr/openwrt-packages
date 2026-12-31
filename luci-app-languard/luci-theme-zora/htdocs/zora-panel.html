@@ -8,9 +8,10 @@
 			(function() {
 				try {
 					var r = document.documentElement;
+					var lsGet = function(k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
 					r.setAttribute('data-zora-core', '1');
 
-					var savedLang = localStorage.getItem('zora_lang');
+					var savedLang = lsGet('zora_lang');
 					var resolveSystemLang = function() {
 						var nav = String(navigator.language || navigator.userLanguage || '').trim();
 						return /^zh/i.test(nav) ? 'zh' : 'en';
@@ -21,23 +22,23 @@
 					r.setAttribute('data-zora-lang', resolvedLang);
 					r.lang = (resolvedLang === 'en' ? 'en' : 'zh-CN');
 
-					var wp = localStorage.getItem('zora_wallpaper');
+					var wp = lsGet('zora_wallpaper');
 					if (wp !== 'solid' && wp !== 'bing' && wp !== 'custom') wp = 'solid';
 					r.setAttribute('data-zora-wallpaper', wp);
-					var savedWpUrl = localStorage.getItem('zora_wallpaper_url');
+					var savedWpUrl = lsGet('zora_wallpaper_url');
 					if (savedWpUrl && /^(https?:\/\/|\/luci-static\/)[^\s"'()\\<>]+$/.test(savedWpUrl)) {
 						r.style.setProperty('--zora-custom-wallpaper-url', "url('" + savedWpUrl + "')");
 					}
 
-					var lsSurf = localStorage.getItem('zora_surface');
+					var lsSurf = lsGet('zora_surface');
 					r.setAttribute('data-zora-surface', (lsSurf === 'liquid') ? 'liquid' : 'flat');
 
 					/* Semantic traffic palette: apply stored preset/custom vars before first paint. */
-					var palRaw = localStorage.getItem('zora_palette') || 'default';
+					var palRaw = lsGet('zora_palette') || 'default';
 					if (palRaw !== 'default' && palRaw !== 'contrast' && palRaw !== 'colorblind' && palRaw !== 'soft' && palRaw !== 'custom') palRaw = 'default';
 					var isPalHex = function(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); };
 					var palCustom = null;
-					try { palCustom = JSON.parse(localStorage.getItem('zora_palette_custom') || 'null'); } catch (e2) { palCustom = null; }
+					try { palCustom = JSON.parse(lsGet('zora_palette_custom') || 'null'); } catch (e2) { palCustom = null; }
 					if (palRaw === 'custom') {
 						if (palCustom && isPalHex(palCustom.direct_down) && isPalHex(palCustom.proxy_down) && isPalHex(palCustom.direct_up) && isPalHex(palCustom.proxy_up)) {
 							r.style.setProperty('--direct-down', palCustom.direct_down);
@@ -51,7 +52,7 @@
 					r.setAttribute('data-zora-palette', palRaw);
 					r.setAttribute('data-zora-accent', palRaw);
 
-					var pref = localStorage.getItem('zora_theme_pref') || localStorage.getItem('zora_mode') || 'auto';
+					var pref = lsGet('zora_theme_pref') || lsGet('zora_mode') || 'auto';
 					if (pref !== 'light' && pref !== 'dark' && pref !== 'auto') pref = 'auto';
 					var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
 					var apply = function(p) {
@@ -73,7 +74,7 @@
 		</script>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 		<meta name="darkreader-lock">
-		<link rel="stylesheet" href="/luci-static/zora/cascade.css">
+		<link rel="stylesheet" href="/luci-static/zora/cascade.css?v=4.5.3">
 		<link rel="icon" href="/luci-static/zora/logo.svg" sizes="any">
 	</head>
 
@@ -162,7 +163,7 @@
 
 			<footer class="zora-footer" role="contentinfo">
 				<span class="zora-footer-meta">
-					<a id="zora-footer-ver" href="https://github.com/rheatin/zora" target="_blank" rel="noreferrer" title="Zora on GitHub">Zora 4.5.1</a>
+					<a id="zora-footer-ver" href="https://github.com/rheatin/zora" target="_blank" rel="noreferrer" title="Zora on GitHub">Zora 4.5.3</a>
 					<span class="zora-footer-sep" aria-hidden="true">·</span>
 					<span id="zora-footer-mode">Standalone Panel</span>
 					<span class="zora-footer-sep" id="zora-footer-ep-sep" aria-hidden="true" hidden>·</span>
@@ -175,6 +176,6 @@
 		<div id="zora-dock-root"></div>
 		<div id="zora-overlays-root"></div>
 
-		<script src="/luci-static/zora/standalone-shim.js" defer></script>
+		<script src="/luci-static/zora/standalone-shim.js?v=4.5.3" defer></script>
 	</body>
 </html>

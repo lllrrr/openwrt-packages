@@ -879,24 +879,30 @@ pub fn run_update(
         }
 
         write_status("installing", 80, "Installing verified files atomically", None);
-        // Pre-flight check the new zorad binary if bundled before atomic swap.
-        if let Some(bin) = bin_entry {
-            let new_bin = Path::new("/usr/sbin/zorad.new");
-            write_bytes_atomic(new_bin, &bin.data, 0o755)?;
-            let preflight = Command::new(new_bin)
-                .arg("--version")
-                .output()
-                .map_err(|e| format!("new zorad pre-flight failed: {e}"))?;
-            if !preflight.status.success() {
-                let _ = fs::remove_file(new_bin);
-                return Err("new zorad --version pre-flight exited non-zero".to_string());
-            }
-            fs::rename(new_bin, Path::new("/usr/sbin/zorad"))
-                .map_err(|e| format!("atomic swap /usr/sbin/zorad failed: {e}"))?;
+        // Fail closed if the release archive lacks the target-arch zorad binary.
+        let bin = bin_entry.ok_or_else(|| {
+            format!("release archive does not contain target binary '{arch_bin}'")
+        })?;
+        let new_bin = Path::new("/usr/sbin/zorad.new");
+        write_bytes_atomic(new_bin, &bin.data, 0o755)?;
+        let preflight = Command::new(new_bin)
+            .arg("--version")
+            .output()
+            .map_err(|e| format!("new zorad pre-flight failed: {e}"))?;
+        if !preflight.status.success() {
+            let _ = fs::remove_file(new_bin);
+            return Err("new zorad --version pre-flight exited non-zero".to_string());
         }
+        fs::rename(new_bin, Path::new("/usr/sbin/zorad"))
+            .map_err(|e| format!("atomic swap /usr/sbin/zorad failed: {e}"))?;
 
-        // Write version string and run realip-patch (never touching /etc/zora/*.json, fw4, or dnsmasq).
+        // Install frontend theme assets, ucode templates, ACLs, menus, init script, and CGI helper
+        // (strictly preserving /etc/zora/*.json, and never reloading fw4 or dnsmasq).
+        let installed_assets = install_release_assets(&entries, Path::new("/"))?;
+
+        // Write version string, clear stale LuCI index/module caches, and run realip-patch.
         write_text_atomic(&state_dir.join("version"), &format!("{ver}\n"), 0o644)?;
+        clear_luci_caches(tmp_dir);
         let _ = patch_dispatcher(Path::new(DEFAULT_DISPATCHER_PATH));
 
         write_status("restarting", 92, "Reloading Zora services", None);
@@ -911,6 +917,7 @@ pub fn run_update(
             "version": ver,
             "sha256": actual_sha,
             "entries": entries.len(),
+            "installed_assets": installed_assets,
         }))
     })();
 
@@ -919,6 +926,97 @@ pub fn run_update(
     }
     let _ = fs::remove_file(&lock_path);
     outcome
+}
+
+/// Map a release tarball entry path (with optional `zora-<ver>/` prefix) to its
+/// target root-relative destination and file mode. Preserves `/etc/zora/*.json`.
+fn map_release_asset(entry_path: &str) -> Option<(String, u32)> {
+    let trimmed = entry_path.trim_start_matches("./");
+    let rel = if let Some((_, rest)) = trimmed.split_once('/') {
+        if trimmed.starts_with("root/") || trimmed.starts_with("luci-theme-zora/") {
+            trimmed
+        } else {
+            rest
+        }
+    } else {
+        trimmed
+    };
+
+    if let Some(sub) = rel.strip_prefix("luci-theme-zora/htdocs/") {
+        if !sub.is_empty() {
+            return Some((format!("www/{sub}"), 0o644));
+        }
+    } else if let Some(sub) = rel.strip_prefix("luci-theme-zora/ucode/") {
+        if !sub.is_empty() {
+            return Some((format!("usr/share/ucode/luci/{sub}"), 0o644));
+        }
+    } else if let Some(sub) = rel.strip_prefix("luci-theme-zora/root/") {
+        if !sub.is_empty() {
+            let mode = if sub.starts_with("etc/uci-defaults/") {
+                0o755
+            } else {
+                0o644
+            };
+            return Some((sub.to_string(), mode));
+        }
+    } else if let Some(sub) = rel.strip_prefix("root/") {
+        if sub.is_empty()
+            || sub == "usr/sbin/zorad"
+            || sub == "etc/zora/version"
+            || (sub.starts_with("etc/zora/") && sub.ends_with(".json"))
+        {
+            return None;
+        }
+        let mode = if sub.starts_with("etc/init.d/")
+            || sub.starts_with("www/cgi-bin/")
+            || sub.starts_with("usr/sbin/")
+            || sub.starts_with("usr/libexec/")
+        {
+            0o755
+        } else {
+            0o644
+        };
+        return Some((sub.to_string(), mode));
+    }
+    None
+}
+
+fn ensure_dir_0755(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("mkdir {} failed: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
+    }
+    Ok(())
+}
+
+fn install_release_assets(entries: &[TarEntry], root: &Path) -> Result<usize, String> {
+    let mut count = 0usize;
+    for entry in entries {
+        let Some((dest_rel, mode)) = map_release_asset(&entry.path) else {
+            continue;
+        };
+        let dest = root.join(&dest_rel);
+        if let Some(parent) = dest.parent() {
+            ensure_dir_0755(parent)?;
+        }
+        write_bytes_atomic(&dest, &entry.data, mode)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn clear_luci_caches(tmp_dir: &Path) {
+    let _ = fs::remove_dir_all(tmp_dir.join("luci-modulecache"));
+    if let Ok(rd) = fs::read_dir(tmp_dir) {
+        for ent in rd.flatten() {
+            let name = ent.file_name();
+            if name.to_string_lossy().starts_with("luci-indexcache") {
+                let _ = fs::remove_file(ent.path());
+            }
+        }
+    }
 }
 
 fn fetch_url_or_local(url: &str, dest: &Path) -> Result<(), String> {
@@ -1104,6 +1202,57 @@ mod tests {
         .unwrap();
         assert_eq!(upd["success"], json!(true));
         assert_eq!(upd["dry_run"], json!(true));
+
+        // 6. Release asset installer deploys frontend, templates, ACLs, init, CGI with exact modes
+        // and never overwrites /etc/zora/*.json.
+        let install_root = root.join("install-root");
+        fs::create_dir_all(install_root.join("etc/zora")).unwrap();
+        fs::write(install_root.join("etc/zora/ui_prefs.json"), "{\"lang\":\"zh\"}").unwrap();
+        let pkg_entries = [
+            TarEntry {
+                path: "zora-4.5.2/luci-theme-zora/htdocs/zora-panel.html".to_string(),
+                mode: 0o600,
+                mtime: 1,
+                data: b"<html>panel</html>".to_vec(),
+            },
+            TarEntry {
+                path: "zora-4.5.2/luci-theme-zora/ucode/template/themes/zora/header.ut".to_string(),
+                mode: 0o600,
+                mtime: 1,
+                data: b"header".to_vec(),
+            },
+            TarEntry {
+                path: "zora-4.5.2/root/etc/init.d/zorad".to_string(),
+                mode: 0o644,
+                mtime: 1,
+                data: b"#!/bin/sh\n".to_vec(),
+            },
+            TarEntry {
+                path: "zora-4.5.2/root/usr/share/rpcd/acl.d/zora-core.json".to_string(),
+                mode: 0o600,
+                mtime: 1,
+                data: b"{}".to_vec(),
+            },
+            TarEntry {
+                path: "zora-4.5.2/root/etc/zora/ui_prefs.json".to_string(),
+                mode: 0o644,
+                mtime: 1,
+                data: b"{\"lang\":\"en\"}".to_vec(),
+            },
+        ];
+        let installed = install_release_assets(&pkg_entries, &install_root).unwrap();
+        assert_eq!(installed, 4);
+        assert!(install_root.join("www/zora-panel.html").is_file());
+        assert!(install_root
+            .join("usr/share/ucode/luci/template/themes/zora/header.ut")
+            .is_file());
+        assert!(install_root
+            .join("usr/share/rpcd/acl.d/zora-core.json")
+            .is_file());
+        assert_eq!(
+            fs::read_to_string(install_root.join("etc/zora/ui_prefs.json")).unwrap(),
+            "{\"lang\":\"zh\"}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

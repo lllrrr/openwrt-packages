@@ -29,21 +29,59 @@ need_cmd() {
 	}
 }
 
+# Inspect every member of a gzip tar, including concatenated gzip segments
+# used by gzip-segment .apk packages. GNU tar stops at the first tar EOF on
+# some platforms, so enumerate gzip members explicitly in Python.
 tar_has_member() {
-	tar -tzf "$1" | awk -v member="$2" '
-		{
-			path = $0;
-			sub(/^\.\//, "", path);
-			sub(/\/$/, "", path);
-			if (path == member)
-				found = 1;
-		}
-		END { exit found ? 0 : 1 }
-	'
+	python3 - "$1" "$2" <<'PY'
+import io, re, sys, tarfile, zlib
+archive, want = sys.argv[1:3]
+data = open(archive, 'rb').read()
+pos = 0
+while pos < len(data):
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    chunk = dec.decompress(data[pos:])
+    consumed = len(data) - pos - len(dec.unused_data)
+    if consumed <= 0:
+        break
+    pos += consumed
+    try:
+        with tarfile.open(fileobj=io.BytesIO(chunk), mode='r:') as tf:
+            for m in tf.getmembers():
+                name = re.sub(r'^\./', '', m.name).rstrip('/')
+                if name == want:
+                    sys.exit(0)
+    except tarfile.TarError:
+        pass
+sys.exit(1)
+PY
 }
 
 tar_member_contains() {
-	tar -xOzf "$1" "$2" 2>/dev/null | grep -q "$3"
+	python3 - "$1" "$2" "$3" <<'PY'
+import io, re, sys, tarfile, zlib
+archive, want, pat = sys.argv[1:4]
+data = open(archive, 'rb').read()
+pos = 0
+while pos < len(data):
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    chunk = dec.decompress(data[pos:])
+    consumed = len(data) - pos - len(dec.unused_data)
+    if consumed <= 0:
+        break
+    pos += consumed
+    try:
+        with tarfile.open(fileobj=io.BytesIO(chunk), mode='r:') as tf:
+            for m in tf.getmembers():
+                name = re.sub(r'^\./', '', m.name).rstrip('/')
+                if name == want and m.isfile():
+                    body = tf.extractfile(m).read().decode('utf-8', 'replace')
+                    if re.search(pat, body, re.M):
+                        sys.exit(0)
+    except tarfile.TarError:
+        pass
+sys.exit(1)
+PY
 }
 
 ar_has_member() {
@@ -51,7 +89,34 @@ ar_has_member() {
 }
 
 apk_data_has_checksum() {
-	gzip -dc "$1" | grep -q 'APK-TOOLS.checksum.SHA1='
+	tmp="$(mktemp "${TMPDIR:-/tmp}/oxidns-apk-data.XXXXXX")" || return 1
+	gzip -dc "$1" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+	hits="$(grep -c 'APK-TOOLS.checksum.SHA1=' "$tmp" 2>/dev/null || true)"
+	rm -f "$tmp"
+	[ "${hits:-0}" -ge 1 ]
+}
+
+# For gzip-segment apks, verify .PKGINFO's datahash against the actual data
+# segment bytes. Native ADB apks are built by apk mkpkg, which emits datahash.
+apk_datahash_matches() {
+	apk="$1"
+	if [ "$(head -c 4 "$apk" 2>/dev/null)" = 'ADBd' ]; then
+		return 0
+	fi
+	python3 - "$apk" <<'PY'
+import hashlib, subprocess, sys, zlib
+data = open(sys.argv[1], 'rb').read()
+expected = subprocess.check_output(
+    ['tar', '-xOzf', sys.argv[1], '.PKGINFO'], text=True)
+expected = next((line.split('=', 1)[1].strip()
+                 for line in expected.splitlines()
+                 if line.startswith('datahash = ')), '')
+assert expected, 'missing datahash'
+dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+dec.decompress(data)
+actual = hashlib.sha256(data[len(data) - len(dec.unused_data):]).hexdigest()
+assert actual == expected, (actual, expected)
+PY
 }
 
 tar_nested_has_member() {
@@ -139,6 +204,7 @@ tar_nested_from_ar "$OUT_DIR/${I18N_BASE}.ipk" control.tar.gz postinst
 tar_has_member "$OUT_DIR/${PKG_BASE}.apk" .PKGINFO
 tar_member_contains "$OUT_DIR/${PKG_BASE}.apk" .PKGINFO '^arch = noarch$'
 tar_member_contains "$OUT_DIR/${PKG_BASE}.apk" .PKGINFO '^datahash = [0-9a-f][0-9a-f]*$'
+apk_datahash_matches "$OUT_DIR/${PKG_BASE}.apk"
 apk_data_has_checksum "$OUT_DIR/${PKG_BASE}.apk"
 tar_has_member "$OUT_DIR/${PKG_BASE}.apk" etc
 tar_has_member "$OUT_DIR/${PKG_BASE}.apk" etc/config
@@ -153,6 +219,7 @@ tar_has_member "$OUT_DIR/${PKG_BASE}.apk" .post-deinstall
 tar_has_member "$OUT_DIR/${I18N_BASE}.apk" .PKGINFO
 tar_member_contains "$OUT_DIR/${I18N_BASE}.apk" .PKGINFO '^arch = noarch$'
 tar_member_contains "$OUT_DIR/${I18N_BASE}.apk" .PKGINFO '^datahash = [0-9a-f][0-9a-f]*$'
+apk_datahash_matches "$OUT_DIR/${I18N_BASE}.apk"
 apk_data_has_checksum "$OUT_DIR/${I18N_BASE}.apk"
 tar_has_member "$OUT_DIR/${I18N_BASE}.apk" usr/lib/lua/luci/i18n
 tar_has_member "$OUT_DIR/${I18N_BASE}.apk" usr/lib/lua/luci/i18n/oxidns.zh-cn.lmo

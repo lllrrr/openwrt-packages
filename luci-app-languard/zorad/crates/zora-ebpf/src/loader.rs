@@ -167,13 +167,21 @@ pub fn is_forbidden_interface(iface: &str) -> bool {
     if name.is_empty() || name.contains('/') || name.contains("..") {
         return true;
     }
-    name == "lo"
-        || name == "pppoe-wan"
-        || name.starts_with("pppoe-")
-        || name.starts_with("ifb-")
-        || name.starts_with("dae")
-        || name.starts_with("sit")
-        || name.starts_with("teql")
+    let lower = name.to_ascii_lowercase();
+    lower == "lo"
+        || lower == "pppoe-wan"
+        || lower.starts_with("pppoe-")
+        || lower.starts_with("ifb-")
+        || lower.starts_with("dae")
+        || lower.starts_with("sit")
+        || lower.starts_with("teql")
+        || lower.starts_with("utun")
+        || lower.starts_with("meta")
+        || lower.starts_with("mihomo")
+        || lower.starts_with("clash")
+        || lower.starts_with("tun")
+        || lower.starts_with("singtun")
+        || lower.starts_with("openclash")
 }
 
 /// Inspect `<sys_net_dir>/<iface>` to enforce the hard safety filter, bridge-slave
@@ -416,6 +424,12 @@ struct DnsCache {
     entries: HashMap<String, DnsSample>,
 }
 
+/// Returns true for RFC 2544 benchmark / Clash & sing-box Fake-IPv4 range (`198.18.0.0/15`).
+fn is_fake_ip_v4(ip: &Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    a == 198 && (b == 18 || b == 19)
+}
+
 impl DnsCache {
     fn new(max_entries: usize, ttl_secs: u64) -> Self {
         Self {
@@ -441,7 +455,7 @@ impl DnsCache {
         for ip in parsed
             .ipv4
             .iter()
-            .filter(|ip| !ip.is_unspecified())
+            .filter(|ip| !ip.is_unspecified() && !is_fake_ip_v4(ip))
             .map(ToString::to_string)
             .chain(
                 parsed
@@ -481,11 +495,10 @@ impl DnsCache {
         if sample.ip.is_empty() || sample.host.is_empty() {
             return;
         }
-        if sample
-            .ip
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_unspecified())
-        {
+        if sample.ip.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+            std::net::IpAddr::V4(v4) => v4.is_unspecified() || is_fake_ip_v4(&v4),
+            std::net::IpAddr::V6(v6) => v6.is_unspecified(),
+        }) {
             return;
         }
         if now.saturating_sub(sample.ts) > self.ttl_secs {
@@ -1142,7 +1155,29 @@ mod tests {
         assert!(is_forbidden_interface(""));
         assert!(is_forbidden_interface("../etc"));
 
+        // Proxy TUN devices must never receive TCX attachments (case-insensitive).
+        for iface in [
+            "utun",
+            "utun0",
+            "Meta",
+            "meta",
+            "meta0",
+            "mihomo",
+            "mihomo0",
+            "clash0",
+            "tun0",
+            "singtun0",
+            "openclash",
+            "openclash0",
+        ] {
+            assert!(
+                is_forbidden_interface(iface),
+                "expected proxy TUN interface '{iface}' to be forbidden"
+            );
+        }
+
         assert!(!is_forbidden_interface("br-lan"));
+        assert!(!is_forbidden_interface("br-lan.1"));
         assert!(!is_forbidden_interface("wg0"));
         assert!(!is_forbidden_interface("wg-home"));
         assert!(!is_forbidden_interface("eth0"));
@@ -1590,6 +1625,34 @@ config interface 'wan2'
             101,
         );
         assert!(cache.lookup("0.0.0.0", 101).is_none());
+
+        // RFC 2544 Fake-IP range (198.18.0.0/15) must never pollute DNS cache.
+        let fake_parsed = DnsParsed {
+            txid: 8,
+            qname: "www.google.com".to_string(),
+            cnames: vec![],
+            ipv4: vec![
+                Ipv4Addr::new(198, 18, 0, 12),
+                Ipv4Addr::new(198, 19, 255, 254),
+                Ipv4Addr::new(142, 250, 1, 1),
+            ],
+            ipv6: vec![],
+        };
+        cache.insert_parsed(9, &fake_parsed, 102);
+        assert!(cache.lookup("198.18.0.12", 102).is_none());
+        assert!(cache.lookup("198.19.255.254", 102).is_none());
+        assert!(cache.lookup("142.250.1.1", 102).is_some());
+        cache.insert_sample(
+            DnsSample {
+                ip: "198.18.1.5".to_string(),
+                host: "fake.example.com".to_string(),
+                cnames: vec![],
+                ts: 103,
+                ifindex: 9,
+            },
+            103,
+        );
+        assert!(cache.lookup("198.18.1.5", 103).is_none());
     }
 
     #[cfg(target_os = "linux")]

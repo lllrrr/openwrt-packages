@@ -152,7 +152,7 @@ return baseclass.extend({
 			if (self._destroyed || self.section !== 'system') return;
 			if (res[3] && typeof res[3] === 'object') self.caps = res[3];
 			self.sysData = {
-				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '4.5.1' },
+				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '4.5.3' },
 				selfcheck: res[0] || {},
 				storage: res[1] || null,
 				featuresData: res[2] || {},
@@ -182,8 +182,18 @@ return baseclass.extend({
 			return Promise.resolve();
 		}
 		if (btn) btn.disabled = true;
-		return zrpc.callDoctor().then(function(res) {
+		var capJob = (typeof zrpc.callCapabilities === 'function') ? safeCall(zrpc.callCapabilities()) : Promise.resolve(null);
+		return Promise.all([zrpc.callDoctor(), capJob]).then(function(pair) {
 			if (self._destroyed || self.section !== 'system') return;
+			var res = pair[0], cap = pair[1];
+			if (cap && typeof cap === 'object' && Object.keys(cap).length) {
+				self.caps = cap;
+				var ov = self.ov || (self.opts && self.opts.ov);
+				if (ov) {
+					ov.capabilities = cap;
+					if (typeof ov._applyLiveCapabilities === 'function') ov._applyLiveCapabilities(cap);
+				}
+			}
 			if (self.sysData) self.sysData.doctor = res || {};
 			self.paintPreservingScroll(true, function() { self.paintSystem(); });
 		}).catch(function(e) {
@@ -648,7 +658,7 @@ return baseclass.extend({
 		var s = this.sysData || {};
 		var upd = s.update || {};
 		var updBadge = this.renderUpdateStatusBadge(upd);
-		var curVer = upd.current || this.currentVersion || '4.5.1';
+		var curVer = upd.current || this.currentVersion || '4.5.3';
 		var canUpdate = !!(upd.has_update && upd.latest);
 		var updBody = (typeof upd.body === 'string') ? upd.body.trim() : '';
 		var notesVer = String(upd.latest || curVer).replace(/^[vV]/, '');
@@ -1763,14 +1773,17 @@ return baseclass.extend({
 				var diskTsTyp = archiveDays > 0 ? (perDayTyp * archiveDays) : 0;
 				var diskTsPeak = archiveDays > 0 ? (perDayPeak * archiveDays) : 0;
 
-				var ramTotal = Math.max(0.5, genRam + ram2sTyp + ramAggTyp);
-				var ramPeak = Math.max(0.5, genRamPeak + ram2sPeak + ramAggPeak);
+				var procBaseRam = 8.5; // zorad static musl idle VmRSS (~8.1-8.9 MiB measured on VM 200)
+				var ram2sLive = has1s ? (ram2sTyp * 2) : ram2sTyp;
+				var ramTotal = Math.max(0.5, procBaseRam + genRam + ram2sLive + ramAggTyp);
+				var ramPeak = Math.max(0.5, procBaseRam + genRamPeak + ram2sPeak + ramAggPeak);
 				var diskTotal = Math.max(0, genFlash + diskTsTyp);
 				var diskPeak = Math.max(0, genFlash + (isTiny ? 0 : logsDbWal) + diskTsPeak);
 				return {
+					procBaseRam: procBaseRam,
 					genRam: genRam, genRamPeak: genRamPeak,
 					histRam: histRam, logsRam: logsRam,
-					ram2s: ram2sTyp, ram2sTyp: ram2sTyp, ram2sPeak: ram2sPeak,
+					ram2s: ram2sTyp, ram2sTyp: ram2sTyp, ram2sLive: ram2sLive, ram2sPeak: ram2sPeak,
 					ramAgg: ramAggTyp, ramAggTyp: ramAggTyp, ramAggPeak: ramAggPeak,
 					ramTotal: ramTotal, ramPeak: ramPeak,
 					genDisk: genFlash, genFlash: genFlash,
@@ -1889,7 +1902,7 @@ return baseclass.extend({
 				var ramSubEl = document.getElementById('zora-ts-calc-ram-sub');
 				var ramDeltaEl = document.getElementById('zora-ts-calc-ram-delta');
 				if (ramValEl) ramValEl.textContent = '~' + fmtEstMb(est.ramTotal);
-				if (ramSubEl) ramSubEl.textContent = zi18n.t('st.ts_calc_ram_split', { gen: fmtEstMb(est.genRam), m2s: fmtEstMb(est.ram2s), agg: fmtEstMb(est.ramAgg), peak: fmtEstMb(est.ramPeak) });
+				if (ramSubEl) ramSubEl.textContent = zi18n.t('st.ts_calc_ram_split', { proc: fmtEstMb(est.procBaseRam), gen: fmtEstMb(est.genRam), m2s: fmtEstMb(est.ram2sLive), agg: fmtEstMb(est.ramAgg), peak: fmtEstMb(est.ramPeak) });
 				applyDeltaBadge(ramDeltaEl, est.ramTotal - base.ramTotal);
 				var routerRamMb = getRouterRamMb();
 				if (routerRamMb > 0) {

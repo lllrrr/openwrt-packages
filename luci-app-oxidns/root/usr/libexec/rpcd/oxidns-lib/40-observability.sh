@@ -775,6 +775,7 @@ valid_bootstrap_addr() {
 valid_outbound_name() {
 	von_name="$1"
 	[ -n "$von_name" ] || return 1
+	case "$von_name" in -*) return 1 ;; esac
 	[ "${#von_name}" -le 32 ] || return 1
 	case "$von_name" in
 		*[!A-Za-z0-9_-]*) return 1 ;;
@@ -946,8 +947,11 @@ core_probe_full_one() {
 	# error without having to mirror the report schema in shell.
 	if [ "$cpa_fatal" = "0" ] && [ -s "$cf_tmp" ]; then
 		cf_report="$(cat "$cf_tmp" 2>/dev/null | tr -d '\r')"
+		# Only pass through a JSON object/array from the core CLI; a truncated
+		# or plain-text stdout must not corrupt our RPC response.
 		case "$cf_report" in
-			''|'null') cf_report="null" ;;
+			'{'*|'['*) : ;;
+			*) cf_report="null" ;;
 		esac
 	fi
 	rm -f "$cf_tmp" "$cf_tmp.err" 2>/dev/null || true
@@ -1138,7 +1142,6 @@ metrics_core_http() {
 	set -- "$@" -o "$MCH_OUT" -w '%{http_code}'
 	MCH_CODE="$(curl "$@" "$MCH_BASE$MCH_URL_PATH" 2>/dev/null || true)"
 	rm -f "$MCH_AUTH" "$MCH_BODY_FILE"
-	trap - EXIT HUP INT TERM
 
 	MCH_OK=0
 	for MCH_C in $MCH_ALLOW; do
@@ -1418,6 +1421,10 @@ emit_plugin_api() {
 					if [ -n "$PA_IDS_RAW" ]; then
 						PA_ID_LIST=""
 						PA_ID_COUNT=0
+						case "$PA_IDS_RAW" in
+							''|[0-9,]*) ;;
+							*) json_error "invalid_ids" "ids must be a comma-separated list of numeric ids"; return 1 ;;
+						esac
 						OLDIFS="$IFS"; IFS=','
 						for PA_ID_PART in $PA_IDS_RAW; do
 							IFS="$OLDIFS"

@@ -38,7 +38,7 @@ Two supported build paths must keep working:
 
 - `htdocs/luci-static/resources/view/oxidns/`: LuCI JavaScript pages (including `hijack.js`, `cmeditor.js`).
 - `htdocs/luci-static/resources/oxidns-ace/`: vendored BSD-3-Clause Ace prebuilt assets (no build step).
-- `root/usr/libexec/rpcd/luci.oxidns`: rpcd shell backend.
+- `root/usr/libexec/rpcd/luci.oxidns`: rpcd shell backend loader; the domain implementations live in `root/usr/libexec/rpcd/oxidns-lib/*.sh` and are sourced before dispatch.
 - `root/usr/share/luci/menu.d/luci-app-oxidns.json`: LuCI menu entries.
 - `root/usr/share/rpcd/acl.d/luci-app-oxidns.json`: rpcd ACL.
 - `root/usr/share/oxidns/`: target mapping and default prewarm list.
@@ -51,7 +51,7 @@ Two supported build paths must keep working:
   or with no argument plus `OPENWRT_DIR=<build tree>` to locate the rootfs itself
   (`staging_dir/target-*/root-*`, else `bin/targets/*/*/rootfs.tar.gz`). Exit code 2
   means no rootfs was available, 1 means an assertion failed, 0 means it passed.
-- `.github/workflows/ci.yml`: pull-request/push checks; `.github/workflows/release.yml`: version-tag packages.
+- `.github/workflows/ci.yml`: pull-request/push checks; `.github/workflows/standalone-release.yml`: version-tag releases; `.github/workflows/release.yml`: manual single-lineage publication.
 
 ## Common Validation
 
@@ -60,7 +60,7 @@ Use Node.js 22 locally. The scripts derive the package version from the root `Ma
 ```sh
 scripts/check.sh
 scripts/integration-check.sh
-scripts/release-check.sh 0.5.9 /tmp/luci-app-oxidns-release-check
+scripts/release-check.sh 0.5.18 /tmp/luci-app-oxidns-release-check
 ```
 
 CI runs `scripts/check.sh`, `scripts/integration-check.sh` and `scripts/release-check.sh`, and asserts that version strings in the Makefiles, README examples and workflows agree.

@@ -2099,3 +2099,21 @@ msgstr ""
 
 msgid "OxiDNS restarted; the new settings are now active."
 msgstr ""
+
+msgid "Core uploads are disabled; enable them in Settings and grant the upload ACL groups."
+msgstr ""
+
+msgid "The uploaded core does not match this device architecture or pinned checksum."
+msgstr ""
+
+msgid "The uploaded core is not a valid OxiDNS ELF binary."
+msgstr ""
+
+msgid "The uploaded core path is not allowed."
+msgstr ""
+
+msgid "The uploaded archive contains unsafe paths or file types."
+msgstr ""
+
+msgid "Managing WebUI credentials requires the luci-app-oxidns-credentials ACL group."
+msgstr ""

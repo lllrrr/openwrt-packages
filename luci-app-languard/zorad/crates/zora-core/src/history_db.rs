@@ -155,13 +155,6 @@ CREATE TABLE IF NOT EXISTS presence_events (
     inferred INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_presence_events_ts ON presence_events(ts DESC);
-DELETE FROM presence_events
- WHERE id NOT IN (
-   SELECT MIN(id) FROM presence_events
-   GROUP BY ts, kind, mac, ip, name, vendor, duration_s, inferred
- );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_presence_events_uniq
-  ON presence_events(ts, kind, mac, ip, name, vendor, duration_s, inferred);
 CREATE TABLE IF NOT EXISTS device_aliases (
     alias_key TEXT PRIMARY KEY,
     src_id TEXT NOT NULL,
@@ -250,6 +243,12 @@ impl HistoryDb {
     }
 
     pub(crate) fn open_writable_with_cache(path: &Path, cache_kb: i32) -> Result<Self, String> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("create history.db dir failed: {e}"))?;
+            }
+        }
         if path.exists() {
             match quick_check_existing(path) {
                 QuickCheckOutcome::Ok => {}
@@ -286,6 +285,27 @@ impl HistoryDb {
             .map_err(|e| format!("history.db pragmas failed: {e}"))?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("history.db schema failed: {e}"))?;
+        // Run the presence_events dedupe migration strictly once when the unique index
+        // does not exist yet, avoiding a full-table scan on every cold boot.
+        let has_presence_uniq: bool = conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_presence_events_uniq' LIMIT 1",
+                [],
+                |_| Ok(true),
+            )
+            .unwrap_or(false);
+        if !has_presence_uniq {
+            conn.execute_batch(
+                "DELETE FROM presence_events
+                  WHERE id NOT IN (
+                    SELECT MIN(id) FROM presence_events
+                    GROUP BY ts, kind, mac, ip, name, vendor, duration_s, inferred
+                  );
+                 CREATE UNIQUE INDEX IF NOT EXISTS idx_presence_events_uniq
+                   ON presence_events(ts, kind, mac, ip, name, vendor, duration_s, inferred);",
+            )
+            .map_err(|e| format!("history.db presence_events unique index failed: {e}"))?;
+        }
         conn.execute(
             "INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?1)",
             params![SCHEMA_VERSION],

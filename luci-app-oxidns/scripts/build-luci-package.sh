@@ -150,15 +150,21 @@ validate_tar_archive() {
 		printf 'ERROR: %s archive contains absolute, traversal or link paths\n' "$label" >&2
 		return 1
 	fi
-	# The first character of tar -tv output is the entry type: '-' file, 'd'
-	# directory. Everything else (l/h symlink, b/c device, p FIFO, s socket)
-	# is rejected, including inside the embedded core bundle.
+	# Only regular files and directories are allowed; reject links, devices,
+	# FIFOs, sockets and setuid/setgid/sticky bits, and bound total size.
 	if awk '
-		/^[-d]/ { next }
-		NF { bad = 1 }
+		{
+			m = $1
+			if (m !~ /^[-d][-rwx]{9}$/ || m ~ /[sSStT]/) bad = 1
+			size = 0
+			for (i = 2; i <= NF; i++)
+				if ($i ~ /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/) { size = $(i - 1); break }
+			if (size !~ /^[0-9]+$/) bad = 1
+			else { total += size; if (total > 268435456) bad = 1 }
+		}
 		END { exit bad ? 0 : 1 }
 	' "$verbose"; then
-		printf 'ERROR: %s archive contains links, devices or special files\n' "$label" >&2
+		printf 'ERROR: %s archive contains links, devices, special modes or oversized entries\n' "$label" >&2
 		return 1
 	fi
 }
@@ -170,8 +176,14 @@ if [ -n "$CORE_ARCHIVE" ]; then
 	fi
 	verify_archive_checksum "$CORE_ARCHIVE" "$CORE_SHA256" "core"
 	validate_tar_archive "$CORE_ARCHIVE" "core"
-	if ! tar -tzf "$CORE_ARCHIVE" 2>/dev/null | grep -qx 'oxidns'; then
-		printf 'core archive does not look like an OxiDNS release bundle (missing oxidns entry)\n' >&2
+	core_members="$TMP_DIR/core.members"
+	tar -tzf "$CORE_ARCHIVE" 2>/dev/null | sed 's#/$##' | LC_ALL=C sort -u > "$core_members"
+	if ! grep -qx 'oxidns' "$core_members"; then
+		printf 'core archive does not look like an OxiDNS release bundle (missing oxidns)\n' >&2
+		exit 1
+	fi
+	if awk '{ p=$0; if (p !~ /^(oxidns|config\.yaml|LICENSE|webui(\/.*)?)$/) bad=1 } END { exit bad?0:1 }' "$core_members"; then
+		printf 'core archive contains unexpected members\n' >&2
 		exit 1
 	fi
 fi
@@ -255,9 +267,8 @@ create_ipk() {
 	rm -rf "$ipk_dir"
 	mkdir -p "$ipk_dir"
 	printf '2.0\n' > "$ipk_dir/debian-binary"
-	cp "$ipk_data_tar" "$ipk_dir/data.tar.gz"
-	cp "$ipk_control_tar" "$ipk_dir/control.tar.gz"
-	normalize_tree "$ipk_dir"
+	# debian-binary is the only file needed from this directory; the control
+	# and data tarballs are passed directly to the ar writer.
 	# ipk is an ar archive (debian-binary + control/data tarballs), matching
 	# OpenWrt's opkg/ipkg tools.
 	node scripts/write-ar-archive.mjs "$ipk_out" \
@@ -357,10 +368,10 @@ if [ -f "$BUNDLE" ] && [ ! -x /etc/oxidns/core/oxidns ]; then
 	# the device before unpacking as root. Refuse absolute/parent paths and
 	# anything that is not a regular file or directory (links/devices).
 	BUNDLE_SAFE=1
-	if tar -tzf "$BUNDLE" 2>/dev/null | grep -qE '^/|(^|/)\.\.(/|$)'; then
+	if tar -tzf "$BUNDLE" 2>/dev/null | grep -qE '^/|(^|/)\.\.(/|$)|\\'; then
 		BUNDLE_SAFE=0
 	fi
-	if tar -tvzf "$BUNDLE" 2>/dev/null | awk 'BEGIN { bad = 0 } { t = substr($0, 1, 1); if (t != "-" && t != "d") bad = 1 } END { exit bad ? 0 : 1 }'; then
+	if tar -tvzf "$BUNDLE" 2>/dev/null | awk 'BEGIN { bad = 0 } { m = $1; if (m !~ /^[-d][-rwx]{9}$/ || m ~ /[sSStT]/) bad = 1; size = 0; for (i = 2; i <= NF; i++) if ($i ~ /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/) { size = $(i - 1); break } if (size !~ /^[0-9]+$/) bad = 1; else { total += size; if (total > 268435456) bad = 1 } } END { exit bad ? 0 : 1 }'; then
 		BUNDLE_SAFE=0
 	fi
 	[ "$BUNDLE_SAFE" = 1 ] || logger -t oxidns "embedded core bundle rejected by device-side archive check" 2>/dev/null || true
@@ -390,8 +401,8 @@ EOF
 	chmod 755 "$out"
 }
 
-# Uninstall must not re-add sysupgrade entries, re-unpack the bundle or
-# recreate any links; it only clears LuCI caches and restarts rpcd.
+# Uninstall clears system-level registrations created by postinst while keeping
+# operator data under /etc/oxidns and /var/lib/oxidns for reinstall.
 write_postrm_script() {
 	out="$1"
 	cat > "$out" <<'EOF'
@@ -401,6 +412,14 @@ write_postrm_script() {
 [ -d /proc/1 ] || exit 0
 rm -f /tmp/luci-indexcache* 2>/dev/null || true
 rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
+if [ -f /etc/sysupgrade.conf ]; then
+	KEEP_TMP="$(mktemp /tmp/oxidns-sysupgrade.XXXXXX 2>/dev/null)" || KEEP_TMP=""
+	if [ -n "$KEEP_TMP" ]; then
+		awk '$0 != "/etc/oxidns/config.yaml" && $0 != "/etc/oxidns/prewarm.txt" && $0 != "/etc/oxidns/rules" && $0 != "/etc/oxidns/api-auth.env" && $0 != "/etc/oxidns/core" && $0 != "/etc/oxidns/webui-backup" && $0 != "/etc/oxidns/webui-backup.prev" && $0 != "/etc/oxidns/.init-script.sha256" && $0 != "/etc/config/oxidns"' 			/etc/sysupgrade.conf > "$KEEP_TMP" &&
+			mv -f "$KEEP_TMP" /etc/sysupgrade.conf || rm -f "$KEEP_TMP"
+	fi
+fi
+rm -f /lib/upgrade/keep.d/luci-app-oxidns /etc/oxidns/.init-script.sha256 2>/dev/null || true
 if [ -x /etc/init.d/rpcd ]; then
 	/etc/init.d/rpcd restart >/dev/null 2>&1 || true
 fi

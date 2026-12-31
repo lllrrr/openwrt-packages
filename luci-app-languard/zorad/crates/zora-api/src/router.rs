@@ -199,11 +199,16 @@ pub fn build_router(state: Arc<ApiState>, web_dir: Option<PathBuf>) -> Router {
         .with_state(Arc::clone(&state));
 
     if let Some(dir) = web_dir {
-        if should_serve_panel_index(&dir) {
-            let panel_html = dir.join("zora-panel.html");
-            app = app.route("/", get(move || panel_index_handler(panel_html.clone())));
+        if dir == Path::new("/www") || should_serve_panel_index(&dir) {
+            let panel_dir = dir.clone();
+            app = app.route("/", get(move || panel_root_handler(panel_dir.clone())));
         }
-        app = app.fallback_service(ServeDir::new(dir));
+        // Never expose CGI script sources (e.g. /www/cgi-bin/luci, /www/cgi-bin/zora-upload)
+        // when serving static web assets from /www on :9530.
+        app = app
+            .route("/cgi-bin", axum::routing::any(static_not_found))
+            .route("/cgi-bin/{*path}", axum::routing::any(static_not_found))
+            .fallback_service(ServeDir::new(dir));
     }
 
     app.layer(middleware::from_fn_with_state(state, cors_middleware))
@@ -362,6 +367,22 @@ fn should_serve_panel_index(dir: &Path) -> bool {
         dir.join("zora-panel.html").is_file(),
         dir.join("index.html").is_file(),
     )
+}
+
+async fn static_not_found() -> Response {
+    StatusCode::NOT_FOUND.into_response()
+}
+
+async fn panel_root_handler(dir: PathBuf) -> Response {
+    let panel_path = dir.join("zora-panel.html");
+    if panel_path.is_file() {
+        return panel_index_handler(panel_path).await;
+    }
+    let index_path = dir.join("index.html");
+    if index_path.is_file() {
+        return panel_index_handler(index_path).await;
+    }
+    StatusCode::NOT_FOUND.into_response()
 }
 
 async fn panel_index_handler(panel_path: PathBuf) -> Response {

@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-oxidns
 # PKG_VERSION is the single user-visible semver for this project.
 # It must match the newest entry in CHANGELOG.md and the vX.Y.Z release tag.
-PKG_VERSION:=0.5.9
+PKG_VERSION:=0.5.18
 # PKG_RELEASE is the OpenWrt package revision within that semver; it increments
 # only for packaging fixes, never for a new user-facing version.
 # Domain rules come from the daily-refreshed geo data (core download executor),
@@ -119,7 +119,7 @@ rm -rf /tmp/luci-modulecache/* 2>/dev/null || true
 if [ -f /etc/sysupgrade.conf ]; then
 	KEEP_TMP="$$(mktemp /tmp/oxidns-sysupgrade.XXXXXX 2>/dev/null)" || KEEP_TMP=""
 	if [ -n "$$KEEP_TMP" ]; then
-		awk '$$0 != "/etc/oxidns/config.yaml" && $$0 != "/etc/oxidns/prewarm.txt" && $$0 != "/etc/oxidns/rules" && $$0 != "/etc/oxidns/api-auth.env" && $$0 != "/etc/oxidns/core" && $$0 != "/etc/oxidns/.init-script.sha256" && $$0 != "/etc/config/oxidns"' \
+		awk '$$0 != "/etc/oxidns/config.yaml" && $$0 != "/etc/oxidns/prewarm.txt" && $$0 != "/etc/oxidns/rules" && $$0 != "/etc/oxidns/api-auth.env" && $$0 != "/etc/oxidns/core" && $$0 != "/etc/oxidns/webui-backup" && $$0 != "/etc/oxidns/webui-backup.prev" && $$0 != "/etc/oxidns/.init-script.sha256" && $$0 != "/etc/config/oxidns"' \
 			/etc/sysupgrade.conf > "$$KEEP_TMP" &&
 			mv -f "$$KEEP_TMP" /etc/sysupgrade.conf || rm -f "$$KEEP_TMP"
 	fi

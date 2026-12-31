@@ -7,8 +7,8 @@
 	import { getuid, getspnam } from 'luci.core';
 	import * as fs from 'fs';
 
-	const boardinfo = ubus.call('system', 'board');
-	const req_key = join('-', ctx.dispatch_path ?? ctx.request_path);
+	const boardinfo = ubus.call('system', 'board') ?? {};
+	const req_key = join('-', ctx.dispatch_path ?? ctx.request_path ?? []);
 	let has_zora_core = false;
 	try {
 		has_zora_core = !!fs.access('/usr/sbin/zorad');
@@ -21,6 +21,12 @@
 	let srv_bing_url = '';
 	let srv_lang = 'auto';
 	let srv_surface = 'flat';
+	let luci_lang_pref = 'auto';
+	try {
+		const ul = ubus.call('uci', 'get', { config: 'luci', section: 'main', option: 'lang' });
+		if (type(ul?.value) == 'string' && length(trim(ul.value)) > 0)
+			luci_lang_pref = trim(ul.value);
+	} catch (e) {}
 	try {
 		const pr = fs.readfile('/etc/zora/ui_prefs.json');
 		if (pr) {
@@ -44,20 +50,20 @@
 				srv_wp_url = `/luci-static/zora/custom-wallpaper.jpg?t=${cst.mtime ?? 1}`;
 		} catch (e) {}
 	}
-	let css_v = '4.5.1';
-	let zora_build = '4.5.1';
+	let css_v = '4.5.3';
+	let zora_build = '4.5.3';
 	try {
 		const cst_css = fs.stat('/www/luci-static/zora/cascade.css');
 		const cst_menu = fs.stat('/www/luci-static/resources/menu-zora.js');
 		const cst_rpc = fs.stat('/www/luci-static/resources/zora/rpc.js');
-		if (cst_css && cst_css.mtime) css_v = '4.5.1-' + cst_css.mtime;
+		if (cst_css && cst_css.mtime) css_v = '4.5.3-' + cst_css.mtime;
 		const max_mt_css = cst_css?.mtime ?? 0;
 		const max_mt_menu = cst_menu?.mtime ?? 0;
 		const max_mt_rpc = cst_rpc?.mtime ?? 0;
 		let max_mt = max_mt_css;
 		if (max_mt_menu > max_mt) max_mt = max_mt_menu;
 		if (max_mt_rpc > max_mt) max_mt = max_mt_rpc;
-		if (max_mt > 0) zora_build = '4.5.1-' + max_mt;
+		if (max_mt > 0) zora_build = '4.5.3-' + max_mt;
 	} catch (e) {}
 	try {
 		const br = fs.readfile('/etc/zora/bing.json');
@@ -76,7 +82,7 @@
 -%}
 
 <!DOCTYPE html>
-<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-core="{{ has_zora_core ? '1' : '0' }}" data-zora-build="{{ zora_build }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="{{ srv_lang }}" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}" data-zora-surface="{{ srv_surface }}" data-zora-palette="default" data-zora-accent="default"{% if (wp_inline_style): %} style="{{ wp_inline_style }}"{% endif %}>
+<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-luci-lang-pref="{{ luci_lang_pref }}" data-zora-core="{{ has_zora_core ? '1' : '0' }}" data-zora-build="{{ zora_build }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="{{ srv_lang }}" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}" data-zora-surface="{{ srv_surface }}" data-zora-palette="default" data-zora-accent="default"{% if (wp_inline_style): %} style="{{ entityencode(wp_inline_style, true) }}"{% endif %}>
 	<head>
 		<meta charset="utf-8">
 		<title>{{ entityencode(striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`), true) }}</title>
@@ -85,17 +91,26 @@
 			(function() {
 				try {
 					var r = document.documentElement;
+					var lsGet = function(k) { try { return localStorage.getItem(k); } catch (e) { return null; } };
+					var lsSet = function(k, v) { try { localStorage.setItem(k, v); } catch (e) {} };
 					var luciLang = String(r.getAttribute('data-luci-lang') || '').trim();
-					var lastLuciLang = localStorage.getItem('zora_last_luci_lang') || '';
-					var savedLang = localStorage.getItem('zora_lang');
-					var savedLangTs = Number(localStorage.getItem('zora_lang_ts') || '0') || 0;
-					var isFreshZoraChoice = savedLangTs > 0 && (Date.now() - savedLangTs) < 60000;
+					var luciPrefRaw = String(r.getAttribute('data-luci-lang-pref') || '').trim().toLowerCase();
+					var luciPrefNorm = (luciPrefRaw && luciPrefRaw !== 'auto') ? (/^zh/i.test(luciPrefRaw) ? 'zh' : 'en') : 'auto';
+					var lastLuciPref = lsGet('zora_last_luci_pref') || '';
+					var savedLang = lsGet('zora_lang');
+					var savedLangTs = Number(lsGet('zora_lang_ts') || '0') || 0;
+					// Only guard briefly while an in-flight Zora -> uci.commit write completes.
+					var isFreshZoraChoice = savedLangTs > 0 && (Date.now() - savedLangTs) < 5000;
+					if (!isFreshZoraChoice && lastLuciPref && lastLuciPref !== luciPrefNorm) {
+						savedLang = luciPrefNorm;
+						lsSet('zora_lang', savedLang);
+					} else if (!savedLang && !lastLuciPref && luciPrefNorm !== 'auto') {
+						savedLang = luciPrefNorm;
+						lsSet('zora_lang', savedLang);
+					}
+					lsSet('zora_last_luci_pref', luciPrefNorm);
 					if (luciLang && luciLang.toLowerCase() !== 'auto') {
-						if (!isFreshZoraChoice && savedLang && savedLang !== 'auto' && lastLuciLang && lastLuciLang.toLowerCase() !== luciLang.toLowerCase()) {
-							savedLang = /^zh/i.test(luciLang) ? 'zh' : 'en';
-							localStorage.setItem('zora_lang', savedLang);
-						}
-						localStorage.setItem('zora_last_luci_lang', luciLang);
+						lsSet('zora_last_luci_lang', luciLang);
 					}
 					var resolveSystemLang = function() {
 						if (luciLang && luciLang.toLowerCase() !== 'auto') {
@@ -114,17 +129,17 @@
 
 					var srvWp = r.getAttribute('data-zora-wallpaper');
 					if (srvWp !== 'solid' && srvWp !== 'bing' && srvWp !== 'custom') srvWp = 'solid';
-					var wp = localStorage.getItem('zora_wallpaper');
+					var wp = lsGet('zora_wallpaper');
 					if (wp !== 'solid' && wp !== 'bing' && wp !== 'custom') wp = srvWp;
 					r.setAttribute('data-zora-wallpaper', wp);
-					var savedWpUrl = localStorage.getItem('zora_wallpaper_url');
+					var savedWpUrl = lsGet('zora_wallpaper_url');
 					if (savedWpUrl && /^(https?:\/\/|\/luci-static\/)[^\s"'()\\<>]+$/.test(savedWpUrl)) {
 						r.style.setProperty('--zora-custom-wallpaper-url', "url('" + savedWpUrl + "')");
 					}
 
 					var srvSurf = r.getAttribute('data-zora-surface');
 					if (srvSurf !== 'flat' && srvSurf !== 'liquid') srvSurf = 'flat';
-					var lsSurf = localStorage.getItem('zora_surface');
+					var lsSurf = lsGet('zora_surface');
 					if (lsSurf === 'flat' || lsSurf === 'liquid') {
 						r.setAttribute('data-zora-surface', lsSurf);
 					} else {
@@ -132,11 +147,11 @@
 					}
 
 					/* Semantic traffic palette: apply stored preset/custom vars before first paint. */
-					var palRaw = localStorage.getItem('zora_palette') || 'default';
+					var palRaw = lsGet('zora_palette') || 'default';
 					if (palRaw !== 'default' && palRaw !== 'contrast' && palRaw !== 'colorblind' && palRaw !== 'soft' && palRaw !== 'custom') palRaw = 'default';
 					var isPalHex = function(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); };
 					var palCustom = null;
-					try { palCustom = JSON.parse(localStorage.getItem('zora_palette_custom') || 'null'); } catch (e2) { palCustom = null; }
+					try { palCustom = JSON.parse(lsGet('zora_palette_custom') || 'null'); } catch (e2) { palCustom = null; }
 					if (palRaw === 'custom') {
 						if (palCustom && isPalHex(palCustom.direct_down) && isPalHex(palCustom.proxy_down) && isPalHex(palCustom.direct_up) && isPalHex(palCustom.proxy_up)) {
 							r.style.setProperty('--direct-down', palCustom.direct_down);
@@ -150,7 +165,7 @@
 					r.setAttribute('data-zora-palette', palRaw);
 					r.setAttribute('data-zora-accent', palRaw);
 
-					var pref = localStorage.getItem('zora_theme_pref') || localStorage.getItem('zora_mode') || 'auto';
+					var pref = lsGet('zora_theme_pref') || lsGet('zora_mode') || 'auto';
 					if (pref !== 'light' && pref !== 'dark' && pref !== 'auto') pref = 'auto';
 					var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
 					var apply = function(p) {
@@ -181,7 +196,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=4.5.1"></script>
+		<script src="{{ resource }}/cbi.js?v=4.5.3"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">

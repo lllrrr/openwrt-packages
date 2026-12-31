@@ -1584,8 +1584,8 @@ forall(
 				`${fnName}(${v}) emitted invalid output: "${str}"`
 			);
 		}
-		assert.match(outputs.fmtBytes, /^-?\d+(?:\.\d+)? (?:B|KB|MB|GB|TB)$/);
-		assert.match(outputs.fmtRate, /^-?\d+(?:\.\d+)? (?:B|KB|MB)\/s$/);
+		assert.match(outputs.fmtBytes, /^-?\d+(?:\.\d+)? (?:B|KB|MB|GB|TB|PB|EB)$/);
+		assert.match(outputs.fmtRate, /^-?\d+(?:\.\d+)? (?:B|KB|MB|GB|TB|PB|EB)\/s$/);
 		if (typeof v !== 'number' || !Number.isFinite(v) || v >= 0) {
 			assert.match(outputs.fmtUptime, /^(?:\d+d \d+h|\d+h \d+m|\d+m)$/);
 		}
@@ -1594,7 +1594,7 @@ forall(
 		seedOffset: 53,
 		edgeCases: [
 			0, 0.001, 0.99, 1, 59, 60, 3599, 3600, 86399, 86400,
-			1023, 1024, 1024 ** 2, 1024 ** 3, 1024 ** 4, 1e15,
+			1023, 1024, 1024 ** 2, 1024 ** 3, 1024 ** 4, 1024 ** 5, 1e15, 1e18,
 			null, undefined, NaN, ''
 		]
 	}
@@ -2139,7 +2139,7 @@ check('P6.12 AutoDirect UX copy is plain-language and preserves IDs/RPC actions'
 	for (const label of ['新发现', '待测速', '已直连', '上次检查', '直连测试', '加入直连', '保持代理', '模拟检测结果', '待测速名单', '上次无新发现域名，规则未变动', '暂无待检测的兜底域名']) {
 		assert.ok(widgetsSrc.includes(label), `AutoDirect copy missing: ${label}`);
 	}
-	for (const tip of ['最近掉入兜底代理、尚未处理的域名', '下次巡检优先检测直连可达性', '已同步到 Honk 直连分组的域名', '立即临时直连测试该域名，不修改当前规则', '保持代理，自动移出队列并加入排除名单', '仅预览检测结果，不修改规则']) {
+	for (const tip of ['最近掉入兜底代理、尚未处理的域名', '下次巡检优先检测直连可达性', "('已同步到 ' + adEngTxt + ' 直连分组的域名')", '立即临时直连测试该域名，不修改当前规则', '保持代理，自动移出队列并加入排除名单', '仅预览检测结果，不修改规则']) {
 		assert.ok(widgetsSrc.includes(tip), `AutoDirect tooltip missing: ${tip}`);
 	}
 	assert.ok(widgetsSrc.includes('Preview Result') && widgetsSrc.includes('Direct Test') && widgetsSrc.includes('Add Direct') && widgetsSrc.includes('Keep Proxy') && widgetsSrc.includes('Testing…') && widgetsSrc.includes('runs in a row'), 'AutoDirect English labels missing');
@@ -3076,7 +3076,7 @@ check('P6.26 Optional Liquid Glass surface: SSR seed, pre-paint hydration, Light
 
 	// 2) Pre-paint script hydrates zora_surface from localStorage BEFORE cascade.css loads (zero FOUC).
 	const headEnd = headerSrc.indexOf('</head>');
-	const surfPrepaintIdx = headerSrc.indexOf("localStorage.getItem('zora_surface')");
+	const surfPrepaintIdx = headerSrc.search(/(?:localStorage\.getItem|lsGet)\('zora_surface'\)/);
 	const cssLinkIdx = headerSrc.indexOf('rel="stylesheet" href="{{ media }}/cascade.css');
 	assert.ok(surfPrepaintIdx > 0 && cssLinkIdx > surfPrepaintIdx && surfPrepaintIdx < headEnd, 'zora_surface pre-paint must run inside <head> before cascade.css');
 	assert.ok(/r\.setAttribute\('data-zora-surface',\s*lsSurf\)/.test(headerSrc), 'pre-paint must apply validated localStorage zora_surface');
@@ -3843,6 +3843,10 @@ check('P6.34 Recalibrated x86_64-musl SQLite + 1s RAM/Flash budget calculator & 
 	const p1sOff = calcPolicyBudget({ ...baseLogs, '1m': 7, '1h': 30, '1d': 90, app: 7, pr: 7, ts2s: 15, tsF: 100 }, { storageTier: 'balanced', has1s: false });
 	assert.ok(Math.abs((p1sOn.ram2sPeak / p1sOff.ram2sPeak) - 2.0) < 1e-9, `expected exact 2.0x ram2sPeak with has1s=true, got ${p1sOn.ram2sPeak / p1sOff.ram2sPeak}`);
 	assert.equal(p1sOn.ram2sTyp, p1sOff.ram2sTyp, 'steady 2s background ram2sTyp must stay identical regardless of 1s peak ceiling');
+	assert.equal(p1sOn.procBaseRam, 8.5, 'procBaseRam must reflect measured zorad idle VmRSS');
+	assert.ok(Math.abs(p1sOn.ram2sLive - (p1sOn.ram2sTyp * 2)) < 1e-9, 'ram2sLive must double for active 1s sampling');
+	assert.equal(p1sOff.ram2sLive, p1sOff.ram2sTyp, 'ram2sLive must equal ram2sTyp when 1s is gated off');
+	assert.ok(Math.abs(p1sOn.ramTotal - (p1sOn.procBaseRam + p1sOn.genRam + p1sOn.ram2sLive + p1sOn.ramAggTyp)) < 1e-9, 'ramTotal must align with VmRSS (proc + gen + active 1s/2s + rollup)');
 
 	// 5) 730d (2-year) long-run monotonicity & bounded RAM sanity
 	const yr365 = calcPolicyBudget(presets[4].p, { storageTier: 'archive', has1s: true });
@@ -4919,7 +4923,7 @@ await checkAsync('P6.38 Standalone Web Panel (:9530): zora-panel.html, standalon
 
 	// Pre-paint hooks before cascade.css in zora-panel.html
 	const headEnd = panelHtml.indexOf('</head>');
-	const cssIdx = panelHtml.indexOf('href="/luci-static/zora/cascade.css"');
+	const cssIdx = panelHtml.search(/href="\/luci-static\/zora\/cascade\.css(?:\?v=[^"]+)?"/);
 	assert.ok(headEnd > 0 && cssIdx > 0 && cssIdx < headEnd, 'zora-panel.html must load cascade.css in <head>');
 	for (const hook of ['window.__ZORA_CORE = true', 'data-zora-core', 'zora_lang', 'zora_wallpaper', 'zora_surface', 'zora_palette', 'zora_palette_custom', 'zora_theme_pref', 'matchMedia']) {
 		const idx = panelHtml.indexOf(hook);
@@ -5634,16 +5638,22 @@ check('P6.46 Strict SI (1000/GB) vs IEC (1024/GiB) byte-unit preference across f
 		assert.equal(zrpc.getByteUnitMode(), 'si');
 		assert.equal(zrpc.fmtBytes(1000), '1.0 KB');
 		assert.equal(zrpc.fmtBytes(13348016226), '13.3 GB');
+		assert.equal(zrpc.fmtBytes(1e15), '1.0 PB');
+		assert.equal(zrpc.fmtBytes(1e18), '1.0 EB');
 		assert.equal(zrpc.fmtRate(1500), '1.5 KB/s');
 		assert.equal(zrpc.fmtRate(2500000), '2.50 MB/s');
+		assert.equal(zrpc.fmtRate(1.5e9), '1.50 GB/s');
 
 		zrpc.setByteUnitMode('iec', true);
 		assert.equal(zrpc.getByteUnitMode(), 'iec');
 		assert.equal(zrpc.fmtBytes(1000), '1000 B');
 		assert.equal(zrpc.fmtBytes(1024), '1.0 KiB');
 		assert.equal(zrpc.fmtBytes(13348016226), '12.4 GiB');
+		assert.equal(zrpc.fmtBytes(1024 ** 5), '1.0 PiB');
+		assert.equal(zrpc.fmtBytes(1024 ** 6), '1.0 EiB');
 		assert.equal(zrpc.fmtRate(1024), '1.0 KiB/s');
 		assert.equal(zrpc.fmtRate(1048576), '1.00 MiB/s');
+		assert.equal(zrpc.fmtRate(1024 ** 3), '1.00 GiB/s');
 	} finally {
 		zrpc.setByteUnitMode(prevUnit, true);
 	}
@@ -5653,9 +5663,227 @@ check('P6.46 Strict SI (1000/GB) vs IEC (1024/GiB) byte-unit preference across f
 	const lcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/live_chart.js'), 'utf8');
 	const cfgRs = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/rpc_write_config.rs'), 'utf8');
 	assert.ok(appSrc.includes('data-set-byte-unit') && appSrc.includes("zi18n.t('unit.label')"), 'appearance.js must expose SI/IEC byte-unit segmented control');
-	assert.ok(fmtSrc.includes("['B', 'Ki', 'Mi', 'Gi', 'Ti']") && fmtSrc.includes("['B', 'K', 'M', 'G', 'T']"), 'overview/format.js fmtBytesCompact must distinguish SI and IEC suffixes');
+	assert.ok(fmtSrc.includes("['B', 'Ki', 'Mi', 'Gi', 'Ti', 'Pi', 'Ei']") && fmtSrc.includes("['B', 'K', 'M', 'G', 'T', 'P', 'E']"), 'overview/format.js fmtBytesCompact must distinguish SI and IEC suffixes up to EB/EiB');
 	assert.ok(lcSrc.includes('zora:byte-unit-changed') && lcSrc.includes("iec ? 'Gi' : 'G'"), 'live_chart.js must honor IEC/SI unit switches and repaint live');
 	assert.ok(cfgRs.includes('"byte_unit"') && cfgRs.includes('matches!(s, "si" | "iec")'), 'rpc_write_config.rs must whitelist and validate byte_unit in prefsset');
+});
+
+check('P6.47 QoS card/banner scoping, App Signatures & IP Blocklist Feeds jumps, and transparent compact dep guides', () => {
+	const qosSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/qos.js'), 'utf8');
+	const guardSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/guard.js'), 'utf8');
+	const cssSrc = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+
+	// 1. QoS tab renders App Signatures ABOVE QoSmate dep banner, and QoSmate banner ABOVE Game UDP / DSCP Rules
+	const gridIdx = qosSrc.indexOf("this.bodyEl.innerHTML = '<div class=\"zora-settings-grid\">'");
+	assert.ok(gridIdx > 0, 'qos.js settings grid missing');
+	const gridSlice = qosSrc.slice(gridIdx, gridIdx + 1800);
+	const sigIdx = gridSlice.indexOf("id: 'zora-sig-mgr-card'");
+	const depIdx = gridSlice.indexOf('(qosDepHtml ?');
+	const gameIdx = gridSlice.indexOf("L('游戏优先', 'Game UDP')");
+	assert.ok(sigIdx > 0 && depIdx > sigIdx && gameIdx > depIdx, 'QoS layout must place App Signatures above QoSmate dep banner and banner above Game UDP');
+	assert.ok(
+		qosSrc.includes("id: 'zora-sig-goto-feeds'") &&
+		qosSrc.includes("'data-sig-goto-feeds': '1'") &&
+		qosSrc.includes("onClick('zora-sig-goto-feeds', function() { self.switchSection('feeds'); })"),
+		'App Signatures must expose Feeds jump in header and empty state'
+	);
+
+	// 2. Guard IP Blocklist also links to Feeds like DNS Protection
+	assert.ok(
+		guardSrc.includes("id: 'zora-g-ip-goto-feeds'") &&
+		guardSrc.includes("onClick('zora-g-ip-goto-feeds', function() { self.switchSection('feeds'); })"),
+		'Guard IP Blocklist must expose Feeds jump button'
+	);
+
+	// 3. Compact dependency guides (e.g. DNS learning unavailable) never inherit warn/amber/brown background
+	assert.ok(
+		cssSrc.includes('.zora-dep-guide:not(.is-compact).is-stopped, .zora-dep-guide:not(.is-compact).is-readonly') &&
+		cssSrc.includes(':where(html[data-zora-mode="dark"], html[data-darkmode="true"]) .zora-dep-guide:not(.is-compact).is-stopped') &&
+		cssSrc.includes(':where(html[data-zora-mode="dark"], html[data-darkmode="true"]) .zora-dep-guide:not(.is-compact).is-readonly'),
+		'Dark/light .is-stopped/.is-readonly warn tint must exclude .is-compact guides'
+	);
+});
+
+check('P6.48 LuCI ucode shell & cold-boot hardening (boardinfo null-guard, L guard, coreUnavailable retry, standalone single auth pre-check)', () => {
+	const headerUt = fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/ucode/template/themes/zora/header.ut'), 'utf8');
+	const footerUt = fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/ucode/template/themes/zora/footer.ut'), 'utf8');
+	const sysauthUt = fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/ucode/template/themes/zora/sysauth.ut'), 'utf8');
+	const ovSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const shimSrc = fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/htdocs/luci-static/zora/standalone-shim.js'), 'utf8');
+	const panelHtml = fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/htdocs/zora-panel.html'), 'utf8');
+
+	assert.ok(headerUt.includes("const boardinfo = ubus.call('system', 'board') ?? {};"), 'header.ut must null-guard ubus system.board');
+	assert.ok(headerUt.includes('ctx.dispatch_path ?? ctx.request_path ?? []'), 'header.ut must null-guard dispatch_path/request_path');
+	assert.ok(headerUt.includes('style="{{ entityencode(wp_inline_style, true) }}"'), 'header.ut must entityencode wp_inline_style');
+	assert.ok(headerUt.includes('var lsGet = function(k)'), 'header.ut must isolate localStorage throws so OS dark mode still applies');
+	assert.ok(footerUt.includes("typeof L !== 'undefined' && L.require"), 'footer.ut must guard L.require on LuCI error pages');
+	assert.ok(sysauthUt.includes("entityencode('' + field.value, true)") && sysauthUt.includes('unlockTimer = setTimeout(unlockBtn, 12000)'), 'sysauth.ut must stringify auth field values and auto-unlock login submit');
+	assert.ok(ovSrc.includes('coreUnavailable: false') && ovSrc.includes('if (hasZoraCore()) self.coreUnavailable = true;') && ovSrc.includes('Zora Backend Starting / Unavailable'), 'overview.js must distinguish cold-boot backend restart from theme-only mode');
+	assert.ok(shimSrc.includes("fetch(node.endpoint + '/api/v1/rpc/capabilities'") && shimSrc.includes('Single pre-boot auth/connectivity check'), 'standalone-shim.js must pre-check auth once before firing parallel dashboard RPCs');
+	assert.ok(panelHtml.includes('var lsGet = function(k)') && /cascade\.css\?v=\d+\.\d+\.\d+/.test(panelHtml) && /standalone-shim\.js\?v=\d+\.\d+\.\d+/.test(panelHtml), 'zora-panel.html must isolate localStorage and cache-bust CSS/JS assets');
+});
+
+check('P6.49 Capability re-probe on focus/visibility & Re-detect actions in dependency banners, Widget Library, QoS, and System Doctor', () => {
+	const ovSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const bentoSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/overview/bento.js'), 'utf8');
+	const qosSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/qos.js'), 'utf8');
+	const sysSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/system.js'), 'utf8');
+
+	// 1) widgets.js renderDepGuideHtml runtime verification in VM sandbox
+	const sb = createLuciSandbox();
+	const sbI18n = sb.load('zora.i18n');
+	const sbWidgets = sb.load('zora.widgets');
+	sbI18n.setLang('en', true);
+
+	const qosMissingHtml = sbWidgets.renderDepGuideHtml('qosmate', { qosmate: false, deps: { qosmate: { status: 'missing' } } }, { reprobeId: 'zora-q-reprobe-qos' });
+	assert.ok(qosMissingHtml.includes('data-zora-reprobe="1"') && qosMissingHtml.includes('id="zora-q-reprobe-qos"') && qosMissingHtml.includes('Re-detect'), 'missing dep guide must emit data-zora-reprobe="1" with optional reprobeId');
+
+	const qosStoppedHtml = sbWidgets.renderDepGuideHtml('qosmate', { qosmate: false, deps: { qosmate: { status: 'stopped' } } }, { compact: true });
+	assert.ok(qosStoppedHtml.includes('data-zora-reprobe="1"') && !qosStoppedHtml.includes('id="zora-q-reprobe-qos"'), 'stopped compact dep guide must emit data-zora-reprobe="1" without unsolicited id');
+
+	const proxyMissingNoCmd = sbWidgets.renderDepGuideHtml('proxy', { proxy_active: false, proxy_installed: false, deps: { proxy: { status: 'missing' } } });
+	assert.ok(proxyMissingNoCmd.includes('data-zora-reprobe="1"') && proxyMissingNoCmd.includes('zora-dep-act-row'), 'missing dep without shell cmd must still render standalone Re-detect action row');
+
+	const geoipMissing = sbWidgets.renderDepGuideHtml('geoip', { deps: { geoip: { status: 'missing' } } });
+	assert.ok(geoipMissing.includes('data-zora-reprobe="1"') && geoipMissing.includes('data-dep-goto="feeds"'), 'missing geoip guide must include both Feeds jump and Re-detect button');
+
+	const qosRunningHtml = sbWidgets.renderDepGuideHtml('qosmate', { qosmate: true, deps: { qosmate: { status: 'running' } } }, { hideWhenRunning: false, reprobeId: 'zora-q-reprobe-qos' });
+	assert.ok(!qosRunningHtml.includes('data-zora-reprobe="1"') && !qosRunningHtml.includes('id="zora-q-reprobe-qos"'), 'running dep guide must omit data-zora-reprobe');
+
+	const adReadonlyHtml = sbWidgets.renderDepGuideHtml('autodirect', {
+		proxy_active: true,
+		proxy_engine: 'mihomo',
+		deps: { autodirect: { status: 'readonly', writable: false, mounted: true, reason: 'read_only_mode' } }
+	});
+	assert.ok(!adReadonlyHtml.includes('data-zora-reprobe="1"'), 'readonly dep guide must omit data-zora-reprobe');
+
+	// 2) overview.js capabilitySig behavior + reprobeCapabilities contracts
+	const capSigMatch = ovSrc.match(/function capabilitySig\(cap\)\s*\{[\s\S]*?\n\}/);
+	assert.ok(capSigMatch, 'overview.js must define capabilitySig(cap)');
+	const capSigFn = vm.runInNewContext('(' + capSigMatch[0] + ')');
+	assert.equal(capSigFn(null), capSigFn({}), 'capabilitySig must normalize null and empty objects identically');
+	const sigA = capSigFn({ proxy_engine: 'honk', proxy_active: true, qosmate: false, wghome: false, deps: { qosmate: { status: 'missing' } } });
+	const sigB = capSigFn({ proxy_engine: 'honk', proxy_active: true, qosmate: true, wghome: false, deps: { qosmate: { status: 'running' } } });
+	assert.notEqual(sigA, sigB, 'capabilitySig must detect qosmate status transitions');
+	assert.equal(
+		capSigFn({ wghome: true }),
+		capSigFn({ wg_home: true }),
+		'capabilitySig must treat wghome and wg_home aliases identically'
+	);
+
+	assert.ok(
+		ovSrc.includes('_lastCapReprobeTs: 0, _capReprobeInFlight: null') &&
+		ovSrc.includes('reprobeCapabilities: function(opts)') &&
+		ovSrc.includes('if (this._capReprobeInFlight) return this._capReprobeInFlight;') &&
+		ovSrc.includes('if (!force && this._lastCapReprobeTs && (now - this._lastCapReprobeTs) < 3000)') &&
+		ovSrc.includes('self._capReprobeInFlight = null;'),
+		'overview.js reprobeCapabilities must implement 3000ms throttle and _capReprobeInFlight dedupe'
+	);
+	assert.ok(
+		ovSrc.includes("var wdgDrawer = self.widgetDrawerEl || dom.byId('zora-widget-drawer');") &&
+		ovSrc.includes("wdgDrawer.classList.contains('is-open') && typeof self.renderWidgetDrawerList === 'function'") &&
+		ovSrc.includes('self.renderWidgetDrawerList();'),
+		'overview.js reprobeCapabilities must live-refresh open #zora-widget-drawer'
+	);
+	assert.ok(
+		ovSrc.includes('var AFFECTED = { qos: 1, wg: 1, system: 1, appearance: 1, modules: 1 };') &&
+		ovSrc.includes("typeof self.settingsCtrl.hasDirtyChanges === 'function' && self.settingsCtrl.hasDirtyChanges()") &&
+		ovSrc.includes('if ((changed || force) && self.surface === \'settings\' && self.settingsCtrl && AFFECTED[sec] && !dirty)') &&
+		ovSrc.includes('self.settingsCtrl.renderSection(sec, true);'),
+		'overview.js Settings re-probe must guard active section re-render behind !hasDirtyChanges()'
+	);
+	assert.ok(
+		ovSrc.includes("document.addEventListener('visibilitychange', this._onVisibilityChange);") &&
+		ovSrc.includes("window.addEventListener('focus', this._onWindowFocus);") &&
+		ovSrc.includes("document.addEventListener('click', this._onDepReprobeClick);") &&
+		ovSrc.includes("ev.target.closest('[data-zora-reprobe]')") &&
+		ovSrc.includes("document.removeEventListener('visibilitychange', self._onVisibilityChange)") &&
+		ovSrc.includes("window.removeEventListener('focus', self._onWindowFocus)") &&
+		ovSrc.includes("document.removeEventListener('click', self._onDepReprobeClick)"),
+		'overview.js must register visibilitychange, focus, and [data-zora-reprobe] listeners and remove all three in teardown()'
+	);
+
+	// 3) bento.js, qos.js, and system.js integration contracts
+	assert.ok(
+		bentoSrc.includes("'id': 'zora-wdg-reprobe'") && bentoSrc.includes("'data-zora-reprobe': '1'"),
+		'bento.js Widget Library header must expose #zora-wdg-reprobe with data-zora-reprobe="1"'
+	);
+	assert.ok(
+		qosSrc.includes("reprobeId: 'zora-q-reprobe-qos'") &&
+		qosSrc.includes('id="zora-q-dep-banner"') &&
+		qosSrc.includes("var qosReprobeBtn = gEl('zora-q-reprobe-qos');") &&
+		qosSrc.includes('safeCall(zrpc.callCapabilities())') &&
+		qosSrc.includes('if (!dirty) self.renderQos(true);') &&
+		qosSrc.includes("var banner = gEl('zora-q-dep-banner');"),
+		'qos.js must wire #zora-q-reprobe-qos with dirty-safe refresh or #zora-q-dep-banner removal'
+	);
+	assert.ok(
+		sysSrc.includes("var capJob = (typeof zrpc.callCapabilities === 'function') ? safeCall(zrpc.callCapabilities()) : Promise.resolve(null);") &&
+		sysSrc.includes('Promise.all([zrpc.callDoctor(), capJob])') &&
+		sysSrc.includes('ov.capabilities = cap;') &&
+		sysSrc.includes("typeof ov._applyLiveCapabilities === 'function'"),
+		'system.js refreshDoctorStatus must refresh capabilities alongside doctor'
+	);
+});
+
+check('P6.50 Honk-vs-OpenClash UI parity: dynamic labels, proxy start commands, non-Honk route menu, no stale tcpdump hints, QoS DSCP disclaimer', () => {
+	const ovSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const pmSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/proxy_map.js'), 'utf8');
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
+	const qosSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/qos.js'), 'utf8');
+
+	// 1) overview.js Gateway svcDefs derives proxySvcLbl dynamically (no hardcoded lbl: 'Honk')
+	assert.ok(
+		ovSrc.includes("var proxySvcLbl = String((svcMap.honk && svcMap.honk.label) || (this.capabilities && this.capabilities.proxy_label) || '').trim() || Ltxt('代理', 'Proxy');") &&
+		ovSrc.includes("{ id: 'honk', lbl: proxySvcLbl, opt: true }") &&
+		!ovSrc.includes("lbl: 'Honk'"),
+		'overview.js Gateway svcDefs must derive proxySvcLbl dynamically without hardcoded lbl: Honk'
+	);
+
+	// 2) proxy_map.js & widgets.js avoid hardcoded 'Honk' fallback badge labels
+	assert.ok(
+		pmSrc.includes("var initEngLbl = caps.proxy_label || (en ? 'Proxy' : '代理');") &&
+		pmSrc.includes("id: 'zora-pm-engine-badge' }, initEngLbl") &&
+		!/zora-pm-engine-badge[^\n]*'Honk'/.test(pmSrc),
+		'proxy_map.js must initialize #zora-pm-engine-badge from caps.proxy_label / Proxy instead of hardcoded Honk'
+	);
+	assert.ok(
+		widgetsSrc.includes("(d.engine_label || caps.proxy_label || (en ? 'Proxy' : '代理'))") &&
+		!widgetsSrc.includes("d.engine_label || caps.proxy_label || 'Honk'") &&
+		widgetsSrc.includes("var adEngTxt = d.engine_label || caps.proxy_label || (engLabel !== 'Proxy' ? engLabel : (en ? 'Proxy' : '代理'));"),
+		'widgets.js must avoid hardcoded Honk fallback badge/tooltip labels'
+	);
+
+	// 3) widgets.js proxyStartCmd maps openclash/nikki/mihomo/singbox/honk cleanly & _openAdRouteMenu skips non-writable rawGroups when isNonHonk
+	const sb = createLuciSandbox();
+	sb.load('zora.i18n').setLang('en', true);
+	const wMod = sb.load('zora.widgets', ['proxyStartCmd']);
+	const proxyStartCmd = wMod.locals.proxyStartCmd;
+	assert.equal(typeof proxyStartCmd, 'function', 'widgets.js must define proxyStartCmd');
+	assert.equal(proxyStartCmd({ proxy_engine: 'openclash' }), '/etc/init.d/openclash start');
+	assert.equal(proxyStartCmd({ proxy_engine: 'nikki' }), '/etc/init.d/nikki start');
+	assert.equal(proxyStartCmd({ proxy_engine: 'mihomo' }), '/etc/init.d/mihomo start');
+	assert.equal(proxyStartCmd({ proxy_engine: 'singbox' }), '/etc/init.d/sing-box start');
+	assert.equal(proxyStartCmd({ proxy_engine: 'sing-box' }), '/etc/init.d/sing-box start');
+	assert.equal(proxyStartCmd({ proxy_engine: 'homeproxy' }), '/etc/init.d/sing-box start');
+	assert.equal(proxyStartCmd({ proxy_engine: 'honk' }), '/etc/init.d/honk start');
+	assert.equal(proxyStartCmd({ proxy_engine: 'none' }), '');
+	const ocStoppedHtml = wMod.exports.renderDepGuideHtml('proxy', { proxy_active: false, proxy_installed: true, proxy_engine: 'openclash', deps: { proxy: { status: 'stopped', proxy_engine: 'openclash' } } });
+	assert.ok(ocStoppedHtml.includes('/etc/init.d/openclash start'), 'stopped OpenClash dep guide must emit openclash start command');
+	assert.ok(
+		widgetsSrc.includes("var effEngine = String(d.engine || caps.proxy_engine || '').trim().toLowerCase();") &&
+		widgetsSrc.includes("var isNonHonk = !!(effEngine && effEngine !== 'honk');") &&
+		/if\s*\(!isNonHonk\)\s*\{\s*pushGrp\('direct'\);\s*rawGroups\.forEach\(pushGrp\);\s*\}/.test(widgetsSrc),
+		'widgets.js _openAdRouteMenu must skip non-writable rawGroups when isNonHonk is true'
+	);
+
+	// 4) Zero stale apk add tcpdump hints in widgets.js & i18n.js; QoS DSCP disclaimer lists Honk / OpenClash / Mihomo / sing-box
+	assert.ok(!widgetsSrc.includes('apk add tcpdump') && !/tcpdump/i.test(i18nSrc), 'widgets.js and i18n.js must have zero stale tcpdump hints');
+	assert.ok(
+		qosSrc.includes('Honk / OpenClash / Mihomo / sing-box'),
+		'settings/qos.js DSCP disclaimer must list Honk / OpenClash / Mihomo / sing-box'
+	);
 });
 
 // ============================================================================

@@ -115,31 +115,16 @@ endef
 # config.yaml, LICENSE, webui/) instead of a single root directory, so the
 # default PKG_UNPACK (which strips the first path component) would destroy
 # it. Extract without stripping instead.
+# Archive and binary checks live in oxidns-core/check-core-archive.sh:
+# Build/Prepare is expanded twice by OpenWrt package.mk via $(eval $(call ...)),
+# so inline awk/shell '$' references ($$0, $$1, $$i, $$)) lose their '$' before
+# awk sees the program and fail with "awk: syntax error". Invoking a standalone
+# POSIX shell script avoids make dollar escaping entirely.
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
+	@sh "$(CURDIR)/check-core-archive.sh" check-archive "$(DL_DIR)/$(PKG_SOURCE)" || exit 1
 	tar -C $(PKG_BUILD_DIR) -xzf $(DL_DIR)/$(PKG_SOURCE)
-	@if command -v file >/dev/null 2>&1; then \
-		file "$(PKG_BUILD_DIR)/oxidns" | grep -q 'ELF' || { \
-			echo "ERROR: bundled oxidns is not an ELF binary" >&2; exit 1; \
-		}; \
-	fi
-	@if command -v readelf >/dev/null 2>&1; then \
-		case "$(OXIDNS_RUST_TARGET)" in \
-			x86_64*) expected='X86-64|Advanced Micro Devices|AMD|amd64' ;; \
-			aarch64*) expected='AArch64|aarch64|ARM64|arm64' ;; \
-			i686*) expected='Intel 80386|i386|i686|x86' ;; \
-			arm*) expected='ARM|arm' ;; \
-			*) exit 0 ;; \
-		esac; \
-		machine_info="$$(readelf -h "$(PKG_BUILD_DIR)/oxidns" 2>/dev/null || true)"; \
-		if printf '%s\n' "$$machine_info" | grep -Eqi "$$expected"; then \
-			:; \
-		elif printf '%s\n' "$$machine_info" | grep -Eqi 'X86-64|Advanced Micro Devices|AMD|aarch64|ARM64|Intel 80386|i386|i686|ARM'; then \
-			echo "ERROR: bundled oxidns ABI does not match $(OXIDNS_RUST_TARGET)" >&2; exit 1; \
-		else \
-			echo "WARNING: readelf did not report a recognizable machine type; skipping ABI check for $(OXIDNS_RUST_TARGET)" >&2; \
-		fi; \
-	fi
+	@sh "$(CURDIR)/check-core-archive.sh" check-binary "$(PKG_BUILD_DIR)/oxidns" "$(OXIDNS_RUST_TARGET)" || exit 1
 endef
 
 define Build/Compile

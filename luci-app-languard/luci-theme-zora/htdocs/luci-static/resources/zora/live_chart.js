@@ -58,7 +58,10 @@ function fmtRateCompact(bytesPerSec) {
 function fmtBytesCompact(bytes) {
 	var v = Number(bytes) || 0;
 	if (!isFinite(v) || v <= 0) return '0B';
-	var iec = isIecUnit(), tBase = iec ? 1099511627776 : 1e12;
+	var iec = isIecUnit(), base = iec ? 1024 : 1000;
+	var tBase = Math.pow(base, 4), pBase = Math.pow(base, 5), eBase = Math.pow(base, 6);
+	if (v >= eBase) return (v / eBase).toFixed(1).replace(/\.0$/, '') + (iec ? 'Ei' : 'E');
+	if (v >= pBase) return (v / pBase).toFixed(1).replace(/\.0$/, '') + (iec ? 'Pi' : 'P');
 	if (v >= tBase) return (v / tBase).toFixed(1).replace(/\.0$/, '') + (iec ? 'Ti' : 'T');
 	return fmtRateCompact(v);
 }

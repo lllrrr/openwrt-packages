@@ -68,9 +68,22 @@ load_api_credentials() {
 	AUTH_FILE_PRESENT=1
 	AUTH_FILE_MODE="$(auth_file_mode "$AUTH_FILE")"
 	case "$AUTH_FILE_MODE" in
-		600|400) AUTH_FILE_SAFE=1 ;;
+		600|400) ;;
 		*) return 0 ;;
 	esac
+	# A 0600 file owned by another user must never be accepted as the
+	# credential source. On the device the service and rpcd run as root, so
+	# this enforces root ownership while staying testable off-device.
+	auth_owner=""
+	if command -v stat >/dev/null 2>&1; then
+		auth_owner="$(stat -c %U "$AUTH_FILE" 2>/dev/null || true)"
+	fi
+	if [ -z "$auth_owner" ]; then
+		auth_owner="$(ls -ld "$AUTH_FILE" 2>/dev/null | awk '{ print $3 }')"
+	fi
+	auth_self="$(id -un 2>/dev/null || true)"
+	[ -n "$auth_owner" ] && [ "$auth_owner" = "$auth_self" ] || return 0
+	AUTH_FILE_SAFE=1
 
 	while IFS= read -r auth_line; do
 		case "$auth_line" in

@@ -88,7 +88,7 @@ cleanup_legacy_v3() {
 				;;
 		esac
 	done
-	rm -f /usr/libexec/rpcd/zora.core /usr/libexec/zora-realip
+	rm -f /usr/libexec/rpcd/zora.core /usr/libexec/zora-realip /usr/sbin/zora-autodirect /usr/sbin/zora-update
 	rm -rf /usr/lib/lua/zora
 }
 
@@ -140,12 +140,13 @@ install_theme() {
 		find "$d" -type d -exec chmod 755 {} + 2>/dev/null || true
 		find "$d" -type f -exec chmod 644 {} + 2>/dev/null || true
 	done
-	chmod 644 /www/luci-static/resources/menu-zora.js \
+	chmod 644 /www/zora-panel.html \
+		/www/luci-static/resources/menu-zora.js \
 		/usr/share/luci/menu.d/luci-theme-zora.json \
 		/usr/share/rpcd/acl.d/luci-theme-zora.json 2>/dev/null || true
 	chmod 755 /etc/uci-defaults/30_luci-theme-zora 2>/dev/null || true
 
-	if command -v uci >/dev/null 2>&1; then
+	if command -v uci >/dev/null 2>&1 && [ -f /etc/config/luci ]; then
 		echo "==> registering LuCI theme"
 		uci -q get luci.themes >/dev/null 2>&1 || uci -q set luci.themes=internal
 		uci -q set luci.themes.Zora='/luci-static/zora'
@@ -293,6 +294,7 @@ chmod 644 /usr/share/rpcd/acl.d/zora-core.json /etc/zora/autodirect-priority.txt
 
 echo "==> preparing state directory"
 mkdir -p /etc/zora /etc/zora/uploads /usr/share/nftables.d/ruleset-post
+chmod 755 /etc/zora 2>/dev/null || true
 for f in blocked_ips.json blocked.json names.json; do [ -s "/etc/zora/$f" ] || echo '{}' > "/etc/zora/$f"; done
 if [ ! -s /etc/zora/features.json ]; then
 	if [ -e /etc/zora/domains.json ] || [ -e /etc/zora/apps.json ] || [ -e /etc/zora/feeds.json ] || [ -e /etc/zora/gameqos.json ] || [ -e /etc/zora/domainblock.json ]; then
@@ -302,6 +304,7 @@ if [ ! -s /etc/zora/features.json ]; then
 	fi
 fi
 chmod 600 /etc/zora/*.json 2>/dev/null || true
+chmod 644 /etc/zora/ui_prefs.json /etc/zora/bing.json /etc/zora/trusted_proxies.json /etc/zora/domainblock.* 2>/dev/null || true
 ZORA_VER=""
 if [ -x /usr/sbin/zorad ]; then
 	ZORA_VER=$(/usr/sbin/zorad --version 2>/dev/null | awk '{print $2}' | head -n 1)

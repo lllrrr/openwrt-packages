@@ -87,8 +87,10 @@ pub fn ingest_ip_packet(ebpf: &EbpfRuntime, ip_pkt: &[u8]) -> bool {
     let Ok(mut parsed) = parse_dns_response(payload) else {
         return false;
     };
-    // Adblock sinkholes (0.0.0.0 / ::) must never pollute the DNS cache.
-    parsed.ipv4.retain(|ip| !ip.is_unspecified());
+    // Adblock sinkholes (0.0.0.0 / ::) and RFC 2544 Fake-IPs (198.18.0.0/15) must never pollute the DNS cache.
+    parsed
+        .ipv4
+        .retain(|ip| !ip.is_unspecified() && !crate::state::is_fake_ip_v4(ip));
     parsed.ipv6.retain(|ip| !ip.is_unspecified());
     if parsed.qname.is_empty() || (parsed.ipv4.is_empty() && parsed.ipv6.is_empty()) {
         return false;
@@ -119,7 +121,9 @@ pub fn parse_dnsmasq_reply_line(line: &str) -> Option<DnsParsed> {
     }
     let addr_raw = parts.next()?.trim_end_matches([',', ';', ')', '>']);
     let ip: IpAddr = addr_raw.parse().ok()?;
-    if ip.is_unspecified() {
+    if ip.is_unspecified()
+        || matches!(ip, IpAddr::V4(v4) if crate::state::is_fake_ip_v4(&v4))
+    {
         return None;
     }
 
@@ -587,6 +591,17 @@ mod tests {
         );
         assert!(ingest_ip_packet(&rt, &normal));
         assert!(rt.dns_lookup("93.184.216.34").is_some());
+
+        // RFC 2544 Fake-IPv4 (198.18.0.0/15) must never enter passive DNS cache.
+        let fake_v4 = wrap_ipv4_udp(
+            53,
+            41237,
+            &sample_dns_response_ipv4([198, 18, 0, 42]),
+            5,
+            0,
+        );
+        assert!(!ingest_ip_packet(&rt, &fake_v4));
+        assert!(rt.dns_lookup("198.18.0.42").is_none());
     }
 
     #[test]
@@ -610,10 +625,12 @@ mod tests {
             vec!["2606:2800:220:1:248:1893:25c8:1946".parse::<Ipv6Addr>().unwrap()]
         );
 
-        // Sinkhole, CNAME, NODATA, NXDOMAIN, and non-dnsmasq lines must be ignored.
+        // Sinkhole, Fake-IP (198.18.0.0/15), CNAME, NODATA, NXDOMAIN, and non-dnsmasq lines must be ignored.
         for ignored in [
             "daemon.info dnsmasq[1]: reply ads.example.com is 0.0.0.0",
             "daemon.info dnsmasq[1]: reply ads.example.com is ::",
+            "daemon.info dnsmasq[1]: reply google.com is 198.18.0.12",
+            "daemon.info dnsmasq[1]: cached youtube.com is 198.19.4.8",
             "daemon.info dnsmasq[1]: reply cdn.example.com is <CNAME>",
             "daemon.info dnsmasq[1]: reply foo.example.com is NODATA-IPv4",
             "daemon.info dnsmasq[1]: reply nx.example.com is NXDOMAIN",

@@ -62,13 +62,13 @@ Zora is split into three clean, independently deployable layers:
 
 ## Highlights
 
-- **Decoupled, standalone OpenWrt theme** — `luci-theme-zora` is completely separated from `zorad` with **zero backend dependencies**; users who only want a modern OpenWrt LuCI UI can install the theme package standalone (`--theme-only` or `luci-theme-zora_*.apk`) without touching router services.
+- **Decoupled, standalone OpenWrt theme** — `luci-theme-zora` is completely separated from `zorad` with **zero backend dependencies**; users who only want a modern OpenWrt LuCI UI can install the theme package standalone (`--theme-only` or `luci-theme-zora-*.apk`) without touching router services.
 - **Zero-build L1 optical glass shell** — Native ucode + Vanilla JS with Dark / Light / Auto themes, optional Flat / Liquid Glass (L1 optical glass rails) surface mode, solid or wallpaper backgrounds, live ZH/EN sync, tuned mobile input proportions, and mobile bottom-sheets.
 - **Pure-Rust + CO-RE eBPF daemon (`zorad`)** — 11-package pure-Rust workspace compiled into a static `musl` binary with zero Lua runtime, zero `jq`, and zero shell `zora-update`/`zora-autodirect` scripts; 0-relocation TCX on Linux `6.6+` coexisting cleanly with `honk`, plus pure-Rust `AF_PACKET` cBPF / `ctnetlink` (with Software Flow Offloading detection & procfs fallback).
 - **4-way telemetry & 3-lane non-blocking scheduler** — Mirrored direct/proxy × up/down waveform, offline world topology, 24h presence timeline, and click-to-inspect device/app/flow/DNS slices; **Lane A/B/C scheduling** defers external plugin polls outside the tick to bypass LuCI `rpc.batch()` head-of-line blocking and keep `1s` sampling rock-solid.
 - **Zero-disruption firewall reconciliation** — Standalone `nftables` tables (`inet zora_block` / `zora_limit` / `zora_tag`), atomic `nft -c -f -` validated batches, and `dnsmasq SIGHUP` reloads — never calls `fw4 reload`.
 - **Two-repo decoupled signed module ecosystem** — Host core **`rheatin/Zora`** and plugin center [**`rheatin/zora-modules`**](https://github.com/rheatin/zora-modules) are 100% physically separated (**zero hardcoded plugin code** in the host UI); supports **multi-source `index.json` catalogs**, targeted version-history install/rollback (`prev_version`), uninstall preserving `data/` by default, and **official-signature-only `luci/*.js` same-package hot-delivery**.
-- **External Panel API & standalone `:9530` shell** — Built-in `:9530` HTTP/WS API (OpenAPI 3.1.0, **11 live `/api/v1/*` routes** plus optional `/` zero-duplication standalone panel shell with native upload/backup download, **177 RPCs**: `72` read-only + `95` admin write = `167` external RPCs, `10` internal-only blocked), scoped tokens, `auth_ok` / single-use ticket auth, and `1 Hz` RFC 7396 deltas; runs cleanly without proxy engines, `qosmate`, or `tcpdump` with instant `luci-theme-bootstrap` fallback and `zorad doctor`.
+- **External Panel API & standalone `:9530` shell** — Built-in `:9530` HTTP/WS API (OpenAPI 3.1.0, **11 live `/api/v1/*` routes** plus optional `/` zero-duplication standalone panel shell with native upload/backup download, **177 RPCs**: `72` read-only + `95` admin write = `167` external RPCs, `10` internal-only blocked), scoped tokens, `auth_ok` / single-use ticket auth, and `1 Hz` RFC 7396 deltas; runs cleanly without proxy engines or `qosmate` with instant `luci-theme-bootstrap` fallback and `zorad doctor`.
 
 ---
 
@@ -117,6 +117,15 @@ One-line installer (auto-detects `apk` / `opkg` and verifies SHA-256):
 
 #### Full install (`zorad` backend + `luci-theme-zora` theme)
 
+> **Required dependencies (`zora-core` / `zorad`)**: `luci-base`, `rpcd`, `nftables`, `firewall4`, `curl` (plus recommended `ca-bundle` for HTTPS TLS verification and `uhttpd-mod-ubus` for LuCI `/ubus` calls). `.apk` installs resolve these automatically; for `.tar.gz` / `install.sh`, make sure they are present first:
+>
+> ```sh
+> # OpenWrt 25.12+ (apk)
+> apk add luci-base rpcd nftables firewall4 curl ca-bundle
+> # OpenWrt 23.05 / 24.10 (opkg)
+> opkg update && opkg install luci-base rpcd nftables firewall4 curl ca-bundle
+> ```
+
 ```sh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)"
 ```
@@ -129,7 +138,7 @@ If you only want the modern OpenWrt LuCI theme without the `zorad` telemetry/con
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)" -- --theme-only -y
 ```
 
-<sub>Or download just `luci-theme-zora_*.apk` from Releases and run `apk add --allow-untrusted luci-theme-zora_*.apk`. Swap `curl -fsSL` for `wget -qO-` if needed; supports `--mirror https://ghfast.top/` and `--uninstall -y` (restores Bootstrap).</sub>
+<sub>Or download just `luci-theme-zora-*.apk` from Releases and run `apk add --allow-untrusted luci-theme-zora-*.apk`. Swap `curl -fsSL` for `wget -qO-` if needed; supports `--mirror https://ghfast.top/` and `--uninstall -y` (restores Bootstrap).</sub>
 
 <details>
 <summary><strong>Other install methods, upgrade, diagnostics &amp; uninstall</strong></summary>
@@ -138,7 +147,7 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora
 `zora-core` is an arch-specific package (`LUCI_PKGARCH:=$(ARCH_PACKAGES)`) bundling `/usr/sbin/zorad` with zero Lua dependency. Download the matching package (`x86_64` or `aarch64_cortex-a53`) from [GitHub Releases](https://github.com/rheatin/Zora/releases/latest) to `/tmp`:
 
 ```sh
-apk add --allow-untrusted /tmp/zora-core_*.apk /tmp/luci-theme-zora_*.apk
+apk add --allow-untrusted /tmp/zora-core-*.apk /tmp/luci-theme-zora-*.apk
 uci set luci.main.mediaurlbase='/luci-static/zora' && uci commit luci
 /etc/init.d/rpcd restart
 ```
@@ -178,7 +187,7 @@ apk del luci-theme-zora zora-core   # or run sh uninstall.sh in the tarball dire
 ## Architecture &amp; Details
 
 <details>
-<summary><strong>Requirements &amp; optional packages (apk / opkg)</strong></summary>
+<summary><strong>Requirements &amp; dependencies (apk / opkg)</strong></summary>
 
 | Area | Requirement | Fallback |
 |---|---|---|
@@ -186,15 +195,40 @@ apk del luci-theme-zora zora-core   # or run sh uninstall.sh in the tarball dire
 | **OpenWrt** | `25.12+` (`apk`) primary, `23.05 / 24.10` (`opkg`) supported | Auto-detected by installer |
 | **Kernel / eBPF** | Linux `6.6+` enables `zora_tcx.bpf.o` (0 CO-RE relocations) | `< 6.6` / `--no-ebpf` falls back to pure-Rust `AF_PACKET` cBPF + `conntrack` / dnsmasq |
 | **Memory / storage** | Adaptive `tiny / balanced / archive` tiers, domain cap &amp; RSS watermarks | Tunable in Settings → System |
-| **Base** | `nftables`, `dnsmasq`, `rpcd`, `uhttpd-mod-ubus`, `curl`, `ca-bundle` | Theme-only needs just `luci-base` |
+| **Required (`zora-core`)** | `luci-base`, `rpcd`, `nftables`, `firewall4`, `curl` (recommended: `ca-bundle`, `uhttpd-mod-ubus`, `dnsmasq`) | Matches `Makefile` `LUCI_DEPENDS`; `install.sh` enforces `nft` |
+| **Theme-only (`luci-theme-zora`)** | `luci-base` only | Zero backend, `nftables`, or `curl` dependencies |
+| **Optional** | `wireguard-tools` (WG keypair generation in UI), `arping` (active ARP probing) | Gracefully degraded when absent; passive DNS uses pure-Rust `AF_PACKET` cBPF (**no `tcpdump` needed**) |
 
 ```sh
 # OpenWrt 25.12+ (apk) — optional extras
-apk add tcpdump wireguard-tools
+apk add wireguard-tools
 
 # OpenWrt 23.05 / 24.10 (opkg) — optional extras
-opkg install tcpdump wireguard-tools
+opkg install wireguard-tools
 ```
+
+</details>
+
+<details>
+<summary><strong>Proxy engines &amp; optional plugin capability matrix</strong></summary>
+
+`zorad` auto-detects the active proxy core and degrades cleanly when proxy engines or optional plugins are absent:
+
+| Proxy Engine | Detection | Live Flows / Groups / Node Switch | Auto-Direct (`Auto-Direct`) | Custom Domain → Arbitrary Group | Notes &amp; Limits |
+|---|---|---|---|---|---|
+| **`honk`** (full parity) | Native `:9527` + optional Clash `:9090` 4-tuple join | Full support (incl. latency &amp; leaf node names) | Native API splice (`# [autodirect]`) | Supported (`# [zora-manual-routes]`) | eBPF TPROXY terminates client TCP and opens a new outbound socket; per-app DSCP applies only to direct/bypassed traffic |
+| **`OpenClash` / `Nikki` / `Mihomo`** | Clash-compatible API (`external-controller`) | Supported (`/connections`, `/proxies`, delay history, `PUT /proxies/{group}`) | Writes `rule-providers` YAML (requires mounted `zora-autodirect` provider; allow `SAFE_PATHS` on OpenClash) | Not supported yet (`AutoDirect` / `DIRECT` only) | Accurately supports `Redir-Host / Fake-IP / TUN+Fake-IP` (with Fake-IP filtering &amp; eBPF TUN exclusion); per-app DSCP does not apply to proxied TCP, and bypassed bare-IP direct flows under Fake-IP cannot reverse-lookup via passive DNS |
+| **`sing-box` / `HomeProxy`** | Clash-compatible API (requires `clash_api`) | Supported (within Clash API surface) | Writes `version: 2` JSON rule-set (requires mounted rule-set) | Not supported yet (`AutoDirect` / `DIRECT` only) | Falls back to direct `ctnetlink` telemetry when `clash_api` is disabled |
+| **No proxy (`none`)** | Default | Hides proxy curves, arcs &amp; groups | Unavailable | Unavailable | Keeps direct 4-way telemetry, passive DNS, client control &amp; `nftables` blocking |
+
+| Optional Plugin / Module | Feature Enabled | Fallback When Absent |
+|---|---|---|
+| **`qosmate`** / **`SQM (CAKE)`** | `QoS` card (queue share &amp; DSCP flows) | **`inet zora_tag` tagging still works standalone**; queue telemetry natively supports both `qosmate` (5-tier HFSC) and `SQM` (root `CAKE diffserv*` tins; warns when `besteffort` ignores DSCP). Without either, no local queue stats; direct/bypassed traffic only |
+| **`lucky`** | Reverse-proxy detection &amp; status | Status hidden; run `zorad realip-patch` to restore real client IPs behind a proxy |
+| **`wireguard-tools`** | In-UI WG keypair generation | Existing WG state remains readable; keygen disabled |
+| **`zora.ap.ssh`** (L2 module) | `APs` card (health/radios/Flow) &amp; wireless badges on `Clients` | Module omitted; no wireless badges on `Clients` |
+
+> **Verification scope**: `honk` + `qosmate`, `SQM (CAKE diffserv4 / diffserv3 / besteffort)`, and `OpenClash / Mihomo` across all three modes (`Redir-Host / Fake-IP / TUN+Fake-IP`, including Fake-IP filtering and eBPF TUN exclusion) are verified on live VM 200 and live on `main` (`trafficlive`, `liveflows`, `tagview`, `capabilities`, `syshealth`, and per-rule hit counters aligned).
 
 </details>
 
@@ -216,9 +250,9 @@ opkg install tcpdump wireguard-tools
 | `Flows` | Live 4-tuple flows, protocol filter (`TCP / UDP / QUIC / ICMP`) &amp; `QUIC` badge, freeze, inline classify, Block Host/IP | Conntrack-only without proxy |
 | `Auto-Direct` | Built-in L1 module (`zora.autodirect`) fallback discovery, direct probing, group routing | Writes need `honk` or compatible rule sets; read-only otherwise |
 | `Security` | Login audit, unknown device inbox, 24h WAN attack GeoIP | Real IP behind proxy needs `zorad realip-patch` |
-| `Domains` | DNSSEC, passive DNS samples, blocked hits (`1h–All`) | Samples need eBPF / `logqueries` / `tcpdump` |
+| `Domains` | DNSSEC, passive DNS samples, blocked hits (`1h–All`) | Samples need eBPF TCX / `AF_PACKET` cBPF / dnsmasq `logqueries` |
 | `Curfew` | Groups, 3 isolation scopes, permanent/scheduled blocks | `inet zora_block` OOB |
-| `QoS` *(opt-in)* | 5-tier HFSC/CAKE share, DSCP marked flows, direct rules | Needs `qosmate`; direct flows only |
+| `QoS` *(opt-in)* | 5-tier HFSC / `SQM CAKE` diffserv share, DSCP marked flows, direct rules | `inet zora_tag` tags standalone; queue stats natively support `qosmate` or `SQM (CAKE diffserv*)`; direct flows only |
 | `APs` *(opt-in)* | UniFi-style AP health KPIs, per-radio load share bars, collapsed-by-default station details, `List \| Flow` topology, publishes wireless badges to `Clients` | Install `zora.ap.ssh` from `rheatin/zora-modules` (hot-delivers signed `luci/ap_ssh.js`) |
 
 **7 drawers &amp; global UX**: Client/App/Dev-App Inspector (with device merge/undo & identity mode pinning), Time-Slice (4-tier fallback), Bucket Breakdown, Topology Node Details, Split-Routing IP Check, Group &amp; Port Rules, Classify/Widget/WG-QR/Update modals, `⌘K` Command Palette, and **9-tab Settings Hub** (`Appearance`, `Guard`, `Feeds`, `QoS`, `Tunnel (WG)`, `Notify`, `Modules`, `System`, `Logs`; tabs lazy-load via `L.require('zora.settings.<tab>')`, `Modules` provides a two-zone Installed/Catalog manager in signed-only default mode with dynamic `ui_module` config panels).
@@ -247,7 +281,13 @@ flowchart LR
 | `af11` / `cs2` | `1:14` Low | Streaming buffers, cloud sync |
 | `cs1` | `1:15` Bulk | Torrents, backups, mirror sync |
 
-> **Kernel note**: eBPF TPROXY engines like `honk` terminate client TCP and open a fresh outbound socket, so per-app DSCP tagging applies only to direct/bypassed traffic, not proxied TCP.
+> **Proxy Engine Modes & Accounting Boundaries (Honest Scope)**:
+> - **Accurately supported**: Honk, OpenClash (Mihomo), Nikki, and sing-box across **TPROXY, Redirect, TUN (gVisor / System / Mixed), Fake-IP, and Redir-Host (including TUN+Fake-IP)** modes attribute domains, apps, and egress nodes via `/connections`. On the kernel side, eBPF TCX automatically excludes proxy TUN virtual interfaces, while conntrack and passive DNS filter RFC 2544 Fake-IP (`198.18.0.0/15`) and local `REDIRECT` DNAT entries; shared proxy-vs-conntrack deduplication keeps `trafficlive`, `appstats`, `timeslice`, and `liveflows` on one consistent, non-double-counted basis (while preserving exact 4-tuple isolation for multiplexed UDP such as BitTorrent/QUIC).
+> - **Explicit kernel & mode limits**:
+>   1. **Per-app QoS / DSCP on proxied TCP**: transparent proxies (Honk / OpenClash / sing-box) terminate client connections and open fresh outbound sockets, so per-app DSCP applies only to direct/bypassed traffic (e.g. game UDP), never proxied TCP.
+>   2. **Passive DNS reverse lookup under Fake-IP**: Zora ignores ephemeral `198.18.0.0/15` DNS answers so they never pollute the passive DNS cache; proxied/core-handled flows still attribute accurately via Clash API `host`/`sniffHost`, while raw-IP direct flows that completely bypass the proxy cannot reverse-lookup Fake-IPs.
+>   3. **Direct-only IPv6**: IPv6 flows reported by the proxy core `/connections` API are counted; direct-only IPv6 flows bypassing the proxy are not yet accounted per-device via `ctnetlink` (`ctnetlink_bridge` currently converts IPv4 conntrack entries only).
+>   4. **Flow Offloading**: when OpenWrt software/hardware flow offloading is enabled, offloaded long-lived direct flows may bypass `conntrack` / TCX counters; Zora surfaces this explicitly in `doctor` and `capabilities`.
 
 </details>
 

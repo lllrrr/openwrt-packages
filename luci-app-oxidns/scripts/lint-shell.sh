@@ -11,7 +11,8 @@ fi
 cd "$(dirname "$0")/.."
 set --
 for f in scripts/*.sh root/usr/libexec/oxidns-* root/usr/libexec/rpcd/luci.oxidns \
-	root/usr/libexec/rpcd/oxidns-lib/*.sh; do
+	root/usr/libexec/rpcd/oxidns-lib/*.sh root/etc/init.d/oxidns \
+	oxidns-core/root/usr/libexec/oxidns-postinst-init; do
 	[ -f "$f" ] || continue
 	set -- "$@" "$f"
 done

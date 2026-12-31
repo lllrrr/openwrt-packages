@@ -1000,10 +1000,26 @@ impl HonkClient {
                             } else {
                                 m.sniff_host
                             };
+                            let raw_dst = m.destination_ip.unwrap_or_default();
+                            let raw_remote = m.remote_destination.unwrap_or_default();
+                            let is_raw_fake = raw_dst
+                                .parse::<std::net::Ipv4Addr>()
+                                .is_ok_and(|v4| crate::state::is_fake_ip_v4(&v4));
+                            let is_remote_usable = !raw_remote.is_empty()
+                                && raw_remote.parse::<std::net::IpAddr>().is_ok_and(|ip| {
+                                    !ip.is_unspecified()
+                                        && !matches!(ip, std::net::IpAddr::V4(v4) if crate::state::is_fake_ip_v4(&v4))
+                                });
+                            let dst_ip = if (raw_dst.is_empty() || is_raw_fake) && is_remote_usable
+                            {
+                                raw_remote
+                            } else {
+                                raw_dst
+                            };
                             (
                                 m.source_ip.unwrap_or_default(),
                                 m.source_port,
-                                m.destination_ip.unwrap_or_default(),
+                                dst_ip,
                                 m.destination_port,
                                 m.network.as_deref().unwrap_or("tcp").to_ascii_lowercase(),
                                 dom,
@@ -1657,6 +1673,12 @@ struct ClashMetadataRaw {
     source_ip: Option<String>,
     #[serde(default, rename = "destinationIP", deserialize_with = "de_opt_string")]
     destination_ip: Option<String>,
+    #[serde(
+        default,
+        rename = "remoteDestination",
+        deserialize_with = "de_opt_string"
+    )]
+    remote_destination: Option<String>,
     #[serde(default, rename = "sourcePort", deserialize_with = "de_u16_lenient")]
     source_port: u16,
     #[serde(
@@ -1806,10 +1828,23 @@ fn is_builtin_node(name: &str, proto: &str) -> bool {
 fn check_is_direct(outbound: &str, node: &str) -> bool {
     let obl = outbound.to_ascii_lowercase();
     let ndl = node.to_ascii_lowercase();
-    obl == "direct"
-        || obl == "autodirect"
-        || ndl == "direct"
-        || (obl == "d1rect" && (ndl.is_empty() || ndl == "direct"))
+    let non_proxy = |s: &str| {
+        matches!(
+            s,
+            "direct"
+                | "autodirect"
+                | "reject"
+                | "reject-drop"
+                | "block"
+                | "pass"
+                | "dns"
+                | "dns-out"
+                | "compatible"
+        )
+    };
+    non_proxy(&obl)
+        || non_proxy(&ndl)
+        || (obl == "d1rect" && (ndl.is_empty() || non_proxy(&ndl)))
 }
 
 pub(crate) fn check_is_final(outbound: &str, rule: &str) -> bool {
@@ -3363,5 +3398,44 @@ proxies:
         );
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_openclash_check_is_direct_and_remote_destination_deser() {
+        // Policy groups whose leaf node is DIRECT / REJECT / REJECT-DROP / PASS / COMPATIBLE
+        // must never be misclassified as proxy egress traffic.
+        assert!(check_is_direct("🎯 全球直连", "DIRECT"));
+        assert!(check_is_direct("🛑 广告拦截", "REJECT"));
+        assert!(check_is_direct("🛑 广告拦截", "REJECT-DROP"));
+        assert!(check_is_direct("Proxy", "PASS"));
+        assert!(check_is_direct("Proxy", "COMPATIBLE"));
+        assert!(!check_is_direct("Proxy", "🇭🇰 HK-01"));
+        assert!(!check_is_direct("Final", "🇸🇬 SG-02"));
+
+        // Mihomo Clash /connections metadata parses remoteDestination cleanly.
+        let raw = r#"{
+            "connections": [{
+                "id": "oc-1",
+                "chains": ["🇭🇰 HK-01", "Proxy"],
+                "rule": "DOMAIN-SUFFIX",
+                "upload": 1200,
+                "download": 8400,
+                "metadata": {
+                    "network": "tcp",
+                    "sourceIP": "192.168.1.42",
+                    "sourcePort": "53100",
+                    "destinationIP": "198.18.0.12",
+                    "remoteDestination": "142.250.1.1",
+                    "destinationPort": "443",
+                    "host": "www.google.com",
+                    "sniffHost": ""
+                }
+            }]
+        }"#;
+        let parsed: ClashConnsResp = serde_json::from_str(raw).expect("valid clash connections json");
+        assert_eq!(parsed.connections.len(), 1);
+        let meta = parsed.connections[0].0.as_ref().unwrap().metadata.0.as_ref().unwrap();
+        assert_eq!(meta.destination_ip.as_deref(), Some("198.18.0.12"));
+        assert_eq!(meta.remote_destination.as_deref(), Some("142.250.1.1"));
     }
 }

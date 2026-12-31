@@ -25,7 +25,7 @@ use crate::state::{
 
 use super::helpers::{
     check_dnssec_proxy, count_ipv4_tokens, extract_nft_block, json_id_opt, make_opt_svc,
-    make_req_svc, parse_proc_stat_cpu, parse_tc_dir, probe_https_proxy_readonly,
+    make_req_svc, parse_cake_qdisc, parse_proc_stat_cpu, parse_tc_dir_ex, probe_https_proxy_readonly,
     probe_socks_http_readonly, read_global_ipv6_prefer_netlink, read_wg_live_ipv4,
     run_nft_list_table, run_nft_list_zora_block, val_u64,
 };
@@ -52,6 +52,27 @@ impl ZoraDispatcher {
             .unwrap_or(false);
         let qosmate_from_sys = net_devs.iter().any(|d| d.starts_with("ifb-"));
         let qosmate = qosmate_from_cache || qosmate_from_sys;
+        let sqm_installed =
+            Path::new("/etc/init.d/sqm").exists() || Path::new("/etc/config/sqm").exists();
+        let sqm_ifb = net_devs.iter().any(|d| d.starts_with("ifb4"));
+        let sqm_uci_enabled = read_uci_option(&self.cfg.uci_dir.join("sqm"), "@queue[0]", "enabled")
+            .map(|v| v == "1")
+            .unwrap_or(false);
+        let sqm = sqm_ifb || (sqm_installed && sqm_uci_enabled);
+        let qos_engine = if qosmate {
+            "qosmate"
+        } else if sqm {
+            "sqm"
+        } else {
+            "none"
+        };
+        let sqm_dep_status = if sqm {
+            "running"
+        } else if sqm_installed {
+            "stopped"
+        } else {
+            "missing"
+        };
 
         let wg_home = Path::new("/sys/class/net/wg0").exists()
             || self.cfg.wg_conf_path.exists()
@@ -313,6 +334,12 @@ impl ZoraDispatcher {
             }
         });
         if let Some(obj) = caps_out.as_object_mut() {
+            obj.insert("sqm".to_string(), json!(sqm));
+            obj.insert("qos_engine".to_string(), json!(qos_engine));
+            obj.insert("qos_active".to_string(), json!(qosmate || sqm));
+            if let Some(deps) = obj.get_mut("deps").and_then(Value::as_object_mut) {
+                deps.insert("sqm".to_string(), json!({ "status": sqm_dep_status }));
+            }
             obj.insert("supports_1s_sampling".to_string(), json!(self.supports_1s_sampling()));
             obj.insert(
                 "live_sample_sec".to_string(),
@@ -552,32 +579,59 @@ impl ZoraDispatcher {
             })
         };
 
-        let ifb_dev = format!("ifb-{wan_dev}");
-        let (wan_has_hfsc, qos_up, qos_down) = if !wan_dev.is_empty() {
-            let has_ifb = net_devs.iter().any(|d| d == &ifb_dev);
-            let ((hfsc, up), down) = tokio::join!(
-                parse_tc_dir(&wan_dev, "up"),
+        let ifb_qm = format!("ifb-{wan_dev}");
+        let ifb_sqm = format!("ifb4{wan_dev}");
+        let (wan_has_hfsc, wan_cake, qos_up, qos_down) = if !wan_dev.is_empty() {
+            let down_ifb = if net_devs.iter().any(|d| d == &ifb_qm) {
+                Some(ifb_qm.as_str())
+            } else if net_devs.iter().any(|d| d == &ifb_sqm) {
+                Some(ifb_sqm.as_str())
+            } else {
+                None
+            };
+            let ((hfsc, cake, up), down) = tokio::join!(
+                parse_tc_dir_ex(&wan_dev, "up"),
                 async {
-                    if has_ifb {
-                        parse_tc_dir(&ifb_dev, "down").await.1
+                    if let Some(d_ifb) = down_ifb {
+                        parse_tc_dir_ex(d_ifb, "down").await.2
                     } else {
                         Vec::new()
                     }
                 }
             );
-            (hfsc, up, down)
+            (hfsc, cake, up, down)
         } else {
-            (false, Vec::new(), Vec::new())
+            (false, None, Vec::new(), Vec::new())
         };
-        let qos_ok = !qos_up.is_empty() || !qos_down.is_empty() || wan_has_hfsc;
-        let qos_installed = qos_ok
-            || Path::new("/etc/init.d/qosmate").exists()
+        let sqm_active = wan_cake.is_some();
+        let qos_ok = !qos_up.is_empty() || !qos_down.is_empty() || wan_has_hfsc || sqm_active;
+        let qm_installed = Path::new("/etc/init.d/qosmate").exists()
             || Path::new("/etc/config/qosmate").exists();
+        let sqm_installed_sys =
+            Path::new("/etc/init.d/sqm").exists() || Path::new("/etc/config/sqm").exists();
+        let qos_installed = qos_ok || qm_installed || sqm_installed_sys;
         let qos_svc = if !qos_installed {
             json!({
-                "id": "qosmate", "name": "qosmate", "label": "QoSmate (HFSC+CAKE)",
+                "id": "qosmate", "name": "qosmate", "label": "QoS (QoSmate / SQM)",
                 "ok": true, "installed": false, "optional": true,
                 "state": "not_installed", "detail": "未安装（可选）"
+            })
+        } else if qos_ok && !wan_has_hfsc && sqm_active {
+            let cake_info = wan_cake.as_ref().expect("sqm_active");
+            let mode_lbl = if cake_info.mode.is_empty() {
+                "cake"
+            } else {
+                cake_info.mode.as_str()
+            };
+            let detail = if cake_info.dscp_aware {
+                format!("active ({mode_lbl})")
+            } else {
+                format!("{mode_lbl} (no DSCP)")
+            };
+            json!({
+                "id": "qosmate", "name": "sqm", "label": format!("SQM (CAKE {mode_lbl})"),
+                "ok": true, "installed": true, "optional": true,
+                "state": "running", "detail": detail
             })
         } else if qos_ok {
             json!({
@@ -587,7 +641,8 @@ impl ZoraDispatcher {
             })
         } else {
             json!({
-                "id": "qosmate", "name": "qosmate", "label": "QoSmate (HFSC+CAKE)",
+                "id": "qosmate", "name": if qm_installed { "qosmate" } else { "sqm" },
+                "label": if qm_installed { "QoSmate (HFSC+CAKE)" } else { "SQM (CAKE)" },
                 "ok": false, "installed": true, "optional": true,
                 "state": "down", "detail": "inactive"
             })
@@ -1225,15 +1280,19 @@ impl ZoraDispatcher {
             }
         }
 
-        // dep_probes #2: qosmate
-        let qos_doc = self.cache.load_object_or_empty(&self.state_path("qos.json"));
+        // dep_probes #2: qosmate / SQM CAKE
+        let qos_doc = self
+            .cache
+            .load_object_or_empty(&self.state_path("app_qos.json"));
         let n_qos = qos_doc
             .get("rules")
             .and_then(Value::as_array)
             .map(|a| a.len())
             .unwrap_or(0);
         let qos_installed = Path::new("/etc/init.d/qosmate").exists()
-            || Path::new("/etc/config/qosmate").exists();
+            || Path::new("/etc/config/qosmate").exists()
+            || Path::new("/etc/init.d/sqm").exists()
+            || Path::new("/etc/config/sqm").exists();
         if n_qos == 0 {
             add(
                 "qosmate",
@@ -1256,20 +1315,44 @@ impl ZoraDispatcher {
             } else {
                 false
             };
+            let wan_dev = detect_wan_dev();
+            let sqm_cake = if !okq && self.cfg.run_nft_selfcheck && !wan_dev.is_empty() {
+                tokio::process::Command::new("tc")
+                    .args(["-s", "qdisc", "show", "dev", wan_dev.as_str()])
+                    .output()
+                    .await
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| parse_cake_qdisc(&String::from_utf8_lossy(&o.stdout)))
+            } else {
+                None
+            };
+            let (probe_ok, detail, hint) = if okq {
+                (true, format!("{n_qos} QoS rule(s), qosmate tables present"), "")
+            } else if let Some(ref cake) = sqm_cake {
+                let m = if cake.mode.is_empty() { "cake" } else { cake.mode.as_str() };
+                if cake.dscp_aware {
+                    (true, format!("{n_qos} QoS rule(s), SQM CAKE ({m}) active"), "")
+                } else {
+                    (
+                        false,
+                        format!("{n_qos} QoS rule(s), SQM CAKE is in {m} mode (ignores DSCP)"),
+                        "switch SQM script to layer_cake.qos (diffserv) to consume DSCP tags",
+                    )
+                }
+            } else {
+                (
+                    false,
+                    format!("{n_qos} QoS rule(s) but no qosmate dscptag or CAKE diffserv queue found"),
+                    "DSCP tags are still written to inet zora_tag; install QoSmate or enable SQM (CAKE diffserv) to shape egress queues",
+                )
+            };
             add(
                 "qosmate",
-                okq,
-                if okq {
-                    format!("{n_qos} QoS rule(s), qosmate tables present")
-                } else {
-                    format!("{n_qos} QoS rule(s) but qosmate's dscptag table is missing")
-                },
-                if okq {
-                    ""
-                } else {
-                    "QoS priorities have no hfsc classes to land in; check qosmate"
-                },
-                Some(json!({ "optional": true, "installed": qos_installed || okq })),
+                probe_ok,
+                detail,
+                hint,
+                Some(json!({ "optional": true, "installed": qos_installed || probe_ok })),
             );
         }
 

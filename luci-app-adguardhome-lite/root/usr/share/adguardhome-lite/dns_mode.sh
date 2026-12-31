@@ -613,7 +613,7 @@ agh_nft_reload() {
 }
 
 agh_nft_ensure() {
-    [ -d /etc/nftables.d ] || return 0
+    [ -d /etc/nftables.d ] || mkdir -p /etc/nftables.d 2>/dev/null || return 0
     have_cmd nft || return 0
 
     _wan="$(agh_nft_wan_iface)"
@@ -945,7 +945,9 @@ sync_agh_upstream() {
 # 解析路径一致，能发现「DNSMasq 自己那个端口正常、但 53 已经没人应答」的假绿。
 probe_dns_53() {
     have_cmd nslookup || return 0
-    nslookup -timeout=2 -retry=1 -port=53 www.baidu.com 127.0.0.1 >/dev/null 2>&1
+    nslookup -timeout=2 -retry=1 -port=53 www.baidu.com 127.0.0.1 >/dev/null 2>&1 && return 0
+    # 非 busybox 的 nslookup 不支持 -timeout/-retry，退回标准语法再试一次
+    nslookup -port=53 www.baidu.com 127.0.0.1 >/dev/null 2>&1 || nslookup www.baidu.com 127.0.0.1 >/dev/null 2>&1
 }
 
 # 关停插件后 53 必须有人应答。DNSMasq 在接管期间被挪到劫持端口（如 1745），
@@ -1161,7 +1163,8 @@ revert_mode() {
             else
                 log_event warn dns_local_probe_hijacked "本机 DNS 查询被 PassWall/Clash 劫持到未监听的 :$_lo_hj，路由器自身无法解析；DNSMasq 已恢复到端口 $_chk_port，请检查该插件的 DNS 劫持设置。"
             fi
-        elif ! nslookup -timeout=2 -retry=1 -port="$_chk_port" www.baidu.com 127.0.0.1 >/dev/null 2>&1; then
+        elif ! nslookup -timeout=2 -retry=1 -port="$_chk_port" www.baidu.com 127.0.0.1 >/dev/null 2>&1 \
+            && ! nslookup -port="$_chk_port" www.baidu.com 127.0.0.1 >/dev/null 2>&1; then
             log_event warn dns_revert_failed "DNSMasq（端口 $_chk_port）解析仍失败，请检查 Clash 运行状态或 WAN DNS。"
         fi
         log_msg "已恢复 DNSMasq 原始设置"

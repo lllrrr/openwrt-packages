@@ -62,13 +62,13 @@ Zora 由三个边界清晰、可按需组合的组件构成，互不绑死：
 
 ## 核心特性
 
-- **主题完全剥离，可单独安装** — `luci-theme-zora` 已与 `zorad` 后端彻底解耦，**零后端依赖**，只想美化 OpenWrt 原生 LuCI 后台的用户可单独安装主题包（`--theme-only` 或单装 `luci-theme-zora_*.apk`），不影响任何路由器服务。
+- **主题完全剥离，可单独安装** — `luci-theme-zora` 已与 `zorad` 后端彻底解耦，**零后端依赖**，只想美化 OpenWrt 原生 LuCI 后台的用户可单独安装主题包（`--theme-only` 或单装 `luci-theme-zora-*.apk`），不影响任何路由器服务。
 - **零构建 L1 光学玻璃主题壳** — 原生 ucode + Vanilla JS，支持暗色 / 浅色 / 跟随系统、Flat / Liquid Glass（L1 光学玻璃导航轨）切换、纯色与壁纸、中英实时同步、移动端自适应输入比例与底部抽屉。
 - **纯 Rust + CO-RE eBPF 引擎（`zorad`）** — 11 包纯 Rust 工作区编译的静态 `musl` 二进制，零 Lua 运行时、零 `jq`、零 `zora-update`/`zora-autodirect` Shell 脚本；Linux `6.6+` 零重定位 TCX 与 `honk` 共存，旧内核自动降级为纯 Rust `AF_PACKET` cBPF / `ctnetlink`（含软件流卸载检测与 procfs 回退）。
 - **四向实时遥测与 3 通道非阻塞调度** — 直连/代理 × 上/下行实时波形、离线世界拓扑、24 小时设备上下线动态，任意时间点一键下钻设备、应用、连接与 DNS；**Lane A/B/C 三通道调度器**（跨 tick 绕开 LuCI `rpc.batch()` 队头阻塞）将慢插件彻底隔离于 `1s` 实时采样之外。
 - **精准规则与零中断防护** — 独立 `nftables` 表（`inet zora_block` / `zora_limit` / `zora_tag`）与 `dnsmasq SIGHUP` 热加载，原子批处理 `nft -c -f -` 校验，绝不触发 `fw4 reload`。
 - **双仓库完全解耦的签名模块生态** — 核心宿主仓库 **`rheatin/Zora`** 与外部插件仓库 [**`rheatin/zora-modules`**](https://github.com/rheatin/zora-modules) 100% 物理分离（宿主核心与 UI **零硬编码插件代码**）；支持**多源目录（`index.json`）**、版本历史定向安装/回滚（`prev_version`）、卸载默认保留 `data/`，以及**仅限官方签名包的 `luci/*.js` 同包热下发**。
-- **开放外部面板 API 与独立 `:9530` 面板壳** — 内置 `:9530` HTTP/WebSocket API（OpenAPI 3.1.0，**11 条实时 `/api/v1/*` 路由** + 可选 `/` 零冗余独立面板壳，含原生文件上传/备份下载、**177 个 RPC**：`72` 读 + `95` 写 = `167` 外部 RPC，`10` 内部方法严禁外部调用；Token 权限隔离、`1 Hz` RFC 7396 增量推送与 `auth_ok`/一次性票据鉴权）；无代理、无 `qosmate`、无 `tcpdump` 均可优雅降级，支持 `luci-theme-bootstrap` 一键回退与 `zorad doctor` 服务诊断。
+- **开放外部面板 API 与独立 `:9530` 面板壳** — 内置 `:9530` HTTP/WebSocket API（OpenAPI 3.1.0，**11 条实时 `/api/v1/*` 路由** + 可选 `/` 零冗余独立面板壳，含原生文件上传/备份下载、**177 个 RPC**：`72` 读 + `95` 写 = `167` 外部 RPC，`10` 内部方法严禁外部调用；Token 权限隔离、`1 Hz` RFC 7396 增量推送与 `auth_ok`/一次性票据鉴权）；无代理或无 `qosmate` 均可优雅降级，支持 `luci-theme-bootstrap` 一键回退与 `zorad doctor` 服务诊断。
 
 ---
 
@@ -117,6 +117,15 @@ Zora 由三个边界清晰、可按需组合的组件构成，互不绑死：
 
 #### 完整安装（`zorad` 后端 + `luci-theme-zora` 主题）
 
+> **强制依赖（`zora-core` / `zorad`）**：`luci-base`、`rpcd`、`nftables`、`firewall4`、`curl`（另推荐 `ca-bundle` 供 HTTPS 证书校验、`uhttpd-mod-ubus` 供 LuCI `/ubus` 通信）。`.apk` 安装会自动解析，使用 `.tar.gz` / `install.sh` 前请先确认已安装：
+>
+> ```sh
+> # OpenWrt 25.12+ (apk)
+> apk add luci-base rpcd nftables firewall4 curl ca-bundle
+> # OpenWrt 23.05 / 24.10 (opkg)
+> opkg update && opkg install luci-base rpcd nftables firewall4 curl ca-bundle
+> ```
+
 ```sh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)"
 ```
@@ -129,7 +138,7 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora.sh)" -- --theme-only -y
 ```
 
-<sub>也可从 Releases 单独下载 `luci-theme-zora_*.apk` 执行 `apk add --allow-untrusted luci-theme-zora_*.apk`。没有 `curl` 可替换为 `wget -qO-`；支持 `--mirror https://ghfast.top/`（镜像加速）、`--uninstall -y`（卸载并恢复 Bootstrap）。</sub>
+<sub>也可从 Releases 单独下载 `luci-theme-zora-*.apk` 执行 `apk add --allow-untrusted luci-theme-zora-*.apk`。没有 `curl` 可替换为 `wget -qO-`；支持 `--mirror https://ghfast.top/`（镜像加速）、`--uninstall -y`（卸载并恢复 Bootstrap）。</sub>
 
 <details>
 <summary><strong>其他安装方式、热更新、诊断与卸载</strong></summary>
@@ -138,7 +147,7 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/rheatin/Zora/main/get-zora
 `zora-core` 为架构专属包（`LUCI_PKGARCH:=$(ARCH_PACKAGES)`），已内含 `/usr/sbin/zorad`，零 Lua 依赖。从 [GitHub Releases](https://github.com/rheatin/Zora/releases/latest) 下载对应架构（`x86_64` / `aarch64_cortex-a53`）包至 `/tmp`：
 
 ```sh
-apk add --allow-untrusted /tmp/zora-core_*.apk /tmp/luci-theme-zora_*.apk
+apk add --allow-untrusted /tmp/zora-core-*.apk /tmp/luci-theme-zora-*.apk
 uci set luci.main.mediaurlbase='/luci-static/zora' && uci commit luci
 /etc/init.d/rpcd restart
 ```
@@ -178,7 +187,7 @@ apk del luci-theme-zora zora-core   # 或在 tarball 目录执行 sh uninstall.s
 ## 架构与详情
 
 <details>
-<summary><strong>系统环境与可选依赖（apk / opkg）</strong></summary>
+<summary><strong>系统环境与依赖清单（apk / opkg）</strong></summary>
 
 | 维度 | 说明 | 降级行为 |
 |---|---|---|
@@ -186,15 +195,40 @@ apk del luci-theme-zora zora-core   # 或在 tarball 目录执行 sh uninstall.s
 | **OpenWrt** | 首选 `25.12+`（`apk`），兼容 `23.05 / 24.10`（`opkg`） | 安装脚本自动识别包管理器 |
 | **内核 / eBPF** | Linux `6.6+` 启用 `zora_tcx.bpf.o`（0 条 CO-RE 重定位） | `< 6.6` / `--no-ebpf` 自动回退纯 Rust `AF_PACKET` cBPF + `conntrack` / dnsmasq |
 | **内存自适应** | 存储分层 `tiny / balanced / archive`、域名上限与 RSS 水位线自适应 | 按 RAM / 可用闪存自动缩放，可在设置微调 |
-| **核心组件** | `nftables`、`dnsmasq`、`rpcd`、`uhttpd-mod-ubus`、`curl`、`ca-bundle` | 仅主题模式只需 `luci-base` |
+| **强制依赖（`zora-core`）** | `luci-base`、`rpcd`、`nftables`、`firewall4`、`curl`（推荐搭配 `ca-bundle`、`uhttpd-mod-ubus`、`dnsmasq`） | 对齐 `Makefile` `LUCI_DEPENDS`；`install.sh` 会硬校验 `nft` |
+| **仅主题依赖（`luci-theme-zora`）** | 仅 `luci-base` | 零后端、零 `nftables` / `curl` 依赖 |
+| **可选依赖** | `wireguard-tools`（UI 生成 WG 密钥对）、`arping`（主动 ARP 探活） | 未安装时对应功能自动降级；被动 DNS 已用纯 Rust `AF_PACKET` cBPF，**不再需要 `tcpdump`** |
 
 ```sh
 # OpenWrt 25.12+ (apk) — 按需可选依赖
-apk add tcpdump wireguard-tools
+apk add wireguard-tools
 
 # OpenWrt 23.05 / 24.10 (opkg) — 按需可选依赖
-opkg install tcpdump wireguard-tools
+opkg install wireguard-tools
 ```
+
+</details>
+
+<details>
+<summary><strong>代理内核与可选插件能力矩阵（不同引擎口径）</strong></summary>
+
+`zorad` 自动探测当前代理内核并按能力降级；无代理或其他可选插件时均不影响基础运行：
+
+| 代理内核 / 外部组件 | 探测方式 | 实时连接 / 策略组 / 节点切换 | 自动直连（`Auto-Direct`） | 指定域名分流至任意策略组 | 备注与限制 |
+|---|---|---|---|---|---|
+| **`honk`**（推荐，完整口径） | 原生 `:9527` + 可选 Clash `:9090` 四元组拼接 | 完整支持（含节点延迟与叶子节点名） | 原生 API 写入 `# [autodirect]` | 支持（写入 `# [zora-manual-routes]`） | eBPF TPROXY 会终结 TCP 并重建出站 socket，代理 TCP 不生效每应用 DSCP |
+| **`OpenClash` / `Nikki` / `Mihomo`** | Clash 兼容 API（`external-controller`） | 支持（`/connections`、`/proxies`、延迟历史、`PUT /proxies/{group}`） | 支持写入 `rule-providers` YAML（需先在配置中挂载 `zora-autodirect`，OpenClash 需放行 `SAFE_PATHS`） | 暂不支持（仅支持分流至 `AutoDirect` / `DIRECT`） | 精准支持 `Redir-Host / Fake-IP / TUN+Fake-IP`（含 Fake-IP 过滤与 eBPF TUN 排除）；代理 TCP 不生效每应用 DSCP，Fake-IP 下完全绕过代理的纯 IP 直连无法被动 DNS 反查 |
+| **`sing-box` / `HomeProxy`** | Clash 兼容 API（需开启 `clash_api`） | 支持（依赖 Clash 兼容 API 暴露范围） | 支持写入 `version: 2` JSON rule-set（需先挂载对应 rule-set） | 暂不支持（仅支持分流至 `AutoDirect` / `DIRECT`） | 未开启 `clash_api` 时仅保留直连 `ctnetlink` 遥测 |
+| **无代理（`none`）** | 默认 | 隐藏代理曲线 / 弧线 / 策略组 | 不可用 | 不可用 | 完整保留直连四向遥测、被动 DNS、终端管理与 `nftables` 防护 |
+
+| 可选外部插件 / 模块 | 对应功能 | 未安装时的降级行为 |
+|---|---|---|
+| **`qosmate`** / **`SQM (CAKE)`** | `QoS` 卡片（队列占比、DSCP 标记流） | **Zora 的 `inet zora_tag` 打标仍独立工作**；排队消费原生支持 `qosmate`（HFSC 5 级）与 `SQM`（根 `CAKE diffserv*` tin 统计；`besteffort` 会提示忽略 DSCP）。无两者时无本机队列统计；仅对直连或绕过代理流量生效 |
+| **`lucky`** | 反向代理探测与状态展示 | 仅隐藏 `lucky` 状态；经反代访问时需执行 `zorad realip-patch` 以还原真实客户端 IP |
+| **`wireguard-tools`** | 设置 → 隧道（WG）中生成密钥对 | 仍可查看现有 WG 状态，仅禁用 UI 密钥生成 |
+| **`zora.ap.ssh`**（L2 模块） | `APs` 卡片（健康/射频/流向拓扑）及终端无线徽章 | 不加载模块，终端卡片不显示无线频段徽章 |
+
+> **实机口径说明**：`honk` + `qosmate`、`SQM (CAKE diffserv4 / diffserv3 / besteffort)` 与 `OpenClash / Mihomo` 三模式（`Redir-Host / Fake-IP / TUN+Fake-IP`，含 Fake-IP 过滤与 eBPF TUN 排除）均已在 VM 200 实机验通并合入 `main`（`trafficlive`、`liveflows`、`tagview`、`capabilities`、`syshealth` 与规则级命中计数均已对齐）。
 
 </details>
 
@@ -216,9 +250,9 @@ opkg install tcpdump wireguard-tools
 | 连接 `Flows` | 实时四元组流、协议筛选（`TCP / UDP / QUIC / ICMP`）与 `QUIC` 徽章、冻结、行内归类、一键封禁域名/IP | 无代理仅直连 conntrack |
 | 自动直连 `Auto-Direct` | 内置 L1 模块（`zora.autodirect`）巡检兜底域名、直连测速、加入直连或指定策略组 | 写入需 `honk` 或兼容规则集；其他代理只读 |
 | 安全 `Security` | 登录审计、待审新设备、24h 攻击源 GeoIP、规则对账 | 反代真实 IP 需 `zorad realip-patch` |
-| 域名 `Domains` | DNSSEC、被动学习样本、拦截排行（`1h–All`）与放行 | 样本需 eBPF / `logqueries` / `tcpdump` |
+| 域名 `Domains` | DNSSEC、被动学习样本、拦截排行（`1h–All`）与放行 | 样本需 eBPF TCX / `AF_PACKET` cBPF / dnsmasq `logqueries` |
 | 宵禁 `Curfew` | 设备分组、三档隔离范围、永久/定时断网、端口模板 | `inet zora_block` 开箱即用 |
-| 队列 `QoS` *(opt-in)* | 5 级 HFSC/CAKE 队列占比、DSCP 标记流与直连规则 | 需 `qosmate`；仅对直连流量生效 |
+| 队列 `QoS` *(opt-in)* | HFSC 5 级 / `SQM CAKE` diffserv 队列占比、DSCP 标记流与直连规则 | `inet zora_tag` 可独立打标；本地排队与统计原生支持 `qosmate` 或 `SQM (CAKE diffserv*)`；仅对直连流量生效 |
 | 无线 `APs` *(opt-in)* | UniFi 风格 AP 健康 KPI、射频负载占比条、默认收起的终端明细、`列表 \| 流向` 拓扑，并向「终端」卡片发布无线频段标识 | 需从 `rheatin/zora-modules` 安装 `zora.ap.ssh`（同包签名热下发 `luci/ap_ssh.js`） |
 
 **7 个右侧抽屉与全局能力**：终端/应用/终端-应用透视器（含设备合并/撤销与身份模式锁定）、时刻透视（4 级回溯）、时段终端明细、拓扑节点与代理账本、分流 IP 自检、分组与端口规则、流归类/组件库/WG 二维码/热更新弹窗；全局支持 `⌘K` 命令面板、**9 栏设置中心**（外观 `Appearance`、防护 `Guard`、订阅 `Feeds`、流控 `QoS`、隧道 `Tunnel (WG)`、通知 `Notify`、模块 `Modules`、系统 `System`、日志 `Logs`；标签页按需懒加载，`模块` 采用「已安装模块 / 模块目录」双区管理，严格仅签名默认模式，原生配置面板通过 `ui_module` 动态懒加载）。
@@ -247,7 +281,13 @@ flowchart LR
 | `af11` / `cs2` | `1:14` 低优 | 流媒体缓冲、网盘同步 |
 | `cs1` | `1:15` 后台 | 下载、备份与镜像同步 |
 
-> **内核限制提示**：`honk` 等 eBPF TPROXY 代理会终结客户端 TCP 并重新发起出站 socket，因此每应用 DSCP 仅作用于直连或绕过代理的流量，不作用于代理 TCP。
+> **代理内核模式与统计边界（精准口径说明）**：
+> - **已精准支持**：Honk / OpenClash (Mihomo) / Nikki / sing-box 的 **TPROXY、Redirect、TUN（gVisor / System / Mixed）、Fake-IP 与 Redir-Host（含 TUN+Fake-IP）** 模式均通过代理核心 `/connections` 精准识别域名、应用与节点；内核侧由 eBPF TCX 自动排除代理 TUN 虚拟网卡，同时 `conntrack` 与被动 DNS 自动过滤 `198.18.0.0/15`（Fake-IP 段）及本地 `REDIRECT` DNAT，并通过共享四元组 + 端口去重保证 `trafficlive`、`appstats`、`timeslice` 与 `liveflows` 全链路口径一致、不重复计费（同时保留 BitTorrent/QUIC 多路复用 UDP 的独立四元组统计）。
+> - **内核/协议客观边界（做不到的明确说明）**：
+>   1. **代理流量按应用 QoS / DSCP**：透明代理（Honk / OpenClash / sing-box）会终结客户端连接并重开出站 socket，每应用 DSCP 仅对直连或绕过代理的流量（如游戏 UDP）生效，不作用于代理 TCP。
+>   2. **Fake-IP 下的被动 DNS 反查**：Fake-IP 模式下客户端收到的 A 记录为回收复用的 `198.18.0.0/15`，Zora 主动忽略该网段以防污染 DNS 缓存；走代理内核的流量仍通过 API 自带 `host`/`sniffHost` 精准归因，但完全绕过代理的纯裸 IP 直连无法靠 Fake-IP 反查域名。
+>   3. **纯直连 IPv6**：经代理内核 `/connections` 的 IPv6 会纳入统计；未经过代理的纯直连 IPv6 暂未通过 `ctnetlink` 计入单设备直连字节（`ctnetlink_bridge` 当前仅转换 IPv4）。
+>   4. **Flow Offloading**：开启 OpenWrt 软件/硬件流量卸载后，被卸载的长连接可能绕过 `conntrack` / TCX 计数，Zora 会在 `doctor` 与 `capabilities` 中提示。
 
 </details>
 

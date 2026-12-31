@@ -113,7 +113,8 @@ function collect() {
   let parts = split(line, ':');
   if (length(parts) != 2) continue;
   let name = trim(parts[0]), fields = split(trim(parts[1]), /\s+/);
-  if (name == 'lo' || length(fields) < 16) continue;
+  // 与前端设备列表保持一致, 避免为每个隐藏的容器接口保留五分钟历史.
+  if (name == 'lo' || match(name, /^veth/i) || length(fields) < 16) continue;
   let rx = +fields[0], tx = +fields[8], old = previous[name];
   let dt = old ? (mono - old.mono) / 1000 : 0;
   let sample = { t: stamp, mono, up: null, down: null, interval: dt };

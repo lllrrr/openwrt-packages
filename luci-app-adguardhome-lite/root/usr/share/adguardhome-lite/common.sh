@@ -444,6 +444,12 @@ detect_agh_arch() {
         mips64*) echo "mips64_softfloat"; return ;;
         mips*) echo "mips_softfloat"; return ;;
         aarch64*|arm64*) echo "arm64"; return ;;
+        arm_arm926ej-s*|arm_xscale*|arm_fa526*|arm_armv5*) echo "armv5"; return ;;
+        arm_arm1136*|arm_arm1176*|arm_mpcore*) echo "armv6"; return ;;
+        # K3 等博通 BCM4709 设备内核标为 armv7 但无 VFP，Go 的 armv6/v7 包需要硬件 VFP，只能退回软浮点 armv5
+        arm_*)
+            if grep -qw vfp /proc/cpuinfo 2>/dev/null; then echo "armv7"; else echo "armv5"; fi
+            return ;;
         x86_64*|amd64*) echo "amd64"; return ;;
         i386*|i486*|i586*|i686*) echo "386"; return ;;
         riscv64*) echo "riscv64"; return ;;
@@ -454,8 +460,10 @@ detect_agh_arch() {
         x86_64|amd64) echo "amd64" ;;
         i386|i486|i586|i686|x86) echo "386" ;;
         aarch64|arm64) echo "arm64" ;;
-        armv8l|armv7l|armv7) echo "armv7" ;;
-        armv6l|armv6) echo "armv6" ;;
+        armv8l|armv7l|armv7)
+            if grep -qw vfp /proc/cpuinfo 2>/dev/null; then echo "armv7"; else echo "armv5"; fi ;;
+        armv6l|armv6)
+            if grep -qw vfp /proc/cpuinfo 2>/dev/null; then echo "armv6"; else echo "armv5"; fi ;;
         armv5tel|armv5l|armv5|arm) echo "armv5" ;;
         mips64el|mips64le) echo "mips64le_softfloat" ;;
         mips64) echo "mips64_softfloat" ;;
@@ -468,8 +476,15 @@ detect_agh_arch() {
 }
 
 # 获取目录可用空间（单位：KB）
+# 用 POSIX 格式 df -Pk，避免长设备名折行导致取错列；不支持时退回原解析
 free_kb() {
-    df -k "$1" 2>/dev/null | awk 'NR==2 {gsub(/[^0-9].*/, "", $4); print $4 + 0}'
+    _fk=$(df -Pk "$1" 2>/dev/null | awk 'NR==2 { print $4 + 0 }')
+    case "$_fk" in
+        ''|*[!0-9]*)
+            _fk=$(df -k "$1" 2>/dev/null | awk 'NR==2 {gsub(/[^0-9].*/, "", $4); print $4 + 0}')
+            ;;
+    esac
+    echo "$_fk"
 }
 
 check_agh_config() {
@@ -551,10 +566,20 @@ restart_dnsmasq() {
 }
 
 # 判断本机是否有进程监听指定端口（TCP 或 UDP）
+# 部分固件没有 netstat，此时改为直接解析 /proc/net 下的套接字表
 port_listening() {
     _lp="$1"
-    [ -n "$_lp" ] || return 1
-    netstat -lntu 2>/dev/null | grep -qE "[:.]${_lp}[[:space:]]"
+    case "$_lp" in ''|*[!0-9]*) return 1 ;; esac
+    if have_cmd netstat; then
+        netstat -lntu 2>/dev/null | grep -qE "[:.]${_lp}[[:space:]]" && return 0
+    fi
+    _lp_hex=$(printf '%04X' "$_lp" 2>/dev/null) || return 1
+    for _pf in /proc/net/tcp /proc/net/tcp6 /proc/net/udp /proc/net/udp6; do
+        [ -r "$_pf" ] || continue
+        # local_address 形如 0100007F:0035；TCP 仅 LISTEN(0A) 算监听，UDP 无状态（07）
+        awk -v p=":$_lp_hex" 'NR > 1 { s = substr($2, length($2) - 4); if (s == p && ($4 == "0A" || $4 == "07")) { print "1"; exit } }' "$_pf" 2>/dev/null | grep -q 1 && return 0
+    done
+    return 1
 }
 
 # 本机发出的 DNS 查询是否被其它插件的 nat_output 规则劫持（Clash/PassWall 常见）。

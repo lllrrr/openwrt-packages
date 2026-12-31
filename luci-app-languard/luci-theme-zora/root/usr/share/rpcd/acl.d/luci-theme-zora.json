@@ -65,7 +65,17 @@
 					"customiconsget",
 					"iconsearch",
 					"geoipstatus",
-					"snapshotslice"
+					"snapshotslice",
+					"status",
+					"trend",
+					"autodirectstatus",
+					"ebpfstats",
+					"dnslog",
+					"flowlog",
+					"module_list",
+					"module_status",
+					"module_read",
+					"doctor"
 				],
 				"system": [
 					"board",
@@ -164,7 +174,16 @@
 					"featuresset",
 					"geoipset",
 					"geoipdownload",
-					"geoipdel"
+					"geoipdel",
+					"schedeval",
+					"expire",
+					"module_write",
+					"module_manage",
+					"devicemerge",
+					"devicemergeundo",
+					"devicepinmode",
+					"backupcreate",
+					"backuprestore"
 				]
 			},
 			"uci": [
