@@ -10,13 +10,13 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-nginx-manager
 PKG_VERSION:=$(shell cat $(PKG_MAKEFILE_DIR)VERSION)
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
 PKG_LICENSE:=AGPL-3.0-only
 PKG_MAINTAINER:=yunshu
 
 LUCI_TITLE:=Nginx Manager for LuCI
-LUCI_DEPENDS:=+luci-base +nginx +rpcd +rpcd-mod-file +openssl-util +acme +acme-acmesh-dnsapi +diffutils +flock
+LUCI_DEPENDS:=+luci-base +nginx +rpcd +rpcd-mod-file +openssl-util +acme +acme-acmesh-dnsapi +diffutils +flock +curl
 LUCI_PKGARCH:=all
 
 include $(INCLUDE_DIR)/package.mk

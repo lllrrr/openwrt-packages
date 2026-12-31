@@ -149,7 +149,7 @@ git clone https://github.com/NetForgeCN/luci-app-oxidns.git
 cd luci-app-oxidns
 
 # App only; install the core later from LuCI
-./scripts/build-luci-package.sh 0.5.18 dist
+./scripts/build-luci-package.sh 0.5.19 dist
 
 # App with embedded core (pick the asset for your CPU)
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
@@ -157,7 +157,7 @@ cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
 EOF
 sha256sum -c sha256sums.txt
-./scripts/build-luci-package.sh 0.5.18 dist-embedded \
+./scripts/build-luci-package.sh 0.5.19 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
 	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
@@ -176,6 +176,19 @@ apk add --allow-untrusted ./luci-app-oxidns_*.apk ./luci-i18n-oxidns-zh-cn_*.apk
 
 Released `.apk` files are OpenWrt 25.12 **native ADB packages** (`ADBd` header, produced by `apk mkpkg`) and require apk-tools 3.x; older systems should use `.ipk`. The packages are unsigned, so `sha256sum -c sha256sums.txt` must pass before `--allow-untrusted` install.
 
+### One-click upgrade on OpenWrt
+
+Run `scripts/oxidns-openwrt-upgrade.sh` as root on the router: it detects `apk`/`opkg`, derives the exact package filenames (including `-rN`) from the latest release's `sha256sums.txt`, verifies SHA-256, and upgrades only `luci-app-oxidns` and the zh-cn translation package. Before installing it backs up `/etc/oxidns` and `/etc/config/oxidns` to `/tmp/oxidns-backup-<timestamp>`; `config.yaml`, `api-auth.env`, the core binary and Geo data are untouched.
+
+```sh
+wget -qO- https://raw.githubusercontent.com/NetForgeCN/luci-app-oxidns/main/scripts/oxidns-openwrt-upgrade.sh > /tmp/oxidns-openwrt-upgrade.sh
+sh /tmp/oxidns-openwrt-upgrade.sh
+# Pin a specific release:
+VERSION=0.5.19 sh /tmp/oxidns-openwrt-upgrade.sh
+```
+
+`REPO`, `API` and `BASE` environment variables override the GitHub endpoints for mirrors. To upgrade the OxiDNS core binary, use the LuCI `Core` page instead.
+
 ### Standalone release
 
 `.github/workflows/standalone-release.yml` depends only on this repository: it packages `luci-app-oxidns` and `luci-i18n-oxidns-zh-cn` (`.ipk` + native ADB `.apk`), fetches the core tarballs for all 5 architectures after verifying them against `root/usr/share/oxidns/runtime-pins.json`, and publishes them together with `sha256sums.txt` / `SHA256SUMS.core` (11 assets in total). The core is a prebuilt Rust binary; this repo does not compile Rust.
@@ -183,8 +196,8 @@ Released `.apk` files are OpenWrt 25.12 **native ADB packages** (`ADBd` header, 
 One-command release (local validation → commit and push `main` → push the `vX.Y.Z` tag to trigger CI → wait for the result):
 
 ```sh
-./scripts/release-trigger.sh            # next patch version, e.g. 0.5.18 -> 0.5.19
-./scripts/release-trigger.sh 0.5.18     # or an explicit version
+./scripts/release-trigger.sh            # next patch version, e.g. 0.5.19 -> 0.5.20
+./scripts/release-trigger.sh 0.5.19     # or an explicit version
 ./scripts/release-trigger.sh --dry-run  # show the plan only
 ```
 
@@ -238,4 +251,4 @@ checks still run.
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). Built on [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) and [svenshi/oxidns](https://github.com/svenshi/oxidns); thanks to the original authors.
+GPL-3.0-or-later, see [LICENSE](LICENSE). [LICENSE](LICENSE) is the verbatim GPL-3.0 text; this project is licensed under GPL-3.0-or-later (GPL-3.0 or any later version). The bundled Ace Editor is BSD-3-Clause, see `htdocs/luci-static/resources/oxidns-ace/LICENSE`. Built on [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) and [svenshi/oxidns](https://github.com/svenshi/oxidns); thanks to the original authors.

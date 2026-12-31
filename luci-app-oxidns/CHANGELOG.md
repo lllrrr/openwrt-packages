@@ -31,6 +31,11 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [0.5.19] - 2027-01-01
+
+### Added
+- Router-side one-click updater `scripts/oxidns-openwrt-upgrade.sh`: detects `apk`/`opkg`, derives exact package filenames (including `-rN`) from the release `sha256sums.txt`, verifies SHA-256 before installing `luci-app-oxidns` and the zh-cn translation, backs up `/etc/oxidns` and `/etc/config/oxidns`, applies `.apk-new`, restarts `rpcd`/`oxidns` and clears LuCI caches. Core binary, `config.yaml`, credentials and Geo data are untouched. Documented in both READMEs and covered by static plus end-to-end checksum tests in `scripts/check.sh`.
+
 ## [0.5.18] - 2026-12-31
 
 ### Fixed

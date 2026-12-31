@@ -81,6 +81,7 @@ const credentials = {
 	user_masked: 'oxi***',
 	fingerprint: 'ab:cd:ef'
 };
+// Test fixture only: placeholder credential for rendering/validation checks, not a real credential.
 const GENERATED = { ok: true, username: 'oxidns_abc12345', password: 'S3cret-Passw0rd!' };
 
 // Recorder bodies are what rpcd returns as the `body` string; PROM is what the

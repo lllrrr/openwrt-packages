@@ -4518,6 +4518,100 @@ with tempfile.TemporaryDirectory(prefix='oxidns-archive-check.') as tmp:
         assert (res.returncode != 0) == (expect_fail == 1), (name, res.returncode, res.stderr)
 PY
 
+# The router-side one-click LuCI app updater must derive package names from
+# sha256sums.txt (including -rN) and verify SHA-256 before installing.
+UPGRADE_SH='scripts/oxidns-openwrt-upgrade.sh'
+[ -f "$UPGRADE_SH" ] && sh -n "$UPGRADE_SH" || \
+	{ echo "oxidns-openwrt-upgrade.sh missing or invalid" >&2; exit 1; }
+python3 - <<'PY' || { echo "oxidns-openwrt-upgrade.sh contract regression" >&2; exit 1; }
+src = open('scripts/oxidns-openwrt-upgrade.sh', encoding='utf-8').read()
+for token in ('NetForgeCN/luci-app-oxidns', 'sha256sums.txt', 'sha256sum -c',
+              '/etc/oxidns', '/etc/config/oxidns', '/etc/init.d/oxidns.apk-new',
+              'apk add --allow-untrusted', 'opkg install', '/etc/init.d/rpcd',
+              '/etc/init.d/oxidns', 'luci-i18n-oxidns-zh-cn'):
+    assert token in src, token
+assert '-r1' not in src, 'package revision must come from sha256sums.txt, not be hardcoded'
+PY
+
+python3 - <<'PY' || { echo "oxidns-openwrt-upgrade.sh end-to-end release check failed" >&2; exit 1; }
+import hashlib, http.server, os, subprocess, tempfile, threading
+
+script = os.path.join(os.getcwd(), 'scripts/oxidns-openwrt-upgrade.sh')
+with tempfile.TemporaryDirectory(prefix='oxidns-upgrade-test.') as tmp:
+    fakebin = os.path.join(tmp, 'bin')
+    os.makedirs(fakebin)
+    id_path = os.path.join(fakebin, 'id')
+    with open(id_path, 'w') as f:
+        f.write('#!/bin/sh\necho 0\n')
+    apk_path = os.path.join(fakebin, 'apk')
+    with open(apk_path, 'w') as f:
+        f.write('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE_APK_LOG"\n'
+                'if [ "$1" = "info" ]; then echo none; fi\n')
+    os.chmod(id_path, 0o755)
+    os.chmod(apk_path, 0o755)
+
+    main_name = 'luci-app-oxidns_0.5.18-r1_all.apk'
+    i18n_name = 'luci-i18n-oxidns-zh-cn_0.5.18-r1_all.apk'
+    main_body = b'fake-main-package'
+    i18n_body = b'fake-i18n-package'
+    assets = {}
+
+    def manifest():
+        return ('\n'.join('%s  %s' % (hashlib.sha256(body).hexdigest(), name)
+                          for name, body in [(main_name, main_body), (i18n_name, i18n_body)]) + '\n').encode()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == '/latest.json':
+                body = b'{"tag_name": "v0.5.18"}'
+            elif self.path.startswith('/download/v0.5.18/'):
+                body = assets.get(self.path.rsplit('/', 1)[-1])
+            else:
+                body = None
+            if body is None:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        base = 'http://127.0.0.1:%d' % server.server_port
+        env = dict(os.environ)
+        env['PATH'] = fakebin + os.pathsep + env.get('PATH', '')
+        env['API'] = base + '/latest.json'
+        env['BASE'] = base + '/download'
+        env['VERSION'] = ''
+        log = os.path.join(tmp, 'apk.log')
+        env['FAKE_APK_LOG'] = log
+        assets.clear()
+        assets['sha256sums.txt'] = manifest()
+        assets[main_name] = main_body
+        assets[i18n_name] = i18n_body
+
+        r = subprocess.run(['sh', script], env=env, capture_output=True, text=True)
+        assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+        installs = [line for line in open(log) if line.startswith('add --allow-untrusted ')]
+        assert len(installs) == 1 and main_name in installs[0] and i18n_name in installs[0], installs
+
+        # A tampered asset must fail SHA-256 before any install command runs.
+        open(log, 'w').close()
+        assets[main_name] = b'tampered-package'
+        r = subprocess.run(['sh', script], env=env, capture_output=True, text=True)
+        assert r.returncode != 0 and 'checksum verification failed' in r.stderr, (r.returncode, r.stdout, r.stderr)
+        assert not [line for line in open(log) if line.startswith('add --allow-untrusted ')]
+    finally:
+        server.shutdown()
+        server.server_close()
+PY
+
 # The shell guards above run unconditionally. If node was absent, report that
 # with a distinct exit code (2 = tooling missing, 1 = assertion failed) so a
 # skipped assertion can never be read as a pass.

@@ -149,7 +149,7 @@ git clone https://github.com/NetForgeCN/luci-app-oxidns.git
 cd luci-app-oxidns
 
 # 只打插件，内核到页面安装
-./scripts/build-luci-package.sh 0.5.18 dist
+./scripts/build-luci-package.sh 0.5.19 dist
 
 # 内置内核（按路由器架构选 release 资产），先下载再校验
 curl -fL -O https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-x86_64-unknown-linux-musl.tar.gz
@@ -157,7 +157,7 @@ cat > sha256sums.txt <<'EOF'
 6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c  oxidns-x86_64-unknown-linux-musl.tar.gz
 EOF
 sha256sum -c sha256sums.txt
-./scripts/build-luci-package.sh 0.5.18 dist-embedded \
+./scripts/build-luci-package.sh 0.5.19 dist-embedded \
 	oxidns-x86_64-unknown-linux-musl.tar.gz \
 	6c82984e477d70d0c9259a6c7997496e248c78a384b2b7585908bba7f4af854c
 ```
@@ -176,6 +176,19 @@ apk add --allow-untrusted ./luci-app-oxidns_*.apk ./luci-i18n-oxidns-zh-cn_*.apk
 
 Release 中的 `.apk` 是 OpenWrt 25.12 的原生 ADB 格式（文件头 `ADBd`，由 `apk mkpkg` 生成），需要 apk-tools 3.x；旧系统请用 `.ipk`。安装包未签名，请务必先完成 `sha256sum -c` 校验。
 
+### 在 OpenWrt 上一键升级到最新 Release
+
+在路由器上以 root 执行 `scripts/oxidns-openwrt-upgrade.sh`：自动识别 `apk`/`opkg`，从最新 release 的 `sha256sums.txt` 推导实际包名（含 `-rN` 修订号），校验 SHA-256 后只升级 `luci-app-oxidns` 与中文语言包。升级前把 `/etc/oxidns` 和 `/etc/config/oxidns` 备份到 `/tmp/oxidns-backup-<时间戳>`；不改动 `config.yaml`、`api-auth.env`、core 二进制与 Geo 数据。
+
+```sh
+wget -qO- https://raw.githubusercontent.com/NetForgeCN/luci-app-oxidns/main/scripts/oxidns-openwrt-upgrade.sh > /tmp/oxidns-openwrt-upgrade.sh
+sh /tmp/oxidns-openwrt-upgrade.sh
+# 如需固定版本：
+VERSION=0.5.19 sh /tmp/oxidns-openwrt-upgrade.sh
+```
+
+支持 `REPO`、`API`、`BASE` 环境变量覆盖以适配镜像源。core 二进制的在线升级仍请使用 LuCI 的 Core 页面。
+
 ### 独立发版
 
 `.github/workflows/standalone-release.yml` 只依赖本仓库源码：打包 `luci-app-oxidns` 与 `luci-i18n-oxidns-zh-cn`（`.ipk` + 原生 ADB `.apk`），按 `root/usr/share/oxidns/runtime-pins.json` 校验并暂存 5 个架构的核心 tarball，连同 `sha256sums.txt` / `SHA256SUMS.core` 一起发布（共 11 个资产）。核心是上游预编译的 Rust 二进制，本仓库不编译 Rust。
@@ -183,8 +196,8 @@ Release 中的 `.apk` 是 OpenWrt 25.12 的原生 ADB 格式（文件头 `ADBd`�
 一键发版（本地校验 → 提交并推 `main` → 推 `vX.Y.Z` tag 触发 CI → 等待结果）：
 
 ```sh
-./scripts/release-trigger.sh            # 自动 patch+1，例如 0.5.18 -> 0.5.19
-./scripts/release-trigger.sh 0.5.18     # 或指定版本号
+./scripts/release-trigger.sh            # 自动 patch+1，例如 0.5.19 -> 0.5.20
+./scripts/release-trigger.sh 0.5.19     # 或指定版本号
 ./scripts/release-trigger.sh --dry-run  # 只查看计划
 ```
 
@@ -233,4 +246,4 @@ npm run test:unit      # 仅 node:test 单测
 
 ## 许可与致谢
 
-GPL-3.0-or-later，详见 [LICENSE](LICENSE)。基于 [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) 与 [svenshi/oxidns](https://github.com/svenshi/oxidns) 构建，感谢上游作者的贡献。
+GPL-3.0-or-later，详见 [LICENSE](LICENSE)。[LICENSE](LICENSE) 为未经改动的 GPL-3.0 标准全文；本项目按 GPL-3.0-or-later 授权（可使用 GPL-3.0 或其后续版本）。内置的 Ace Editor 为 BSD-3-Clause，见 `htdocs/luci-static/resources/oxidns-ace/LICENSE`。基于 [svenshi/luci-app-oxidns](https://github.com/svenshi/luci-app-oxidns) 与 [svenshi/oxidns](https://github.com/svenshi/oxidns) 构建，感谢上游作者的贡献。
