@@ -896,7 +896,7 @@ return baseclass.extend({
 									'</div>' +
 									'<p class="zora-muted-note zora-diag-probes-desc">' + esc(Tf('diag.probes_desc', null, '自定义延迟卡片的站点连通性探测列表（最多 16 个节点）', 'Customize sites probed by the Latency card (up to 16 sites)')) + '</p>' +
 								'</div>' +
-								'<button type="button" class="btn-ghost is-xs" id="zora-diag-probes-reset">' + esc(Tf('diag.probes_reset', null, '恢复默认 8 站点', 'Reset to 8 Defaults')) + '</button>' +
+								'<button type="button" class="btn-ghost is-xs" id="zora-diag-probes-reset">' + esc(Tf('diag.probes_reset', null, '恢复默认站点', 'Reset Default Sites')) + '</button>' +
 							'</div>' +
 							'<div class="zora-diag-probe-list" id="zora-diag-probe-list"></div>' +
 							'<div class="zora-diag-probe-form" id="zora-diag-probe-form">' +
@@ -1501,7 +1501,7 @@ return baseclass.extend({
 			var dpResetBtn = document.getElementById('zora-diag-probes-reset');
 			if (dpResetBtn) {
 				dpResetBtn.addEventListener('click', function() {
-					commitSiteProbes(null, Tf('diag.probes_reset_ok', null, '已恢复默认 8 个探测节点', 'Restored 8 default probe sites'));
+					commitSiteProbes(null, Tf('diag.probes_reset_ok', null, '已恢复默认探测节点', 'Restored default probe sites'));
 				});
 			}
 		}

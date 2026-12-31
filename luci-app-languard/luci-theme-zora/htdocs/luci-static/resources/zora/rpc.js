@@ -1271,7 +1271,30 @@ if (typeof document !== 'undefined' && getPalette() === 'custom') {
 	var _initPalCustom = getPaletteCustom();
 	if (_initPalCustom) applyPalette('custom', _initPalCustom, true);
 }
+var _callUciSet = rpc.declare({ object: 'uci', method: 'set', params: ['config', 'section', 'values'], reject: true });
+var _callUciCommit = rpc.declare({ object: 'uci', method: 'commit', params: ['config'], reject: true });
 var _luciLangQueue = null, _luciLangPending = null;
+function commitLuciOption(option, value) {
+	if (!uci || typeof uci.load !== 'function') return Promise.resolve(false);
+	var target = String(value == null ? '' : value);
+	return Promise.resolve().then(function() {
+		return uci.load('luci');
+	}).then(function() {
+		var cur = String(uci.get('luci', 'main', option) || '').trim();
+		if (cur === target) return false;
+		var vals = {};
+		vals[option] = target;
+		// Direct uci.set + uci.commit avoids uci.apply()'s 10s rollback timer
+		// and prevents immediate reloads from leaving /tmp/.uci/luci uncommitted.
+		return Promise.resolve(_callUciSet('luci', 'main', vals)).then(function() {
+			return _callUciCommit('luci');
+		}).then(function() {
+			if (uci.state && uci.state.values && uci.state.values.luci && uci.state.values.luci.main)
+				uci.state.values.luci.main[option] = target;
+			return true;
+		});
+	});
+}
 function _runLuciLangSync(p) {
 	var record = function(target) {
 		try {
@@ -1287,8 +1310,7 @@ function _runLuciLangSync(p) {
 		var cur = String(uci.get('luci', 'main', 'lang') || '').trim();
 		var target = (p === 'auto') ? 'auto' : (p === 'en' ? 'en' : (cur === 'zh_tw' ? 'zh_tw' : 'zh_cn'));
 		if (cur === target) { record(target); return false; }
-		uci.set('luci', 'main', 'lang', target);
-		return Promise.resolve(uci.save()).then(function() { return uci.apply(); }).then(function() { record(target); return true; });
+		return commitLuciOption('lang', target).then(function(changed) { record(target); return changed; });
 	}).catch(function() { return false; });
 }
 function syncLuciLang(pref) {
@@ -1327,7 +1349,7 @@ var extras = {
 	getWsAuthScope: getWsAuthScope,
 	callTrafficLive: callTrafficLive, callDnsLog: callDnsLog, callFlowLog: callFlowLog, uploadCustomWallpaper: uploadCustomWallpaper,
 	uploadFile: uploadFile, downloadBackup: downloadBackup,
-	i18n: zi18n, t: zi18n.t, isEn: zi18n.isEn, getLang: zi18n.getLang, getLangPref: zi18n.getLangPref, syncLuciLang: syncLuciLang,
+	i18n: zi18n, t: zi18n.t, isEn: zi18n.isEn, getLang: zi18n.getLang, getLangPref: zi18n.getLangPref, syncLuciLang: syncLuciLang, commitLuciOption: commitLuciOption,
 	setLang: function(v, skipRemote) {
 		var pref = (typeof zi18n.normalizeLangPref === 'function') ? zi18n.normalizeLangPref(v) : ((v === 'zh' || v === 'en' || v === 'auto') ? v : 'auto');
 		if (!skipRemote) {

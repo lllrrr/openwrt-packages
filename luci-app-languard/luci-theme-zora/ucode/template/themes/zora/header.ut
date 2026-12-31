@@ -45,9 +45,19 @@
 		} catch (e) {}
 	}
 	let css_v = '4.5.1';
+	let zora_build = '4.5.1';
 	try {
 		const cst_css = fs.stat('/www/luci-static/zora/cascade.css');
+		const cst_menu = fs.stat('/www/luci-static/resources/menu-zora.js');
+		const cst_rpc = fs.stat('/www/luci-static/resources/zora/rpc.js');
 		if (cst_css && cst_css.mtime) css_v = '4.5.1-' + cst_css.mtime;
+		const max_mt_css = cst_css?.mtime ?? 0;
+		const max_mt_menu = cst_menu?.mtime ?? 0;
+		const max_mt_rpc = cst_rpc?.mtime ?? 0;
+		let max_mt = max_mt_css;
+		if (max_mt_menu > max_mt) max_mt = max_mt_menu;
+		if (max_mt_rpc > max_mt) max_mt = max_mt_rpc;
+		if (max_mt > 0) zora_build = '4.5.1-' + max_mt;
 	} catch (e) {}
 	try {
 		const br = fs.readfile('/etc/zora/bing.json');
@@ -66,7 +76,7 @@
 -%}
 
 <!DOCTYPE html>
-<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-core="{{ has_zora_core ? '1' : '0' }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="{{ srv_lang }}" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}" data-zora-surface="{{ srv_surface }}" data-zora-palette="default" data-zora-accent="default"{% if (wp_inline_style): %} style="{{ wp_inline_style }}"{% endif %}>
+<html lang="{{ dispatcher.lang }}" data-luci-lang="{{ dispatcher.lang }}" data-zora-core="{{ has_zora_core ? '1' : '0' }}" data-zora-build="{{ zora_build }}" data-zora-pref="auto" data-zora-mode="light" data-darkmode="false" data-zora-lang-pref="{{ srv_lang }}" data-zora-lang="zh" data-zora-wallpaper="{{ srv_wp }}" data-zora-surface="{{ srv_surface }}" data-zora-palette="default" data-zora-accent="default"{% if (wp_inline_style): %} style="{{ wp_inline_style }}"{% endif %}>
 	<head>
 		<meta charset="utf-8">
 		<title>{{ entityencode(striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`), true) }}</title>

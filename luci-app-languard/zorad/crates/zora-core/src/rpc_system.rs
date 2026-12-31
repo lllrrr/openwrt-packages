@@ -50,7 +50,10 @@ const STUN_CACHE_TTL: Duration = Duration::from_secs(60);
 const UPDATE_CACHE_TTL: Duration = Duration::from_secs(7200);
 
 const GITHUB_RELEASE_API: &str = "https://api.github.com/repos/rheatin/Zora/releases/latest";
+const GITHUB_RELEASES_LIST_API: &str =
+    "https://api.github.com/repos/rheatin/Zora/releases?per_page=30";
 const GITHUB_RELEASE_WEB: &str = "https://github.com/rheatin/Zora/releases/latest";
+const GITHUB_RELEASE_COMPARE_BASE: &str = "https://github.com/rheatin/Zora/compare";
 
 const FEATURE_KEYS: [&str; 8] = [
     "adblock",
@@ -1407,6 +1410,11 @@ fn parse_release_redirect_response(cur: &str, now: u64, redirect_line: &str) -> 
                 );
                 let sha_url = format!("{tarball_url}.sha256");
                 let has_update = compare_semver(cur, &ver) == Ordering::Less;
+                let compare_url = if has_update {
+                    build_compare_url(cur, &ver)
+                } else {
+                    String::new()
+                };
                 return Some(json!({
                     "success": true,
                     "running": true,
@@ -1419,6 +1427,7 @@ fn parse_release_redirect_response(cur: &str, now: u64, redirect_line: &str) -> 
                     "cached": false,
                     "published_at": "",
                     "html_url": rurl,
+                    "compare_url": compare_url,
                     "body": "",
                     "tarball_url": tarball_url,
                     "sha_url": sha_url,
@@ -1447,7 +1456,129 @@ fn parse_release_redirect_response(cur: &str, now: u64, redirect_line: &str) -> 
 }
 
 const RELEASE_NOTES_MAX_SCAN_BYTES: usize = 512 * 1024;
-const RELEASE_NOTES_MAX_BYTES: usize = 4000;
+const RELEASE_NOTES_MAX_BYTES: usize = 64 * 1024;
+
+fn build_compare_url(cur: &str, latest: &str) -> String {
+    let c = cur.trim().trim_start_matches(['v', 'V']);
+    let l = latest.trim().trim_start_matches(['v', 'V']);
+    if c.is_empty() || l.is_empty() || compare_semver(c, l) != Ordering::Less {
+        return String::new();
+    }
+    format!("{GITHUB_RELEASE_COMPARE_BASE}/v{c}...v{l}")
+}
+
+/// Concatenate release notes for all published non-draft/non-prerelease releases
+/// in `(cur, latest]`, ordered newest-first.
+fn build_release_notes_between(
+    cur: &str,
+    latest: &str,
+    releases: &[Value],
+) -> (String, usize, bool) {
+    let mut matched: Vec<(String, String)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for item in releases {
+        if item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false)
+            || item
+                .get("prerelease")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        {
+            continue;
+        }
+        let Some(tag) = item
+            .get("tag_name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if compare_semver(cur, tag) != Ordering::Less
+            || compare_semver(tag, latest) == Ordering::Greater
+        {
+            continue;
+        }
+        let ver_key = tag.trim_start_matches(['v', 'V']).to_string();
+        if !seen.insert(ver_key) {
+            continue;
+        }
+        let body = item
+            .get("body")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        matched.push((tag.to_string(), body));
+    }
+    matched.sort_by(|a, b| compare_semver(&b.0, &a.0));
+    let count = matched.len();
+    if count == 0 {
+        return (String::new(), 0, false);
+    }
+    let combined = if count == 1 {
+        matched[0].1.clone()
+    } else {
+        matched
+            .iter()
+            .map(|(tag, body)| {
+                if body.is_empty() {
+                    format!("## {tag}")
+                } else {
+                    format!("## {tag}\n\n{body}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n---\n\n")
+    };
+    let truncated = combined.len() > RELEASE_NOTES_MAX_BYTES;
+    (
+        utf8_trunc(&combined, RELEASE_NOTES_MAX_BYTES).to_string(),
+        count,
+        truncated,
+    )
+}
+
+async fn fetch_releases_between_notes(cur: &str, latest: &str) -> Option<(String, usize, bool)> {
+    let fut = Command::new("curl")
+        .args([
+            "-sS",
+            "-L",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "10",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: zora-router",
+            "-w",
+            "\n%{http_code}",
+            GITHUB_RELEASES_LIST_API,
+        ])
+        .output();
+    let output = timeout(Duration::from_secs(12), fut).await;
+    let (code, body_raw) = match output {
+        Ok(Ok(out)) => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some((body_part, code_part)) = text.rsplit_once('\n') {
+                (code_part.trim().to_string(), body_part.to_string())
+            } else {
+                (text.trim().to_string(), String::new())
+            }
+        }
+        _ => return None,
+    };
+    if code != "200" || body_raw.is_empty() {
+        return None;
+    }
+    let releases: Vec<Value> = serde_json::from_str(&body_raw).ok()?;
+    let (notes, count, truncated) = build_release_notes_between(cur, latest, &releases);
+    if count == 0 {
+        None
+    } else {
+        Some((notes, count, truncated))
+    }
+}
 
 fn find_html_tag_end(s: &str, start: usize) -> Option<usize> {
     let bytes = s.as_bytes();
@@ -4916,7 +5047,9 @@ impl ZoraDispatcher {
                         .get("status")
                         .and_then(|v| v.as_str())
                         .unwrap_or("offline");
-                    if at.elapsed() < UPDATE_CACHE_TTL && status != "offline" {
+                    let notes_for = cached.get("cached_notes_for").and_then(|v| v.as_str());
+                    let notes_stale = notes_for.is_some_and(|v| v != cur.as_str());
+                    if at.elapsed() < UPDATE_CACHE_TTL && status != "offline" && !notes_stale {
                         let mut out = cached.as_object().cloned().unwrap_or_default();
                         out.insert("current".to_string(), Value::String(cur.clone()));
                         if status == "no_release" {
@@ -5133,24 +5266,62 @@ impl ZoraDispatcher {
             .and_then(|v| v.as_str())
             .unwrap_or("");
         let html_url = doc.get("html_url").and_then(|v| v.as_str()).unwrap_or("");
-        let body_text = utf8_trunc(doc.get("body").and_then(|v| v.as_str()).unwrap_or(""), 4000);
+        let compare_url = if has_update {
+            build_compare_url(&cur, &latest)
+        } else {
+            String::new()
+        };
+        let latest_body_raw = doc.get("body").and_then(|v| v.as_str()).unwrap_or("");
+        let (body_text, release_count, notes_truncated, cached_notes_for) = if has_update {
+            if let Some((combined, cnt, trunc)) = fetch_releases_between_notes(&cur, &latest).await
+            {
+                (combined, cnt, trunc, Some(cur.clone()))
+            } else {
+                let trunc = latest_body_raw.len() > RELEASE_NOTES_MAX_BYTES;
+                (
+                    utf8_trunc(latest_body_raw, RELEASE_NOTES_MAX_BYTES).to_string(),
+                    1,
+                    trunc,
+                    None,
+                )
+            }
+        } else {
+            let trunc = latest_body_raw.len() > RELEASE_NOTES_MAX_BYTES;
+            (
+                utf8_trunc(latest_body_raw, RELEASE_NOTES_MAX_BYTES).to_string(),
+                1,
+                trunc,
+                None,
+            )
+        };
 
-        let res = json!({
-            "success": true,
-            "running": true,
-            "current": cur,
-            "latest": latest,
-            "tag_name": tag,
-            "has_update": has_update,
-            "checked_at": now,
-            "status": status,
-            "cached": false,
-            "published_at": published_at,
-            "html_url": html_url,
-            "body": body_text,
-            "tarball_url": tarball_url,
-            "sha_url": sha_url,
-        });
+        let mut res_obj = serde_json::Map::new();
+        res_obj.insert("success".to_string(), Value::Bool(true));
+        res_obj.insert("running".to_string(), Value::Bool(true));
+        res_obj.insert("current".to_string(), Value::String(cur));
+        res_obj.insert("latest".to_string(), Value::String(latest));
+        res_obj.insert("tag_name".to_string(), Value::String(tag.to_string()));
+        res_obj.insert("has_update".to_string(), Value::Bool(has_update));
+        res_obj.insert("checked_at".to_string(), Value::from(now));
+        res_obj.insert("status".to_string(), Value::String(status.to_string()));
+        res_obj.insert("cached".to_string(), Value::Bool(false));
+        res_obj.insert(
+            "published_at".to_string(),
+            Value::String(published_at.to_string()),
+        );
+        res_obj.insert("html_url".to_string(), Value::String(html_url.to_string()));
+        if !compare_url.is_empty() {
+            res_obj.insert("compare_url".to_string(), Value::String(compare_url));
+        }
+        res_obj.insert("body".to_string(), Value::String(body_text));
+        res_obj.insert("release_count".to_string(), Value::from(release_count));
+        res_obj.insert("notes_truncated".to_string(), Value::Bool(notes_truncated));
+        if let Some(nf) = cached_notes_for {
+            res_obj.insert("cached_notes_for".to_string(), Value::String(nf));
+        }
+        res_obj.insert("tarball_url".to_string(), Value::String(tarball_url));
+        res_obj.insert("sha_url".to_string(), Value::String(sha_url));
+        let res = Value::Object(res_obj);
         if let Ok(mut guard) = self.update_cache.lock() {
             *guard = Some((Instant::now(), res.clone()));
         }
@@ -6080,6 +6251,10 @@ mod tests {
             "https://github.com/rheatin/Zora/releases/download/v4.2.0/zora-4.2.0.tar.gz.sha256"
         );
         assert_eq!(res["source"], "redirect");
+        assert_eq!(
+            res["compare_url"],
+            "https://github.com/rheatin/Zora/compare/v4.1.3...v4.2.0"
+        );
 
         // 2. Up-to-date from lowercase repo redirect (and uppercase V + trailing slash/query/fragment)
         let up_to_date = parse_release_redirect_response(
@@ -6176,13 +6351,13 @@ mod tests {
             ""
         );
 
-        // 4. UTF-8 truncation at 4000 bytes never splits a multi-byte char
+        // 4. UTF-8 truncation at RELEASE_NOTES_MAX_BYTES never splits a multi-byte char
         let long_cjk = format!(
             "<div class=\"markdown-body\"><p>{}</p></div>",
-            "更".repeat(2000)
+            "更".repeat(22_000)
         );
         let trunc = extract_release_notes_from_html(&long_cjk);
-        assert!((3997..=4000).contains(&trunc.len()));
+        assert!((RELEASE_NOTES_MAX_BYTES - 3..=RELEASE_NOTES_MAX_BYTES).contains(&trunc.len()));
 
         // 5. URL validation blocks non-GitHub hosts, whitespace, and control chars
         assert!(is_valid_github_release_url(
@@ -6196,6 +6371,49 @@ mod tests {
         assert!(!is_valid_github_release_url(
             "https://github.com/rheatin/Zora\nfoo"
         ));
+    }
+
+    #[test]
+    fn test_build_release_notes_between_and_compare_url() {
+        let releases = vec![
+            json!({ "tag_name": "v4.6.0", "draft": false, "prerelease": true, "body": "beta notes" }),
+            json!({ "tag_name": "v4.5.2", "draft": true, "prerelease": false, "body": "draft notes" }),
+            json!({ "tag_name": "v4.5.1", "draft": false, "prerelease": false, "body": "SI/IEC units" }),
+            json!({ "tag_name": "v4.5.0", "draft": false, "prerelease": false, "body": "Pure Rust v4" }),
+            json!({ "tag_name": "v4.4.0", "draft": false, "prerelease": false, "body": "old notes" }),
+            json!({ "tag_name": "v4.5.0", "draft": false, "prerelease": false, "body": "duplicate" }),
+        ];
+
+        // Multi-version jump: includes v4.5.1 and v4.5.0, excludes v4.4.0, draft, prerelease, dup.
+        let (notes, count, trunc) = build_release_notes_between("4.4.0", "4.5.1", &releases);
+        assert_eq!(count, 2);
+        assert!(!trunc);
+        assert_eq!(
+            notes,
+            "## v4.5.1\n\nSI/IEC units\n\n---\n\n## v4.5.0\n\nPure Rust v4"
+        );
+
+        // Single-version jump: returns body directly without redundant header.
+        let (single, scnt, strunc) = build_release_notes_between("4.5.0", "4.5.1", &releases);
+        assert_eq!(scnt, 1);
+        assert!(!strunc);
+        assert_eq!(single, "SI/IEC units");
+
+        // Truncation flag when combined notes exceed RELEASE_NOTES_MAX_BYTES.
+        let huge = "x".repeat(RELEASE_NOTES_MAX_BYTES + 100);
+        let huge_list = vec![
+            json!({ "tag_name": "v4.5.1", "draft": false, "prerelease": false, "body": huge }),
+        ];
+        let (tnotes, tcnt, ttrunc) = build_release_notes_between("4.5.0", "4.5.1", &huge_list);
+        assert_eq!(tcnt, 1);
+        assert!(ttrunc);
+        assert!(tnotes.len() <= RELEASE_NOTES_MAX_BYTES);
+
+        assert_eq!(
+            build_compare_url("4.4.0", "v4.5.1"),
+            "https://github.com/rheatin/Zora/compare/v4.4.0...v4.5.1"
+        );
+        assert_eq!(build_compare_url("4.5.1", "4.5.1"), "");
     }
 
     #[tokio::test]

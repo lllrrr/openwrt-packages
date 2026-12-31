@@ -656,13 +656,32 @@
 		};
 	}
 
+	function matchFlowProto(network, dport, filter) {
+		var f = String(filter || '').trim().toLowerCase();
+		if (!f || f === 'all') return true;
+		var net = String(network || '').trim().toLowerCase();
+		var port = Number(dport) || 0;
+		if (f === 'quic') return net === 'udp' && port === 443;
+		return net === f;
+	}
+
 	function makeFlowRow(rng, dev, app, idx, ts) {
 		var meta = APP_HOSTS[app.name] || APP_HOSTS.YouTube;
 		var h = meta.hosts[Math.floor(rng() * meta.hosts.length)];
 		var isDirect = app.mode === 'direct' || (h[0].indexOf('.cn') !== -1);
 		var isFinal = !isDirect && (idx % 9 === 0);
-		var net = (app.name === 'Steam' || app.name === 'Zoom') && rng() > 0.45 ? 'udp' : 'tcp';
-		var dport = net === 'udp' ? (app.name === 'Zoom' ? 8801 : 3478) : 443;
+		var net = 'tcp', dport = 443;
+		if (idx % 13 === 11) {
+			net = 'icmp';
+			dport = 0;
+		} else if ((app.name === 'YouTube' || app.name === 'Google' || app.name === 'Bilibili' || app.name === 'Netflix') && (idx % 3 === 0 || rng() > 0.62)) {
+			// QUIC rides over UDP/443
+			net = 'udp';
+			dport = 443;
+		} else if ((app.name === 'Steam' || app.name === 'Zoom') && (idx % 2 === 1 || rng() > 0.45)) {
+			net = 'udp';
+			dport = app.name === 'Zoom' ? 8801 : 3478;
+		}
 		var dnBps = dev.online ? Math.round((85000 + rng() * (app.name === 'YouTube' || app.name === 'Netflix' ? 5200000 : 1200000))) : 0;
 		var upBps = dev.online ? Math.round(dnBps * (0.06 + rng() * 0.22)) : 0;
 		var bytes = Math.round((dnBps + upBps) * (18 + rng() * 95) + 420000);
@@ -689,15 +708,19 @@
 			[2, 'YouTube'], [2, 'Netflix'], [0, 'GitHub'], [0, 'ChatGPT'], [0, 'Google'],
 			[0, 'Docker'], [0, 'Zoom'], [1, '微信'], [1, 'Bilibili'], [1, 'Spotify'],
 			[1, 'Apple'], [4, 'Steam'], [4, 'Apple'], [3, 'Apple'], [3, 'Docker'],
-			[6, 'Apple'], [0, 'YouTube'], [2, 'Apple'], [1, 'Google'], [0, '微信']
+			[6, 'Apple'], [0, 'YouTube'], [2, 'Apple'], [1, 'Google'], [0, '微信'],
+			[0, 'Steam'], [1, 'Zoom'], [2, 'Bilibili'], [3, 'GitHub'], [4, 'YouTube'],
+			[0, 'Google'], [1, 'YouTube'], [2, 'Google'], [3, 'Apple'], [4, 'Steam'],
+			[0, 'Bilibili'], [1, 'Apple']
 		];
 		combos.forEach(function (c, i) { list.push(makeFlowRow(rng, DEVICES[c[0]], findApp(c[1]), i, NOW())); });
-		var mode = String((p && p.mode) || 'all').toLowerCase(), filterIp = String((p && p.ip) || '');
+		var mode = String((p && p.mode) || 'all').toLowerCase(), filterIp = String((p && p.ip) || ''), proto = String((p && p.proto) || '').toLowerCase();
 		list = list.filter(function (f) {
 			if (filterIp && f.src_ip !== filterIp) return false;
-			if (mode === 'proxy') return !f.is_direct && !f.is_final;
-			if (mode === 'direct') return f.is_direct;
-			if (mode === 'final') return f.is_final;
+			if (mode === 'proxy') { if (f.is_direct || f.is_final) return false; }
+			else if (mode === 'direct') { if (!f.is_direct) return false; }
+			else if (mode === 'final') { if (!f.is_final) return false; }
+			if (!matchFlowProto(f.network, f.dst_port, proto)) return false;
 			return true;
 		});
 		var lim = Number((p && p.limit) || 20);
@@ -1043,11 +1066,12 @@
 				outbound: f.outbound, node: f.node, dn: f.dn, up: f.up, bytes: f.bytes
 			});
 		}
-		var q = String(p.q || '').trim().toLowerCase(), cli = String(p.client || '').trim(), mode = String(p.mode || '').trim().toLowerCase(), app = String(p.app || '').trim().toLowerCase();
+		var q = String(p.q || '').trim().toLowerCase(), cli = String(p.client || '').trim(), mode = String(p.mode || '').trim().toLowerCase(), proto = String(p.proto || '').trim().toLowerCase(), app = String(p.app || '').trim().toLowerCase();
 		var filtered = all.filter(function (e) {
 			if (q && (e.domain + ' ' + e.dst_ip + ' ' + e.client_name + ' ' + e.client_ip + ' ' + e.app).toLowerCase().indexOf(q) === -1) return false;
 			if (cli && e.client_ip !== cli && e.client_name !== cli) return false;
 			if (mode && e.mode !== mode) return false;
+			if (!matchFlowProto(e.proto, e.dst_port, proto)) return false;
 			if (app && e.app.toLowerCase() !== app) return false;
 			return true;
 		});
@@ -1305,8 +1329,8 @@
 				var mid = String(p.id || ''), act = String(p.action || '');
 				if (mid === 'zora.ap.ssh') {
 					var demoAps = [
-						{ id: 'ap-office', name: 'Office-AP-Pro', host: '192.0.2.10', port: 22, user: 'root', driver: 'qca_wlanconfig', enabled: true, readonly: true },
-						{ id: 'ap-living', name: 'Living-AP-Lite', host: '192.0.2.11', port: 22, user: 'root', driver: 'iw_nl80211', enabled: true, readonly: true }
+						{ id: 'ap-office', name: 'Office-AP-Pro', model: 'BE6500 Pro', host: '192.0.2.10', port: 22, user: 'root', driver: 'qca_wlanconfig', enabled: true, readonly: true },
+						{ id: 'ap-living', name: 'Living-AP-Lite', model: 'AX3000 Lite', host: '192.0.2.11', port: 22, user: 'root', driver: 'iw_nl80211', enabled: true, readonly: true }
 					];
 					var data = {};
 					if (act === 'ap_list') {
@@ -1314,9 +1338,9 @@
 					} else if (act === 'ap_health') {
 						data = {
 							fixture_mode: true, errors: [],
-							health: [
-								{ ap_id: 'ap-office', status: 'online', uptime_s: 86400 * 14 + 7200, load_1m: 0.24, mem_used_pct: 42, max_temp_c: 56 },
-								{ ap_id: 'ap-living', status: 'online', uptime_s: 86400 * 9 + 1800, load_1m: 0.12, mem_used_pct: 36, max_temp_c: 49 }
+							aps: [
+								{ ap_id: 'ap-office', status: 'online', uptime_sec: 86400 * 14 + 7200, loadavg: '0.24, 0.19, 0.15', memory_used_mb: 214, memory_total_mb: 512, max_temp_c: 56.2, temperatures_c: [52.4, 56.2] },
+								{ ap_id: 'ap-living', status: 'online', uptime_sec: 86400 * 9 + 1800, loadavg: '0.12, 0.10, 0.08', memory_used_mb: 92, memory_total_mb: 256, max_temp_c: 48.8, temperatures_c: [48.8] }
 							]
 						};
 					} else if (act === 'ap_radios') {
@@ -1324,7 +1348,7 @@
 							fixture_mode: true, errors: [],
 							radios: [
 								{ ap_id: 'ap-office', iface: 'ath0', band: '2.4GHz', ssid: 'Zora-Home', channel: 6, width_mhz: 20, txpower_dbm: 18, mode: 'AP' },
-								{ ap_id: 'ap-office', iface: 'ath1', band: '5GHz', ssid: 'Zora-Home-5G', channel: 36, width_mhz: 160, txpower_dbm: 23, mode: 'AP', mlo: true },
+								{ ap_id: 'ap-office', iface: 'ath1', band: '5GHz', ssid: 'Zora-Home-5G', channel: 36, width_mhz: 160, txpower_dbm: 23, mode: 'AP', mld_addr: '02:11:22:aa:bb:01' },
 								{ ap_id: 'ap-living', iface: 'wlan0', band: '2.4GHz', ssid: 'Zora-Home', channel: 11, width_mhz: 20, txpower_dbm: 17, mode: 'AP' },
 								{ ap_id: 'ap-living', iface: 'wlan1', band: '5GHz', ssid: 'Zora-Home-5G', channel: 149, width_mhz: 80, txpower_dbm: 21, mode: 'AP' }
 							]
@@ -1333,11 +1357,11 @@
 						data = {
 							fixture_mode: true, errors: [],
 							stations: [
-								{ ap_id: 'ap-office', iface: 'ath1', mac: '02:11:22:33:44:01', hostname: 'Studio-MacBook', ip: '192.168.10.11', band: '5GHz', rssi: -46, snr: 49, txrate_mbps: 2401, rxrate_mbps: 2161, mode: '11be EHT', rxnss: 2, txnss: 2, assoc_s: 14200 },
-								{ ap_id: 'ap-office', iface: 'ath1', mac: '02:11:22:33:44:02', hostname: 'iPhone-16-Pro', ip: '192.168.10.12', band: '5GHz', rssi: -54, snr: 41, txrate_mbps: 1200, rxrate_mbps: 1080, mode: '11ax HE', rxnss: 2, txnss: 2, assoc_s: 9800 },
-								{ ap_id: 'ap-office', iface: 'ath0', mac: '02:11:22:33:44:08', hostname: 'Desk-Camera', ip: '192.168.10.61', band: '2.4GHz', rssi: -68, snr: 26, txrate_mbps: 144, rxrate_mbps: 130, mode: '11ax HE', rxnss: 1, txnss: 1, assoc_s: 43200 },
-								{ ap_id: 'ap-living', iface: 'wlan1', mac: '02:11:22:33:44:03', hostname: 'Apple-TV-4K', ip: '192.168.10.20', band: '5GHz', rssi: -51, snr: 44, txrate_mbps: 1200, rxrate_mbps: 1200, mode: '11ax HE', rxnss: 2, txnss: 2, assoc_s: 86400 },
-								{ ap_id: 'ap-living', iface: 'wlan0', mac: '02:11:22:33:44:07', hostname: 'HomePod-Mini', ip: '192.168.10.55', band: '2.4GHz', rssi: -59, snr: 35, txrate_mbps: 72, rxrate_mbps: 65, mode: '11n HT', rxnss: 1, txnss: 1, assoc_s: 61200 }
+								{ ap_id: 'ap-office', iface: 'ath1', mac: '02:11:22:33:44:01', hostname: 'Studio-MacBook', ip: '192.168.10.11', band: '5GHz', chan: 36, rssi: -46, snr: 49, txrate_mbps: 2401, rxrate_mbps: 2161, mode: '11be EHT', rx_nss: 2, tx_nss: 2, mlo: '5G+2.4G', assoc_time_sec: 14200 },
+								{ ap_id: 'ap-office', iface: 'ath1', mac: '02:11:22:33:44:02', hostname: 'iPhone-16-Pro', ip: '192.168.10.12', band: '5GHz', chan: 36, rssi: -54, snr: 41, txrate_mbps: 1200, rxrate_mbps: 1080, mode: '11ax HE', rx_nss: 2, tx_nss: 2, assoc_time_sec: 9800 },
+								{ ap_id: 'ap-office', iface: 'ath0', mac: '02:11:22:33:44:08', hostname: 'Desk-Camera', ip: '192.168.10.61', band: '2.4GHz', chan: 6, rssi: -79, snr: 17, txrate_mbps: 58, rxrate_mbps: 43, mode: '11ax HE', rx_nss: 1, tx_nss: 1, assoc_time_sec: 43200 },
+								{ ap_id: 'ap-living', iface: 'wlan1', mac: '02:11:22:33:44:03', hostname: 'Apple-TV-4K', ip: '192.168.10.20', band: '5GHz', chan: 149, rssi: -51, snr: 44, txrate_mbps: 1200, rxrate_mbps: 1200, mode: '11ax HE', rx_nss: 2, tx_nss: 2, assoc_time_sec: 86400 },
+								{ ap_id: 'ap-living', iface: 'wlan0', mac: '02:11:22:33:44:07', hostname: 'HomePod-Mini', ip: '192.168.10.55', band: '2.4GHz', chan: 11, rssi: -59, snr: 35, txrate_mbps: 72, rxrate_mbps: 65, mode: '11n HT', rx_nss: 1, tx_nss: 1, assoc_time_sec: 61200 }
 							]
 						};
 					}

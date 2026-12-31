@@ -1,6 +1,5 @@
 'use strict';
 'require baseclass';
-'require uci';
 'require zora.dom as dom';
 'require zora.i18n as zi18n';
 'require zora.rpc as zrpc';
@@ -220,7 +219,7 @@ return baseclass.extend({
 			'</div><div class="zora-field-hint">' + esc(L('控制实时流量卡片切换至 1h / 24h / 7d 等历史视图时的静默刷新周期。', 'Controls background refresh cadence when Real-Time chart views 1h / 24h / 7d historical spans.')) + '</div></div>' +
 			'<div><div class="zora-field-label">' + esc(zi18n.t('studio.site_probe_interval')) + '</div><div class="seg-control">' +
 				segBtns([0, 15, 30, 60].map(function(sec) { return fmtSecOpt(sec, 30); }), 'data-set-site-probe', curSiteProbe) +
-			'</div><div class="zora-field-hint">' + esc(L('控制延迟卡片内 8 个国内外站点的浏览器定时测速间隔，关闭后仅手动点击测速。', 'Controls periodic browser RTT probes for the 8 sites in the Latency card; set Off for manual only.')) + '</div></div>' +
+			'</div><div class="zora-field-hint">' + esc(L('控制延迟卡片内各站点的浏览器定时测速间隔，关闭后仅手动点击测速。', 'Controls periodic browser RTT probes for sites in the Latency card; set Off for manual only.')) + '</div></div>' +
 			'<div><div class="zora-field-label">' + esc(zi18n.t('studio.evlog_poll_interval')) + '</div><div class="seg-control">' +
 				segBtns([1, 3, 10].map(function(sec) { return fmtSecOpt(sec, 3); }), 'data-set-evlog-poll', curEvlogPoll) +
 			'</div><div class="zora-field-hint">' + esc(L('控制「日志」页开启自动刷新时的拉取间隔；切后台或暂停时全部自动休眠。', 'Controls polling interval when Auto-Refresh is enabled in Logs; all timers pause in background tabs.')) + '</div></div>';
@@ -483,7 +482,7 @@ return baseclass.extend({
 			btn.addEventListener('click', function() {
 				var sec = setSiteProbeSec(Number(btn.getAttribute('data-set-site-probe')));
 				setSegActive(btn);
-				toast(sec === 0 ? L('已关闭 8 站点定时延迟探测', '8-site latency auto-probe turned off') : L('已将 8 站点延迟探测设为 ' + sec + ' 秒', '8-site latency probe set to ' + sec + 's'), 'ok');
+				toast(sec === 0 ? L('已关闭站点定时延迟探测', 'Site latency auto-probe turned off') : L('已将站点延迟探测设为 ' + sec + ' 秒', 'Site latency probe set to ' + sec + 's'), 'ok');
 			});
 		});
 		this.bodyEl.querySelectorAll('[data-set-evlog-poll]').forEach(function(btn) {
@@ -501,8 +500,7 @@ return baseclass.extend({
 		});
 		if (escBtn) escBtn.addEventListener('click', function() {
 			escBtn.disabled = true; toast(L('正在通过 UCI 切换至 Bootstrap...', 'Switching theme to Bootstrap via UCI...'));
-			uci.load('luci').then(function() { uci.set('luci', 'main', 'mediaurlbase', '/luci-static/bootstrap'); return uci.save(); })
-				.then(function() { return uci.apply(); }).then(function() { window.location.reload(); })
+			zrpc.commitLuciOption('mediaurlbase', '/luci-static/bootstrap').then(function() { window.location.reload(); })
 				.catch(function(err) { escBtn.disabled = false; toast(L('切换失败: ', 'Switch failed: ') + (err && err.message ? err.message : ''), 'danger'); });
 		});
 

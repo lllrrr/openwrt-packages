@@ -1,7 +1,6 @@
 'use strict';
 'require baseclass';
 'require ui';
-'require uci';
 'require zora.dom as dom';
 'require zora.i18n as zi18n';
 'require zora.rpc as zrpc';
@@ -1294,6 +1293,7 @@ return baseclass.extend({
 		});
 		document.addEventListener('click', function(ev) { if (self.openCatEl && !self.openCatEl.contains(ev.target)) self.closeCatDropdown(self.openCatEl); });
 		window.addEventListener('hashchange', function() { self.syncActiveNav(); });
+		this.initUiUpdateWatcher();
 		window.addEventListener('popstate', function() { self.syncActiveNav(); });
 		window.addEventListener('zora:subview-changed', function(ev) { var d = (ev && ev.detail) || {}; self.syncActiveNav(d.sub, d.edit); });
 		window.addEventListener('zora:bento-edit-state', function(ev) { var d = (ev && ev.detail) || {}; self.syncActiveNav(d.surface, d.editing); });
@@ -1735,11 +1735,10 @@ return baseclass.extend({
 	switchLuciTheme: function(mediaUrlBase, btn) {
 		var self = this; if (btn) btn.disabled = true;
 		self.showToast(Ltxt('正在通过 UCI 切换主题: ', 'Switching theme via UCI: ') + mediaUrlBase);
-		uci.load('luci').then(function() { uci.set('luci', 'main', 'mediaurlbase', mediaUrlBase); return uci.save(); })
-			.then(function() { return uci.apply(); }).then(function() { window.location.reload(); }).catch(function(err) {
-				if (btn) btn.disabled = false;
-				self.showToast(Ltxt('切换失败，请前往 系统 / 系统设置 手动切换: ', 'Theme switch failed, please switch under System -> System: ') + (err && err.message ? err.message : ''), 'danger');
-			});
+		zrpc.commitLuciOption('mediaurlbase', mediaUrlBase).then(function() { window.location.reload(); }).catch(function(err) {
+			if (btn) btn.disabled = false;
+			self.showToast(Ltxt('切换失败，请前往 系统 / 系统设置 手动切换: ', 'Theme switch failed, please switch under System -> System: ') + (err && err.message ? err.message : ''), 'danger');
+		});
 	},
 
 	getThemePref: function() {
@@ -1823,11 +1822,103 @@ return baseclass.extend({
 		btn.setAttribute('aria-label', tip);
 	},
 
+	hardReload: function() {
+		var urls = [
+			'/luci-static/zora/cascade.css',
+			'/luci-static/resources/menu-zora.js',
+			'/luci-static/resources/zora/rpc.js',
+			'/luci-static/resources/zora/i18n.js'
+		];
+		var navigate = function() {
+			try {
+				var u = new URL(window.location.href);
+				u.searchParams.set('_zr', String(Date.now()));
+				window.location.replace(u.toString());
+			} catch (e) {
+				window.location.reload();
+			}
+		};
+		if (typeof fetch !== 'function') { navigate(); return; }
+		var done = false;
+		var finish = function() { if (!done) { done = true; navigate(); } };
+		var timer = setTimeout(finish, 1500);
+		Promise.all(urls.map(function(p) {
+			return fetch(p, { cache: 'reload', credentials: 'same-origin' }).catch(function() {});
+		})).then(function() { clearTimeout(timer); finish(); }).catch(function() { clearTimeout(timer); finish(); });
+	},
+
+	promptUiReload: function(newVer, sig) {
+		var key = String(sig || newVer || 'ui');
+		if (this._uiReloadPromptedKey === key || this._updApplying) return;
+		this._uiReloadPromptedKey = key;
+		var self = this;
+		var verTxt = newVer ? (' (v' + String(newVer).replace(/^[vV]/, '') + ')') : '';
+		var msg = Ltxt('界面已更新' + verTxt + '，点击刷新以清除缓存', 'UI updated' + verTxt + ' — refresh to clear cache');
+		var act = Ltxt('立即刷新', 'Refresh Now');
+		this.showToast(msg, 'ok', {
+			persistent: true,
+			actionLabel: act,
+			onAction: function() {
+				self.showToast(Ltxt('正在刷新缓存并重载页面…', 'Refreshing cache & reloading…'), 'info', { duration: 2500 });
+				self.hardReload();
+			}
+		});
+	},
+
+	initUiUpdateWatcher: function() {
+		var self = this;
+		// Strip one-shot cache-bust query param after hardReload().
+		try {
+			var u = new URL(window.location.href);
+			if (u.searchParams.has('_zr')) {
+				u.searchParams.delete('_zr');
+				if (window.history && typeof window.history.replaceState === 'function')
+					window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+			}
+		} catch (e) {}
+		if (window.__ZORA_DEMO || typeof fetch !== 'function' || this._uiWatcherBound) return;
+		this._uiWatcherBound = true;
+		var probeUrls = ['/luci-static/resources/menu-zora.js', '/luci-static/zora/cascade.css'];
+		var fetchSig = function() {
+			return Promise.all(probeUrls.map(function(p) {
+				return fetch(p, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' }).then(function(res) {
+					if (!res || !res.ok) return '';
+					return (res.headers.get('etag') || '') + '|' + (res.headers.get('last-modified') || '');
+				}).catch(function() { return ''; });
+			})).then(function(parts) {
+				var sig = parts.join('::');
+				return sig.replace(/[|:]/g, '') ? sig : '';
+			});
+		};
+		var check = function(force) {
+			if (self._updApplying || self._uiProbeInFlight) return;
+			if (!force && document.visibilityState && document.visibilityState !== 'visible') return;
+			var now = Date.now();
+			if (!force && self._uiProbeLastAt && (now - self._uiProbeLastAt) < 30000) return;
+			self._uiProbeLastAt = now;
+			self._uiProbeInFlight = true;
+			fetchSig().then(function(sig) {
+				self._uiProbeInFlight = false;
+				if (!sig) return;
+				if (!self._uiAssetBaseline) { self._uiAssetBaseline = sig; return; }
+				if (sig !== self._uiAssetBaseline) self.promptUiReload('', sig);
+			}).catch(function() { self._uiProbeInFlight = false; });
+		};
+		setTimeout(function() { check(true); }, 2000);
+		document.addEventListener('visibilitychange', function() {
+			if (document.visibilityState === 'visible') check(false);
+		});
+		setInterval(function() { check(false); }, 300000);
+	},
+
 	syncUpdateBadge: function(checkData) {
 		if (checkData && typeof checkData === 'object') {
 			this.updateInfo = checkData;
 			if (checkData.current) {
-				this.zoraVersion = String(checkData.current);
+				var nextVer = String(checkData.current);
+				if (!this._initialBackendVer) this._initialBackendVer = nextVer;
+				else if (nextVer !== this._initialBackendVer && !this._updApplying) this.promptUiReload(nextVer, 'ver:' + nextVer);
+				this.zoraVersion = nextVer;
 				var fv = byId('zora-footer-ver'), studioSub = byId('zora-studio-sub'), mark = document.querySelector('#zora-dock-root [data-dock-route="mark"]');
 				if (fv) fv.textContent = 'Zora v' + this.zoraVersion;
 				if (mark) mark.setAttribute('data-tip', 'Zora v' + this.zoraVersion + ' · OpenWrt');
@@ -2058,20 +2149,28 @@ return baseclass.extend({
 				'<div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink-muted);"><span>' + escHtml(badge) + '</span><span class="mono">' + escHtml(st && st.message ? st.message : '') + '</span></div></div>';
 		} else {
 			var bodyStr = (typeof info.body === 'string') ? info.body.trim() : '';
-			var relUrl = (typeof info.html_url === 'string' && /^https?:\/\//i.test(info.html_url.trim())) ? info.html_url.trim()
-				: (latestVer ? ('https://github.com/rheatin/zora/releases/tag/v' + String(latestVer).replace(/^[vV]/, '')) : 'https://github.com/rheatin/zora/releases');
+			var relCount = Math.max(0, Number(info.release_count) || 0);
+			var cmpUrl = (typeof info.compare_url === 'string' && /^https?:\/\//i.test(info.compare_url.trim())) ? info.compare_url.trim() : '';
+			var relUrl = (hasUpd && relCount > 1 && cmpUrl) ? cmpUrl
+				: ((typeof info.html_url === 'string' && /^https?:\/\//i.test(info.html_url.trim())) ? info.html_url.trim()
+					: (latestVer ? ('https://github.com/rheatin/zora/releases/tag/v' + String(latestVer).replace(/^[vV]/, '')) : 'https://github.com/rheatin/zora/releases'));
 			var ghBtn = function(txt) { return '<div style="white-space:normal;margin-top:8px;"><a class="btn-ghost" href="' + escHtml(relUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:5px;">' + escHtml(txt) + ' ' + SVG_EXT + '</a></div>'; };
 			var notes = '', showHead = false, isMd = false;
 			if (this._updChecking) notes = escHtml(T('update.checking'));
-			else if (bodyStr) { showHead = true; isMd = true; notes = self.renderMarkdown(bodyStr); }
+			else if (bodyStr) {
+				showHead = true; isMd = true; notes = self.renderMarkdown(bodyStr);
+				if (info.notes_truncated) notes += '<div style="margin-top:10px;font-size:11px;color:var(--ink-muted);">' + escHtml(Ltxt('更新内容较长已截断，', 'Release notes truncated. ')) + '<a href="' + escHtml(relUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:none;">' + escHtml(Ltxt('查看完整对比', 'View full comparison')) + '</a></div>';
+			}
 			else if (info.status === 'offline') notes = escHtml(Ltxt('无法连接 GitHub 发布服务：', 'Unable to reach release service: ') + (info.error || 'offline'));
 			else if (info.status === 'no_release') notes = escHtml(Ltxt('当前仓库暂无已发布的 Release 包。', 'No published releases found.'));
-			else if (hasUpd) { showHead = true; notes = '<div>' + escHtml(Ltxt('已检测到新版本，点击下方「立即更新」即可执行校验安装。', 'A new release is available for installation.')) + '</div>' + ghBtn(Ltxt('在 GitHub 查看更新说明', 'View Release Notes on GitHub')); }
+			else if (hasUpd) { showHead = true; notes = '<div>' + escHtml(Ltxt('已检测到新版本，点击下方「立即更新」即可执行校验安装。', 'A new release is available for installation.')) + '</div>' + ghBtn(cmpUrl ? Ltxt('在 GitHub 对比全部变更', 'Compare All Changes on GitHub') : Ltxt('在 GitHub 查看更新说明', 'View Release Notes on GitHub')); }
 			else if (info.checked_at) notes = '<div>' + escHtml(T('update.uptodate') + ' (v' + curVer + ')') + '</div>' + ghBtn(Ltxt('查看 GitHub Release 页面', 'View GitHub Release'));
 			else notes = escHtml(T('update.checking'));
 
-			var headHtml = showHead ? ('<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:-6px;"><span class="zora-sec-label">' + escHtml(T('update.release_notes')) + '</span>' +
-				(bodyStr ? ('<a href="' + escHtml(relUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--accent);text-decoration:none;">GitHub ' + SVG_EXT + '</a>') : '') + '</div>') : '';
+			var headLbl = T('update.release_notes') + (hasUpd && relCount > 1 ? Ltxt(' · 共 ' + relCount + ' 个版本', ' · ' + relCount + ' releases') : '');
+			var linkLbl = (hasUpd && relCount > 1 && cmpUrl) ? Ltxt('完整对比 ', 'Compare ') : 'GitHub ';
+			var headHtml = showHead ? ('<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:-6px;"><span class="zora-sec-label">' + escHtml(headLbl) + '</span>' +
+				(bodyStr ? ('<a href="' + escHtml(relUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--accent);text-decoration:none;">' + escHtml(linkLbl) + SVG_EXT + '</a>') : '') + '</div>') : '';
 			bodyHtml = headHtml + '<div class="zora-upd-notes' + (isMd ? ' zora-md' : '') + '">' + notes + '</div>' + (hasUpd ? '<div class="zora-muted-note">' + escHtml(T('update.confirm_hint')) + '</div>' : '');
 		}
 
@@ -2114,7 +2213,7 @@ return baseclass.extend({
 					if (st.state === 'done' || (sawRestarting && st.current === ver)) {
 						self.stopUpdatePoll(); self._updApplying = false;
 						self._updLastStatus = { state: 'done', progress: 100, target: ver, current: ver, message: Ltxt('更新完成，正在刷新...', 'Update complete, reloading...') };
-						self.renderUpdateModal(); setTimeout(function() { window.location.reload(); }, 800); return;
+						self.renderUpdateModal(); setTimeout(function() { self.hardReload(); }, 800); return;
 					}
 					if (st.state === 'error') { self.stopUpdatePoll(); self._updApplying = false; }
 					self.renderUpdateModal();
@@ -2394,13 +2493,14 @@ return baseclass.extend({
 		opts = opts || {};
 		var self = this, active = [];
 		for (var i = 0; i < stack.children.length; i++) if (!stack.children[i].classList.contains('is-leaving')) active.push(stack.children[i]);
-		for (var evIdx = 0; active.length - evIdx >= 4; evIdx++) {
-			var old = active[evIdx];
-			if (typeof old._zoraDismiss === 'function') old._zoraDismiss();
+		var nonSticky = active.filter(function(n) { return n.getAttribute('data-sticky') !== '1'; });
+		for (var evIdx = 0; nonSticky.length - evIdx >= 4; evIdx++) {
+			if (typeof nonSticky[evIdx]._zoraDismiss === 'function') nonSticky[evIdx]._zoraDismiss();
 		}
 		var color = tone === 'ok' ? 'var(--ok)' : (tone === 'warn' ? 'var(--warn)' : (tone === 'danger' ? 'var(--danger)' : 'var(--accent)'));
 		var hasAct = !!(opts.actionLabel && typeof opts.onAction === 'function');
-		var durMs = Math.max(1500, Number(opts.duration) || (hasAct ? 5000 : 3000));
+		var isSticky = !!(opts.persistent === true || opts.duration === 0);
+		var durMs = isSticky ? 0 : Math.max(1500, Number(opts.duration) || (hasAct ? 5000 : 3000));
 		var fullMsg = String(msg || '');
 		var msgEl = E('span', { 'class': 'zora-toast-msg' }, fullMsg);
 		var children = [
@@ -2415,7 +2515,7 @@ return baseclass.extend({
 		var closeBtn = E('button', { 'type': 'button', 'class': 'zora-toast-x', 'aria-label': T('common.close') });
 		closeBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 		children.push(closeBtn);
-		var el = E('div', { 'class': 'zora-toast' + (tone === 'danger' ? ' is-danger' : '') }, children);
+		var el = E('div', { 'class': 'zora-toast' + (tone === 'danger' ? ' is-danger' : '') + (isSticky ? ' is-sticky' : ''), 'data-sticky': isSticky ? '1' : '0' }, children);
 		var toastSwiped = false;
 		if (tone === 'danger') {
 			el.classList.add('is-copyable');
@@ -2441,6 +2541,7 @@ return baseclass.extend({
 		el._zoraDismiss = dismiss;
 		el._zoraRemMs = durMs;
 		el._zoraScheduleDismiss = function(ms) {
+			if (isSticky || !ms || ms <= 0) return;
 			if (el._zoraDismissTimer) clearTimeout(el._zoraDismissTimer);
 			el._zoraExpireAt = Date.now() + ms;
 			el._zoraDismissTimer = setTimeout(function() { el._zoraDismissTimer = 0; dismiss(); }, ms);
@@ -2488,6 +2589,6 @@ return baseclass.extend({
 		stack.appendChild(el);
 		self._syncToastStack();
 		void el.offsetWidth; el.classList.add('is-shown');
-		if (!this._toastPaused) el._zoraScheduleDismiss(durMs);
+		if (!isSticky && !this._toastPaused) el._zoraScheduleDismiss(durMs);
 	}
 });
