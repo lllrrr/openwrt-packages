@@ -443,7 +443,13 @@ impl ZoraDispatcher {
         let mut flow_sightings: Vec<(String, ActiveFlowMeta)> =
             Vec::with_capacity(conns_live.len());
         let mut app_flow_deltas: Vec<FlowDeltaEvent> = Vec::new();
-        let ip_names = self.build_ip_name_map();
+        let mut ip_names = self.build_ip_name_map();
+        let tunnel_ing = self.tunnel_ingress_snapshot();
+        for (tip, tp) in &tunnel_ing.peers {
+            if !tp.name.is_empty() {
+                ip_names.entry(tip.clone()).or_insert_with(|| tp.name.clone());
+            }
+        }
         let app_matcher = self.summaries.apps_matcher(&self.state_path("apps.json"));
         let mut added_honk_bytes = 0u64;
 
@@ -507,7 +513,17 @@ impl ZoraDispatcher {
                     safe_flow_delta(c.dn, old.map(|o| o.d)),
                 )
             };
-            if lan.is_lan_client(&src_ip) {
+            let is_lan_src = lan.is_lan_client(&src_ip);
+            let ing_src = if is_lan_src {
+                None
+            } else {
+                tunnel_ing.match_ip(&src_ip)
+            };
+            let is_client_src = is_lan_src
+                || ing_src
+                    .as_ref()
+                    .is_some_and(|ing| !(ing.is_local_endpoint && is_private_or_special_ip(&dst_ip)));
+            if is_client_src {
                 *conns_by_ip.entry(src_ip.clone()).or_insert(0) += 1;
                 let domain = if !c.domain.is_empty() {
                     c.domain.clone()
@@ -586,7 +602,7 @@ impl ZoraDispatcher {
             final_conns.push((c, du.saturating_add(dd)));
             added_honk_bytes = added_honk_bytes.saturating_add(du).saturating_add(dd);
 
-            if !honk_cold && lan.is_lan_client(&src_ip) {
+            if !honk_cold && is_client_src {
                 let is_proxy = !c.is_direct
                     && !is_non_proxy_ob(&c.outbound)
                     && (c.node.is_empty() || !is_non_proxy_ob(&c.node));
@@ -617,7 +633,7 @@ impl ZoraDispatcher {
             HashMap::with_capacity(ct_entries.len().min(CT_SEEN_MAX));
 
         for e in ct_entries {
-            let (client_ip, rem_ip, dir_in) = if lan.is_lan_client(&e.orig_src)
+            let (client_ip, rem_ip, dir_in, wan_flip, ob_label) = if lan.is_lan_client(&e.orig_src)
                 && !is_private_or_special_ip(&e.orig_dst)
             {
                 // Local REDIRECT DNAT (e.g. OpenClash Redirect -> 7892) or hairpin NAT:
@@ -625,9 +641,13 @@ impl ZoraDispatcher {
                 if is_local_redirect_dnat(&e.rep_src) {
                     continue;
                 }
-                (e.orig_src.clone(), e.orig_dst.clone(), false)
+                (e.orig_src.clone(), e.orig_dst.clone(), false, false, "direct")
             } else if lan.is_lan_client(&e.rep_src) && !is_private_or_special_ip(&e.orig_src) {
-                (e.rep_src.clone(), e.orig_src.clone(), true)
+                (e.rep_src.clone(), e.orig_src.clone(), true, false, "direct")
+            } else if let Some(t) =
+                tunnel_ing.classify_conntrack(&e.orig_src, &e.orig_dst, &e.rep_src, &lan.primary_ip)
+            {
+                t
             } else {
                 continue;
             };
@@ -662,8 +682,9 @@ impl ZoraDispatcher {
 
             *conns_by_ip.entry(client_ip.clone()).or_insert(0) += 1;
             *direct_conns_by_ip.entry(client_ip.clone()).or_insert(0) += 1;
+            let effective_in = dir_in ^ wan_flip;
             let (ct_domain, ct_app) = {
-                let (up_ct, dn_ct) = if dir_in {
+                let (up_ct, dn_ct) = if effective_in {
                     (e.rep_bytes, e.orig_bytes)
                 } else {
                     (e.orig_bytes, e.rep_bytes)
@@ -696,7 +717,7 @@ impl ZoraDispatcher {
                         dst_port: rem_port,
                         proto,
                         app: app.clone(),
-                        outbound: "direct".to_string(),
+                        outbound: ob_label.to_string(),
                         node: String::new(),
                         mode: "direct".to_string(),
                         is_final: false,
@@ -713,7 +734,7 @@ impl ZoraDispatcher {
                 }
                 let d1 = safe_flow_delta(e.orig_bytes, old.map(|o| o.u));
                 let d2 = safe_flow_delta(e.rep_bytes, old.map(|o| o.d));
-                let (du_ct, dd_ct) = if dir_in { (d2, d1) } else { (d1, d2) };
+                let (du_ct, dd_ct) = if effective_in { (d2, d1) } else { (d1, d2) };
                 let fr = flow_deltas_2s.entry(k4).or_insert((0, 0));
                 fr.0 = fr.0.saturating_add(du_ct);
                 fr.1 = fr.1.saturating_add(dd_ct);
@@ -726,7 +747,7 @@ impl ZoraDispatcher {
                         up: du_ct,
                         dn: dd_ct,
                         is_proxy: false,
-                        outbound: "direct".to_string(),
+                        outbound: ob_label.to_string(),
                         node: String::new(),
                     });
                     let slot = delta_by_ip.entry(client_ip).or_insert([0; 4]);

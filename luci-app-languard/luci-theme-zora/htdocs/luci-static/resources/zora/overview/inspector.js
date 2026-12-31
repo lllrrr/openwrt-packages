@@ -93,7 +93,7 @@ return baseclass.extend({
 				name: fallbackDev.name || fallbackDev.host || fallbackDev.vendor || fallbackDev.ip || fallbackDev.mac || '', blocked: !!fallbackDev.blocked, is_new: !!fallbackDev.is_new,
 				dn_bps: Number(fallbackDev.dn_bps || 0), up_bps: Number(fallbackDev.up_bps || 0), dn: Number(fallbackDev.dn || ((fallbackDev.direct_dn || 0) + (fallbackDev.proxy_dn || 0))),
 				up: Number(fallbackDev.up || ((fallbackDev.direct_up || 0) + (fallbackDev.proxy_up || 0))), direct: Number(fallbackDev.direct || 0), proxy: Number(fallbackDev.proxy || 0),
-				conns: Number(fallbackDev.conns || 0), rule: fallbackDev.rule || null,
+				conns: Number(fallbackDev.conns || 0), online: !!fallbackDev.online, rule: fallbackDev.rule || null,
 				device_id: fallbackDev.device_id || fallbackDev.deviceId || '', identity_mode: fallbackDev.identity_mode || fallbackDev.identityMode || '',
 				alias_key: fallbackDev.alias_key || fallbackDev.merge_key || fallbackDev.merge_alias || '', merge_key: fallbackDev.merge_key || '',
 				merged: !!fallbackDev.merged, merged_from: fallbackDev.merged_from || null
@@ -104,7 +104,7 @@ return baseclass.extend({
 				ip: inv.ip || targetIp || '', mac: inv.mac || mac || '', rawHost: inv.host || '', host: inv.host || '', vendor: inv.vendor || '', device_type: inv.device_type || '',
 				icon: inv.icon || '', ingress: inv.ingress || (fallbackDev && fallbackDev.ingress) || '', ingress_tag: inv.ingress_tag || (fallbackDev && fallbackDev.ingress_tag) || '',
 				name: inv.host || inv.vendor || inv.ip || inv.mac || '', blocked: !!inv.blocked, is_new: !!inv.is_new,
-				dn_bps: 0, up_bps: 0, dn: 0, up: 0, direct: 0, proxy: 0, conns: 0, rule: null,
+				dn_bps: 0, up_bps: 0, dn: 0, up: 0, direct: 0, proxy: 0, conns: 0, online: !!(inv.online || (fallbackDev && fallbackDev.online)), rule: null,
 				device_id: inv.device_id || inv.deviceId || (fallbackDev && (fallbackDev.device_id || fallbackDev.deviceId)) || '',
 				identity_mode: inv.identity_mode || inv.identityMode || (fallbackDev && (fallbackDev.identity_mode || fallbackDev.identityMode)) || '',
 				alias_key: inv.alias_key || inv.merge_key || inv.merge_alias || (fallbackDev && (fallbackDev.alias_key || fallbackDev.merge_key || fallbackDev.merge_alias)) || '',
@@ -118,7 +118,7 @@ return baseclass.extend({
 			device_type: (inv && inv.device_type) || raw.device_type || '', icon: (inv && inv.icon != null) ? inv.icon : (raw.icon || ''),
 			ingress: raw.ingress || (inv && inv.ingress) || (fallbackDev && fallbackDev.ingress) || '', ingress_tag: raw.ingress_tag || (inv && inv.ingress_tag) || (fallbackDev && fallbackDev.ingress_tag) || '',
 			name: rawHost || vendor || raw.name || '', blocked: !!(raw.blocked || (inv && inv.blocked)), is_new: !!(inv && inv.is_new),
-			dn_bps: raw.dn_bps || 0, up_bps: raw.up_bps || 0, dn: raw.dn || 0, up: raw.up || 0, direct: raw.direct || 0, proxy: raw.proxy || 0, conns: raw.conns || 0, rule: raw.rule || null,
+			dn_bps: raw.dn_bps || 0, up_bps: raw.up_bps || 0, dn: raw.dn || 0, up: raw.up || 0, direct: raw.direct || 0, proxy: raw.proxy || 0, conns: raw.conns || 0, online: !!(raw.online || (inv && inv.online) || (fallbackDev && fallbackDev.online)), rule: raw.rule || null,
 			device_id: raw.device_id || raw.deviceId || (inv && (inv.device_id || inv.deviceId)) || (fallbackDev && (fallbackDev.device_id || fallbackDev.deviceId)) || '',
 			identity_mode: raw.identity_mode || raw.identityMode || (inv && (inv.identity_mode || inv.identityMode)) || (fallbackDev && (fallbackDev.identity_mode || fallbackDev.identityMode)) || '',
 			alias_key: raw.alias_key || raw.merge_key || raw.merge_alias || (inv && (inv.alias_key || inv.merge_key || inv.merge_alias)) || (fallbackDev && (fallbackDev.alias_key || fallbackDev.merge_key || fallbackDev.merge_alias)) || '',
@@ -270,6 +270,8 @@ return baseclass.extend({
 			return hRow('zora-day-pills', list.map(function(p) { return '<button type="button" class="micro-pill ' + (Number(cur) === p.v ? 'is-live' : '') + '" ' + attr + '="' + p.v + '">' + p.l + '</button>'; }));
 		};
 
+		var devIsOnline = !!(dev.online || Number(dev.conns || 0) > 0 || Number(dev.dn_bps || 0) > 0 || Number(dev.up_bps || 0) > 0);
+		var forgetTip = devIsOnline ? Ltxt('在线设备不可移除，请先断开或等待离线', 'Online devices cannot be removed; disconnect or wait until offline') : Ltxt('移除该离线终端（保留历史与应用排行）', 'Remove this offline client (keeps history and app rankings)');
 		var body = dom.byId('zora-insp-body');
 		body.innerHTML =
 			hRow('seg-control zora-insp-tabs', [
@@ -326,7 +328,7 @@ return baseclass.extend({
 					'</div>'
 				) : '<div class="zora-drawer-stat-bar" id="zora-insp-limit-box"><div class="switch-info"><span class="switch-title">' + Ltxt('IP 限速与连接数管控', 'IP Rate & Conntrack Limits') + '</span><span class="switch-desc">' + Ltxt('该设备当前未分配 IP，仅支持改名与 MAC 断网控制', 'No IP assigned; only rename and MAC block available') + '</span></div></div>') +
 				(dev.mac ? ('<div class="zora-drawer-toggle-row"><div class="switch-info"><span class="switch-title">' + Ltxt('阻断外网访问', 'Block WAN Access') + '</span><span class="switch-desc">' + Ltxt('按 MAC 实时阻断或恢复访问', 'Block or allow outbound access by MAC') + '</span></div><button type="button" class="zora-switch is-danger" id="zora-insp-block-sw" role="switch" aria-checked="' + blocked + '"></button></div>') : '') +
-				'<div style="display:flex;justify-content:space-between;gap:8px;margin-top:auto;padding-top:12px;border-top:1px solid var(--hairline);">' + ((dev.ip && dev.rule) ? '<button type="button" class="btn-ghost" id="zora-insp-del-btn">' + Ltxt('清除限速规则', 'Clear Limit') + '</button>' : '<span></span>') + '<button type="button" class="btn-tactile is-primary" id="zora-insp-apply-btn">' + Ltxt('保存并下发内核', 'Apply Policy') + '</button></div>' +
+				'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:12px;border-top:1px solid var(--hairline);">' + '<div style="display:flex;gap:8px;flex-wrap:wrap;">' + ((dev.ip || dev.mac || deviceId) ? '<button type="button" class="btn-ghost is-sm is-danger-txt" id="zora-insp-forget-btn"' + (devIsOnline ? ' disabled aria-disabled="true"' : '') + ' title="' + esc(forgetTip) + '">' + Ltxt('移除设备', 'Remove Device') + '</button>' : '') + ((dev.ip && dev.rule) ? '<button type="button" class="btn-ghost" id="zora-insp-del-btn">' + Ltxt('清除限速规则', 'Clear Limit') + '</button>' : '') + '</div>' + '<button type="button" class="btn-tactile is-primary" id="zora-insp-apply-btn">' + Ltxt('保存并下发内核', 'Apply Policy') + '</button></div>' +
 			'</div><div id="zora-insp-pane-apps" class="zora-insp-pane' + (activeTab === 'apps' ? '' : ' is-hidden') + '"></div>';
 
 		var paneOverview = dom.byId('zora-insp-pane-overview'), paneApps = dom.byId('zora-insp-pane-apps');
@@ -463,6 +465,36 @@ return baseclass.extend({
 			delBtn.disabled = true;
 			zrpc.callLimitDel(dev.ip).then(function() { toast(Ltxt('已清除 ' + dev.ip + ' 限速规则', 'Cleared limit rule for ' + dev.ip), 'ok'); self.closeInspector(true); return self.fetchAllDashboardData(true); })
 				.then(function() { self.updateAllWidgets(true); }).catch(function(err) { delBtn.disabled = false; toast(Ltxt('操作失败: ', 'Operation failed: ') + (err.message || ''), 'danger'); });
+		});
+
+		var forgetBtn = dom.byId('zora-insp-forget-btn');
+		if (forgetBtn) forgetBtn.addEventListener('click', function() {
+			if (forgetBtn.disabled) return;
+			var meta = [dev.ip || '', dev.mac || ''].filter(Boolean).join(' · ');
+			var msgZh = '确认移除设备「' + dispTitle + '」' + (meta ? ' (' + meta + ')' : '') + '？\n将从终端列表移除，并删除备注名称、图标、已知设备、分组、上下线记录及 DNS/连接日志；历史流量榜与应用榜中的历史记录将原样保留。封禁规则和静态 DHCP 租约不受影响。';
+			var msgEn = 'Remove "' + dispTitle + '"' + (meta ? ' (' + meta + ')' : '') + '?\nIt will be removed from Clients along with its alias, icon, known device entry, groups, presence, and DNS/flow logs. Historical traffic and app ranking records are kept unchanged. Firewall blocks and static DHCP leases are kept.';
+			confirmIdentityAction(Ltxt(msgZh, msgEn), {
+				title: Ltxt('移除设备', 'Remove Device'), confirmText: Ltxt('移除', 'Remove'), danger: true
+			}).then(function(ok) {
+				if (!ok) return;
+				forgetBtn.disabled = true;
+				if (typeof zrpc.callDeviceForget !== 'function') {
+					forgetBtn.disabled = false;
+					toast(Ltxt('deviceforget RPC 不可用', 'deviceforget RPC unavailable'), 'danger');
+					return;
+				}
+				zrpc.callDeviceForget(dev.ip || '', dev.mac || '', deviceId || '', '').then(function(res) {
+					if (res && res.success === false) {
+						throw new Error(res.online ? Ltxt('该设备当前仍在线，请等待离线后再移除', 'Device is currently online; wait until offline before removing') : (res.error || Ltxt('移除失败', 'Remove failed')));
+					}
+					toast(Ltxt('已移除设备 ' + dispTitle, 'Removed device ' + dispTitle), 'ok');
+					self.closeInspector(true);
+					return self.fetchAllDashboardData(true).then(function() { self.updateAllWidgets(true); });
+				}).catch(function(err) {
+					forgetBtn.disabled = false;
+					toast(Ltxt('移除失败: ', 'Remove failed: ') + (err.message || ''), 'danger');
+				});
+			});
 		});
 
 		var applyBtn = dom.byId('zora-insp-apply-btn');

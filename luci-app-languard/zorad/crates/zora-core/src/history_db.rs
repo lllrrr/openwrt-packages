@@ -763,6 +763,120 @@ impl HistoryDb {
         Ok(())
     }
 
+    /// Remove a device from presence and identity alias tables only (Scheme C),
+    /// keeping `traffic_1h`/`traffic_1d`, `app_*`, and `ledger_devices` intact so
+    /// historical and app rankings remain unchanged and strictly conserved.
+    pub(crate) fn forget_device(
+        &mut self,
+        ips: &[String],
+        macs: &[String],
+        _dev_keys: &[String],
+        device_ids: &[String],
+    ) -> Result<(u64, u64, u64, u64), String> {
+        if !self.writable {
+            return Ok((0, 0, 0, 0));
+        }
+        if ips.is_empty() && macs.is_empty() && device_ids.is_empty() {
+            return Ok((0, 0, 0, 0));
+        }
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| format!("history.db forget_device begin failed: {e}"))?;
+
+        let mut presence_rows = 0u64;
+        for mac in macs {
+            let m = mac.trim().to_ascii_lowercase();
+            if !m.is_empty() {
+                presence_rows += tx
+                    .execute("DELETE FROM presence_events WHERE lower(mac) = ?1", params![m])
+                    .map_err(|e| format!("forget_device presence_events mac failed: {e}"))?
+                    as u64;
+            }
+        }
+        for ip in ips {
+            let i = ip.trim();
+            if !i.is_empty() {
+                presence_rows += tx
+                    .execute("DELETE FROM presence_events WHERE ip = ?1", params![i])
+                    .map_err(|e| format!("forget_device presence_events ip failed: {e}"))?
+                    as u64;
+            }
+        }
+        let ps_update: Option<(i64, String)> = tx
+            .query_row("SELECT id, doc FROM presence_state LIMIT 1", [], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .ok()
+            .and_then(|(id, doc)| {
+                let mut val = serde_json::from_str::<Value>(&doc).ok()?;
+                let mac_set: std::collections::HashSet<String> = macs
+                    .iter()
+                    .map(|m| m.trim().to_ascii_lowercase())
+                    .filter(|m| !m.is_empty())
+                    .collect();
+                let mut changed = false;
+                let devs_key = if val.get("devs").is_some() {
+                    "devs"
+                } else {
+                    "devices"
+                };
+                if let Some(devs) = val.get_mut(devs_key).and_then(Value::as_object_mut) {
+                    let before = devs.len();
+                    devs.retain(|k, _| !mac_set.contains(&k.to_ascii_lowercase()));
+                    if devs.len() < before {
+                        presence_rows += (before - devs.len()) as u64;
+                        changed = true;
+                    }
+                }
+                if let Some(events) = val.get_mut("events").and_then(Value::as_array_mut) {
+                    let ip_set: std::collections::HashSet<&str> =
+                        ips.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+                    let before = events.len();
+                    events.retain(|ev| {
+                        let em = ev
+                            .get("mac")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        let ei = ev.get("ip").and_then(Value::as_str).unwrap_or("");
+                        !(mac_set.contains(&em) || ip_set.contains(ei))
+                    });
+                    if events.len() < before {
+                        presence_rows += (before - events.len()) as u64;
+                        changed = true;
+                    }
+                }
+                changed.then(|| (id, val.to_string()))
+            });
+        if let Some((id, new_doc)) = ps_update {
+            tx.execute(
+                "UPDATE presence_state SET doc = ?1 WHERE id = ?2",
+                params![new_doc, id],
+            )
+            .map_err(|e| format!("forget_device presence_state failed: {e}"))?;
+        }
+
+        let mut alias_rows = 0u64;
+        for did in device_ids {
+            let d = did.trim();
+            if !d.is_empty() {
+                alias_rows += tx
+                    .execute(
+                        "DELETE FROM device_aliases WHERE src_id = ?1 OR dst_id = ?1",
+                        params![d],
+                    )
+                    .map_err(|e| format!("forget_device device_aliases failed: {e}"))?
+                    as u64;
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| format!("history.db forget_device commit failed: {e}"))?;
+        self.chmod_files();
+        Ok((0, 0, presence_rows, alias_rows))
+    }
+
     /// Rename an app throughout long-term history, merging colliding rows additively
     /// with v4 minute caps (hour <= 60, day <= 1440), MAX last_ts, and additive low bytes.
     pub(crate) fn rename_app(&mut self, old: &str, new: &str) -> Result<(), String> {

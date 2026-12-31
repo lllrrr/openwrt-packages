@@ -596,6 +596,40 @@ impl LogsBridge {
         let after = self.disk_bytes();
         before.saturating_sub(after)
     }
+
+    /// Remove pending and persisted DNS/flow rows for one forgotten device.
+    pub(crate) async fn delete_device_logs_async(&self, keys: Vec<String>) -> (u64, u64) {
+        if self.read_only || keys.is_empty() {
+            return (0, 0);
+        }
+        let key_set: std::collections::HashSet<String> = keys
+            .iter()
+            .map(|k| k.trim().to_ascii_lowercase())
+            .filter(|k| !k.is_empty())
+            .collect();
+        if key_set.is_empty() {
+            return (0, 0);
+        }
+        {
+            let mut q = self.pending_dns.lock().unwrap_or_else(|e| e.into_inner());
+            q.retain(|r| !key_set.contains(&r.client_key.to_ascii_lowercase()));
+        }
+        {
+            let mut q = self.pending_flow.lock().unwrap_or_else(|e| e.into_inner());
+            q.retain(|r| !key_set.contains(&r.src_key.to_ascii_lowercase()));
+        }
+        let db_arc = Arc::clone(&self.db);
+        tokio::task::spawn_blocking(move || {
+            let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_mut() {
+                db.delete_by_client_keys(&keys).unwrap_or((0, 0))
+            } else {
+                (0, 0)
+            }
+        })
+        .await
+        .unwrap_or((0, 0))
+    }
 }
 
 fn sqlite_bundle_bytes(path: &Path) -> u64 {

@@ -32,10 +32,31 @@ const MAX_CONNTRACK_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MARKED_FLOWS: usize = 30;
 const MAX_POLICY_PORTS: usize = 16;
 
-const PORT_PRESETS: &[(&str, &str)] = &[
-    ("iot", "tcp/23 tcp/445 tcp/3389 tcp/8080"),
-    ("smb", "tcp/445 tcp/139"),
-    ("remote", "tcp/22 tcp/3389 tcp/5900"),
+const PORT_PRESETS: &[(&str, &str, &str, &str)] = &[
+    (
+        "iot",
+        "tcp/23 tcp/445 tcp/3389 tcp/8080",
+        "forward",
+        "Block common IoT telnet/SMB/RDP/HTTP-alt ports",
+    ),
+    (
+        "smb",
+        "tcp/445 tcp/139",
+        "forward",
+        "Block SMB/NetBIOS file sharing ports",
+    ),
+    (
+        "remote",
+        "tcp/22 tcp/3389 tcp/5900",
+        "forward",
+        "Block remote desktop and SSH ports",
+    ),
+    (
+        "router_admin",
+        "tcp/22 tcp/80 tcp/443 tcp/8622 tcp/9530 tcp/1443",
+        "input",
+        "Block router admin ports (SSH/LuCI/Panel/Proxy)",
+    ),
 ];
 
 impl ZoraDispatcher {
@@ -43,10 +64,23 @@ impl ZoraDispatcher {
     // 1. grouplist
     // =========================================================================
     pub(crate) fn rpc_grouplist(&self) -> Value {
+        self.build_grouplist_at(now_unix_secs() as i64)
+    }
+
+    pub(crate) fn build_grouplist_at(&self, now_ts: i64) -> Value {
         let doc = self
             .cache
             .load_object_or_empty(&self.state_path("groups.json"));
+        let sched_doc = self
+            .cache
+            .load_object_or_empty(&self.state_path("schedule.json"));
+        let sched_rules: Vec<Value> = sched_doc
+            .get("rules")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let (leases, statics) = self.load_lease_and_static_maps();
+        let now_u64 = now_ts.max(0) as u64;
         let mut out = Vec::new();
 
         if let Some(groups) = doc.get("groups").and_then(Value::as_array) {
@@ -65,9 +99,11 @@ impl ZoraDispatcher {
                     })
                     .unwrap_or_default();
 
+                let mut mac_norm_set: HashSet<String> = HashSet::with_capacity(macs.len());
                 let mut members = Vec::with_capacity(macs.len());
                 for mac in &macs {
                     let key = normalize_mac(mac).unwrap_or_else(|| mac.to_ascii_lowercase());
+                    mac_norm_set.insert(key.clone());
                     let lease = leases.get(&key);
                     let stat = statics.get(&key);
                     let host = stat
@@ -95,6 +131,47 @@ impl ZoraDispatcher {
                     .unwrap_or_default();
                 let policy = normalize_policy(obj.get("policy"), "wan_only");
 
+                let preset = crate::rpc_write_firewall::sanitize_group_preset(obj.get("preset"));
+                let allow_dests =
+                    crate::rpc_write_firewall::parse_group_allow_dests_lenient(obj.get("allow_dests"));
+                let soft_limit =
+                    crate::rpc_write_firewall::parse_group_soft_limit_lenient(obj.get("soft_limit"));
+                let blocked_apps = crate::rpc_write_firewall::parse_group_blocked_apps_lenient(
+                    obj.get("blocked_apps"),
+                );
+                let app_block_mode =
+                    crate::rpc_write_firewall::parse_group_app_block_mode_lenient(
+                        obj.get("app_block_mode"),
+                    );
+                let auto_enroll_unknown = obj
+                    .get("auto_enroll_unknown")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let mut auto_enrolled_seen = HashSet::new();
+                let auto_enrolled_macs: Vec<String> = obj
+                    .get("auto_enrolled_macs")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .filter_map(normalize_mac)
+                            .filter(|m| mac_norm_set.contains(m) && auto_enrolled_seen.insert(m.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let auto_enrolled_count = auto_enrolled_macs.len();
+
+                let raw_snooze = val_u64_opt(obj.get("curfew_snooze_until")).unwrap_or(0);
+                let (curfew_snooze_until, snooze_remaining_min) = if raw_snooze > now_u64 {
+                    (raw_snooze, (raw_snooze - now_u64).div_ceil(60))
+                } else {
+                    (0, 0)
+                };
+
+                let schedule_active = self.group_schedule_active_now(grp, &sched_rules, now_ts);
+                let soft_limit_active = self.group_soft_limit_active(grp, &sched_rules, now_ts);
+                let app_block_active = self.group_app_block_active(grp, &sched_rules, now_ts);
+
                 let mut item = Map::new();
                 if let Some(id) = obj.get("id").filter(|v| !v.is_null()) {
                     item.insert("id".to_string(), id.clone());
@@ -108,6 +185,40 @@ impl ZoraDispatcher {
                 item.insert("count".to_string(), json!(count));
                 item.insert("schedules".to_string(), Value::Array(schedules));
                 item.insert("policy".to_string(), policy);
+                item.insert("preset".to_string(), Value::String(preset.to_string()));
+                item.insert("allow_dests".to_string(), json!(allow_dests));
+                item.insert("soft_limit".to_string(), soft_limit.to_json());
+                item.insert("blocked_apps".to_string(), json!(blocked_apps));
+                item.insert(
+                    "app_block_mode".to_string(),
+                    Value::String(app_block_mode.to_string()),
+                );
+                item.insert(
+                    "auto_enroll_unknown".to_string(),
+                    Value::Bool(auto_enroll_unknown),
+                );
+                item.insert(
+                    "auto_enrolled_count".to_string(),
+                    json!(auto_enrolled_count),
+                );
+                item.insert("auto_enrolled_macs".to_string(), json!(auto_enrolled_macs));
+                item.insert(
+                    "curfew_snooze_until".to_string(),
+                    json!(curfew_snooze_until),
+                );
+                item.insert(
+                    "snooze_remaining_min".to_string(),
+                    json!(snooze_remaining_min),
+                );
+                item.insert("schedule_active".to_string(), Value::Bool(schedule_active));
+                item.insert(
+                    "soft_limit_active".to_string(),
+                    Value::Bool(soft_limit_active),
+                );
+                item.insert(
+                    "app_block_active".to_string(),
+                    Value::Bool(app_block_active),
+                );
                 out.push(Value::Object(item));
             }
         }
@@ -247,6 +358,12 @@ impl ZoraDispatcher {
                 if let Some(port) = obj.get("port").filter(|v| !v.is_null()) {
                     item.insert("port".to_string(), port.clone());
                 }
+                let direction = crate::rpc_write_firewall::parse_strict_direction(obj.get("direction"))
+                    .unwrap_or("forward");
+                item.insert(
+                    "direction".to_string(),
+                    Value::String(direction.to_string()),
+                );
                 if let Some(note) = obj.get("note").filter(|v| !v.is_null()) {
                     item.insert("note".to_string(), note.clone());
                 }
@@ -273,7 +390,14 @@ impl ZoraDispatcher {
     pub(crate) fn rpc_portpresets(&self) -> Value {
         let presets: Vec<Value> = PORT_PRESETS
             .iter()
-            .map(|(name, ports)| json!({ "name": name, "ports": ports }))
+            .map(|(name, ports, direction, description)| {
+                json!({
+                    "name": name,
+                    "ports": ports,
+                    "direction": direction,
+                    "description": description,
+                })
+            })
             .collect();
         json!({
             "success": true,
@@ -3293,15 +3417,17 @@ mod tests {
         assert_eq!(pl["running"], true);
         assert_eq!(pl["count"], 2);
         assert_eq!(pl["rules"][0]["enabled"], true);
+        assert_eq!(pl["rules"][0]["direction"], "forward");
         assert_eq!(pl["rules"][0]["host"], "nas-box");
         assert_eq!(pl["rules"][1]["enabled"], false);
+        assert_eq!(pl["rules"][1]["direction"], "forward");
         assert!(pl["rules"][1].get("host").is_none());
 
         let pp = disp.rpc_portpresets();
         assert_eq!(pp["success"], true);
         assert_eq!(pp["running"], true);
         let presets = pp["presets"].as_array().unwrap();
-        assert_eq!(presets.len(), 3);
+        assert_eq!(presets.len(), 4);
         let map: HashMap<&str, &str> = presets
             .iter()
             .map(|p| (p["name"].as_str().unwrap(), p["ports"].as_str().unwrap()))
@@ -3309,6 +3435,16 @@ mod tests {
         assert_eq!(map.get("iot"), Some(&"tcp/23 tcp/445 tcp/3389 tcp/8080"));
         assert_eq!(map.get("smb"), Some(&"tcp/445 tcp/139"));
         assert_eq!(map.get("remote"), Some(&"tcp/22 tcp/3389 tcp/5900"));
+        assert_eq!(
+            map.get("router_admin"),
+            Some(&"tcp/22 tcp/80 tcp/443 tcp/8622 tcp/9530 tcp/1443")
+        );
+        let admin = presets.iter().find(|p| p["name"] == "router_admin").unwrap();
+        assert_eq!(admin["direction"], "input");
+        assert_eq!(
+            admin["description"],
+            "Block router admin ports (SSH/LuCI/Panel/Proxy)"
+        );
     }
 
     #[tokio::test]

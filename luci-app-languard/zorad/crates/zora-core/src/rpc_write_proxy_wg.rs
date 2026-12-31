@@ -1086,6 +1086,7 @@ impl ZoraDispatcher {
             return err_running(format!("writing wg-peers.json failed: {e}"));
         }
         self.invalidate_path(&peers_path);
+        self.invalidate_tunnel_ingress();
 
         let listen_port = backend.listen_port().unwrap_or(443);
         let mtu = backend.mtu();
@@ -1164,6 +1165,7 @@ impl ZoraDispatcher {
             }
             let _ = write_json_atomic(&peers_path, &Value::Object(meta), 0o600);
             self.invalidate_path(&peers_path);
+            self.invalidate_tunnel_ingress();
         }
 
         append_evlog(
@@ -1281,6 +1283,7 @@ impl ZoraDispatcher {
             return err_running(format!("writing the names file failed: {e}"));
         }
         self.invalidate_path(&peers_path);
+        self.invalidate_tunnel_ingress();
 
         append_evlog(
             &self.cfg.tmp_dir,

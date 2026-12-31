@@ -1045,14 +1045,19 @@ impl ZoraDispatcher {
     // Reconciler 1: standalone `table inet zora_limit` (rate + hysteresis ct cap)
     // =========================================================================
     pub(crate) async fn reconcile_zora_limit(&self) -> Result<Value, String> {
-        let now = now_unix_secs() as i64;
+        self.reconcile_zora_limit_at(now_unix_secs() as i64).await
+    }
+
+    pub(crate) async fn reconcile_zora_limit_at(&self, now: i64) -> Result<Value, String> {
         let limits_path = self.state_path("limits.json");
         let cfg = read_json_object_fresh(&limits_path);
-        let rules = cfg
+        let explicit_rules = cfg
             .get("rules")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let lan = self.read_lan_info();
+        let rules = self.merge_group_soft_limits(&explicit_rules, &lan, now);
 
         // Load live conns & capped map from RAM and evaluate 85% hysteresis soft conntrack cap.
         let live = self.current_live_traffic();
@@ -1113,7 +1118,6 @@ impl ZoraDispatcher {
             self.replace_live_capped_set(&capped);
         }
 
-        let lan = self.read_lan_info();
         let limit_nft = self.limit_nft_path();
         let (maybe_script, active_cnt) = build_limit_nft_script(&rules, &lan, now, &capped, &limit_nft);
 
@@ -1160,11 +1164,132 @@ impl ZoraDispatcher {
         }))
     }
 
+    fn merge_group_soft_limits(
+        &self,
+        explicit_rules: &[Value],
+        lan: &LanInfo,
+        now: i64,
+    ) -> Vec<Value> {
+        let groups_doc = read_json_object_fresh(&self.state_path("groups.json"));
+        let Some(groups) = groups_doc.get("groups").and_then(Value::as_array) else {
+            return explicit_rules.to_vec();
+        };
+        let any_candidate = groups.iter().any(|g| {
+            let sl = crate::rpc_write_firewall::parse_group_soft_limit_lenient(g.get("soft_limit"));
+            sl.mode != "off" && sl.has_any_limit()
+        });
+        if !any_candidate {
+            return explicit_rules.to_vec();
+        }
+
+        let sched_doc = read_json_object_fresh(&self.state_path("schedule.json"));
+        let sched_rules = sched_doc
+            .get("rules")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let resolver = self.build_group_ip_resolver();
+
+        let tighter_f64 = |a: f64, b: f64| -> f64 {
+            if a > 0.0 && b > 0.0 {
+                a.min(b)
+            } else if a > 0.0 {
+                a
+            } else {
+                b
+            }
+        };
+        let tighter_u64 = |a: u64, b: u64| -> u64 {
+            if a > 0 && b > 0 {
+                a.min(b)
+            } else if a > 0 {
+                a
+            } else {
+                b
+            }
+        };
+
+        let mut grp_by_ip: BTreeMap<String, (f64, f64, u64)> = BTreeMap::new();
+        for grp in groups {
+            if !self.group_soft_limit_active(grp, &sched_rules, now) {
+                continue;
+            }
+            let sl = crate::rpc_write_firewall::parse_group_soft_limit_lenient(grp.get("soft_limit"));
+            let Some(macs) = grp.get("macs").and_then(Value::as_array) else {
+                continue;
+            };
+            for m_val in macs {
+                let Some(raw_mac) = m_val.as_str() else {
+                    continue;
+                };
+                let Some(ip) = resolver.resolve_lan_ipv4(raw_mac, lan) else {
+                    continue;
+                };
+                grp_by_ip
+                    .entry(ip)
+                    .and_modify(|cur| {
+                        cur.0 = tighter_f64(cur.0, sl.up_mbps);
+                        cur.1 = tighter_f64(cur.1, sl.down_mbps);
+                        cur.2 = tighter_u64(cur.2, u64::from(sl.ct_limit));
+                    })
+                    .or_insert((sl.up_mbps, sl.down_mbps, u64::from(sl.ct_limit)));
+            }
+        }
+
+        if grp_by_ip.is_empty() {
+            return explicit_rules.to_vec();
+        }
+
+        let mut merged: Vec<Value> = Vec::with_capacity(explicit_rules.len() + grp_by_ip.len());
+        let mut consumed_ips: HashSet<String> = HashSet::new();
+        for r in explicit_rules {
+            let raw_ip = r.get("ip").and_then(Value::as_str).unwrap_or("");
+            if let Some(ip) = valid_lan_ip(raw_ip, lan) {
+                if limit_rule_schedule_active(r, now) {
+                    if let Some(&(g_up, g_dn, g_ct)) = grp_by_ip.get(&ip) {
+                        let mut obj = r.as_object().cloned().unwrap_or_default();
+                        let e_up = val_as_f64(obj.get("up_mbps"));
+                        let e_dn = val_as_f64(obj.get("down_mbps"));
+                        let e_ct = val_as_u64(obj.get("ct_limit"));
+                        obj.insert("up_mbps".to_string(), json!(tighter_f64(e_up, g_up)));
+                        obj.insert("down_mbps".to_string(), json!(tighter_f64(e_dn, g_dn)));
+                        obj.insert("ct_limit".to_string(), json!(tighter_u64(e_ct, g_ct)));
+                        merged.push(Value::Object(obj));
+                        consumed_ips.insert(ip);
+                        continue;
+                    }
+                }
+            }
+            merged.push(r.clone());
+        }
+
+        for (ip, (up, dn, ct)) in grp_by_ip {
+            if consumed_ips.contains(&ip) {
+                continue;
+            }
+            merged.push(json!({
+                "ip": ip,
+                "up_mbps": up,
+                "down_mbps": dn,
+                "ct_limit": ct,
+                "enabled": true,
+                "days": [],
+                "start": "",
+                "stop": "",
+            }));
+        }
+        merged
+    }
+
     // =========================================================================
     // Reconciler 2: standalone `table inet zora_tag` (postrouting -160 + cs0 wash)
     // =========================================================================
     pub(crate) async fn reconcile_zora_tag(&self) -> Result<Value, String> {
-        let (script, game_rules, dscp_cnt, block_cnt) = self.build_zora_tag_ruleset(None);
+        self.reconcile_zora_tag_at(now_unix_secs() as i64).await
+    }
+
+    pub(crate) async fn reconcile_zora_tag_at(&self, now: i64) -> Result<Value, String> {
+        let (script, game_rules, dscp_cnt, block_cnt) = self.build_zora_tag_ruleset_at(None, now);
         let qos_nft = self.state_path("appqos.nft");
 
         let applied = if self.cfg.run_nft_selfcheck {
@@ -1471,6 +1596,14 @@ impl ZoraDispatcher {
         &self,
         game_cfg_override: Option<&Map<String, Value>>,
     ) -> (String, Vec<String>, usize, usize) {
+        self.build_zora_tag_ruleset_at(game_cfg_override, now_unix_secs() as i64)
+    }
+
+    pub(crate) fn build_zora_tag_ruleset_at(
+        &self,
+        game_cfg_override: Option<&Map<String, Value>>,
+        now: i64,
+    ) -> (String, Vec<String>, usize, usize) {
         let feat = self.load_features();
         let app_feat_on = self.feature_enabled(&feat, "appid");
         let game_feat_on =
@@ -1501,7 +1634,6 @@ impl ZoraDispatcher {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let now = now_unix_secs() as i64;
 
             let mut used_apps: BTreeSet<String> = BTreeSet::new();
             let mut active_rules: Vec<&Value> = Vec::new();
@@ -1524,6 +1656,54 @@ impl ZoraDispatcher {
                     used_apps.insert(app.to_string());
                 }
                 active_rules.push(r);
+            }
+
+            // Collect active group targeted app-block rules (skipping trusted proxies & whitelist).
+            let mut grp_app_blocks: BTreeSet<(String, String)> = BTreeSet::new();
+            let groups_doc = read_json_object_fresh(&self.state_path("groups.json"));
+            if let Some(groups) = groups_doc.get("groups").and_then(Value::as_array) {
+                let any_app_grp = groups.iter().any(|g| {
+                    let mode =
+                        crate::rpc_write_firewall::parse_group_app_block_mode_lenient(g.get("app_block_mode"));
+                    mode != "off"
+                        && !crate::rpc_write_firewall::parse_group_blocked_apps_lenient(
+                            g.get("blocked_apps"),
+                        )
+                        .is_empty()
+                });
+                if any_app_grp {
+                    let sched_doc = read_json_object_fresh(&self.state_path("schedule.json"));
+                    let sched_rules = sched_doc
+                        .get("rules")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    let lan = self.read_lan_info();
+                    let resolver = self.build_group_ip_resolver();
+                    for grp in groups {
+                        if !self.group_app_block_active(grp, &sched_rules, now) {
+                            continue;
+                        }
+                        let apps = crate::rpc_write_firewall::parse_group_blocked_apps_lenient(
+                            grp.get("blocked_apps"),
+                        );
+                        let Some(macs) = grp.get("macs").and_then(Value::as_array) else {
+                            continue;
+                        };
+                        for m_val in macs {
+                            let Some(raw_mac) = m_val.as_str() else {
+                                continue;
+                            };
+                            let Some(ip) = resolver.resolve_lan_ipv4(raw_mac, &lan) else {
+                                continue;
+                            };
+                            for app in &apps {
+                                used_apps.insert(app.clone());
+                                grp_app_blocks.insert((ip.clone(), app.clone()));
+                            }
+                        }
+                    }
+                }
             }
 
             let mut app_set_names: HashMap<String, String> = HashMap::new();
@@ -1629,6 +1809,30 @@ impl ZoraDispatcher {
                     dscp_lines.push(format!(
                         "\t\t{} ip dscp set {dscp} counter comment \"{cmt}\"",
                         conds.join(" ")
+                    ));
+                }
+            }
+
+            // Emit merged group targeted app-block rules (comment "qos:grp-app@<ip>").
+            for (ip_s, raw_app) in grp_app_blocks {
+                if is_trusted_proxy_target(&ip_s, &trusted_proxies) {
+                    continue;
+                }
+                let rapp = sanitize_nft_comment(&raw_app);
+                let matched_set = app_set_names
+                    .get(&raw_app)
+                    .or_else(|| app_set_names.get(&rapp));
+                let cmt = sanitize_nft_comment(&format!("qos:grp-app@{ip_s}"));
+                if let Some(sname) = matched_set {
+                    block_lines.push(format!(
+                        "\t\tip saddr {ip_s} ip daddr @{sname} counter drop comment \"{cmt}\""
+                    ));
+                    block_lines.push(format!(
+                        "\t\tip saddr @{sname} ip daddr {ip_s} counter drop comment \"{cmt}\""
+                    ));
+                } else {
+                    block_lines.push(format!(
+                        "\t\tip saddr {ip_s} ip daddr 0.0.0.0/32 counter drop comment \"{cmt}\""
                     ));
                 }
             }

@@ -652,6 +652,7 @@ impl ZoraDispatcher {
             }
         }
 
+        let tunnel_ing = self.tunnel_ingress_snapshot();
         let mut all_ips: HashSet<String> = agg_dev.keys().cloned().collect();
         if !is_hist {
             all_ips.extend(live.bps.keys().cloned());
@@ -661,6 +662,12 @@ impl ZoraDispatcher {
             }
             if let Some(m) = &live.proxy_conns {
                 all_ips.extend(m.keys().cloned());
+            }
+            // Always surface currently online WG/tunnel peers in Clients even at 0 B.
+            for (tip, tp) in &tunnel_ing.peers {
+                if tp.online {
+                    all_ips.insert(tip.clone());
+                }
             }
         }
         all_ips.extend(rule_by_ip.keys().cloned());
@@ -724,7 +731,10 @@ impl ZoraDispatcher {
                 .unwrap_or("");
             let mac = normalize_mac(raw_mac).unwrap_or_else(|| raw_mac.to_string());
 
-            let is_online = dev.map(|d| d.online).unwrap_or(false) || (up_bps + dn_bps > 0);
+            let ing_m = tunnel_ing.match_ip(&ip);
+            let is_online = dev.map(|d| d.online).unwrap_or(false)
+                || ing_m.as_ref().is_some_and(|m| m.online)
+                || (up_bps + dn_bps > 0);
 
             let name = (!mac.is_empty())
                 .then(|| names.get(&mac).cloned())
@@ -741,6 +751,12 @@ impl ZoraDispatcher {
                     })
                 })
                 .or_else(|| {
+                    ing_m
+                        .as_ref()
+                        .filter(|m| !m.name.is_empty())
+                        .map(|m| m.name.clone())
+                })
+                .or_else(|| {
                     rule.and_then(|r| r.get("note"))
                         .and_then(|v| v.as_str())
                         .filter(|s| !s.is_empty())
@@ -754,8 +770,8 @@ impl ZoraDispatcher {
                 "name": name,
                 "online": is_online,
                 "blocked": dev.map(|d| d.blocked).unwrap_or(false),
-                "ingress": "",
-                "ingress_tag": "",
+                "ingress": ing_m.as_ref().map(|m| m.ingress).unwrap_or(""),
+                "ingress_tag": ing_m.as_ref().map(|m| m.tag).unwrap_or(""),
                 "direct_up": a[0], "direct_dn": a[1], "proxy_up": a[2], "proxy_dn": a[3],
                 "direct": a[0] + a[1], "proxy": a[2] + a[3], "up": a[0] + a[2], "dn": a[1] + a[3],
                 "total": total,
@@ -1024,16 +1040,31 @@ impl ZoraDispatcher {
                     }
                 }
             }
+            let tunnel_ing = self.tunnel_ingress_snapshot();
             for c in conns {
                 let src_ip = crate::state::clean_geo_ip(&c.src_ip);
-                if !lan_info.is_lan_client(&src_ip) {
+                let dst_ip = crate::state::clean_geo_ip(&c.dst_ip);
+                let is_lan_src = lan_info.is_lan_client(&src_ip);
+                let ing_m = if is_lan_src {
+                    None
+                } else {
+                    tunnel_ing.match_ip(&src_ip)
+                };
+                if !is_lan_src
+                    && ing_m
+                        .as_ref()
+                        .is_none_or(|m| m.is_local_endpoint && is_private_or_special_ip(&dst_ip))
+                {
                     continue;
                 }
-                let dst_ip = crate::state::clean_geo_ip(&c.dst_ip);
                 seen_dedup.insert_proxy_flow(&c.network, &src_ip, c.src_port, &dst_ip, c.dst_port);
                 let domain = resolve_dom(&c.domain, &dst_ip);
                 let app = app_matcher.match_flow(&domain, &dst_ip).to_string();
-                let dev_name = dev_by_ip.get(&src_ip).cloned().unwrap_or_default();
+                let dev_name = dev_by_ip
+                    .get(&src_ip)
+                    .cloned()
+                    .or_else(|| ing_m.as_ref().filter(|m| !m.name.is_empty()).map(|m| m.name.clone()))
+                    .unwrap_or_default();
                 let is_direct = c.is_direct
                     || is_non_proxy_ob(&c.outbound)
                     || (!c.node.is_empty() && is_non_proxy_ob(&c.node));
@@ -1058,17 +1089,25 @@ impl ZoraDispatcher {
             }
         }
 
+        let tunnel_ing_ct = self.tunnel_ingress_snapshot();
         for ct in read_conntrack_entries(&self.cfg.conntrack_path) {
-            let (lan_ip, rem_ip, is_in) =
+            let (lan_ip, rem_ip, is_in, wan_flip, ob_label) =
                 if lan_info.is_lan_client(&ct.orig_src) && !is_private_or_special_ip(&ct.orig_dst) {
                     if is_local_redirect_dnat(&ct.rep_src) {
                         continue;
                     }
-                    (ct.orig_src.clone(), ct.orig_dst.clone(), false)
+                    (ct.orig_src.clone(), ct.orig_dst.clone(), false, false, "direct")
                 } else if lan_info.is_lan_client(&ct.rep_src)
                     && !is_private_or_special_ip(&ct.orig_src)
                 {
-                    (ct.rep_src.clone(), ct.orig_src.clone(), true)
+                    (ct.rep_src.clone(), ct.orig_src.clone(), true, false, "direct")
+                } else if let Some(t) = tunnel_ing_ct.classify_conntrack(
+                    &ct.orig_src,
+                    &ct.orig_dst,
+                    &ct.rep_src,
+                    &lan_info.primary_ip,
+                ) {
+                    t
                 } else {
                     continue;
                 };
@@ -1080,14 +1119,24 @@ impl ZoraDispatcher {
             if !seen_dedup.insert_conntrack_if_new(&ct.proto, &lan_ip, lport, &rem_ip, rport) {
                 continue;
             }
-            let (up, dn) = if is_in {
+            let effective_in = is_in ^ wan_flip;
+            let (up, dn) = if effective_in {
                 (ct.rep_bytes, ct.orig_bytes)
             } else {
                 (ct.orig_bytes, ct.rep_bytes)
             };
             let domain = resolve_dom("", &rem_ip);
             let app = app_matcher.match_flow(&domain, &rem_ip).to_string();
-            let dev_name = dev_by_ip.get(&lan_ip).cloned().unwrap_or_default();
+            let dev_name = dev_by_ip
+                .get(&lan_ip)
+                .cloned()
+                .or_else(|| {
+                    tunnel_ing_ct
+                        .match_ip(&lan_ip)
+                        .filter(|m| !m.name.is_empty())
+                        .map(|m| m.name)
+                })
+                .unwrap_or_default();
             push_flow(FlowItem {
                 src_ip: lan_ip,
                 src_port: lport,
@@ -1096,7 +1145,7 @@ impl ZoraDispatcher {
                 network: ct.proto,
                 domain,
                 app,
-                outbound: "direct".to_string(),
+                outbound: ob_label.to_string(),
                 node: String::new(),
                 up,
                 dn,
@@ -1149,9 +1198,20 @@ impl ZoraDispatcher {
 
         // Apply GeoIP strictly AFTER Top-N truncation (control-plane only).
         let mut geo_memo: HashMap<String, String> = HashMap::new();
+        let tunnel_ing_out = self.tunnel_ingress_snapshot();
         let flows: Vec<Value> = filtered
             .into_iter()
             .map(|f| {
+                let ing_m = tunnel_ing_out.match_ip(&f.src_ip);
+                let dev_name = if !f.dev_name.is_empty() {
+                    f.dev_name
+                } else {
+                    ing_m
+                        .as_ref()
+                        .filter(|m| !m.name.is_empty())
+                        .map(|m| m.name.clone())
+                        .unwrap_or_default()
+                };
                 let dst_geo = if !f.dst_ip.is_empty() && !is_private_or_special_ip(&f.dst_ip) {
                     geo_memo
                         .entry(f.dst_ip.clone())
@@ -1178,10 +1238,10 @@ impl ZoraDispatcher {
                     "is_final": f.is_final,
                     "kind": if f.is_direct { "direct" } else { "proxy" },
                     "app": f.app,
-                    "dev_name": f.dev_name,
+                    "dev_name": dev_name,
                     "dst_geo": dst_geo,
-                    "ingress": "",
-                    "ingress_tag": "",
+                    "ingress": ing_m.as_ref().map(|m| m.ingress).unwrap_or(""),
+                    "ingress_tag": ing_m.as_ref().map(|m| m.tag).unwrap_or(""),
                 })
             })
             .collect();

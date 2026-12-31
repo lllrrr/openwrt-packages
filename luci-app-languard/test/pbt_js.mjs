@@ -5886,6 +5886,84 @@ check('P6.50 Honk-vs-OpenClash UI parity: dynamic labels, proxy start commands, 
 	);
 });
 
+check('P6.51 Curfew v2 fine-grained controls: RPC declarations, Guard settings gear, timed/snooze popover, 4 presets, honest flat-LAN boundary, custom port range/direction, ACLs', () => {
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const coreAcl = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'root/usr/share/rpcd/acl.d/zora-core.json'), 'utf8'));
+	const themeAcl = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/root/usr/share/rpcd/acl.d/luci-theme-zora.json'), 'utf8'));
+
+	// 1) rpc.js exposes callCurfewSnooze, callGroupAdd/callGroupSet with extra, and callPortAdd with direction
+	assert.ok(
+		rpcSrc.includes("callCurfewSnooze: ['curfewsnooze', 'id,minutes', 1]") &&
+		rpcSrc.includes("callGroupAdd: ['groupadd', 'name,macs,schedules,policy,extra', 1]") &&
+		rpcSrc.includes("callGroupSet: ['groupset', 'id,name,macs,schedules,policy,extra', 1]") &&
+		rpcSrc.includes("callPortAdd: ['portadd', 'mac,port,proto,note,direction', 1]"),
+		'rpc.js must declare callCurfewSnooze, callGroupAdd/callGroupSet with extra, and callPortAdd with direction'
+	);
+
+	// 2) Curfew card header has #zora-gc-settings navigating to Settings -> guard
+	assert.ok(
+		widgetsSrc.includes("id: 'zora-gc-settings'") &&
+		/id:\s*'zora-gc-settings'[^\n]*switchSurface\('settings',\s*false,\s*'guard'\)/.test(widgetsSrc),
+		'widgets.js Curfew card header must expose #zora-gc-settings navigating to guard'
+	);
+
+	// 3) openGroupSchedMenu offers gc.pop_1h + gc.pop_until_8 (no removed gc.pop_30m / gc.pop_2h / gc.pop_snooze_60) plus single gc.pop_snooze_30 + gc.pop_resume_now
+	const schedMenuStart = widgetsSrc.indexOf('openGroupSchedMenu: function');
+	const schedMenuEnd = widgetsSrc.indexOf('openGroupDrawer: function', schedMenuStart);
+	assert.ok(schedMenuStart > 0 && schedMenuEnd > schedMenuStart, 'widgets.js must define openGroupSchedMenu before openGroupDrawer');
+	const schedMenuSrc = widgetsSrc.slice(schedMenuStart, schedMenuEnd);
+	assert.ok(
+		schedMenuSrc.includes("zi18n.t('gc.pop_1h')") &&
+		schedMenuSrc.includes("zi18n.t('gc.pop_until_8')") &&
+		schedMenuSrc.includes("zi18n.t('gc.pop_snooze_30')") &&
+		schedMenuSrc.includes("zi18n.t('gc.pop_resume_now')") &&
+		!widgetsSrc.includes('gc.pop_30m') &&
+		!widgetsSrc.includes('gc.pop_2h') &&
+		!widgetsSrc.includes('gc.pop_snooze_60'),
+		'openGroupSchedMenu must offer gc.pop_1h, gc.pop_until_8, gc.pop_snooze_30, gc.pop_resume_now and exclude removed pop_30m/pop_2h/pop_snooze_60'
+	);
+
+	// 4) #zora-group-drawer renders 4 presets, honest .zora-gd-boundary box, allow_dests, soft_limit, blocked_apps, auto_enroll_unknown, custom port range/direction form, and router_admin preset
+	const drawerStart = widgetsSrc.indexOf("id: 'zora-group-drawer'");
+	assert.ok(drawerStart > 0, 'widgets.js must render #zora-group-drawer');
+	const drawerSrc = widgetsSrc.slice(drawerStart);
+	for (const preset of ['kids', 'iot', 'guest', 'isolate']) {
+		assert.ok(drawerSrc.includes(`data-gd-scenario="${preset}"`), `#zora-group-drawer missing scenario preset: ${preset}`);
+	}
+	assert.ok(
+		drawerSrc.includes('class="zora-gd-boundary"') &&
+		drawerSrc.includes("zi18n.t('gc.boundary_title')") &&
+		drawerSrc.includes("zi18n.t('gc.boundary_ok')") &&
+		drawerSrc.includes("zi18n.t('gc.boundary_limit')"),
+		'#zora-group-drawer must render .zora-gd-boundary honest flat-LAN boundary box'
+	);
+	for (const tok of [
+		'id="zora-gd-allow-dests"',
+		'allow_dests:',
+		'id="zora-gd-limit-mode"',
+		'soft_limit:',
+		'id="zora-gd-app-mode"',
+		'blocked_apps:',
+		'id="zora-gd-auto-enroll"',
+		'auto_enroll_unknown:',
+		'id="zora-gd-port-form"',
+		'id="zora-gd-p-port"',
+		'id="zora-gd-p-dir"',
+		'id="zora-gd-p-add"',
+		"name: 'router_admin'",
+		'data-gd-preset="router_admin"'
+	]) {
+		assert.ok(drawerSrc.includes(tok), `#zora-group-drawer missing expected control/wiring: ${tok}`);
+	}
+
+	// 5) ACLs in zora-core.json and luci-theme-zora.json both grant write access to curfewsnooze
+	const coreWrites = (((coreAcl || {})['zora-core'] || {}).write || {}).ubus?.['zora.core'] || [];
+	const themeWrites = (((themeAcl || {})['luci-theme-zora'] || {}).write || {}).ubus?.['zora.core'] || [];
+	assert.ok(coreWrites.includes('curfewsnooze'), 'zora-core.json write ubus zora.core ACL must include curfewsnooze');
+	assert.ok(themeWrites.includes('curfewsnooze'), 'luci-theme-zora.json write ubus zora.core ACL must include curfewsnooze');
+});
+
 // ============================================================================
 // Summary
 // ============================================================================

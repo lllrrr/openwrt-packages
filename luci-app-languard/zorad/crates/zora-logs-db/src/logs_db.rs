@@ -700,6 +700,32 @@ impl LogsDb {
         Ok(stats)
     }
 
+    /// Delete DNS and flow log rows matching any of the provided client/source keys.
+    /// Returns `(dns_deleted, flow_deleted)`.
+    pub fn delete_by_client_keys(&mut self, keys: &[String]) -> Result<(u64, u64), LogsError> {
+        self.ensure_writable()?;
+        if keys.is_empty() {
+            return Ok((0, 0));
+        }
+        let tx = self.conn.transaction()?;
+        let mut dns_deleted = 0u64;
+        let mut flow_deleted = 0u64;
+        for key in keys {
+            let k = key.trim();
+            if k.is_empty() {
+                continue;
+            }
+            dns_deleted += tx.execute("DELETE FROM dns_log WHERE client_key = ?1", [k])? as u64;
+            flow_deleted += tx.execute("DELETE FROM flow_log WHERE src_key = ?1", [k])? as u64;
+        }
+        tx.commit()?;
+        if dns_deleted > 0 || flow_deleted > 0 {
+            maintenance_after_delete(&self.conn)?;
+        }
+        self.chmod_files()?;
+        Ok((dns_deleted, flow_deleted))
+    }
+
     /// Online consistent backup using parameterized SQLite `VACUUM INTO`
     /// (never raw `cp` on a live WAL database). Rejects a destination that
     /// resolves to the live DB; stages inside an exclusive 0700 temp dir,

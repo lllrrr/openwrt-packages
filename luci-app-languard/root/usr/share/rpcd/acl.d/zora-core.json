@@ -111,6 +111,7 @@
 					"groupdel",
 					"groupset",
 					"curfew",
+					"curfewsnooze",
 					"portadd",
 					"portdel",
 					"porttoggle",
@@ -175,6 +176,7 @@
 					"devicemerge",
 					"devicemergeundo",
 					"devicepinmode",
+					"deviceforget",
 					"backupcreate",
 					"backuprestore"
 				]

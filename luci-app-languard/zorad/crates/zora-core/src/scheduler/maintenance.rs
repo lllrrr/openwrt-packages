@@ -214,12 +214,24 @@ impl ZoraDispatcher {
         let mono_now = self.mono_secs();
         self.refresh_storage_tier_cache(false, None);
 
-        // 4a. Expire timed bans & evaluate active curfew schedules (never runs fw4 reload)
+        // 4a. Expire timed bans, auto-enroll unknown LAN MACs into opted-in groups, and
+        // evaluate active curfew schedules (never runs fw4 reload).
         let exp = self.rpc_expire().await;
+        let auto_enrolled = self.auto_enroll_unknown_devices().await;
         let sc = self.rpc_schedeval().await;
 
-        // 4a-bis. Self-heal standalone `zora_block` / `zora_limit` tables if kernel table is
-        // missing or flushed while rules exist (never touches `fw4`).
+        // 4a-bis. Refresh scheduled group soft_limit / app_block policies on schedule transitions
+        // and self-heal standalone `zora_block` / `zora_limit` tables if kernel table is missing
+        // or flushed while rules exist (never touches `fw4`).
+        let (has_sched_grp_limit, has_any_grp_limit, has_sched_grp_app, _) =
+            self.groups_policy_flags();
+        if has_sched_grp_limit {
+            let _ = self.reconcile_zora_limit().await;
+        }
+        if has_sched_grp_app {
+            let _ = self.reconcile_zora_tag().await;
+        }
+
         if self.cfg.run_nft_selfcheck {
             let has_block_rules = !read_json_object_fresh(&self.state_path("blocked.json")).is_empty()
                 || !read_json_object_fresh(&self.state_path("blocked_ips.json")).is_empty()
@@ -239,12 +251,15 @@ impl ZoraDispatcher {
                     let _ = self.reconcile_zora_block().await;
                 }
             }
-            let has_limits = read_json_object_fresh(&self.state_path("limits.json"))
-                .get("rules")
-                .and_then(Value::as_array)
-                .is_some_and(|r| !r.is_empty());
-            if has_limits {
-                let _ = self.reconcile_zora_limit().await;
+            if !has_sched_grp_limit {
+                let has_limits = has_any_grp_limit
+                    || read_json_object_fresh(&self.state_path("limits.json"))
+                        .get("rules")
+                        .and_then(Value::as_array)
+                        .is_some_and(|r| !r.is_empty());
+                if has_limits {
+                    let _ = self.reconcile_zora_limit().await;
+                }
             }
         }
 
@@ -328,7 +343,7 @@ impl ZoraDispatcher {
         });
         let _ = write_json_atomic(&self.tmp_path("zora-tickstate.json"), &tickstate, 0o644);
         self.last_tick_ok_mono.store(mono_now, Ordering::Release);
-        if sched_changed || exp_count > 0 || adblock_resumed {
+        if sched_changed || exp_count > 0 || adblock_resumed || auto_enrolled > 0 {
             let _ = write_json_atomic(&self.state_path("tickstate.json"), &tickstate, 0o644);
         }
 
@@ -336,6 +351,7 @@ impl ZoraDispatcher {
             "success": true,
             "running": true,
             "expired": exp.get("expired").cloned().unwrap_or_else(|| json!([])),
+            "auto_enrolled": auto_enrolled,
             "schedule_changed": sched_changed,
             "active": sc.get("active").cloned().unwrap_or_else(|| json!(0)),
             "adblock_resumed": adblock_resumed,

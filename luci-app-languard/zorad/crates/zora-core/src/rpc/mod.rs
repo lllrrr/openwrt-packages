@@ -177,6 +177,9 @@ pub struct ZoraDispatcher {
     pub(crate) ctnetlink: Mutex<crate::ctnetlink_bridge::CtNetlinkBridge>,
     /// Fixed module broker hosting built-in L1 modules (AutoDirect) and supervised L2 UDS modules.
     pub(crate) module_broker: Arc<crate::module_broker::ModuleBroker>,
+    /// Cached (15s TTL) WireGuard / Tailscale / ZeroTier tunnel ingress snapshot.
+    pub(crate) tunnel_ingress_cache:
+        Mutex<Option<(Instant, crate::tunnel_ingress::TunnelIngressSnapshot)>>,
 }
 
 impl ZoraDispatcher {
@@ -357,6 +360,7 @@ impl ZoraDispatcher {
             device_resolver: Mutex::new(device_resolver),
             ctnetlink: Mutex::new(ctnetlink),
             module_broker,
+            tunnel_ingress_cache: Mutex::new(None),
         };
         if sqlite_only && !disp.cfg.read_only {
             disp.restore_sqlite_only_hot_state(now_sec);
@@ -2054,6 +2058,335 @@ impl ZoraDispatcher {
         drop(resolver);
         self.snapshots.clear();
         json!({ "success": true, "device": rec_json })
+    }
+
+    /// Forget a device across RAM traffic maps, tmpfs/flash JSON caches,
+    /// `history.db`, and `logs.db` while keeping router-level traffic totals,
+    /// `blocked.json`, and static DHCP leases untouched.
+    pub(crate) async fn rpc_deviceforget(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("deviceforget") {
+            return json!({ "success": false, "error": e });
+        }
+        let mut ip_set: Vec<String> = Vec::new();
+        let mut mac_set: Vec<String> = Vec::new();
+        let mut dev_ids: Vec<String> = Vec::new();
+        let push_unique = |list: &mut Vec<String>, s: String| {
+            if !s.is_empty() && !list.iter().any(|x| x == &s) {
+                list.push(s);
+            }
+        };
+
+        let raw_ip = params
+            .get("ip")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !raw_ip.is_empty() {
+            if raw_ip.parse::<std::net::IpAddr>().is_err() {
+                return json!({ "success": false, "error": "invalid ip" });
+            }
+            push_unique(&mut ip_set, raw_ip);
+        }
+
+        let raw_mac = params
+            .get("mac")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if !raw_mac.is_empty() {
+            if zora_device_id::MacAddr::parse(&raw_mac).is_err() {
+                return json!({ "success": false, "error": "invalid mac" });
+            }
+            push_unique(&mut mac_set, raw_mac);
+        }
+
+        let raw_id = params
+            .get("id")
+            .or_else(|| params.get("device_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !raw_id.is_empty() {
+            push_unique(&mut dev_ids, raw_id.clone());
+            if let Ok(parsed_id) = zora_device_id::DeviceId::parse(&raw_id) {
+                let resolver = self.device_resolver.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(rec) = resolver.resolve_record(&parsed_id) {
+                    push_unique(&mut mac_set, rec.primary_mac.to_string().to_ascii_lowercase());
+                    for am in &rec.alias_macs {
+                        push_unique(&mut mac_set, am.to_string().to_ascii_lowercase());
+                    }
+                    for v4 in &rec.ipv4s {
+                        push_unique(&mut ip_set, v4.to_string());
+                    }
+                }
+            }
+        }
+
+        if ip_set.is_empty() && mac_set.is_empty() && dev_ids.is_empty() {
+            return json!({ "success": false, "error": "ip, mac, or id is required" });
+        }
+
+        let force = matches!(
+            params.get("force"),
+            Some(Value::Bool(true)) | Some(Value::Number(_))
+        ) && params.get("force").and_then(Value::as_u64).unwrap_or(1) != 0
+            || params
+                .get("force")
+                .and_then(Value::as_str)
+                .map(|s| matches!(s.trim(), "1" | "true" | "yes"))
+                .unwrap_or(false);
+
+        let is_online = {
+            let ram = self.traffic_ram.lock().unwrap_or_else(|e| e.into_inner());
+            let active_live = ip_set.iter().any(|ip| {
+                ram.live.conns.get(ip).copied().unwrap_or(0) > 0
+                    || ram
+                        .live
+                        .bps
+                        .get(ip)
+                        .and_then(|v| v.0.as_ref())
+                        .map(|b| b.dd > 0 || b.du > 0 || b.pd > 0 || b.pu > 0)
+                        .unwrap_or(false)
+            });
+            drop(ram);
+            let pres_online = (!mac_set.is_empty())
+                && self
+                    .load_presence_lite()
+                    .and_then(|p| p.devs)
+                    .map(|devs| {
+                        devs.iter().any(|(m, entry)| {
+                            mac_set.iter().any(|tm| tm.eq_ignore_ascii_case(m))
+                                && entry
+                                    .0
+                                    .as_ref()
+                                    .and_then(|d| d.online)
+                                    .unwrap_or(false)
+                        })
+                    })
+                    .unwrap_or(false);
+            active_live || pres_online
+        };
+        if is_online && !force {
+            return json!({
+                "success": false,
+                "online": true,
+                "error": "device is currently online; disconnect it first or confirm force removal",
+            });
+        }
+
+        let mut dev_keys: Vec<String> = Vec::new();
+        for k in ip_set.iter().chain(mac_set.iter()) {
+            push_unique(&mut dev_keys, k.to_ascii_lowercase());
+        }
+
+        // 1. Clean RAM live maps and resolver entries.
+        {
+            let mut ram = self.traffic_ram.lock().unwrap_or_else(|e| e.into_inner());
+            let mut removed_any = false;
+            for ip in &ip_set {
+                removed_any |= ram.live.bps.remove(ip).is_some();
+                removed_any |= ram.live.conns.remove(ip).is_some();
+                removed_any |= ram.live.capped.remove(ip).is_some();
+                if let Some(m) = ram.live.direct_conns.as_mut() {
+                    removed_any |= m.remove(ip).is_some();
+                }
+                if let Some(m) = ram.live.proxy_conns.as_mut() {
+                    removed_any |= m.remove(ip).is_some();
+                }
+            }
+            if removed_any {
+                ram.generation = ram.generation.wrapping_add(1);
+            }
+        }
+        {
+            let mut resolver = self.device_resolver.lock().unwrap_or_else(|e| e.into_inner());
+            for mac_s in &mac_set {
+                if let Ok(mac) = zora_device_id::MacAddr::parse(mac_s) {
+                    for ip_s in &ip_set {
+                        if let Ok(ip) = ip_s.parse::<std::net::Ipv4Addr>() {
+                            let _ = resolver.remove_ipv4(mac, ip);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Clean flash & tmpfs JSON files (preserving row-level totals & blocked.json).
+        let files_removed = self.forget_device_from_files(&ip_set, &mac_set, &dev_keys);
+
+        // 3. Clean history.db & logs.db on the blocking pool.
+        let (db_traffic_keys, db_app_rows, db_presence_rows, db_alias_rows) = {
+            let db_arc = Arc::clone(&self.history_db);
+            let ips = ip_set.clone();
+            let macs = mac_set.clone();
+            let dkeys = dev_keys.clone();
+            let dids = dev_ids.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(db) = guard.as_mut() {
+                    db.forget_device(&ips, &macs, &dkeys, &dids)
+                        .unwrap_or((0, 0, 0, 0))
+                } else {
+                    (0, 0, 0, 0)
+                }
+            })
+            .await
+            .unwrap_or((0, 0, 0, 0))
+        };
+        let (dns_deleted, flow_deleted) =
+            self.logs_bridge.delete_device_logs_async(dev_keys.clone()).await;
+
+        self.cache.clear();
+        self.summaries.clear();
+        self.snapshots.clear();
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            &format!(
+                "deviceforget: ips={:?} macs={:?} hist_keys={} app_rows={} dns={} flow={} files={}",
+                ip_set, mac_set, db_traffic_keys, db_app_rows, dns_deleted, flow_deleted, files_removed
+            ),
+        );
+
+        json!({
+            "success": true,
+            "ips": ip_set,
+            "macs": mac_set,
+            "removed": {
+                "files": files_removed,
+                "history_traffic_keys": db_traffic_keys,
+                "app_rows": db_app_rows,
+                "presence_rows": db_presence_rows,
+                "alias_rows": db_alias_rows,
+                "dns_rows": dns_deleted,
+                "flow_rows": flow_deleted,
+            }
+        })
+    }
+
+    fn forget_device_from_files(
+        &self,
+        ips: &[String],
+        macs: &[String],
+        dev_keys: &[String],
+    ) -> u64 {
+        let key_set: std::collections::HashSet<String> = dev_keys
+            .iter()
+            .chain(ips.iter())
+            .chain(macs.iter())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let ip_set: std::collections::HashSet<&str> =
+            ips.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        let mac_set: std::collections::HashSet<String> = macs
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut total_removed = 0u64;
+
+        let mut mutate_json = |path: PathBuf, mode: u32, f: &dyn Fn(&mut Value) -> u64| {
+            if !path.is_file() {
+                return;
+            }
+            let Ok(raw) = fs::read_to_string(&path) else {
+                return;
+            };
+            let Ok(mut val) = serde_json::from_str::<Value>(&raw) else {
+                return;
+            };
+            let changed = f(&mut val);
+            if changed > 0 && write_json_atomic(&path, &val, mode).is_ok() {
+                self.invalidate_path(&path);
+                total_removed += changed;
+            }
+        };
+
+        let remove_map_keys = |map: &mut serde_json::Map<String, Value>,
+                               set: &std::collections::HashSet<String>|
+         -> u64 {
+            let before = map.len();
+            map.retain(|k, _| !set.contains(&k.to_ascii_lowercase()));
+            before.saturating_sub(map.len()) as u64
+        };
+
+        // Live traffic snapshot only (Scheme C keeps traffic_history / appstats / devapps untouched).
+        mutate_json(self.tmp_path("zora-traffic-live.json"), 0o644, &|val| {
+            let mut n = 0u64;
+            for sect in ["bps", "conns", "direct_conns", "proxy_conns", "capped"] {
+                if let Some(m) = val.get_mut(sect).and_then(Value::as_object_mut) {
+                    n += remove_map_keys(m, &key_set);
+                }
+            }
+            n
+        });
+
+        // Presence.
+        for p in [
+            self.tmp_path("zora-presence.json"),
+            self.state_path("presence.json"),
+        ] {
+            mutate_json(p, 0o644, &|val| {
+                let mut n = 0u64;
+                if let Some(m) = val.get_mut("devs").and_then(Value::as_object_mut) {
+                    n += remove_map_keys(m, &mac_set);
+                }
+                if let Some(events) = val.get_mut("events").and_then(Value::as_array_mut) {
+                    let before = events.len();
+                    events.retain(|ev| {
+                        let em = ev
+                            .get("mac")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        let ei = ev.get("ip").and_then(Value::as_str).unwrap_or("");
+                        !(mac_set.contains(&em) || ip_set.contains(ei))
+                    });
+                    n += before.saturating_sub(events.len()) as u64;
+                }
+                n
+            });
+        }
+
+        // Custom alias, icon, known device record (user explicitly requested removing these).
+        for p in [
+            self.state_path("names.json"),
+            self.state_path("device_icons.json"),
+            self.state_path("known_devices.json"),
+        ] {
+            mutate_json(p, 0o644, &|val| {
+                if let Some(m) = val.as_object_mut() {
+                    remove_map_keys(m, &key_set)
+                } else {
+                    0
+                }
+            });
+        }
+
+        // Device groups membership.
+        mutate_json(self.state_path("groups.json"), 0o644, &|val| {
+            let mut n = 0u64;
+            if let Some(groups) = val.get_mut("groups").and_then(Value::as_array_mut) {
+                for g in groups {
+                    if let Some(arr) = g.get_mut("macs").and_then(Value::as_array_mut) {
+                        let before = arr.len();
+                        arr.retain(|v| {
+                            let s = v.as_str().unwrap_or("").to_ascii_lowercase();
+                            !mac_set.contains(&s)
+                        });
+                        n += before.saturating_sub(arr.len()) as u64;
+                    }
+                }
+            }
+            n
+        });
+
+        total_removed
     }
 }
 

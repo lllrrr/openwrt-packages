@@ -190,7 +190,7 @@ fn test_external_allowlist_and_internal_blocklist() {
     }
 
     assert!(!is_allowed_external("unknown_method"));
-    assert_eq!(KNOWN_WRITE_RPCS.len(), 95);
+    assert_eq!(KNOWN_WRITE_RPCS.len(), 96);
     assert!(is_allowed_external("block"));
     assert!(is_allowed_external("ipadd"));
     for &w in KNOWN_WRITE_RPCS {
@@ -203,7 +203,7 @@ fn test_external_allowlist_and_internal_blocklist() {
             "M3 write RPC '{w}' must be classified as write"
         );
     }
-    assert_eq!(ubus_method_specs().len(), 177);
+    assert_eq!(ubus_method_specs().len(), 178);
 }
 
 #[test]
@@ -1131,11 +1131,11 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
     }
     assert_eq!(unique_ro.len(), 72);
 
-    // 2. ubus_method_specs() covers all 177 RPCs; rpc_schema_json() exposes 167 external RPCs.
+    // 2. ubus_method_specs() covers all 178 RPCs; rpc_schema_json() exposes 168 external RPCs.
     let specs = ubus_method_specs();
-    assert_eq!(specs.len(), 177);
+    assert_eq!(specs.len(), 178);
     let spec_names: HashSet<&str> = specs.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(spec_names.len(), 177);
+    assert_eq!(spec_names.len(), 178);
     for &m in &unique_ro {
         assert!(spec_names.contains(m), "ubus_method_specs missing '{m}'");
     }
@@ -1146,10 +1146,10 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
     assert_eq!(schema["milestone"], "M3");
     assert_eq!(schema["read_only"], false);
     assert_eq!(schema["read_only_count"], 72);
-    assert_eq!(schema["write_count"], 95);
+    assert_eq!(schema["write_count"], 96);
     assert_eq!(schema["internal_count"], 10);
     let methods = schema["methods"].as_object().unwrap();
-    assert_eq!(methods.len(), 167);
+    assert_eq!(methods.len(), 168);
     for &m in &unique_ro {
         let meta = methods
             .get(m)
@@ -1172,8 +1172,8 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
         assert!(spec_names.contains(internal));
     }
 
-    // 4. All 95 KNOWN_WRITE_RPCS exposed externally with write classification (Admin RBAC).
-    assert_eq!(KNOWN_WRITE_RPCS.len(), 95);
+    // 4. All 96 KNOWN_WRITE_RPCS exposed externally with write classification (Admin RBAC).
+    assert_eq!(KNOWN_WRITE_RPCS.len(), 96);
     for &w in KNOWN_WRITE_RPCS {
         assert!(
             is_allowed_external(w),
@@ -2855,5 +2855,122 @@ async fn test_liveflows_skips_fakeip_and_local_redirect_dnat_conntrack() {
     let flows = res["flows"].as_array().unwrap();
     assert_eq!(flows.len(), 1);
     assert_eq!(flows[0]["dst_ip"], "1.1.1.1");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn test_deviceforget_removes_device_preserves_totals_and_blocks() {
+    let base = std::env::temp_dir().join(format!(
+        "zora-deviceforget-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&base);
+    let sd = base.join("state");
+    let td = base.join("tmp");
+    fs::create_dir_all(&sd).unwrap();
+    fs::create_dir_all(&td).unwrap();
+
+    let ip = "192.168.1.199";
+    let mac = "aa:bb:cc:dd:ee:99";
+    let other_ip = "192.168.1.100";
+
+    fs::write(
+        td.join("zora-traffic-hist.json"),
+        json!({
+            "days": {
+                "2026-12-30": {
+                    "dd": 1000, "du": 500, "pd": 200, "pu": 100, "wrx": 1200, "wtx": 600,
+                    "dev": {
+                        ip: [300, 100, 50, 20],
+                        other_ip: [700, 400, 150, 80]
+                    }
+                }
+            },
+            "hours": {
+                "2026-12-30 10": {
+                    "dd": 1000, "du": 500, "pd": 200, "pu": 100, "wrx": 1200, "wtx": 600,
+                    "dev": { ip: [300, 100, 50, 20], other_ip: [700, 400, 150, 80] }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        sd.join("names.json"),
+        json!({ mac: "OldPhone", "aa:bb:cc:dd:ee:01": "KeepMe" }).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        sd.join("device_icons.json"),
+        json!({ mac: "phone", "aa:bb:cc:dd:ee:01": "laptop" }).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        sd.join("known_devices.json"),
+        json!({ mac: { "first": 1 }, "aa:bb:cc:dd:ee:01": { "first": 2 } }).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        sd.join("groups.json"),
+        json!({ "groups": [{ "id": 1, "macs": [mac, "aa:bb:cc:dd:ee:01"] }] }).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        sd.join("blocked.json"),
+        json!({ mac: { "host": "OldPhone", "ip": ip } }).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        td.join("zora-presence.json"),
+        json!({
+            "devs": { mac: { "ip": ip, "online": true }, "aa:bb:cc:dd:ee:01": { "ip": other_ip, "online": false } },
+            "events": [{ "ts": 10, "mac": mac, "ip": ip }, { "ts": 11, "mac": "aa:bb:cc:dd:ee:01", "ip": other_ip }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let disp = build_test_dispatcher(&sd, &td).await;
+
+    // Online device refused without force=1
+    let denied = disp.rpc_deviceforget(&json!({ "ip": ip, "mac": mac })).await;
+    assert_eq!(denied["success"], false);
+    assert_eq!(denied["online"], true);
+
+    // Force remove succeeds
+    let res = disp
+        .rpc_deviceforget(&json!({ "ip": ip, "mac": mac, "force": "1" }))
+        .await;
+    assert_eq!(res["success"], true, "deviceforget failed: {res}");
+
+    // Scheme C: historical traffic remains completely untouched and conserved
+    let hist: Value = serde_json::from_str(&fs::read_to_string(td.join("zora-traffic-hist.json")).unwrap()).unwrap();
+    let day = &hist["days"]["2026-12-30"];
+    assert_eq!(day["dd"], 1000);
+    assert_eq!(day["du"], 500);
+    assert_eq!(day["dev"][ip], json!([300, 100, 50, 20]));
+    assert!(day["dev"].get(other_ip).is_some());
+
+    // Presence removed for forgotten device, other device kept
+    let pres: Value = serde_json::from_str(&fs::read_to_string(td.join("zora-presence.json")).unwrap()).unwrap();
+    assert!(pres["devs"].get(mac).is_none());
+    assert!(pres["devs"].get("aa:bb:cc:dd:ee:01").is_some());
+
+    // Alias, icon, known_devices, group membership removed; other entries kept
+    let names: Value = serde_json::from_str(&fs::read_to_string(sd.join("names.json")).unwrap()).unwrap();
+    assert!(names.get(mac).is_none());
+    assert_eq!(names["aa:bb:cc:dd:ee:01"], "KeepMe");
+    let icons: Value = serde_json::from_str(&fs::read_to_string(sd.join("device_icons.json")).unwrap()).unwrap();
+    assert!(icons.get(mac).is_none());
+    let known: Value = serde_json::from_str(&fs::read_to_string(sd.join("known_devices.json")).unwrap()).unwrap();
+    assert!(known.get(mac).is_none());
+    let groups: Value = serde_json::from_str(&fs::read_to_string(sd.join("groups.json")).unwrap()).unwrap();
+    assert_eq!(groups["groups"][0]["macs"], json!(["aa:bb:cc:dd:ee:01"]));
+
+    // blocked.json MUST remain untouched
+    let blocked: Value = serde_json::from_str(&fs::read_to_string(sd.join("blocked.json")).unwrap()).unwrap();
+    assert!(blocked.get(mac).is_some());
+
     let _ = fs::remove_dir_all(&base);
 }

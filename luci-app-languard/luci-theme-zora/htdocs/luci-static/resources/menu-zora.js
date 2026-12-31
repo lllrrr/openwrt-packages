@@ -942,7 +942,7 @@ function bindSmoothDetails() {
 
 		ev.preventDefault();
 		var wantsOpen = !det.open || det._zoraDetState === 'closing';
-		var startH = Math.round((det.getBoundingClientRect && det.getBoundingClientRect().height) || det.offsetHeight || 0);
+		var startH = (det.getBoundingClientRect && det.getBoundingClientRect().height) || det.offsetHeight || 0;
 		var seq = (det._zoraAnimSeq = (det._zoraAnimSeq || 0) + 1);
 		cancelAnims(det);
 
@@ -955,7 +955,7 @@ function bindSmoothDetails() {
 			det.classList.remove('is-closing');
 			det._zoraDetState = 'opening';
 			det.open = true;
-			var endH = Math.round((det.getBoundingClientRect && det.getBoundingClientRect().height) || det.offsetHeight || 0);
+			var endH = (det.getBoundingClientRect && det.getBoundingClientRect().height) || det.offsetHeight || 0;
 			if (endH <= startH) {
 				det._zoraDetState = '';
 				det.style.overflow = '';
@@ -1000,7 +1000,7 @@ function bindSmoothDetails() {
 			var padV = cs ? ((parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)) : 0;
 			var bdrV = cs ? ((parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0)) : 0;
 			var sumH = (sum.getBoundingClientRect && sum.getBoundingClientRect().height) || sum.offsetHeight || 0;
-			var closeH = Math.round(sumH + padV + bdrV);
+			var closeH = sumH + padV + bdrV;
 			if (startH <= closeH) {
 				det.open = false;
 				det.classList.remove('is-closing');

@@ -506,6 +506,19 @@ impl ZoraDispatcher {
                 }
             }
         }
+        // Append configured WireGuard / tunnel ingress peers (mac: "", identity_mode: "ip")
+        // without feeding empty MACs into the MAC-keyed DeviceResolver or devicetimeline.
+        let mut seen_ips: HashSet<String> = devices
+            .iter()
+            .filter_map(|d| d.get("ip").and_then(Value::as_str).map(str::to_string))
+            .filter(|s| !s.is_empty())
+            .collect();
+        for tdev in self.collect_tunnel_list_rows() {
+            let tip = tdev.get("ip").and_then(Value::as_str).unwrap_or("");
+            if !tip.is_empty() && seen_ips.insert(tip.to_string()) {
+                devices.push(tdev);
+            }
+        }
 
         json!({
             "success": true,

@@ -474,9 +474,10 @@ var RPC_DEFS = {
 	callPortList: ['portlist'], callPortPresets: ['portpresets'], callDomainHits: ['domainhits', 'limit,range'],
 	callSigList: ['siglist', 'name'], callProxyBudgetSet: ['proxybudgetset', 'payload', 1],
 	callProxySelect: ['proxyselect', 'group,node', 1], callAutoDirectAct: ['autodirectact', 'action,target,group', 1],
-	callGroupAdd: ['groupadd', 'name,macs,schedules,policy', 1], callGroupDel: ['groupdel', 'id', 1],
-	callGroupSet: ['groupset', 'id,name,macs,schedules,policy', 1], callCurfew: ['curfew', 'id,minutes', 1],
-	callPortTemplate: ['porttemplate', 'macs,preset', 1], callPortAdd: ['portadd', 'mac,proto,port,note', 1],
+	callGroupAdd: ['groupadd', 'name,macs,schedules,policy,extra', 1], callGroupDel: ['groupdel', 'id', 1],
+	callGroupSet: ['groupset', 'id,name,macs,schedules,policy,extra', 1], callCurfew: ['curfew', 'id,minutes', 1],
+	callCurfewSnooze: ['curfewsnooze', 'id,minutes', 1],
+	callPortTemplate: ['porttemplate', 'macs,preset', 1], callPortAdd: ['portadd', 'mac,port,proto,note,direction', 1],
 	callPortDel: ['portdel', 'id', 1], callPortToggle: ['porttoggle', 'id,enabled', 1],
 	callDomainToggleLog: ['domaintogglelog', 'on_', 1], callSigAdd: ['sigadd', 'name,proto,dport,host,ip', 1],
 	callSigDel: ['sigdel', 'name,idx', 1], callSigRestore: ['sigrestore', 'name', 1],
@@ -494,7 +495,7 @@ var RPC_DEFS = {
 	callModuleRead: ['module_read', 'id,action,params'], callModuleWrite: ['module_write', 'id,action,params', 1],
 	callModuleManage: ['module_manage', 'op,id,path', 1],
 	callDevicePinMode: ['devicepinmode', 'id,mode', 1], callDeviceMerge: ['devicemerge', 'src_id,dst_id', 1],
-	callDeviceMergeUndo: ['devicemergeundo', 'alias_key', 1],
+	callDeviceMergeUndo: ['devicemergeundo', 'alias_key', 1], callDeviceForget: ['deviceforget', 'ip,mac,id,force', 1],
 	callDoctor: ['doctor'], callBackupCreate: ['backupcreate', 'kind', 1], callBackupRestore: ['backuprestore', 'kind,source', 1]
 };
 

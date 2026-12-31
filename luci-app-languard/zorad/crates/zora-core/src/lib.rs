@@ -35,6 +35,7 @@ pub mod scheduler;
 pub mod snapshot;
 pub mod state;
 pub mod timeslice;
+pub(crate) mod tunnel_ingress;
 pub(crate) mod ustar;
 pub mod wal;
 pub mod write_util;
@@ -182,6 +183,7 @@ pub const KNOWN_WRITE_RPCS: &[&str] = &[
     "groupdel",
     "groupset",
     "curfew",
+    "curfewsnooze",
     "portadd",
     "portdel",
     "porttoggle",
@@ -247,6 +249,7 @@ pub const KNOWN_WRITE_RPCS: &[&str] = &[
     "devicemerge",
     "devicemergeundo",
     "devicepinmode",
+    "deviceforget",
     "backupcreate",
     "backuprestore",
 ];
@@ -520,14 +523,22 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
         MethodSpec::new("wldel", vec![s("mac")]),
         MethodSpec::new(
             "groupadd",
-            vec![s("name"), s("macs"), s("schedules"), s("policy")],
+            vec![s("name"), s("macs"), s("schedules"), s("policy"), s("extra")],
         ),
         MethodSpec::new("groupdel", vec![s("id")]),
         MethodSpec::new(
             "groupset",
-            vec![s("id"), s("name"), s("macs"), s("schedules"), s("policy")],
+            vec![
+                s("id"),
+                s("name"),
+                s("macs"),
+                s("schedules"),
+                s("policy"),
+                s("extra"),
+            ],
         ),
         MethodSpec::new("curfew", vec![s("id"), s("minutes")]),
+        MethodSpec::new("curfewsnooze", vec![s("id"), s("minutes")]),
         MethodSpec::new(
             "ipadd",
             vec![
@@ -572,7 +583,10 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
         ),
         MethodSpec::new("schedtoggle", vec![s("id"), s("enabled")]),
         MethodSpec::new("schedeval", vec![]),
-        MethodSpec::new("portadd", vec![s("mac"), s("proto"), s("port"), s("note")]),
+        MethodSpec::new(
+            "portadd",
+            vec![s("mac"), s("port"), s("proto"), s("note"), s("direction")],
+        ),
         MethodSpec::new("portdel", vec![s("id")]),
         MethodSpec::new("porttoggle", vec![s("id"), s("enabled")]),
         MethodSpec::new("porttemplate", vec![s("macs"), s("preset")]),
@@ -624,6 +638,10 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
         MethodSpec::new("devicemerge", vec![s("src_id"), s("dst_id")]),
         MethodSpec::new("devicemergeundo", vec![s("alias_key"), s("src_id")]),
         MethodSpec::new("devicepinmode", vec![s("id"), s("mode")]),
+        MethodSpec::new(
+            "deviceforget",
+            vec![s("ip"), s("mac"), s("id"), s("device_id"), s("force")],
+        ),
         MethodSpec::new("backupcreate", vec![s("kind")]),
         MethodSpec::new("backuprestore", vec![s("kind"), s("source")]),
         // Internal-Only Local ubus Methods (10 — NEVER exposed externally on :9530)

@@ -1411,6 +1411,8 @@ impl ZoraDispatcher {
                 q: [u64; 4],
                 name: Option<String>,
                 mac: Option<String>,
+                ingress: &'static str,
+                ingress_tag: &'static str,
             },
         }
         impl PerAppItem {
@@ -1440,6 +1442,8 @@ impl ZoraDispatcher {
                         q,
                         name,
                         mac,
+                        ingress,
+                        ingress_tag,
                     } => json!({
                         "ip": ip,
                         "bytes": bytes,
@@ -1451,14 +1455,15 @@ impl ZoraDispatcher {
                         "pu_bytes": q[3],
                         "name": name,
                         "mac": mac,
-                        "ingress": "",
-                        "ingress_tag": "",
+                        "ingress": ingress,
+                        "ingress_tag": ingress_tag,
                     }),
                 }
             }
         }
 
         let lookup = (!agg_dev.is_empty()).then(|| DeviceLookup::build(self));
+        let tunnel_ing = self.tunnel_ingress_snapshot();
         let app_matcher = (!agg_dev.is_empty())
             .then(|| self.summaries.apps_matcher(&self.state_path("apps.json")));
         let mut devs_rows: Vec<(u64, String, Value)> = Vec::with_capacity(agg_dev.len());
@@ -1531,6 +1536,13 @@ impl ZoraDispatcher {
                     q: [row.dd, row.du, row.pd, row.pu],
                 });
 
+                let ing_m_pa = detail.then(|| tunnel_ing.match_ip(&ip)).flatten();
+                let pa_name = d_name.clone().or_else(|| {
+                    ing_m_pa
+                        .as_ref()
+                        .filter(|m| !m.name.is_empty())
+                        .map(|m| m.name.clone())
+                });
                 let pa_item = if detail {
                     PerAppItem::Detail {
                         ip: ip.clone(),
@@ -1538,8 +1550,10 @@ impl ZoraDispatcher {
                         up_bytes: row.u,
                         dn_bytes: row.d,
                         q: [row.dd, row.du, row.pd, row.pu],
-                        name: d_name.clone(),
+                        name: pa_name,
                         mac: d_mac.clone(),
+                        ingress: ing_m_pa.as_ref().map(|m| m.ingress).unwrap_or(""),
+                        ingress_tag: ing_m_pa.as_ref().map(|m| m.tag).unwrap_or(""),
                     }
                 } else {
                     PerAppItem::Slim {
@@ -1578,6 +1592,7 @@ impl ZoraDispatcher {
                 })
                 .collect();
 
+            let ing_m = tunnel_ing.match_ip(&ip);
             let sort_ip = if !ip.is_empty() { ip.clone() } else { dev_key.clone() };
             let mut dev_obj = Map::new();
             dev_obj.insert("ip".to_string(), Value::String(ip));
@@ -1593,9 +1608,15 @@ impl ZoraDispatcher {
                 "mac".to_string(),
                 d_mac.map(Value::String).unwrap_or(Value::Null),
             );
+            let d_name_eff = d_name.or_else(|| {
+                ing_m
+                    .as_ref()
+                    .filter(|m| !m.name.is_empty())
+                    .map(|m| m.name.clone())
+            });
             dev_obj.insert(
                 "name".to_string(),
-                d_name.map(Value::String).unwrap_or(Value::Null),
+                d_name_eff.map(Value::String).unwrap_or(Value::Null),
             );
             dev_obj.insert(
                 "vendor".to_string(),
@@ -1604,8 +1625,14 @@ impl ZoraDispatcher {
                     .unwrap_or(Value::Null),
             );
             if detail {
-                dev_obj.insert("ingress".to_string(), Value::String(String::new()));
-                dev_obj.insert("ingress_tag".to_string(), Value::String(String::new()));
+                dev_obj.insert(
+                    "ingress".to_string(),
+                    Value::String(ing_m.as_ref().map(|m| m.ingress).unwrap_or("").to_string()),
+                );
+                dev_obj.insert(
+                    "ingress_tag".to_string(),
+                    Value::String(ing_m.as_ref().map(|m| m.tag).unwrap_or("").to_string()),
+                );
             }
             devs_rows.push((rb, sort_ip, Value::Object(dev_obj)));
         }
@@ -2112,7 +2139,9 @@ impl ZoraDispatcher {
                     .then_with(|| b.last_ts.cmp(&a.last_ts))
                     .then_with(|| a.ip.cmp(&b.ip))
             });
+            let tunnel_ing_dev = self.tunnel_ingress_snapshot();
             for dr in dev_list {
+                let ing_m = tunnel_ing_dev.match_ip(&dr.ip);
                 let dmac = if !dr.mac.is_empty() {
                     dr.mac
                 } else if !dr.ip.is_empty() {
@@ -2120,7 +2149,12 @@ impl ZoraDispatcher {
                 } else {
                     String::new()
                 };
-                let name = lookup.resolve_display_name(&dr.ip, &dmac);
+                let mut name = lookup.resolve_display_name(&dr.ip, &dmac);
+                if name.is_empty() || name == dr.ip {
+                    if let Some(m) = ing_m.as_ref().filter(|m| !m.name.is_empty()) {
+                        name = m.name.clone();
+                    }
+                }
                 let active = (dr.up_bps + dr.dn_bps) > 0
                     || (dr.last_ts > 0 && now.abs_diff(dr.last_ts) <= DEST_ACTIVE_SEC);
                 devices_vec.push(json!({
@@ -2141,8 +2175,8 @@ impl ZoraDispatcher {
                     "endpoints_count": dr.endpoints_count,
                     "last_ts": dr.last_ts,
                     "active": active,
-                    "ingress": "",
-                    "ingress_tag": "",
+                    "ingress": ing_m.as_ref().map(|m| m.ingress).unwrap_or(""),
+                    "ingress_tag": ing_m.as_ref().map(|m| m.tag).unwrap_or(""),
                 }));
             }
         }
