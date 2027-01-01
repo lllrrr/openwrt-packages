@@ -1169,21 +1169,21 @@ async fn test_presence_no_circular_self_latch_device_goes_offline_after_grace() 
         "raw device view must not self-latch from zora-presence.json"
     );
 
-    // Within 90s grace (t0 + 30): remains online, last_seen NOT refreshed, miss_count == 0.
+    // Within 60s grace (t0 + 30): remains online, last_seen NOT refreshed, miss_count == 0.
     disp.sched_sample_presence_at(t0 + 30, false);
     let doc1 = read_json_object_fresh(&dir.tmp().join("zora-presence.json"));
     assert_eq!(doc1["devs"][mac]["online"], json!(true));
     assert_eq!(doc1["devs"][mac]["last_seen"], json!(t0));
     assert_eq!(doc1["devs"][mac]["miss_count"], json!(0));
 
-    // Past grace (t0 + 95): miss_count == 1, still online.
-    disp.sched_sample_presence_at(t0 + 95, false);
+    // Past grace (t0 + 65): miss_count == 1, still online.
+    disp.sched_sample_presence_at(t0 + 65, false);
     let doc2 = read_json_object_fresh(&dir.tmp().join("zora-presence.json"));
     assert_eq!(doc2["devs"][mac]["online"], json!(true));
     assert_eq!(doc2["devs"][mac]["miss_count"], json!(1));
 
-    // Second miss past grace (t0 + 110): transitions offline cleanly and emits offline event.
-    disp.sched_sample_presence_at(t0 + 110, false);
+    // Second miss past grace (t0 + 80): transitions offline cleanly and emits offline event.
+    disp.sched_sample_presence_at(t0 + 80, false);
     let doc3 = read_json_object_fresh(&dir.tmp().join("zora-presence.json"));
     assert_eq!(doc3["devs"][mac]["online"], json!(false));
     assert_eq!(doc3["devs"][mac]["offline_since"], json!(t0));
@@ -4442,13 +4442,13 @@ async fn test_ntp_jump_1970_to_2026_preserves_rates_ttls_throttles_and_bans() {
     disp.sched_sample_presence_with_mono(wall_2026, 105, false);
     let p_throttled = read_json_object_fresh(&dir.tmp().join("zora-presence.json"));
     assert_eq!(p_throttled["last_sample"], json!(wall_1970));
-    // After 10s monotonic throttle (mono=115), still within 90s monotonic offline grace -> stays online.
+    // After 10s monotonic throttle (mono=115), still within 60s monotonic offline grace -> stays online.
     disp.sched_sample_presence_with_mono(wall_2026, 115, false);
     let p_after = read_json_object_fresh(&dir.tmp().join("zora-presence.json"));
     assert_eq!(
         p_after["devs"]["aa:bb:cc:dd:ee:42"]["online"],
         json!(true),
-        "presence must not flap offline on +56y NTP jump within 90s monotonic grace"
+        "presence must not flap offline on +56y NTP jump within 60s monotonic grace"
     );
 
     // 3. Memory watermark cooldown: stays throttled for 120s monotonic across +56y wall jump,

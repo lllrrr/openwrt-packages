@@ -228,11 +228,119 @@ procd_set_param stderr 1
 
 ---
 
-## 8. 静态 UI 与原生配置面板
+## 8. 声明式 `ui_schema` v1（面向社区开放前端的 SDUI 契约）
 
-`Settings -> Modules`（`zora/settings/modules.js`）采用**双区管理器**（已安装模块 + 手动加载的远程模块目录），不渲染 `打开界面` / `<iframe>` 查看器。L1 内置模块（`zora.autodirect`）使用内置配置面板，L2 远程模块（如 `zora.ap.ssh`）的 Bento 卡片与配置面板统一拆分为独立的懒加载模块（`zora/modules/ap_ssh.js`），通过 `L.require('zora.modules.*')` 按需加载，并通过解耦的 `ov.setClientMeta(sourceId, map)` 向首页「终端」卡片发布有线/无线连接标识。
+Zora 模块前端采用**三层开放架构（3-Tier Open Frontend）**，既保证官方 LuCI 体验零妥协，又让任何社区前端（React、Vue、SwiftUI、CLI 等）都能零硬编码消费所有 L1/L2 模块：
 
-外部面板若需使用后端静态托管端点，仍可通过 `GET /api/v1/modules/{id}/ui/{path}` 获取已验签/启用模块的静态文件（严格 `Content-Security-Policy`、`Allow-CSP-From: *`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`，单文件上限 4 MiB，禁止 `.svg` 入口，禁止 `connect-src` 外联）。模块 UI 永不接收 `host proxy secrets`、WireGuard 私钥或无限制的 `module_manage` 能力。
+| 层级 | 方式 | 适用场景 | 安全与信任要求 |
+|---|---|---|---|
+| **Tier 1（推荐，覆盖 90% 模块）** | 可选只读动作 `"ui_schema"` 返回纯 JSON（`schema_version: 1`） | 绝大多数状态卡片、KPI/列表展示与表单配置（100% 前端无关，零 JS/HTML 打包） | **纯 JSON + 宿主文本转义**，无代码执行风险；未签名或无 `ui_module` 模块亦可安全渲染 |
+| **Tier 2（复杂可视化）** | `manifest.json` 声明 `"ui_entry": "ui/index.html"`，由 `GET /api/v1/modules/{id}/ui/{path}` 托管 | 自定义画布、拓扑图、交互式图表等重前端视图 | 严格 CSP 沙箱（`Allow-CSP-From: *`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、单文件 ≤ 4 MiB、禁 `.svg`、禁外联），需已验签/启用 |
+| **Tier 3（可选 LuCI 皮肤）** | `luci/*.js`（`ui_module: "zora.modules.*"`） | 官方/验签模块的 LuCI 深度集成（如 `zora.ap.ssh` 通过 `ov.setClientMeta(sourceId, map)` 向「终端」卡片注入无线标识） | 仅受信任 Ed25519 官方签名源允许下发原生 LuCI 懒加载 JS 模块 |
+
+### 8.1 Tier 1 契约：`module_read(id, "ui_schema", "{}")`
+
+模块在 `manifest.json` 的 `read_actions` 中声明 `"ui_schema"` 后，宿主（`zorad` / LuCI `zora.module_sdui` / 外部 `:9530` 面板通过 `POST /api/v1/modules/{id}/ui_schema`）即可自动发现该模块，零硬编码动态注册首页 Bento 卡片并在 `Settings -> Modules` 中提供「配置」抽屉。
+
+- **双语文本 `I18nText`**：所有文案字段均支持纯字符串（`"Gaming"`）或双语对象（`{ "zh": "游戏", "en": "Gaming" }`），由客户端按当前语言选取。
+- **语义色调 `Tone`**：`"ok"`（绿）、`"warn"`（黄）、`"danger"`（红）、`"accent"`（主题色）、`"muted"`（中性灰）。
+- **严格防 XSS**：前端渲染器只允许将 JSON 字段作为纯文本与受控属性输出，**绝不解析或注入原始 HTML/脚本**。
+
+#### 响应结构（`schema_version: 1`）
+
+```json
+{
+  "schema_version": 1,
+  "module_id": "zora.example.monitor",
+  "poll_sec": 5,
+  "card": {
+    "widget_id": "example_monitor",
+    "title": { "zh": "示例监控", "en": "Example" },
+    "badge": { "zh": "L2 · SDUI", "en": "L2 · SDUI" },
+    "desc": { "zh": "纯 JSON 声明式状态卡片", "en": "Pure-JSON declarative status card" },
+    "default_w": 4,
+    "default_h": 2,
+    "status_pill": { "text": { "zh": "运行中", "en": "Active" }, "tone": "ok" },
+    "blocks": [
+      {
+        "type": "kpi",
+        "items": [
+          { "value": "3", "label": { "zh": "活跃项", "en": "Active" }, "sub": "UDP", "tone": "accent" },
+          { "value": "12", "label": { "zh": "已学习", "en": "Learned" } }
+        ]
+      },
+      {
+        "type": "kv",
+        "rows": [
+          { "key": { "zh": "引擎", "en": "Engine" }, "value": "v0.1.0", "mono": true }
+        ]
+      },
+      {
+        "type": "list",
+        "title": { "zh": "最近记录", "en": "Recent Items" },
+        "empty": { "zh": "暂无记录", "en": "No items yet" },
+        "items": [
+          {
+            "title": "192.168.1.42",
+            "meta": "203.0.113.10:30001 · 12 ms",
+            "inspect_ip": "192.168.1.42",
+            "badges": [{ "text": "EF", "tone": "ok" }]
+          }
+        ]
+      },
+      {
+        "type": "badge",
+        "items": [{ "text": "Zero-HTML", "tone": "muted" }]
+      }
+    ]
+  },
+  "config": {
+    "write_action": "config_set",
+    "submit_label": { "zh": "保存配置", "en": "Save Config" },
+    "fields": [
+      { "key": "enabled", "type": "bool", "label": { "zh": "启用模块", "en": "Enable" }, "value": true },
+      { "key": "mode", "type": "select", "label": { "zh": "模式", "en": "Mode" }, "value": "auto", "options": [{ "value": "auto", "label": "Auto" }, { "value": "manual", "label": "Manual" }] },
+      { "key": "threshold", "type": "number", "label": { "zh": "阈值", "en": "Threshold" }, "value": 15, "min": 1, "max": 100, "step": 1 },
+      { "key": "label", "type": "text", "label": { "zh": "备注", "en": "Note" }, "value": "", "placeholder": "optional" },
+      { "key": "allow_ips", "type": "list_ip", "label": { "zh": "白名单 IP", "en": "Allowed IPs" }, "value": ["192.168.1.10"] },
+      { "key": "probe", "type": "action", "label": { "zh": "立即探测", "en": "Run Probe" }, "action": "probe_now", "params": {}, "tone": "accent" }
+    ],
+    "sections": [
+      {
+        "title": { "zh": "已学习节点", "en": "Learned Nodes" },
+        "empty": { "zh": "尚未学习到节点", "en": "No learned nodes yet" },
+        "header_action": { "label": { "zh": "清空", "en": "Clear" }, "action": "items_clear", "params": {}, "tone": "danger", "confirm": true },
+        "items": [
+          {
+            "title": "203.0.113.10",
+            "meta": "hits: 8",
+            "badges": [{ "text": "EF", "tone": "ok" }],
+            "actions": [
+              { "label": { "zh": "删除", "en": "Delete" }, "action": "item_delete", "params": { "ip": "203.0.113.10" }, "tone": "danger", "confirm": true }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+#### 支持的区块与表单类型
+
+- **`card.blocks[]`**：
+  - `kpi`：2–3 列等宽数字指标条（`items[]: { value, label, sub?, tone? }`）。
+  - `kv`：键值对明细行（`title?`, `rows[]: { key, value, mono?, tone? }`）。
+  - `list`：带可选标题与空态文案的列表（`title?`, `empty?`, `items[]: { title, meta?, badges?, inspect_ip? }`）；带 `inspect_ip` 的条目在支持设备透视的前端可点击打开设备详情抽屉。
+  - `badge`：内联标签胶囊条（`items[]: { text, tone? }`）。
+  - `empty`：居中静音空态提示（`text`）。
+- **`config.fields[]`**：`bool`（开关）、`text`（文本输入）、`number`（数值输入，支持 `min`/`max`/`step`）、`select`（下拉选择 `options[]`）、`list_ip`（逗号分隔 IPv4 列表，提交时序列化为 `string[]`）、`action`（直接触发写动作的按钮，支持 `confirm`）。
+- **`config.sections[]`**：交互式只读/操作列表区，支持 `header_action` 与逐行 `actions[]`（触发 `module_write(id, act.action, JSON.stringify(act.params || {}))`，`confirm: true` 时先弹确认框，完成后自动刷新 `ui_schema`）。配置抽屉打开期间，实时预览区按 `Math.max(2, poll_sec || 5)` 秒自动刷新，**且仅增量更新预览与列表区，绝不覆盖用户正在编辑的表单字段**。
+
+### 8.2 Tier 2 与 Tier 3：静态沙箱 UI 与原生 LuCI 皮肤
+
+- `Settings -> Modules`（`zora/settings/modules.js`）采用**双区管理器**（模块商店 + 已安装模块），优先加载官方验签的 Tier 3 `ui_module` 懒加载模块（如 `zora/modules/ap_ssh.js`），若无 `ui_module` 且声明了 `"ui_schema"` 则自动使用通用 Tier 1 `zora.module_sdui` 渲染器，不内嵌 `<iframe>` 查看器。
+- 外部面板或需要重度交互画布的模块仍可通过 Tier 2 端点 `GET /api/v1/modules/{id}/ui/{path}` 获取已验签/启用模块的静态文件（严格 `Content-Security-Policy`、`Allow-CSP-From: *`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`，单文件上限 4 MiB，禁止 `.svg` 入口，禁止 `connect-src` 外联）。模块 UI 永不接收 `host proxy secrets`、WireGuard 私钥或无限制的 `module_manage` 能力。
 
 ---
 

@@ -17,7 +17,8 @@ function getNotifyEventLabels() {
 		daily_report: L('每日流量日报', 'Daily Traffic Report'), sys_alert: L('内存 / OOM / CT 告警', 'Memory / OOM / CT Alert'),
 		qos_alert: L('QoSmate 丢包异常', 'QoSmate Drop Alert'),
 		autodirect_change: L('自动直连变动/异常', 'Auto-Direct Changes / Errors'),
-		autodirect_patrol: L('自动直连检查摘要', 'Auto-Direct Check Summary')
+		autodirect_patrol: L('自动直连检查摘要', 'Auto-Direct Check Summary'),
+		app_quota: L('应用时长预警 / 超额', 'App Duration Quota Alert')
 	};
 }
 
@@ -53,7 +54,7 @@ return baseclass.extend({
 		var s = this.notifyData || {};
 		var n = s.notify || {};
 		var channels = n.channels || [];
-		var evNames = n.event_names || ['auto_block', 'new_device', 'expire', 'final_fallback', 'dep_down', 'dep_up', 'daily_report', 'sys_alert', 'qos_alert', 'autodirect_change', 'autodirect_patrol'];
+		var evNames = n.event_names || ['auto_block', 'new_device', 'expire', 'final_fallback', 'dep_down', 'dep_up', 'daily_report', 'sys_alert', 'qos_alert', 'autodirect_change', 'autodirect_patrol', 'app_quota'];
 		var evMap = n.events || {};
 		var ac = s.alertCfg || {};
 		var lastReportDay = s.lastReportDay || '';
@@ -71,7 +72,7 @@ return baseclass.extend({
 		var dgMode = (ac.report_mode === 'anomaly_only') ? 'anomaly_only' : 'always';
 		var dgFormat = (ac.report_format === 'detailed') ? 'detailed' : 'compact';
 		var dayLabels = [L('周一', 'Mon'), L('周二', 'Tue'), L('周三', 'Wed'), L('周四', 'Thu'), L('周五', 'Fri'), L('周六', 'Sat'), L('周日', 'Sun')];
-		var NT_ALERT_EVENTS = ['auto_block', 'final_fallback', 'dep_down', 'sys_alert', 'qos_alert', 'autodirect_change'];
+		var NT_ALERT_EVENTS = ['auto_block', 'final_fallback', 'dep_down', 'sys_alert', 'qos_alert', 'autodirect_change', 'app_quota'];
 		var NT_DIGEST_EVENTS = ['daily_report', 'autodirect_patrol'];
 		var ntPresetOf = function(evs) {
 			if (!Array.isArray(evs) || !evs.length) return 'all';

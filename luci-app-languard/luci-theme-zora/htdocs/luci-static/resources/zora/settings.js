@@ -28,7 +28,7 @@ var TAB_METHODS = {
 	appearance: ['formatWallpaperMeta', 'syncAppearanceSegments', 'renderAppearance'],
 	guard: ['renderGuard', 'paintGuard', 'formatDomainCountHint', 'renderDomainChipsHtml', 'renderDomainAllowChipsHtml', 'renderIpRowsHtml', 'bindGuardEvents'],
 	feeds: ['renderFeeds', 'paintFeeds', 'buildGeoipCardInner', 'updateGeoipCardDom', 'startGeoipPoll', 'bindGeoipHandlers'],
-	modules: ['renderModules', 'paintModules', 'bindModulesEvents', '_ensureCatalogState', 'toggleCatalogSources', 'setCatalogSourceFilter', 'loadCatalogSources', 'addCatalogSource', 'removeCatalogSource', 'toggleCatalogSource', 'saveCatalogUrl', 'loadCatalog', 'handleCatalogInstall', 'confirmUninstallModule', 'handleModuleAction', '_syncModOverlayKey', '_syncModOverlayLock', '_openConfigDrawer', '_closeConfigDrawer', '_paintModuleVersionsModal', 'openModuleVersions', 'closeModuleVersions', '_closeAutoDirectConfig', '_openAutoDirectConfig', '_paintAutoDirectConfigCard', '_closeApConfig', '_openApConfig', '_paintApConfigCard', 'stopModulesViewer'],
+	modules: ['renderModules', 'paintModules', 'bindModulesEvents', '_ensureCatalogState', 'toggleCatalogSources', 'setCatalogSourceFilter', 'loadCatalogSources', 'addCatalogSource', 'removeCatalogSource', 'toggleCatalogSource', 'saveCatalogUrl', 'loadCatalog', 'handleCatalogInstall', 'confirmUninstallModule', 'handleModuleAction', '_syncModOverlayKey', '_syncModOverlayLock', '_cancelPendingDrawer', '_openConfigDrawer', '_closeConfigDrawer', '_paintModuleVersionsModal', 'openModuleVersions', 'closeModuleVersions', '_closeAutoDirectConfig', '_openAutoDirectConfig', '_paintAutoDirectConfigCard', '_closeApConfig', '_openApConfig', '_paintApConfigCard', 'stopModulesViewer'],
 	qos: ['renderQos', 'paintQos'],
 	wg: ['renderWg', 'paintWg', 'showWgModal'],
 	notify: ['renderNotify', 'bindNotifyEvents', 'paintNotify'],
@@ -80,13 +80,13 @@ function lazySettingsMethod(tabKey, methodName) {
 
 function renderSettingsTabLoading(ctrl, sec) {
 	if (!ctrl.bodyEl) return;
-	ctrl.bodyEl.innerHTML = '<div class="zora-settings-grid"><article class="bento-card zora-set-card" data-zora-tab-loading="' + esc(sec) + '"><div class="zora-empty"><div class="spinning">' + esc(L('正在加载设置…', 'Loading settings…')) + '</div></div></article></div>';
+	ctrl.bodyEl.innerHTML = '<div class="zora-settings-grid"><article class="bento-card zora-set-card" style="grid-column:1 / -1;" data-zora-tab-loading="' + esc(sec) + '"><div class="zora-empty"><div class="spinning">' + esc(L('正在加载设置…', 'Loading settings…')) + '</div></div></article></div>';
 }
 
 function renderSettingsTabError(ctrl, sec, err) {
 	if (!ctrl.bodyEl) return;
 	var msg = (err && err.message) ? String(err.message) : L('未知错误', 'Unknown error');
-	ctrl.bodyEl.innerHTML = '<div class="zora-settings-grid"><article class="bento-card zora-set-card" data-zora-tab-error="' + esc(sec) + '"><div class="zora-empty">' + esc(L('设置页加载失败：', 'Failed to load settings: ')) + esc(msg) + '<div style="margin-top:12px;"><button type="button" class="btn-tactile" id="zora-settings-tab-retry" data-zora-tab-retry="' + esc(sec) + '">' + esc(L('重试', 'Retry')) + '</button></div></div></article></div>';
+	ctrl.bodyEl.innerHTML = '<div class="zora-settings-grid"><article class="bento-card zora-set-card" style="grid-column:1 / -1;" data-zora-tab-error="' + esc(sec) + '"><div class="zora-empty">' + esc(L('设置页加载失败：', 'Failed to load settings: ')) + esc(msg) + '<div style="margin-top:12px;"><button type="button" class="btn-tactile" id="zora-settings-tab-retry" data-zora-tab-retry="' + esc(sec) + '">' + esc(L('重试', 'Retry')) + '</button></div></div></article></div>';
 	var retry = ctrl.byId ? ctrl.byId('zora-settings-tab-retry') : null;
 	if (retry && typeof retry.addEventListener === 'function') {
 		retry.addEventListener('click', function() { ctrl.switchSection(sec, false, true); });
@@ -100,7 +100,7 @@ var settingsProto = {
 
 	create: function(opts) {
 		var self = Object.create(this);
-		self.opts = opts || {}; self.section = normalizeSection(opts && opts.section); self.currentVersion = '4.5.3';
+		self.opts = opts || {}; self.section = normalizeSection(opts && opts.section); self.currentVersion = '4.5.4';
 		self.cache = { devices: [], apps: [], wgConfigs: {} };
 		self._ipCatSeq = 0; self._updPollTimer = null; self._geoipPollTimer = null; self._logsPollTimer = null; self._logsSearchTimer = null; self._logsReqSeq = 0;
 		self._logsSubtab = 'events';
@@ -231,7 +231,7 @@ var settingsProto = {
 				backBtn,
 				E('div', { 'class': 'zora-settings-heading' }, [
 					E('h1', { 'class': 'zora-settings-title' }, L('Zora 设置', 'Zora Settings')),
-					E('p', { 'class': 'zora-settings-sub', id: 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '4.5.3') + ' · OpenWrt')
+					E('p', { 'class': 'zora-settings-sub', id: 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '4.5.4') + ' · OpenWrt')
 				])
 			]),
 			this.pillsEl = E('nav', { 'class': 'zora-settings-pills', 'aria-label': L('设置分组', 'Settings sections') }, getSections().map(function(sec) {
@@ -244,7 +244,7 @@ var settingsProto = {
 		this.bodyEl = E('div', { 'class': 'zora-settings-body', id: 'zora-settings-body' });
 		if (!this.bodyEl._zoraDirtyBound) {
 			this.bodyEl._zoraDirtyBound = true;
-			var SKIP_DIRTY = { 'zora-g-ip-filter': 1, 'zora-evlog-q': 1, 'zora-dnslog-q': 1, 'zora-dnslog-qtype': 1, 'zora-flowlog-q': 1, 'zora-flowlog-proto': 1, 'zora-sig-search': 1, 'zora-wp-url-inp': 1, 'zora-geoip-custom-url': 1, 'zora-nt-type': 1, 'zora-nt-name': 1, 'zora-nt-url': 1, 'zora-nt-token': 1, 'zora-nt-chat': 1, 'zora-ad-excl-search': 1, 'zora-ad-excl-input': 1, 'zora-dp-name': 1, 'zora-dp-group': 1, 'zora-dp-url': 1, 'zora-ds-host': 1, 'zora-ds-port': 1, 'zora-ds-region': 1 };
+			var SKIP_DIRTY = { 'zora-g-ip-filter': 1, 'zora-evlog-q': 1, 'zora-dnslog-q': 1, 'zora-dnslog-qtype': 1, 'zora-flowlog-q': 1, 'zora-flowlog-proto': 1, 'zora-sig-search': 1, 'zora-wp-url-inp': 1, 'zora-geoip-custom-url': 1, 'zora-nt-type': 1, 'zora-nt-name': 1, 'zora-nt-url': 1, 'zora-nt-token': 1, 'zora-nt-chat': 1, 'zora-ad-excl-search': 1, 'zora-ad-excl-input': 1, 'zora-dp-name': 1, 'zora-dp-group': 1, 'zora-dp-url': 1, 'zora-ds-host': 1, 'zora-ds-port': 1, 'zora-ds-region': 1, 'zora-q-dev': 1, 'zora-q-app': 1, 'zora-q-dscp': 1 };
 			var DIRTY_SAVE_IDS = { 'zora-g-auto-save': 1, 'zora-q-game-save': 1, 'zora-wg-save-cfg': 1, 'zora-nt-events-save': 1, 'zora-ad-set-save': 1, 'zora-dg-save': 1, 'zora-ac-save': 1, 'zora-sp-save': 1, 'zora-geoip-save': 1 };
 			var findCardSaveBtn = function(card) {
 				if (!card || !card.querySelectorAll) return null;
@@ -343,6 +343,7 @@ var settingsProto = {
 		if (this._colorPicker) { try { this._colorPicker.close(); } catch (e) {} this._colorPicker = null; }
 		if (this._onOpenLogs) { window.removeEventListener('zora:open-logs', this._onOpenLogs); this._onOpenLogs = null; }
 		if (this._onOpenSettings) { window.removeEventListener('zora:open-settings', this._onOpenSettings); this._onOpenSettings = null; }
+		if (this._onGuardComboDocDown) { try { document.removeEventListener('pointerdown', this._onGuardComboDocDown, true); } catch (e) {} this._onGuardComboDocDown = null; }
 		if (this._dirtyObserver) { try { this._dirtyObserver.disconnect(); } catch (e) {} this._dirtyObserver = null; }
 		if (this._updPollTimer) { clearInterval(this._updPollTimer); this._updPollTimer = null; }
 		this.stopGeoipPoll();

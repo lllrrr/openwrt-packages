@@ -3,6 +3,7 @@
 //! declarative nftables/dnsmasq reconciliation, and pooled Honk HTTP/1.1 client.
 
 pub mod app_ledger;
+pub mod app_quotas;
 pub(crate) mod autodirect_l1;
 pub(crate) mod ctnetlink_bridge;
 pub(crate) mod device_id_bridge;
@@ -113,9 +114,11 @@ pub const M2_READ_ONLY_RPCS: &[&str] = &[
     "iplist",
     "blockaudit",
     "loglist",
-    // Policy / QoS / Access (13) — rpc_policy.rs
+    // Policy / QoS / Access (15) — rpc_policy.rs / app_quotas.rs
     "grouplist",
+    "policylist",
     "schedlist",
+    "appquotalist",
     "portlist",
     "portpresets",
     "qoslist",
@@ -171,6 +174,14 @@ pub const KNOWN_WRITE_RPCS: &[&str] = &[
     "scheddel",
     "schedtoggle",
     "schedeval",
+    "appgroupset",
+    "appgroupdel",
+    "appquotaset",
+    "appquotadel",
+    "appquotabonus",
+    "policyadd",
+    "policyset",
+    "policydel",
     "notifyadd",
     "notifydel",
     "notifytoggle",
@@ -182,6 +193,8 @@ pub const KNOWN_WRITE_RPCS: &[&str] = &[
     "groupadd",
     "groupdel",
     "groupset",
+    "groupruleadd",
+    "groupruledel",
     "curfew",
     "curfewsnooze",
     "portadd",
@@ -381,9 +394,11 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
         MethodSpec::new("iplist", vec![s("limit"), s("cat")]),
         MethodSpec::new("blockaudit", vec![s("limit")]),
         MethodSpec::new("loglist", vec![s("limit")]),
-        // M2 Policy / QoS / Access (13)
+        // M2 Policy / QoS / Access (14)
         MethodSpec::new("grouplist", vec![]),
+        MethodSpec::new("policylist", vec![]),
         MethodSpec::new("schedlist", vec![]),
+        MethodSpec::new("appquotalist", vec![]),
         MethodSpec::new("portlist", vec![]),
         MethodSpec::new("portpresets", vec![]),
         MethodSpec::new("qoslist", vec![]),
@@ -523,9 +538,27 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
         MethodSpec::new("wldel", vec![s("mac")]),
         MethodSpec::new(
             "groupadd",
-            vec![s("name"), s("macs"), s("schedules"), s("policy"), s("extra")],
+            vec![
+                s("name"),
+                s("macs"),
+                s("schedules"),
+                s("policy"),
+                s("extra"),
+                s("lan_isolate_mode"),
+            ],
         ),
         MethodSpec::new("groupdel", vec![s("id")]),
+        MethodSpec::new(
+            "groupruleadd",
+            vec![
+                s("group_id"),
+                s("policy_id"),
+                s("when"),
+                s("schedule_id"),
+                s("minutes"),
+            ],
+        ),
+        MethodSpec::new("groupruledel", vec![s("group_id"), s("rule_id")]),
         MethodSpec::new(
             "groupset",
             vec![
@@ -535,6 +568,7 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
                 s("schedules"),
                 s("policy"),
                 s("extra"),
+                s("lan_isolate_mode"),
             ],
         ),
         MethodSpec::new("curfew", vec![s("id"), s("minutes")]),
@@ -553,6 +587,15 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
         MethodSpec::new("ipdel", vec![s("ip")]),
         MethodSpec::new("ipflush", vec![s("confirm")]),
         MethodSpec::new(
+            "policyadd",
+            vec![s("policy"), s("name")],
+        ),
+        MethodSpec::new(
+            "policyset",
+            vec![s("id"), s("policy"), s("name")],
+        ),
+        MethodSpec::new("policydel", vec![s("id")]),
+        MethodSpec::new(
             "schedadd",
             vec![
                 s("mac"),
@@ -564,6 +607,8 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
                 s("month_days"),
                 s("start_at"),
                 s("end_at"),
+                s("actions"),
+                s("policy_ids"),
             ],
         ),
         MethodSpec::new("scheddel", vec![s("id")]),
@@ -579,10 +624,33 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
                 s("month_days"),
                 s("start_at"),
                 s("end_at"),
+                s("actions"),
+                s("policy_ids"),
             ],
         ),
         MethodSpec::new("schedtoggle", vec![s("id"), s("enabled")]),
         MethodSpec::new("schedeval", vec![]),
+        MethodSpec::new("appgroupset", vec![s("id"), s("name"), s("apps")]),
+        MethodSpec::new("appgroupdel", vec![s("id")]),
+        MethodSpec::new(
+            "appquotaset",
+            vec![
+                s("id"),
+                s("name"),
+                s("enabled"),
+                s("target_type"),
+                s("target"),
+                s("app_groups"),
+                s("apps"),
+                s("daily_limit_min"),
+                s("warn_pct"),
+                s("action"),
+                s("limit_kbps"),
+                s("days"),
+            ],
+        ),
+        MethodSpec::new("appquotadel", vec![s("id")]),
+        MethodSpec::new("appquotabonus", vec![s("id"), s("add_min"), s("reset")]),
         MethodSpec::new(
             "portadd",
             vec![s("mac"), s("port"), s("proto"), s("note"), s("direction")],

@@ -177,7 +177,7 @@ fn test_external_allowlist_and_internal_blocklist() {
     }
 
     assert_eq!(M1_READ_ONLY_RPCS.len(), 18);
-    assert_eq!(M2_READ_ONLY_RPCS.len(), 54);
+    assert_eq!(M2_READ_ONLY_RPCS.len(), 56);
     for &ro in M1_READ_ONLY_RPCS.iter().chain(M2_READ_ONLY_RPCS.iter()) {
         assert!(
             is_allowed_external(ro),
@@ -190,7 +190,7 @@ fn test_external_allowlist_and_internal_blocklist() {
     }
 
     assert!(!is_allowed_external("unknown_method"));
-    assert_eq!(KNOWN_WRITE_RPCS.len(), 96);
+    assert_eq!(KNOWN_WRITE_RPCS.len(), 107);
     assert!(is_allowed_external("block"));
     assert!(is_allowed_external("ipadd"));
     for &w in KNOWN_WRITE_RPCS {
@@ -203,7 +203,7 @@ fn test_external_allowlist_and_internal_blocklist() {
             "M3 write RPC '{w}' must be classified as write"
         );
     }
-    assert_eq!(ubus_method_specs().len(), 178);
+    assert_eq!(ubus_method_specs().len(), 191);
 }
 
 #[test]
@@ -1116,9 +1116,9 @@ async fn test_enforce_memory_watermark_adaptive_limits_cooldown_and_evlog_gating
 
 #[tokio::test]
 async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
-    // 1. Exact counts and uniqueness: 18 M1 + 50 M2 = 68 unique read-only RPCs.
+    // 1. Exact counts and uniqueness: 18 M1 + 56 M2 = 74 unique read-only RPCs.
     assert_eq!(M1_READ_ONLY_RPCS.len(), 18);
-    assert_eq!(M2_READ_ONLY_RPCS.len(), 54);
+    assert_eq!(M2_READ_ONLY_RPCS.len(), 56);
     let mut unique_ro: HashSet<&str> = HashSet::new();
     for &m in M1_READ_ONLY_RPCS.iter().chain(M2_READ_ONLY_RPCS.iter()) {
         assert!(
@@ -1129,13 +1129,13 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
         assert!(is_allowed_external(m));
         assert!(!is_write_method(m));
     }
-    assert_eq!(unique_ro.len(), 72);
+    assert_eq!(unique_ro.len(), 74);
 
-    // 2. ubus_method_specs() covers all 178 RPCs; rpc_schema_json() exposes 168 external RPCs.
+    // 2. ubus_method_specs() covers all 191 RPCs; rpc_schema_json() exposes 181 external RPCs.
     let specs = ubus_method_specs();
-    assert_eq!(specs.len(), 178);
+    assert_eq!(specs.len(), 191);
     let spec_names: HashSet<&str> = specs.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(spec_names.len(), 178);
+    assert_eq!(spec_names.len(), 191);
     for &m in &unique_ro {
         assert!(spec_names.contains(m), "ubus_method_specs missing '{m}'");
     }
@@ -1145,11 +1145,11 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
     assert_eq!(schema["engine"], "zorad-v4");
     assert_eq!(schema["milestone"], "M3");
     assert_eq!(schema["read_only"], false);
-    assert_eq!(schema["read_only_count"], 72);
-    assert_eq!(schema["write_count"], 96);
+    assert_eq!(schema["read_only_count"], 74);
+    assert_eq!(schema["write_count"], 107);
     assert_eq!(schema["internal_count"], 10);
     let methods = schema["methods"].as_object().unwrap();
-    assert_eq!(methods.len(), 168);
+    assert_eq!(methods.len(), 181);
     for &m in &unique_ro {
         let meta = methods
             .get(m)
@@ -1172,8 +1172,8 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
         assert!(spec_names.contains(internal));
     }
 
-    // 4. All 96 KNOWN_WRITE_RPCS exposed externally with write classification (Admin RBAC).
-    assert_eq!(KNOWN_WRITE_RPCS.len(), 96);
+    // 4. All 107 KNOWN_WRITE_RPCS exposed externally with write classification (Admin RBAC).
+    assert_eq!(KNOWN_WRITE_RPCS.len(), 107);
     for &w in KNOWN_WRITE_RPCS {
         assert!(
             is_allowed_external(w),
@@ -2972,5 +2972,234 @@ async fn test_deviceforget_removes_device_preserves_totals_and_blocks() {
     let blocked: Value = serde_json::from_str(&fs::read_to_string(sd.join("blocked.json")).unwrap()).unwrap();
     assert!(blocked.get(mac).is_some());
 
+    // forgotten.json suppresses stale offline dhcp.leases entries until device comes back live
+    let forgotten: Value = serde_json::from_str(&fs::read_to_string(sd.join("forgotten.json")).unwrap()).unwrap();
+    assert!(forgotten.get(mac).is_some());
+    assert!(disp.collect_devices_readonly().iter().all(|d| d.mac != mac));
+    disp.unforget_macs(&[mac.to_string()]);
+    assert!(!disp.load_forgotten_macs().contains(mac));
+
     let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn test_deviceforget_ip_only_online_refusal_trusted_proxy_and_force_parsing() {
+    let base = std::env::temp_dir().join(format!(
+        "zora-deviceforget-ip-only-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&base);
+    let sd = base.join("state");
+    let td = base.join("tmp");
+    fs::create_dir_all(&sd).unwrap();
+    fs::create_dir_all(&td).unwrap();
+
+    let online_mac = "aa:bb:cc:dd:ee:41";
+    let online_ip = "192.168.1.41";
+    let offline_mac = "aa:bb:cc:dd:ee:42";
+    let offline_ip = "192.168.1.42";
+    let proxy_mac = "aa:bb:cc:dd:ee:02";
+    let proxy_ip = "192.168.1.2";
+
+    fs::write(
+        sd.join("trusted_proxies.json"),
+        json!({ proxy_ip: true }).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        td.join("zora-presence.json"),
+        json!({
+            "devs": {
+                online_mac: { "mac": online_mac, "ip": online_ip, "online": true },
+                offline_mac: { "mac": offline_mac, "ip": offline_ip, "online": false },
+                proxy_mac: { "mac": proxy_mac, "ip": proxy_ip, "online": false }
+            },
+            "events": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        sd.join("groups.json"),
+        json!({
+            "groups": [{
+                "id": 1,
+                "name": "Guests",
+                "macs": [offline_mac, online_mac],
+                "auto_enrolled_macs": [offline_mac]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let disp = build_test_dispatcher(&sd, &td).await;
+    {
+        let mut resolver = disp.device_resolver.lock().unwrap();
+        let now_inst = std::time::Instant::now();
+        crate::device_id_bridge::observe_device_ip(&mut resolver, offline_mac, offline_ip, now_inst);
+    }
+
+    // 1. IP-only call on online device (0 active conns) MUST resolve MAC & refuse without force
+    let refused = disp.rpc_deviceforget(&json!({ "ip": online_ip })).await;
+    assert_eq!(refused["success"], false, "online IP-only forget must be refused: {refused}");
+    assert_eq!(refused["online"], true);
+
+    // 2. Non-1 numbers / negative numbers / floats must NEVER act as force=true
+    for bad_force in [json!(-1), json!(0), json!(2), json!(1.5), json!("false")] {
+        let r = disp
+            .rpc_deviceforget(&json!({ "ip": online_ip, "force": bad_force }))
+            .await;
+        assert_eq!(r["success"], false, "bad force {bad_force} must not bypass online guard: {r}");
+        assert_eq!(r["online"], true);
+    }
+
+    // 3. Trusted proxy IP or MAC MUST always be refused even with force=true
+    let p_ip_res = disp
+        .rpc_deviceforget(&json!({ "ip": proxy_ip, "force": true }))
+        .await;
+    assert_eq!(p_ip_res["success"], false, "trusted proxy IP must be refused: {p_ip_res}");
+    let p_mac_res = disp
+        .rpc_deviceforget(&json!({ "mac": proxy_mac, "force": true }))
+        .await;
+    assert_eq!(p_mac_res["success"], false, "trusted proxy MAC must be refused: {p_mac_res}");
+
+    // 4. Offline IP-only forget resolves MAC, writes forgotten.json, prunes auto_enrolled_macs, and cleans device_resolver
+    let ok = disp.rpc_deviceforget(&json!({ "ip": offline_ip })).await;
+    assert_eq!(ok["success"], true, "offline IP-only forget failed: {ok}");
+    assert_eq!(ok["macs"], json!([offline_mac]));
+    assert!(disp.load_forgotten_macs().contains(offline_mac));
+    let groups: Value =
+        serde_json::from_str(&fs::read_to_string(sd.join("groups.json")).unwrap()).unwrap();
+    assert_eq!(groups["groups"][0]["macs"], json!([online_mac]));
+    assert_eq!(groups["groups"][0]["auto_enrolled_macs"], json!([]));
+    {
+        let resolver = disp.device_resolver.lock().unwrap();
+        let parsed_mac = zora_device_id::MacAddr::parse(offline_mac).unwrap();
+        assert!(resolver.records_for_mac(&parsed_mac).is_empty());
+    }
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn test_cleanup_obsolete_legacy_cache_guards_and_allowlist() {
+    let protected_files = [
+        "dns-log.jsonl.gz",
+        "flow-log.jsonl.gz",
+        "app_ips.json",
+        "apps.json",
+        "wan_pulse.json",
+        "wan_pulse_mins.json",
+        "dnshits.json",
+        "login.log",
+        "block-audit.log",
+        "storage_policy.json",
+        "features.json",
+        "gameqos.json",
+    ];
+    let seed_all = |sd: &Path| {
+        for name in OBSOLETE_LEGACY_CACHE_FILES {
+            fs::write(sd.join(name), format!("{{\"legacy\":\"{name}\"}}")).unwrap();
+        }
+        for name in protected_files {
+            fs::write(sd.join(name), format!("{{\"keep\":\"{name}\"}}")).unwrap();
+        }
+        let arch = sd.join("timeslice_archive");
+        fs::create_dir_all(&arch).unwrap();
+        fs::write(arch.join("2026-01-01.json.gz"), vec![0x1fu8; 16]).unwrap();
+    };
+
+    // 1) Read-only mode MUST NEVER delete any file (even when history.db & logs.db already exist).
+    {
+        let td = TestDir::new("legacy_cleanup_ro");
+        let sd = td.path().join("state");
+        let tmp = td.path().join("tmp");
+        fs::create_dir_all(&sd).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+        let prime = build_test_dispatcher(&sd, &tmp).await;
+        drop(prime);
+        seed_all(&sd);
+
+        let ro = build_test_dispatcher_with_read_only(&sd, &tmp, true).await;
+        assert!(ro.sqlite_only_history());
+        assert_eq!(ro.cleanup_obsolete_legacy_cache(), (0, 0));
+        for name in OBSOLETE_LEGACY_CACHE_FILES {
+            assert!(sd.join(name).exists(), "read-only must preserve {name}");
+        }
+        for name in protected_files {
+            assert!(sd.join(name).exists(), "read-only must preserve {name}");
+        }
+    }
+
+    // 2) Non-sqlite_only mode MUST NEVER delete any file.
+    {
+        let td = TestDir::new("legacy_cleanup_non_sqlite");
+        let sd = td.path().join("state");
+        let tmp = td.path().join("tmp");
+        fs::create_dir_all(&sd).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+        seed_all(&sd);
+
+        let disp = build_test_dispatcher(&sd, &tmp).await;
+        disp.sqlite_only_history.store(false, Ordering::Release);
+        assert_eq!(disp.cleanup_obsolete_legacy_cache(), (0, 0));
+        for name in OBSOLETE_LEGACY_CACHE_FILES {
+            assert!(sd.join(name).exists(), "non-sqlite_only must preserve {name}");
+        }
+    }
+
+    // 3) Active sqlite_only + logs_db deletes all 8 obsolete files while preserving protected files,
+    //    and subsequent storagestatus omits the `legacy` item.
+    {
+        let td = TestDir::new("legacy_cleanup_active");
+        let sd = td.path().join("state");
+        let tmp = td.path().join("tmp");
+        fs::create_dir_all(&sd).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+        seed_all(&sd);
+
+        let disp = build_test_dispatcher(&sd, &tmp).await;
+        assert!(disp.sqlite_only_history());
+        assert!(disp.logs_bridge.is_active());
+        let expected_bytes: u64 = OBSOLETE_LEGACY_CACHE_FILES
+            .iter()
+            .map(|n| fs::metadata(sd.join(n)).unwrap().len())
+            .sum();
+
+        let (removed, freed) = disp.cleanup_obsolete_legacy_cache();
+        assert_eq!(removed, OBSOLETE_LEGACY_CACHE_FILES.len());
+        assert_eq!(freed, expected_bytes);
+        // Second call is idempotent.
+        assert_eq!(disp.cleanup_obsolete_legacy_cache(), (0, 0));
+
+        for name in OBSOLETE_LEGACY_CACHE_FILES {
+            assert!(!sd.join(name).exists(), "obsolete file {name} should be removed");
+        }
+        for name in protected_files {
+            assert!(sd.join(name).exists(), "protected file {name} must remain intact");
+        }
+        assert!(sd.join("timeslice_archive").join("2026-01-01.json.gz").exists());
+
+        let st = disp.rpc_storagestatus();
+        let items = st["items"].as_array().unwrap();
+        assert!(
+            !items.iter().any(|i| i["id"] == "legacy"),
+            "legacy item must be omitted once obsolete files are cleaned"
+        );
+        for id in ["traffic", "proxyledger", "appstats", "presence"] {
+            let files = items
+                .iter()
+                .find(|i| i["id"] == id)
+                .unwrap()["files"]
+                .as_array()
+                .unwrap();
+            for bad in ["traffic_history.json", "traffic_mins.json", "appstats.json", "presence.json"] {
+                assert!(
+                    !files.iter().any(|f| f.as_str().unwrap_or("").ends_with(bad)),
+                    "item {id} must not list obsolete {bad} in sqlite_only mode"
+                );
+            }
+        }
+    }
 }

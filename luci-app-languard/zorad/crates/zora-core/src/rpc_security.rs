@@ -1527,7 +1527,7 @@ impl ZoraDispatcher {
         stream_json_seed(&dom_path, TopMetaSeed).unwrap_or((true, 0))
     }
 
-    fn build_domainhits_doc(&self, limit: usize, range_raw: &str, now: u64) -> Value {
+    pub(crate) fn build_domainhits_doc(&self, limit: usize, range_raw: &str, now: u64) -> Value {
         let range = normalize_hits_range(range_raw);
         let feat = self.load_features();
         if !self.feature_enabled(&feat, "adblock") || !self.feature_enabled(&feat, "dns_radar") {
@@ -2891,6 +2891,29 @@ mod tests {
         assert_eq!(samples[0]["ip"], "198.51.100.20");
         assert_eq!(samples[0]["app"], "YouTube");
 
+        // modules_snapshot build_dnsradar must return complete 24h series, top_domains, top_clients,
+        // hit_count, and feed/client attribution (never hardcoded empty arrays).
+        let snap_dr = disp.build_dnsradar(&json!({ "domain_log": true, "dns_learn": true }));
+        assert_eq!(snap_dr["success"], true);
+        assert_eq!(snap_dr["feature_enabled"], true);
+        assert_eq!(snap_dr["domain_log"], true);
+        assert_eq!(snap_dr["range"], "24h");
+        assert_eq!(snap_dr["hit_count"], 3);
+        let snap_series = snap_dr["series"].as_array().unwrap();
+        assert_eq!(snap_series.len(), 24);
+        assert!(snap_series.iter().any(|b| val_u64(b.get("count")) > 0));
+        let snap_top_domains = snap_dr["top_domains"].as_array().unwrap();
+        assert!(!snap_top_domains.is_empty());
+        assert_eq!(snap_top_domains[0]["domain"], "ads.example.com");
+        assert_eq!(snap_top_domains[0]["source"], "feed");
+        assert_eq!(snap_top_domains[0]["blocked_by"], "AWAvenue CN Ads");
+        let snap_top_clients = snap_dr["top_clients"].as_array().unwrap();
+        assert!(!snap_top_clients.is_empty());
+        assert_eq!(snap_top_clients[0]["name"], "macbook");
+        assert_eq!(snap_top_clients[0]["count"], 3);
+        assert_eq!(snap_dr["hits"][0]["name"], "macbook");
+        assert_eq!(snap_dr["hits"][0]["blocked_by"], "AWAvenue CN Ads");
+
         // Disabled feature shape
         fs::write(
             state.join("features.json"),
@@ -2901,6 +2924,9 @@ mod tests {
         assert_eq!(dis["feature_enabled"], false);
         assert_eq!(dis["range"], "7d");
         assert_eq!(dis["hit_count"], 0);
+        let dis_snap = disp.build_dnsradar(&json!({}));
+        assert_eq!(dis_snap["feature_enabled"], false);
+        assert_eq!(dis_snap["series"].as_array().unwrap().len(), 0);
     }
 
     #[tokio::test]

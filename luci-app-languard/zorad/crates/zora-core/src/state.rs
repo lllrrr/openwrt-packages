@@ -1399,6 +1399,29 @@ impl AppsMatcherSummary {
         }
         ""
     }
+
+    /// Sorted `(app_name, lowercase_class)` catalog from `apps.json` (used for UI picker search).
+    pub fn app_catalog(&self) -> Vec<(String, String)> {
+        let mut map: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+        for (i, name) in self.app_names.iter().enumerate() {
+            if name.is_empty() {
+                continue;
+            }
+            let cls = self
+                .app_classes
+                .get(i)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            map.entry(name.clone())
+                .and_modify(|cur| {
+                    if cur.is_empty() && !cls.is_empty() {
+                        *cur = cls.clone();
+                    }
+                })
+                .or_insert(cls);
+        }
+        map.into_iter().collect()
+    }
 }
 
 fn lookup_domain_suffix<T: Copy>(table: &HashMap<String, T>, dom: &str) -> Option<T> {

@@ -1087,6 +1087,124 @@
 		};
 	}
 
+	var APP_QUOTA_CATALOG = [
+		{ name: 'Steam', class: 'game' }, { name: '王者荣耀', class: 'game' }, { name: '和平精英', class: 'game' },
+		{ name: '微信', class: 'social' }, { name: '小红书', class: 'social' }, { name: 'Discord', class: 'social' },
+		{ name: 'YouTube', class: 'video' }, { name: 'Bilibili', class: 'video' }, { name: 'Netflix', class: 'video' },
+		{ name: 'Spotify', class: 'music' }, { name: 'QQ音乐', class: 'music' }, { name: 'ChatGPT', class: 'ai' }
+	];
+	var APP_CUSTOM_GROUPS = [
+		{ id: 'ag_games', name: '游戏组', apps: ['Steam', '王者荣耀', '和平精英'] },
+		{ id: 'ag_social', name: '社交组', apps: ['微信', '小红书'] },
+		{ id: 'ag_kids', name: '儿童防沉迷', apps: ['王者荣耀', '小红书', 'QQ音乐'] }
+	];
+	var APP_QUOTA_RULES = [
+		{
+			id: 'q_games', name: '游戏限时', enabled: true, target_type: 'device', target: '02:11:22:33:44:05',
+			app_groups: ['ag_games'], apps: [], daily_limit_min: 60, bonus_min: 0, warn_pct: 80,
+			action: 'app_block', limit_kbps: 128, days: [1, 2, 3, 4, 5, 6, 7], used_min: 52
+		},
+		{
+			id: 'q_kids', name: '儿童防沉迷', enabled: true, target_type: 'group', target: 'g1',
+			app_groups: ['ag_kids'], apps: ['和平精英'], daily_limit_min: 45, bonus_min: 0, warn_pct: 80,
+			action: 'limit', limit_kbps: 256, days: [1, 2, 3, 4, 5], used_min: 48
+		}
+	];
+	function splitMockList(v) {
+		if (Array.isArray(v)) return v.map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+		var s = String(v || '').trim();
+		if (!s) return [];
+		if (s.charAt(0) === '[') { try { var a = JSON.parse(s); if (Array.isArray(a)) return a.map(String).filter(Boolean); } catch (_e) {} }
+		return s.split(/[,\n]/).map(function (x) { return x.trim(); }).filter(Boolean);
+	}
+	function buildAppQuotaList() {
+		var today = new Date().toISOString().slice(0, 10);
+		var allApps = APP_QUOTA_CATALOG.map(function (x) { return x.name; });
+		var grpById = {};
+		APP_CUSTOM_GROUPS.forEach(function (g) { grpById[g.id] = g; });
+		var appGroupsOut = APP_CUSTOM_GROUPS.map(function (g) {
+			var bound = APP_QUOTA_RULES.filter(function (r) { return (r.app_groups || []).indexOf(g.id) !== -1; }).map(function (r) { return r.name || r.id; });
+			return Object.assign({}, g, { bound_rules: bound });
+		});
+		var rules = APP_QUOTA_RULES.map(function (r) {
+			var eff = Math.max(1, (Number(r.daily_limit_min) || 60) + (Number(r.bonus_min) || 0));
+			var used = Number(r.used_min) || 0;
+			var pct = Math.min(999, Math.floor((used * 100) / eff));
+			var resolved = {};
+			var gNames = [];
+			(r.app_groups || []).forEach(function (gid) {
+				var g = grpById[gid];
+				gNames.push(g ? g.name : gid);
+				if (g) (g.apps || []).forEach(function (a) { resolved[a] = true; });
+			});
+			(r.apps || []).forEach(function (a) { resolved[a] = true; });
+			var status = !r.enabled ? 'inactive' : (used >= eff ? 'exceeded' : (r.warn_pct > 0 && pct >= r.warn_pct ? 'warn' : 'ok'));
+			var tName = r.target;
+			if (r.target_type === 'group') {
+				var dg = GROUPS.filter(function (x) { return x.id === r.target; })[0];
+				if (dg) tName = dg.name;
+			} else {
+				var d = DEVICES.filter(function (x) { return String(x.mac).toLowerCase() === String(r.target).toLowerCase(); })[0];
+				if (d) tName = d.name || d.host || d.ip;
+			}
+			var resolvedList = Object.keys(resolved);
+			return Object.assign({}, r, {
+				target_name: tName, app_group_names: gNames, resolved_apps: resolvedList,
+				resolved_apps_count: resolvedList.length, effective_limit_min: eff, pct: pct,
+				active_today: !!r.enabled, status: status
+			});
+		});
+		return { success: true, running: true, day: today, apps: allApps, app_catalog: APP_QUOTA_CATALOG, app_groups: appGroupsOut, rules: rules };
+	}
+	function mutateAppGroupSet(p) {
+		var id = String(p.id || '').trim() || ('ag_' + (APP_CUSTOM_GROUPS.length + 1));
+		var next = { id: id, name: String(p.name || '').trim() || id, apps: splitMockList(p.apps) };
+		var idx = APP_CUSTOM_GROUPS.findIndex(function (g) { return g.id === id; });
+		if (idx >= 0) APP_CUSTOM_GROUPS[idx] = next; else APP_CUSTOM_GROUPS.push(next);
+		var res = buildAppQuotaList();
+		res.id = id;
+		return res;
+	}
+	function mutateAppGroupDel(p) {
+		var id = String(p.id || '');
+		APP_CUSTOM_GROUPS = APP_CUSTOM_GROUPS.filter(function (g) { return g.id !== id; });
+		APP_QUOTA_RULES.forEach(function (r) { r.app_groups = (r.app_groups || []).filter(function (gid) { return gid !== id; }); });
+		return buildAppQuotaList();
+	}
+	function mutateAppQuotaSet(p) {
+		var id = String(p.id || '').trim() || ('q_' + (APP_QUOTA_RULES.length + 1));
+		var days = splitMockList(p.days).map(Number).filter(function (n) { return n >= 1 && n <= 7; });
+		var next = {
+			id: id, name: String(p.name || '').trim(),
+			enabled: !(p.enabled === false || p.enabled === 'false' || p.enabled === '0'),
+			target_type: p.target_type === 'group' ? 'group' : 'device',
+			target: String(p.target || '').trim(),
+			app_groups: splitMockList(p.app_groups), apps: splitMockList(p.apps),
+			daily_limit_min: Math.max(5, Math.min(1440, Number(p.daily_limit_min) || 60)),
+			bonus_min: 0, warn_pct: Number(p.warn_pct != null ? p.warn_pct : 80) || 0,
+			action: String(p.action || 'app_block'), limit_kbps: Math.max(16, Number(p.limit_kbps) || 128),
+			days: days, used_min: 0
+		};
+		var idx = APP_QUOTA_RULES.findIndex(function (r) { return r.id === id; });
+		if (idx >= 0) { next.bonus_min = APP_QUOTA_RULES[idx].bonus_min; next.used_min = APP_QUOTA_RULES[idx].used_min; APP_QUOTA_RULES[idx] = next; }
+		else APP_QUOTA_RULES.push(next);
+		var res = buildAppQuotaList();
+		res.id = id;
+		return res;
+	}
+	function mutateAppQuotaDel(p) {
+		APP_QUOTA_RULES = APP_QUOTA_RULES.filter(function (r) { return r.id !== String(p.id || ''); });
+		return buildAppQuotaList();
+	}
+	function mutateAppQuotaBonus(p) {
+		var r = APP_QUOTA_RULES.filter(function (x) { return x.id === String(p.id || ''); })[0];
+		if (r) {
+			if (p.reset === true || p.reset === 'true' || p.reset === '1') r.bonus_min = 0;
+			else r.bonus_min = Math.min(720, (Number(r.bonus_min) || 0) + (Number(p.add_min) || 30));
+		}
+		return buildAppQuotaList();
+	}
+
 	window.__ZORA_DEMO_RPC__ = function (method, params) {
 		var p = params || {};
 		switch (method) {
@@ -1182,12 +1300,13 @@
 						if (!dv) return;
 						var dd = Math.round(a.dd_bytes * w), du = Math.round(a.du_bytes * w), pd = Math.round(a.pd_bytes * w), pu = Math.round(a.pu_bytes * w);
 						var b = dd + du + pd + pu;
+						var dm = Math.max(b > 0 ? 1 : 0, Math.round((a.mins || 0) * w));
 						if (b <= 0) return;
-						pa.push({ ip: dv.ip, bytes: b });
-						var slot = devBuckets[dv.ip] || (devBuckets[dv.ip] = { ip: dv.ip, mac: dv.mac, name: dv.host, vendor: dv.vendor, bytes: 0, up_bytes: 0, dn_bytes: 0, dd_bytes: 0, du_bytes: 0, pd_bytes: 0, pu_bytes: 0, apps: [] });
-						slot.bytes += b; slot.dd_bytes += dd; slot.du_bytes += du; slot.pd_bytes += pd; slot.pu_bytes += pu;
+						pa.push({ ip: dv.ip, bytes: b, mins: dm });
+						var slot = devBuckets[dv.ip] || (devBuckets[dv.ip] = { ip: dv.ip, mac: dv.mac, name: dv.host, vendor: dv.vendor, bytes: 0, mins: 0, up_bytes: 0, dn_bytes: 0, dd_bytes: 0, du_bytes: 0, pd_bytes: 0, pu_bytes: 0, apps: [] });
+						slot.bytes += b; slot.mins += dm; slot.dd_bytes += dd; slot.du_bytes += du; slot.pd_bytes += pd; slot.pu_bytes += pu;
 						slot.dn_bytes += dd + pd; slot.up_bytes += du + pu;
-						slot.apps.push({ name: a.name, class: a.class || '', bytes: b });
+						slot.apps.push({ name: a.name, class: a.class || '', bytes: b, mins: dm });
 					});
 					pa.sort(function (x, y) { return y.bytes - x.bytes; });
 					perAppMap[a.name] = pa;
@@ -1198,6 +1317,7 @@
 					return s;
 				}).sort(function (x, y) { return y.bytes - x.bytes; });
 				var totalB = scaledApps.reduce(function (s, a) { return s + a.bytes; }, 0);
+				var totalM = scaledApps.reduce(function (s, a) { return s + (a.mins || 0); }, 0);
 				var totalDn = scaledApps.reduce(function (s, a) { return s + a.dn_bytes; }, 0);
 				var totalUp = scaledApps.reduce(function (s, a) { return s + a.up_bytes; }, 0);
 				var proxyTot = scaledApps.reduce(function (s, a) { return s + a.proxy; }, 0);
@@ -1211,7 +1331,7 @@
 					hourly_days: 7, fallback_daily_only: false,
 					apps: scaledApps, dev: devListOut, per_app: perAppMap,
 					proxy: [], proxy_total: proxyTot,
-					total: totalB, total_bytes: totalB, total_dn_bytes: totalDn, total_up_bytes: totalUp,
+					total: totalB, total_bytes: totalB, total_mins: totalM, total_dn_bytes: totalDn, total_up_bytes: totalUp,
 					avail_days: availDays
 				};
 			}
@@ -1229,6 +1349,12 @@
 			case 'adguardstatus': return { success: true, running: true, enabled: true, feature_enabled: true, count: 113068, max_domains: 150000, paused: false, paused_until: 0, topology: { mode: 'honk_behind_dnsmasq', rule_mode: 'suffix' } };
 			case 'grouplist': return { success: true, running: true, groups: GROUPS };
 			case 'schedlist': return { success: true, running: true, schedules: [{ id: 's1', name: 'Weekday Night', days: [1, 2, 3, 4, 5], start: '00:30', stop: '06:30', enabled: true, mode: 'weekly', is_template: true }], rules: [{ id: 's1', name: 'Weekday Night', days: [1, 2, 3, 4, 5], start: '00:30', stop: '06:30', enabled: true, mode: 'weekly', is_template: true }] };
+			case 'appquotalist': return buildAppQuotaList();
+			case 'appgroupset': return mutateAppGroupSet(p);
+			case 'appgroupdel': return mutateAppGroupDel(p);
+			case 'appquotaset': return mutateAppQuotaSet(p);
+			case 'appquotadel': return mutateAppQuotaDel(p);
+			case 'appquotabonus': return mutateAppQuotaBonus(p);
 			case 'portlist': return { success: true, running: true, rules: [{ id: 'p1', mac: '02:11:22:33:44:08', proto: 'udp', port: '123', note: 'NTP allow', enabled: true }, { id: 'p2', mac: '02:11:22:33:44:05', proto: 'udp', port: '3074', note: 'PSN voice', enabled: true }] };
 			case 'portpresets': return { success: true, running: true, presets: [] };
 			case 'qoslist': return { success: true, running: true, rules: QOS_RULES, levels: { ef: '1:11', cs5: '1:11', cs4: '1:12', af41: '1:12', cs0: '1:13', af11: '1:14', cs2: '1:14', cs1: '1:15' } };
@@ -1253,7 +1379,7 @@
 				return { success: true };
 			case 'featuresget': return { success: true, features: Object.assign({}, FEATURES) };
 			case 'selfcheck': return { success: true, ok: true, running: true, checks: [{ id: 'nftset', ok: true, detail: 'synced' }, { id: 'demo', ok: true, msg: 'Demo mode active' }] };
-			case 'updatecheck': return { success: true, current: '4.5.3', latest: '4.5.3', has_update: false };
+			case 'updatecheck': return { success: true, current: '4.5.4', latest: '4.5.4', has_update: false };
 			case 'updatestatus': return { success: true, state: 'idle' };
 			case 'wgget': return { success: true, running: true, enabled: true, listen_port: 51820, address: '10.66.0.1/24', peers: [{ name: 'Demo-Laptop', pubkey: 'DEMO_PUBKEY_PLACEHOLDER', allowed_ips: '10.66.0.2/32', online: true }, { name: 'Demo-Phone', pubkey: 'DEMO_PUBKEY_PLACEHOLDER_2', allowed_ips: '10.66.0.3/32', online: false }] };
 			case 'tunnelsget': return { success: true, running: true, tunnels: [{ id: 'wg-home', name: 'wg-home', kind: 'wireguard', online: true, peers: 2 }] };
@@ -1319,7 +1445,7 @@
 				return {
 					success: true,
 					modules: [
-						{ id: 'zora.autodirect', name: 'AutoDirect', kind: 'l1', scope: 'local', source: 'builtin', version: '4.5.3', enabled: true, state: 'running', verified: true, description: 'Built-in L1 passive direct-routing engine (Demo)', read_actions: ['autodirect_status', 'autodirect_view'], write_actions: ['autodirect_set', 'autodirect_run'], limits: { max_rss_mb: 32, rpc_timeout_ms: 2000, task_timeout_ms: 10000 } },
+						{ id: 'zora.autodirect', name: 'AutoDirect', kind: 'l1', scope: 'local', source: 'builtin', version: '4.5.4', enabled: true, state: 'running', verified: true, description: 'Built-in L1 passive direct-routing engine (Demo)', read_actions: ['autodirect_status', 'autodirect_view'], write_actions: ['autodirect_set', 'autodirect_run'], limits: { max_rss_mb: 32, rpc_timeout_ms: 2000, task_timeout_ms: 10000 } },
 						{ id: 'zora.ap.ssh', name: 'AP SSH', kind: 'l2', scope: 'remote', source: 'installed', version: '0.1.2', enabled: true, state: 'running', verified: true, ui_module: 'zora.modules.ap_ssh', ui_entry: 'ui/index.html', description: 'Read-only AP health, radio, MLO and client telemetry over SSH (Demo)', read_actions: ['ap_list', 'ap_health', 'ap_radios', 'ap_stations'], write_actions: ['ap_upsert', 'ap_remove', 'sta_kick', 'led_set'], limits: { max_rss_mb: 32, rpc_timeout_ms: 5000, task_timeout_ms: 15000 } }
 					]
 				};

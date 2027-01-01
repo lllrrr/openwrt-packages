@@ -552,28 +552,28 @@ def _xray_outbound(proxy):
         "streamSettings": stream,
     }
 
+    # Xray 26.12.31 起 VMess/VLESS 出站只接受扁平 ``settings``：``vnext`` 已被
+    # 移除（failed to build outbound handler ... "settings.vnext" has been
+    # removed and migrated to flat "settings"）。用旧写法会让内核加载失败、独立
+    # 内核永远起不来（上层只能换端口无限重试），所以这里统一输出扁平形式。
     if proxy_type == "vless":
-        user = {
+        settings = {
+            "address": server,
+            "port": port,
             "id": str(proxy.get("uuid", "")),
             "encryption": str(proxy.get("encryption") or "none"),
         }
         flow = proxy.get("flow")
         if flow:
-            user["flow"] = flow
-        outbound["settings"] = {
-            "vnext": [{"address": server, "port": port, "users": [user]}],
-        }
+            settings["flow"] = flow
+        outbound["settings"] = settings
     elif proxy_type == "vmess":
         outbound["settings"] = {
-            "vnext": [{
-                "address": server,
-                "port": port,
-                "users": [{
-                    "id": str(proxy.get("uuid", "")),
-                    "alterId": int(proxy.get("alterId", 0) or 0),
-                    "security": str(proxy.get("cipher") or "auto"),
-                }],
-            }],
+            "address": server,
+            "port": port,
+            "id": str(proxy.get("uuid", "")),
+            "alterId": int(proxy.get("alterId", 0) or 0),
+            "security": str(proxy.get("cipher") or "auto"),
         }
     elif proxy_type == "trojan":
         outbound["settings"] = {

@@ -1,0 +1,620 @@
+#!/bin/sh
+# AmneziaWG server management backend for LuCI.
+# Commands print machine-friendly lines:
+#   ok:<detail> / err:<code>
+# so the front end can translate messages into the active LuCI language.
+
+CONF=/etc/amneziawg
+SRVKEY=$CONF/srv.key
+SRVPUB=$CONF/srv.pub
+IF=awg0
+AWG=/usr/bin/awg
+INIT=/etc/init.d/amneziawg
+FW_INIT=/etc/init.d/firewall
+
+. /lib/functions.sh
+
+cfg() { uci -q get "amneziawg.server.$1"; }
+val() { local v; v=$(cfg "$1"); [ -z "$v" ] && v="$2"; echo "$v"; }
+
+is_uint() {
+	case "$1" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	[ "${#1}" -le 10 ] && [ "$1" -le 4294967295 ] 2>/dev/null
+}
+
+is_ipv4() {
+	printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 1
+	printf '%s\n' "$1" | awk -F. '{exit !(NF == 4 && $1 <= 255 && $2 <= 255 && $3 <= 255 && $4 <= 255)}'
+}
+
+is_cidr() {
+	printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$' || return 1
+	printf '%s\n' "$1" | awk -F'[./]' '{exit !($1 <= 255 && $2 <= 255 && $3 <= 255 && $4 <= 255)}'
+}
+
+have_awg() { [ -x "$AWG" ]; }
+
+pubof() { echo "$1" | $AWG pubkey 2>/dev/null; }
+
+ensure_keys() {
+	mkdir -p "$CONF" 2>/dev/null
+	chmod 700 "$CONF" 2>/dev/null
+	have_awg || return 0
+	if [ ! -s "$SRVKEY" ]; then
+		$AWG genkey > "$SRVKEY.tmp" 2>/dev/null || { rm -f "$SRVKEY.tmp"; return 1; }
+		chmod 600 "$SRVKEY.tmp"
+		mv "$SRVKEY.tmp" "$SRVKEY"
+	fi
+	if [ ! -s "$SRVPUB" ]; then
+		$AWG pubkey < "$SRVKEY" > "$SRVPUB.tmp" 2>/dev/null || { rm -f "$SRVPUB.tmp"; return 1; }
+		chmod 600 "$SRVPUB.tmp"
+		mv "$SRVPUB.tmp" "$SRVPUB"
+	fi
+	return 0
+}
+
+_peer_block() {
+	local s="$1" en ip priv psk pub
+	config_get_bool en "$s" enabled 1
+	[ "$en" = "1" ] || return 0
+	config_get ip "$s" ip
+	config_get priv "$s" private_key
+	config_get psk "$s" psk
+	[ -z "$priv" ] && return 0
+	pub=$(pubof "$priv")
+	echo ""
+	echo "[Peer]"
+	echo "PublicKey = $pub"
+	[ -n "$psk" ] && echo "PresharedKey = $psk"
+	echo "AllowedIPs = $ip/32"
+	return 0
+}
+
+gen_setconf() {
+	config_load amneziawg
+	{
+		echo "[Interface]"
+		echo "PrivateKey = $(cat "$SRVKEY")"
+		echo "ListenPort = $(val port 51820)"
+		echo "Jc = $(val jc 4)"
+		echo "Jmin = $(val jmin 50)"
+		echo "Jmax = $(val jmax 1000)"
+		echo "S1 = $(val s1 86)"
+		echo "S2 = $(val s2 574)"
+		echo "H1 = $(val h1 1234567)"
+		echo "H2 = $(val h2 2345678)"
+		echo "H3 = $(val h3 3456789)"
+		echo "H4 = $(val h4 4567890)"
+		config_foreach _peer_block peer
+	} > "$CONF/awg0.setconf.new"
+	mv "$CONF/awg0.setconf.new" "$CONF/awg0.setconf"
+	chmod 600 "$CONF/awg0.setconf"
+}
+
+svc_up() {
+	ip link show "$IF" >/dev/null 2>&1 && $AWG show "$IF" >/dev/null 2>&1
+}
+
+svc_start() {
+	[ -x /usr/bin/amneziawg-go ] || { echo "err:no_runtime"; return 1; }
+	have_awg || { echo "err:no_tools"; return 1; }
+	[ -x "$INIT" ] || { echo "err:service_start"; return 1; }
+	"$INIT" start >/dev/null 2>&1
+	local n=0
+	while [ "$n" -lt 40 ]; do
+		svc_up && { echo "ok"; return 0; }
+		sleep 0.25
+		n=$((n + 1))
+	done
+	echo "err:service_start"
+	return 1
+}
+
+svc_stop() {
+	[ -x "$INIT" ] || { echo "err:service_stop"; return 1; }
+	"$INIT" stop >/dev/null 2>&1 || { echo "err:service_stop"; return 1; }
+	ip link show "$IF" >/dev/null 2>&1 && { echo "err:service_stop"; return 1; }
+	echo "ok"
+}
+
+svc_restart() {
+	[ -x /usr/bin/amneziawg-go ] || { echo "err:no_runtime"; return 1; }
+	have_awg || { echo "err:no_tools"; return 1; }
+	[ -x "$INIT" ] || { echo "err:service_start"; return 1; }
+	"$INIT" restart >/dev/null 2>&1
+	local n=0
+	while [ "$n" -lt 40 ]; do
+		svc_up && { echo "ok"; return 0; }
+		sleep 0.25
+		n=$((n + 1))
+	done
+	echo "err:service_start"
+	return 1
+}
+
+apply() {
+	have_awg || { echo "err:no_tools"; return 1; }
+	ensure_keys || { echo "err:genkey"; return 1; }
+	gen_setconf
+	if ip link show "$IF" >/dev/null 2>&1; then
+		local cur_addr new_addr
+		$AWG setconf "$IF" "$CONF/awg0.setconf" 2>/dev/null || { echo "err:setconf"; return 1; }
+		ip link set mtu "$(val mtu 1380)" dev "$IF" 2>/dev/null
+		new_addr="$(val address 10.66.66.1)/$(val cidr 24)"
+		cur_addr=$(ip -4 -o addr show dev "$IF" 2>/dev/null | awk 'NR==1{print $4}')
+		if [ "$cur_addr" != "$new_addr" ]; then
+			[ -n "$cur_addr" ] && ip addr del "$cur_addr" dev "$IF" 2>/dev/null
+			ip addr add "$new_addr" dev "$IF" 2>/dev/null
+		fi
+	else
+		[ -x "$INIT" ] && "$INIT" restart >/dev/null 2>&1
+	fi
+	return 0
+}
+
+find_go_pid() {
+	local p comm
+	for p in /proc/[0-9]*; do
+		[ -r "$p/comm" ] || continue
+		IFS= read -r comm < "$p/comm" 2>/dev/null || continue
+		[ "$comm" = "amneziawg-go" ] && { echo "${p#/proc/}"; return 0; }
+	done
+	return 1
+}
+
+cmd_status() {
+	local st=down addr="" mtu="" port="" pub="" n=0 k p ven tver=""
+	local ven_go=0 vver="" vpid="" vproc="" vmem="" vup="" vstart=""
+	local cputot="" cores="" memtot="" memavail="" rx="" tx="" up=""
+	if ip link show "$IF" >/dev/null 2>&1; then
+		$AWG show "$IF" >/dev/null 2>&1 && st=up
+		addr=$(ip -4 -o addr show "$IF" 2>/dev/null | awk '{print $4}')
+		mtu=$(cat /sys/class/net/$IF/mtu 2>/dev/null)
+		rx=$(cat /sys/class/net/$IF/statistics/rx_bytes 2>/dev/null)
+		tx=$(cat /sys/class/net/$IF/statistics/tx_bytes 2>/dev/null)
+	fi
+	[ -n "$mtu" ] || mtu=$(val mtu 1380)
+	[ -n "$rx" ] || rx=0
+	[ -n "$tx" ] || tx=0
+	port=$($AWG show "$IF" 2>/dev/null | awk '/listening port/{print $3}')
+	[ -z "$port" ] && port=$(val port 51820)
+	if have_awg; then
+		pub=$($AWG show "$IF" 2>/dev/null | awk '/public key/{print $3; exit}')
+		[ -z "$pub" ] && [ -s "$SRVKEY" ] && pub=$($AWG pubkey < "$SRVKEY" 2>/dev/null)
+	fi
+	[ -z "$pub" ] && [ -s "$SRVPUB" ] && pub=$(cat "$SRVPUB" 2>/dev/null)
+	n=$(uci -q show amneziawg | grep -c "=peer")
+	ven=0; have_awg && ven=1
+	if have_awg; then
+		tver=$($AWG --version 2>/dev/null | sed -nE 's/.*([vV][0-9][0-9A-Za-z._~-]*).*/\1/p' | head -n1)
+		[ -z "$tver" ] && tver="unknown"
+	fi
+	if [ -x /usr/bin/amneziawg-go ]; then
+		ven_go=1
+		vver=$(/usr/bin/amneziawg-go --version 2>&1 | sed -nE 's/.*([vV][0-9][0-9A-Za-z._~-]*).*/\1/p' | head -n1)
+		[ -z "$vver" ] && vver="unknown"
+		vpid=$(find_go_pid 2>/dev/null)
+		if [ -n "$vpid" ] && [ -r "/proc/$vpid/stat" ]; then
+			vproc=$(awk '{print $14+$15}' "/proc/$vpid/stat" 2>/dev/null)
+			vstart=$(awk '{print $22}' "/proc/$vpid/stat" 2>/dev/null)
+		fi
+		if [ -n "$vpid" ] && [ -r "/proc/$vpid/status" ]; then
+			vmem=$(awk '/^VmRSS:/{print $2}' "/proc/$vpid/status" 2>/dev/null)
+		fi
+		if [ -n "$vstart" ] && [ -r /proc/uptime ]; then
+			up=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
+			if [ -n "$up" ]; then
+				vup=$((up - vstart / 100))
+				[ "$vup" -lt 0 ] && vup=0
+			fi
+		fi
+	fi
+	cputot=$(awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8}' /proc/stat 2>/dev/null)
+	cores=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
+	memtot=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)
+	memavail=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null)
+	[ -n "$memavail" ] || memavail=$(awk '/^MemFree:/{print $2}' /proc/meminfo 2>/dev/null)
+	echo "state=$st"
+	echo "addr=$addr"
+	echo "mtu=$mtu"
+	echo "address=$(val address 10.66.66.1)"
+	echo "port=$port"
+	echo "pubkey=$pub"
+	echo "peers=$n"
+	echo "tools=$ven"
+	echo "tools_version=$tver"
+	echo "runtime=$ven_go"
+	echo "runtime_version=$vver"
+	echo "runtime_pid=$vpid"
+	echo "runtime_proc_ticks=$vproc"
+	echo "runtime_mem_kb=$vmem"
+	echo "runtime_uptime=$vup"
+	echo "cpu_total_ticks=$cputot"
+	echo "cpu_cores=$cores"
+	echo "mem_total_kb=$memtot"
+	echo "mem_avail_kb=$memavail"
+	echo "rx_bytes=$rx"
+	echo "tx_bytes=$tx"
+	echo "endpoint_host=$(val endpoint_host '')"
+	echo "dns=$(val dns 192.168.50.1)"
+	echo "lan_cidr=$(val lan_cidr 192.168.50.0/24)"
+	echo "jc=$(val jc 4)"
+	echo "jmin=$(val jmin 50)"
+	echo "jmax=$(val jmax 1000)"
+	echo "s1=$(val s1 86)"
+	echo "s2=$(val s2 574)"
+	echo "h1=$(val h1 1234567)"
+	echo "h2=$(val h2 2345678)"
+	echo "h3=$(val h3 3456789)"
+	echo "h4=$(val h4 4567890)"
+}
+
+_peer_line() {
+	local s="$1" name ip priv pub en hs rx tx line nm rt
+	config_get_bool en "$s" enabled 1
+	config_get name "$s" name; [ -z "$name" ] && name="$s"
+	config_get ip "$s" ip
+	config_get priv "$s" private_key
+	pub=$(pubof "$priv")
+	line=$(awk -F'\t' -v p="$pub" '$1==p{print $5"\t"$6"\t"$7; exit}' /tmp/.awg_dump.$$ 2>/dev/null)
+	hs=$(echo "$line" | cut -f1); rx=$(echo "$line" | cut -f2); tx=$(echo "$line" | cut -f3)
+	[ -z "$hs" ] && hs=0
+	[ -z "$rx" ] && rx=0
+	[ -z "$tx" ] && tx=0
+	nm=$(printf '%s' "$name" | sed 's/|/ /g')
+	rt=$(peer_route "$s")
+	echo "$s|$nm|$ip|$hs|$rx|$tx|$en|$rt"
+	return 0
+}
+
+cmd_peers() {
+	have_awg && $AWG show "$IF" dump 2>/dev/null > /tmp/.awg_dump.$$ || : > /tmp/.awg_dump.$$
+	config_load amneziawg
+	config_foreach _peer_line peer
+	rm -f /tmp/.awg_dump.$$
+}
+
+peer_route() {
+	local r
+	r=$(uci -q get "amneziawg.$1.route")
+	[ -z "$r" ] && r=full
+	echo "$r"
+}
+
+sanitize() { printf '%s' "$1" | tr -cd 'A-Za-z0-9_-' | cut -c1-24; }
+
+is_public_ipv4() {
+	is_ipv4 "$1" || return 1
+	printf '%s\n' "$1" | awk -F. '{ if ($1==0||$1==10||$1==127||$1>=224||($1==100&&$2>=64&&$2<=127)||($1==169&&$2==254)||($1==172&&$2>=16&&$2<=31)||($1==192&&$2==168)) exit 1; exit 0 }'
+}
+
+detect_endpoint() {
+	local d ip
+	if [ -r /lib/functions/network.sh ]; then
+		. /lib/functions/network.sh
+		network_find_wan d 2>/dev/null || d=""
+		if [ -n "$d" ]; then
+			network_get_ipaddr ip "$d" 2>/dev/null || ip=""
+			is_public_ipv4 "$ip" && { echo "$ip"; return 0; }
+		fi
+	fi
+	ip=$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')
+	is_public_ipv4 "$ip" && { echo "$ip"; return 0; }
+	return 1
+}
+
+detect_lan() {
+	local dev ip cidr
+	dev=$(uci -q get network.lan.device)
+	[ -z "$dev" ] && dev=$(uci -q get network.lan.ifname)
+	[ -z "$dev" ] && dev=br-lan
+	ip=$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk 'NR==1{split($4,a,"/"); print a[1]}')
+	is_ipv4 "$ip" || return 1
+	cidr=$(ip -4 route show dev "$dev" 2>/dev/null | awk '{print $1; exit}')
+	case "$cidr" in */*) ;; *) cidr="" ;; esac
+	echo "$ip ${cidr:-$ip/24}"
+}
+
+ensure_fw_rule() {
+	local port cur
+	port=$(val port 51820)
+	uci -q show firewall >/dev/null 2>&1 || return 0
+	if ! uci -q get firewall.amneziawg_wan >/dev/null 2>&1; then
+		uci set firewall.amneziawg_wan=rule
+		uci set firewall.amneziawg_wan.name='Allow-AmneziaWG'
+		uci set firewall.amneziawg_wan.src='wan'
+		uci set firewall.amneziawg_wan.proto='udp'
+		uci set firewall.amneziawg_wan.dest_port="$port"
+		uci set firewall.amneziawg_wan.target='ACCEPT'
+		uci commit firewall
+		[ -x "$FW_INIT" ] && "$FW_INIT" reload >/dev/null 2>&1
+		return 0
+	fi
+	cur=$(uci -q get firewall.amneziawg_wan.dest_port)
+	if [ "$cur" != "$port" ] || [ "$(uci -q get firewall.amneziawg_wan.src)" != "wan" ]; then
+		uci set firewall.amneziawg_wan.src='wan'
+		uci set firewall.amneziawg_wan.proto='udp'
+		uci set firewall.amneziawg_wan.dest_port="$port"
+		uci set firewall.amneziawg_wan.target='ACCEPT'
+		uci commit firewall
+		[ -x "$FW_INIT" ] && "$FW_INIT" reload >/dev/null 2>&1
+	fi
+	return 0
+}
+
+ensure_sample() {
+	local out lan_ip lan_cidr endpoint
+	[ "$(uci -q get amneziawg.server.sample_initialized)" = "1" ] && { echo "ok:done"; return 0; }
+	have_awg || { echo "ok:no_tools"; return 0; }
+	uci -q get amneziawg.server >/dev/null 2>&1 || uci set amneziawg.server=server
+
+	if uci -q show amneziawg | grep -q '=peer'; then
+		uci set amneziawg.server.sample_initialized=1
+		uci commit amneziawg
+		echo "ok:existing"
+		return 0
+	fi
+
+	lan_ip=""; lan_cidr=""
+	if [ "$(cfg dns)" = "192.168.50.1" ] || [ "$(cfg lan_cidr)" = "192.168.50.0/24" ]; then
+		set -- $(detect_lan)
+		lan_ip="$1"; lan_cidr="$2"
+		if is_ipv4 "$lan_ip"; then
+			[ "$(cfg dns)" = "192.168.50.1" ] && uci set "amneziawg.server.dns=$lan_ip"
+			if [ "$(cfg lan_cidr)" = "192.168.50.0/24" ] && [ -n "$lan_cidr" ]; then
+				uci set "amneziawg.server.lan_cidr=$lan_cidr"
+			fi
+		fi
+	fi
+	if [ -z "$(cfg endpoint_host)" ]; then
+		endpoint=$(detect_endpoint 2>/dev/null)
+		[ -n "$endpoint" ] && uci set "amneziawg.server.endpoint_host=$endpoint"
+	fi
+	ensure_keys || { echo "err:genkey"; return 1; }
+	uci commit amneziawg
+	out=$(cmd_add sample full)
+	case "$out" in
+		ok:*) ;;
+		*) echo "$out"; return 1 ;;
+	esac
+	uci set amneziawg.server.sample_initialized=1
+	uci commit amneziawg
+	ensure_fw_rule
+	echo "ok:sample"
+}
+
+cmd_add() {
+	local name priv psk ip base prefix used next rmode
+	rmode="$2"
+	case "$rmode" in full|split) ;; *) rmode=full ;; esac
+	have_awg || { echo "err:no_tools"; return 1; }
+	name=$(sanitize "$1")
+	[ -z "$name" ] && { echo "err:invalid_name"; return 1; }
+	uci -q get "amneziawg.$name" >/dev/null 2>&1 && { echo "err:exists"; return 1; }
+	base=$(val address 10.66.66.1)
+	prefix=$(echo "$base" | awk -F. '{print $1"."$2"."$3}')
+	used=$(uci -q show amneziawg | sed -n "s/.*\.ip='\(.*\)'/\1/p" | tr '\n' ' ')
+	next=2
+	while echo " $used " | grep -q " $prefix.$next "; do next=$((next+1)); done
+	[ $next -gt 254 ] && { echo "err:pool_full"; return 1; }
+	ip="$prefix.$next"
+	priv=$($AWG genkey 2>/dev/null); psk=$($AWG genpsk 2>/dev/null)
+	[ -z "$priv" ] && { echo "err:genkey"; return 1; }
+	uci set "amneziawg.$name=peer"
+	uci set "amneziawg.$name.name=$name"
+	uci set "amneziawg.$name.ip=$ip"
+	uci set "amneziawg.$name.private_key=$priv"
+	uci set "amneziawg.$name.psk=$psk"
+	uci set "amneziawg.$name.route=$rmode"
+	uci set "amneziawg.$name.enabled=1"
+	uci commit amneziawg
+	apply >/dev/null
+	echo "ok:$name:$ip"
+}
+
+cmd_route() {
+	local name mode
+	name=$(sanitize "$1")
+	mode="$2"
+	case "$mode" in full|split) ;; *) echo "err:bad_mode"; return 1 ;; esac
+	uci -q get "amneziawg.$name" >/dev/null 2>&1 || { echo "err:not_found"; return 1; }
+	uci set "amneziawg.$name.route=$mode"
+	uci commit amneziawg
+	echo "ok:$mode"
+}
+
+cmd_del() {
+	local name
+	name=$(sanitize "$1")
+	uci -q get "amneziawg.$name" >/dev/null 2>&1 || { echo "err:not_found"; return 1; }
+	uci delete "amneziawg.$name"
+	uci commit amneziawg
+	apply >/dev/null
+	echo "ok:$name"
+}
+
+cmd_toggle() {
+	local name en
+	name=$(sanitize "$1")
+	uci -q get "amneziawg.$name" >/dev/null 2>&1 || { echo "err:not_found"; return 1; }
+	en=$(uci -q get "amneziawg.$name.enabled")
+	[ -z "$en" ] && en=1
+	if [ "$en" = "1" ]; then
+		uci set "amneziawg.$name.enabled=0"
+		uci commit amneziawg; apply >/dev/null; echo "ok:disabled"
+	else
+		uci set "amneziawg.$name.enabled=1"
+		uci commit amneziawg; apply >/dev/null; echo "ok:enabled"
+	fi
+}
+
+cmd_conf() {
+	local name mode ip priv psk pub endpoint net allowed dns lan
+	mode="$2"
+	name=$(sanitize "$1")
+	[ -z "$mode" ] && mode=$(peer_route "$name")
+	ip=$(uci -q get "amneziawg.$name.ip")
+	priv=$(uci -q get "amneziawg.$name.private_key")
+	psk=$(uci -q get "amneziawg.$name.psk")
+	if [ -z "$ip" ] || [ -z "$priv" ]; then
+		echo "err:not_found"
+		return 1
+	fi
+	if have_awg && [ -s "$SRVKEY" ]; then
+		pub=$($AWG pubkey < "$SRVKEY" 2>/dev/null)
+	fi
+	[ -z "$pub" ] && [ -s "$SRVPUB" ] && pub=$(cat "$SRVPUB")
+	[ -z "$pub" ] && { echo "err:no_pubkey"; return 1; }
+	endpoint=$(uci -q get amneziawg.server.endpoint_host)
+	[ -n "$endpoint" ] || { echo "err:bad_endpoint"; return 1; }
+	dns=$(cfg dns)
+	[ -z "$dns" ] && dns=192.168.50.1
+	lan=$(cfg lan_cidr)
+	[ -z "$lan" ] && lan=192.168.50.0/24
+	net=$(val address 10.66.66.1 | awk -F. '{print $1"."$2"."$3}')
+	if [ "$mode" = "full" ]; then
+		allowed="0.0.0.0/0"
+	else
+		allowed="$lan, $net.0/24"
+	fi
+	cat <<EOF
+[Interface]
+PrivateKey = $priv
+Address = $ip/32
+DNS = $dns
+MTU = $(val mtu 1380)
+Jc = $(val jc 4)
+Jmin = $(val jmin 50)
+Jmax = $(val jmax 1000)
+S1 = $(val s1 86)
+S2 = $(val s2 574)
+H1 = $(val h1 1234567)
+H2 = $(val h2 2345678)
+H3 = $(val h3 3456789)
+H4 = $(val h4 4567890)
+
+[Peer]
+PublicKey = $pub
+PresharedKey = $psk
+Endpoint = $endpoint:$(val port 51820)
+AllowedIPs = $allowed
+PersistentKeepalive = 25
+EOF
+}
+
+cmd_settings() {
+	local address="$1" port="$2" mtu="$3" endpoint="$4" dns="$5" lan="$6"
+	local jc="$7" jmin="$8" jmax="$9" s1="${10}" s2="${11}"
+	local h1="${12}" h2="${13}" h3="${14}" h4="${15}"
+	local dns_list dns_save d v out
+
+	is_ipv4 "$address" || { echo "err:bad_address"; return 1; }
+	is_uint "$port" && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || { echo "err:bad_port"; return 1; }
+	is_uint "$mtu" && [ "$mtu" -ge 576 ] && [ "$mtu" -le 9000 ] || { echo "err:bad_mtu"; return 1; }
+
+	if [ -n "$endpoint" ]; then
+		case "$endpoint" in
+			-*|.*|*[!A-Za-z0-9._-]*) echo "err:bad_endpoint"; return 1 ;;
+		esac
+		[ "${#endpoint}" -le 253 ] || { echo "err:bad_endpoint"; return 1; }
+	fi
+
+	dns_list=$(printf '%s' "$dns" | tr ',' ' ' | tr -s ' \t' ' ')
+	[ -n "$dns_list" ] || { echo "err:bad_dns"; return 1; }
+	for d in $dns_list; do
+		case "$d" in
+			*[!0-9a-fA-F:.]*|'') echo "err:bad_dns"; return 1 ;;
+		esac
+		case "$d" in
+			*.*|*:*) ;;
+			*) echo "err:bad_dns"; return 1 ;;
+		esac
+	done
+	dns_save=$(printf '%s' "$dns_list" | sed 's/ /, /g')
+
+	is_cidr "$lan" || { echo "err:bad_lan_cidr"; return 1; }
+
+	for v in "$jc" "$jmin" "$jmax" "$s1" "$s2" "$h1" "$h2" "$h3" "$h4"; do
+		is_uint "$v" || { echo "err:bad_obfuscation"; return 1; }
+	done
+
+	uci -q get amneziawg.server >/dev/null 2>&1 || uci set amneziawg.server=server
+	uci set "amneziawg.server.address=$address"
+	uci set "amneziawg.server.port=$port"
+	uci set "amneziawg.server.mtu=$mtu"
+	uci set "amneziawg.server.endpoint_host=$endpoint"
+	uci set "amneziawg.server.dns=$dns_save"
+	uci set "amneziawg.server.lan_cidr=$lan"
+	uci set "amneziawg.server.jc=$jc"
+	uci set "amneziawg.server.jmin=$jmin"
+	uci set "amneziawg.server.jmax=$jmax"
+	uci set "amneziawg.server.s1=$s1"
+	uci set "amneziawg.server.s2=$s2"
+	uci set "amneziawg.server.h1=$h1"
+	uci set "amneziawg.server.h2=$h2"
+	uci set "amneziawg.server.h3=$h3"
+	uci set "amneziawg.server.h4=$h4"
+	uci commit amneziawg
+	ensure_fw_rule
+
+	if have_awg; then
+		out=$(apply)
+		case "$out" in
+			err:*) echo "$out"; return 1 ;;
+		esac
+	fi
+	echo "ok"
+}
+
+cmd_keygen() {
+	local out
+	have_awg || { echo "err:no_tools"; return 1; }
+	mkdir -p "$CONF" 2>/dev/null
+	chmod 700 "$CONF" 2>/dev/null
+	$AWG genkey > "$SRVKEY.tmp" 2>/dev/null || { rm -f "$SRVKEY.tmp"; echo "err:genkey"; return 1; }
+	$AWG pubkey < "$SRVKEY.tmp" > "$SRVPUB.tmp" 2>/dev/null || { rm -f "$SRVKEY.tmp" "$SRVPUB.tmp"; echo "err:genkey"; return 1; }
+	chmod 600 "$SRVKEY.tmp" "$SRVPUB.tmp"
+	mv "$SRVKEY.tmp" "$SRVKEY"
+	mv "$SRVPUB.tmp" "$SRVPUB"
+	if ip link show "$IF" >/dev/null 2>&1; then
+		out=$(apply)
+		case "$out" in
+			err:*) echo "$out"; return 1 ;;
+		esac
+	fi
+	echo "ok:$(cat "$SRVPUB")"
+}
+
+cmd_qr() {
+	local tmp base
+	command -v qrencode >/dev/null 2>&1 || { echo "err:qrencode"; return 1; }
+	tmp=/tmp/.awg_qr.$$
+	cmd_conf "$1" "$2" > "$tmp" || { rm -f "$tmp"; return 1; }
+	if head -n 1 "$tmp" | grep -q '^err:'; then
+		base=$(head -n 1 "$tmp"); rm -f "$tmp"; echo "$base"; return 1
+	fi
+	qrencode -t SVG -s 5 -m 2 -o "$tmp.svg" < "$tmp" 2>/dev/null || { rm -f "$tmp" "$tmp.svg"; echo "err:qrencode"; return 1; }
+	base64 -w0 "$tmp.svg"
+	rm -f "$tmp" "$tmp.svg"
+}
+
+case "$1" in
+	status)  cmd_status ;;
+	peers)   cmd_peers ;;
+	add)     cmd_add "$2" "$3" ;;
+	ensure_sample) ensure_sample ;;
+	del)     cmd_del "$2" ;;
+	toggle)  cmd_toggle "$2" ;;
+	conf)    cmd_conf "$2" "$3" ;;
+	qr)      cmd_qr "$2" "$3" ;;
+	route)   cmd_route "$2" "$3" ;;
+	settings) cmd_settings "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11}" "${12}" "${13}" "${14}" "${15}" "${16}" ;;
+	keygen)  cmd_keygen ;;
+	apply)   apply; echo "ok" ;;
+	restart) svc_restart ;;
+	start)   svc_start ;;
+	stop)    svc_stop ;;
+	*) echo "usage: awg-manage {status|peers|add|ensure_sample|del|toggle|conf|qr|route|settings|keygen|apply|start|stop|restart}" ;;
+esac

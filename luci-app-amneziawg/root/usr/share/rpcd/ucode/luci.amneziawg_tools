@@ -1,0 +1,422 @@
+#!/usr/bin/ucode
+'use strict';
+
+import { stat, lstat, readfile, writefile, unlink, lsdir, mkdir, rmdir, rename, open, popen, basename } from 'fs';
+import { timer } from 'uloop';
+
+const maxUpload = 32 * 1024 * 1024;
+
+const coreDefs = {
+	tools: {
+		script: '/usr/share/amneziawg/tools-update.sh',
+		statePath: '/var/run/amneziawg-tools-update.state',
+		lockPath: '/var/lock/amneziawg-tools-update.lock',
+		logPath: '/tmp/amneziawg-tools_update.log',
+		uploadRoot: '/var/run/amneziawg-tools-uploads'
+	},
+	go: {
+		script: '/usr/share/amneziawg/go-update.sh',
+		statePath: '/var/run/amneziawg-go-update.state',
+		lockPath: '/var/lock/amneziawg-go-update.lock',
+		logPath: '/tmp/amneziawg-go_update.log',
+		uploadRoot: '/var/run/amneziawg-go-uploads'
+	}
+};
+
+const luciUpdateScript = '/usr/libexec/amneziawg-luci-update';
+const luciStatusScript = '/usr/libexec/amneziawg-luci-update-status';
+
+function shellQuote(value) {
+	return "'" + replace(value, /'/g, "'\\''") + "'";
+}
+
+function parseKV(out, key) {
+	const kv = {};
+	let lines = split(out || '', '\n');
+	for (let raw in lines) {
+		let line = trim(raw);
+		if (line == (key || 'OK'))
+			kv._flag = true;
+		let m = match(line, /^([A-Za-z0-9_]+)=(.*)$/);
+		if (m)
+			kv[m[1]] = m[2];
+	}
+	return kv;
+}
+
+function coreUpdateState(def) {
+	if (!stat(def.statePath))
+		return 'idle';
+	const proc = popen('/usr/bin/flock -s -n -E 2 ' + shellQuote(def.lockPath) +
+		' /bin/cat ' + shellQuote(def.statePath), 'r');
+	if (!proc)
+		die('Unable to read core update state');
+	const state = trim(proc.read('all') || '');
+	const rc = proc.close();
+	if (rc == 2)
+		return 'running';
+	if (rc != 0)
+		die('Unable to read core update state');
+	return !state || state == 'running' ? 'failure' : state;
+}
+
+function startCoreTask(def, action, id, sha256) {
+	const args = ['/bin/sh', def.script, '--background', action];
+	if (id != null)
+		push(args, id);
+	if (sha256)
+		push(args, sha256);
+	const rc = system(args, 3000);
+	return { started: rc == 0, reason: rc == 2 ? 'busy' : rc ? 'error' : '' };
+}
+
+function clearUpload(dir) {
+	const names = lsdir(dir);
+	if (names == null)
+		return false;
+	for (let name in names) {
+		if (name != 'payload' && name != '.session')
+			return false;
+		if (lstat(dir + '/' + name)?.type != 'file')
+			return false;
+	}
+	for (let name in names)
+		unlink(dir + '/' + name);
+	return rmdir(dir);
+}
+
+function sweepUploads(root) {
+	const info = lstat(root);
+	if (info?.type != 'directory' || info.uid != 0 || info.mode != 0o700)
+		return;
+	const cutoff = time() - 600;
+	for (let name in (lsdir(root) || [])) {
+		if (!match(name, /^(ready\.)?[A-Za-z0-9]{6}$/))
+			continue;
+		const path = root + '/' + name;
+		const st = lstat(path);
+		if (st?.type != 'directory' || st.uid != 0 || st.mtime >= cutoff)
+			continue;
+		const handle = open(path, 'r');
+		if (handle) {
+			if (handle.lock('xn'))
+				clearUpload(path);
+			handle.close();
+		}
+	}
+}
+
+timer(60000, function() {
+	this.set(60000);
+	for (let name in [ 'tools', 'go' ])
+		sweepUploads(coreDefs[name].uploadRoot);
+});
+
+function prepareCoreUpload(def, request) {
+	mkdir(def.uploadRoot, 0o700);
+	const root = lstat(def.uploadRoot);
+	if (root?.type != 'directory' || root.uid != 0 || root.mode != 0o700)
+		return {};
+	const proc = popen('mktemp -d ' + shellQuote(def.uploadRoot + '/XXXXXX'), 'r');
+	if (!proc)
+		return {};
+	const dir = trim(proc.read('all') || '');
+	if (proc.close() !== 0 || !match(basename(dir), /^[A-Za-z0-9]{6}$/))
+		return {};
+	if (writefile(dir + '/.session', request.args.ubus_rpc_session || 'local') == null) {
+		clearUpload(dir);
+		return {};
+	}
+	return { token: basename(dir), path: dir + '/payload' };
+}
+
+function ownedUpload(def, request) {
+	const token = request.args.token;
+	if (!match(token || '', /^[A-Za-z0-9]{6}$/))
+		return null;
+	const path = def.uploadRoot + '/' + token;
+	if (lstat(path)?.type != 'directory' ||
+	    readfile(path + '/.session', 64) != (request.args.ubus_rpc_session || 'local'))
+		return null;
+	return path;
+}
+
+function getCoreUpdate(def) {
+	return {
+		state: coreUpdateState(def),
+		log: readfile(def.logPath, 131072) || ''
+	};
+}
+
+function startCoreUpdate(def, request) {
+	return startCoreTask(def, request.args.force ? 'force' : 'update');
+}
+
+function prepareUpload(def, request) {
+	return prepareCoreUpload(def, request);
+}
+
+function startCoreUpload(def, request) {
+	const dir = ownedUpload(def, request);
+	if (!dir)
+		return { started: false, reason: 'invalid_upload' };
+	const digest = lc(trim(request.args.sha256 || ''));
+	const sha256 = match(digest, /^(sha256:)?([0-9a-f]{64})$/);
+	if (digest && !sha256)
+		return { started: false, reason: 'invalid_sha256' };
+	const file = lstat(dir + '/payload');
+	if (file?.type != 'file' || file.size < 1 || file.size > maxUpload)
+		return { started: false, reason: 'invalid_upload' };
+	const ready = def.uploadRoot + '/ready.' + request.args.token;
+	if (lstat(ready) || !rename(dir, ready))
+		return { started: false, reason: 'error' };
+	unlink(ready + '/.session');
+	const result = startCoreTask(def, 'upload', request.args.token, sha256?.[2]);
+	if (!result.started)
+		clearUpload(ready);
+	return result;
+}
+
+function cancelUpload(def, request) {
+	const dir = ownedUpload(def, request);
+	return { cancelled: dir ? !!clearUpload(dir) : false };
+}
+
+/* ---------------- LuCI plugin self-update ---------------- */
+
+function runLuciScript(script, args) {
+	let cmd = script;
+	for (let a in (args || []))
+		cmd += ' ' + shellQuote(a);
+	const proc = popen(cmd, 'r');
+	if (!proc)
+		return { rc: 1, out: '' };
+	const out = proc.read('all') || '';
+	const rc = proc.close();
+	return { rc, out };
+}
+
+function luciVersion() {
+	const r = runLuciScript(luciUpdateScript, [ 'version' ]);
+	const kv = parseKV(r.out);
+	if (kv.ERROR || r.rc != 0)
+		return { ok: false, error: kv.ERROR || 'exec_failed', detail: kv.DETAIL || '' };
+	return { ok: true, version: kv.VERSION || '', pm: kv.PM || '' };
+}
+
+function luciCheck() {
+	const r = runLuciScript(luciUpdateScript, [ 'check' ]);
+	const kv = parseKV(r.out);
+	if (kv.ERROR || r.rc != 0)
+		return { ok: false, error: kv.ERROR || 'exec_failed', detail: kv.DETAIL || '' };
+	return {
+		ok: true,
+		version: kv.VERSION || '',
+		latest: kv.LATEST || '',
+		pm: kv.PM || '',
+		i18n: kv.I18N == '1'
+	};
+}
+
+function luciInstall(request) {
+	let action = request.args.action || 'install';
+	if (action != 'install' && action != 'reinstall')
+		return { ok: false, started: false, error: 'invalid_action' };
+	const current = trim(request.args.current || '');
+	if (!match(current, /^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-r?[0-9]+)?$/))
+		return { ok: false, started: false, error: 'invalid_version' };
+	const allow = request.args.allow_downgrade ? '1' : '0';
+	const r = runLuciScript(luciUpdateScript, [ action == 'reinstall' ? 'reinstall-bg' : 'install-bg', current, allow ]);
+	const kv = parseKV(r.out);
+	if (kv.ERROR || r.rc != 0)
+		return { ok: false, started: false, error: kv.ERROR || 'exec_failed', detail: kv.DETAIL || '', latest: kv.LATEST || '' };
+	return { ok: true, started: true };
+}
+
+function luciStatus() {
+	const r = runLuciScript(luciStatusScript, []);
+	const kv = parseKV(r.out, 'PENDING');
+	if (kv._flag && !kv.STATE)
+		return { state: 'running', ok: false };
+	if (kv.STATE == 'running')
+		return { state: 'running', ok: false };
+	if (kv.ERROR) {
+		if (kv.ERROR == 'worker_lost')
+			return { state: 'idle', ok: false };
+		return {
+			state: 'error',
+			ok: false,
+			error: kv.ERROR,
+			detail: kv.DETAIL || '',
+			latest: kv.LATEST || ''
+		};
+	}
+	if (kv._flag || (!kv.ERROR && r.rc == 0 && kv.VERSION != null)) {
+		return {
+			state: 'finished',
+			ok: true,
+			version: kv.VERSION || '',
+			latest: kv.LATEST || '',
+			pm: kv.PM || '',
+			i18n: kv.I18N == '1'
+		};
+	}
+	return { state: 'error', ok: false, error: 'exec_failed' };
+}
+
+/* ---------------- runtime logs and diagnostics ---------------- */
+
+function clampInt(v, dflt, lo, hi) {
+	let n = null;
+	try { n = int(v); } catch (e) { n = null; }
+	if (n == null || !(n >= lo)) n = dflt;
+	if (n < lo) n = lo;
+	if (n > hi) n = hi;
+	return n;
+}
+
+function runCmd(cmd) {
+	let proc = null;
+	try { proc = popen(cmd, 'r'); } catch (e) { return { rc: 127, out: '' }; }
+	if (proc == null)
+		return { rc: 127, out: '' };
+	let out = '';
+	try { out = proc.read('all') || ''; } catch (e) { out = ''; }
+	let rc = 1;
+	try { rc = proc.close(); } catch (e) { rc = 1; }
+	return { rc, out };
+}
+
+function runtimeLog(n) {
+	const r = runCmd('logread 2>/dev/null | grep -iE "amneziawg|awg0|awg-manage|awg-run" | grep -v "not a WLAN dev" | tail -n ' + n);
+	const text = trim(r.out || '');
+	return text ? text + '\n' : 'No AmneziaWG entries in the system log yet.\n';
+}
+
+function readLogFile(path) {
+	try { return readfile(path, 131072) || ''; } catch (e) { return ''; }
+}
+
+function updateLogs() {
+	let parts = [];
+	const defs = [
+		[ 'amneziawg-tools update', coreDefs.tools.logPath ],
+		[ 'amneziawg-go update', coreDefs.go.logPath ],
+		[ 'LuCI plugin update result', '/tmp/amneziawg-luci-update.result' ]
+	];
+	for (let d in defs) {
+		let text = readLogFile(d[1]);
+		text = text ? trim(text) : '';
+		push(parts, '== ' + d[0] + ' ==\n' + (text || '(no log yet)'));
+	}
+	return join('\n\n', parts) + '\n';
+}
+
+function serviceStatusText() {
+	let parts = [];
+	push(parts, '== awg-manage status ==');
+	const st = runCmd('/usr/sbin/awg-manage status 2>&1');
+	push(parts, trim(st.out || '') || '(no output)');
+	push(parts, '');
+	push(parts, '== awg show ==');
+	const show = runCmd('/usr/bin/awg show 2>&1');
+	push(parts, trim(show.out || '') || '(no output)');
+	push(parts, '');
+	push(parts, '== interfaces ==');
+	const ifc = runCmd('ip -o -4 addr show 2>/dev/null | grep -E "awg|amneziawg"');
+	push(parts, trim(ifc.out || '') || '(no AmneziaWG interfaces)');
+	return join('\n', parts) + '\n';
+}
+
+function getAmneziaLogs(request) {
+	const n = clampInt(request.args.lines, 200, 5, 500);
+	const scope = request.args.scope == null ? 'all' : '' + request.args.scope;
+	const out = {};
+	if (scope != 'status') {
+		out.logread = runtimeLog(n);
+		out.update_log = updateLogs();
+	}
+	if (scope != 'logs')
+		out.status = serviceStatusText();
+	return out;
+}
+
+function clearAmneziaLogs() {
+	let ok = true;
+	for (let p in [ coreDefs.tools.logPath, coreDefs.go.logPath ]) {
+		if (writefile(p, '') == null)
+			ok = false;
+	}
+	return { ok };
+}
+
+function diagAmneziaLogs() {
+	let t = '== amneziawg diag ==\n';
+	const ver = luciVersion();
+	t += 'plugin: ' + (ver.ok ? ver.version : 'unknown') + '\n';
+	t += 'time: ' + sprintf('%d', time()) + '\n\n';
+	t += '== awg-manage status ==\n';
+	const st = runCmd('/usr/sbin/awg-manage status 2>&1');
+	t += (trim(st.out || '') || '(no output)') + '\n\n';
+	t += '== runtime log ==\n' + runtimeLog(200) + '\n';
+	t += '== update logs ==\n' + updateLogs();
+	return { text: t };
+}
+
+return {
+	'luci.amneziawg_tools': {
+		getCoreUpdate: {
+			call: function() {
+				return getCoreUpdate(coreDefs.tools);
+			}
+		},
+		startCoreUpdate: {
+			args: { force: false },
+			call: function(request) {
+				return startCoreUpdate(coreDefs.tools, request);
+			}
+		},
+		prepareCoreUpload: { call: function(request) { return prepareUpload(coreDefs.tools, request); } },
+		startCoreUpload: {
+			args: { token: '', sha256: '' },
+			call: function(request) { return startCoreUpload(coreDefs.tools, request); }
+		},
+		cancelCoreUpload: {
+			args: { token: '' },
+			call: function(request) { return cancelUpload(coreDefs.tools, request); }
+		},
+		getGoUpdate: {
+			call: function() {
+				return getCoreUpdate(coreDefs.go);
+			}
+		},
+		startGoUpdate: {
+			args: { force: false },
+			call: function(request) {
+				return startCoreUpdate(coreDefs.go, request);
+			}
+		},
+		prepareGoUpload: { call: function(request) { return prepareUpload(coreDefs.go, request); } },
+		startGoUpload: {
+			args: { token: '', sha256: '' },
+			call: function(request) { return startCoreUpload(coreDefs.go, request); }
+		},
+		cancelGoUpload: {
+			args: { token: '' },
+			call: function(request) { return cancelUpload(coreDefs.go, request); }
+		},
+		getLuciVersion: { call: luciVersion },
+		checkLuciUpdate: { call: luciCheck },
+		startLuciUpdate: {
+			args: { action: 'install', current: '', allow_downgrade: false },
+			call: function(request) { return luciInstall(request); }
+		},
+		getLuciUpdateStatus: { call: luciStatus },
+		getLogs: {
+			args: { lines: 200, scope: 'all' },
+			call: function(request) { return getAmneziaLogs(request); }
+		},
+		clearLogs: { call: clearAmneziaLogs },
+		diag: { call: diagAmneziaLogs }
+	}
+};

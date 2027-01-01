@@ -1,6 +1,6 @@
 [package]
 name = "zora-geoip"
-version = "4.5.3"
+version = "4.5.4"
 edition = "2021"
 license = "MIT"
 description = "Pure-Rust seek-based ip2region v2/v3 .xdb IPv4/IPv6 GeoIP reader for Zora v4"

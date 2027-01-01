@@ -1,0 +1,1 @@
+udp sport 51820 counter return comment "AWG-VPN"

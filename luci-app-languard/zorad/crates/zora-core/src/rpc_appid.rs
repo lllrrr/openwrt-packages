@@ -1341,19 +1341,21 @@ impl ZoraDispatcher {
         let total_b: u64 = agg_apps.values().map(|r| r.b).sum();
         let total_u: u64 = agg_apps.values().map(|r| r.u).sum();
         let total_d: u64 = agg_apps.values().map(|r| r.d).sum();
+        let total_m: u64 = agg_apps.values().map(|r| r.m).sum();
 
-        // Apps summary array sorted desc by bytes (pruning zero-byte rows).
+        // Apps summary array sorted desc by bytes (pruning zero-activity rows).
         struct AppSummaryRow {
             name: String,
             bytes: u64,
             up_bytes: u64,
             dn_bytes: u64,
             q: [u64; 4],
+            mins: u64,
             low: u64,
         }
         let mut apps_rows: Vec<AppSummaryRow> = Vec::with_capacity(agg_apps.len());
         for (name, row) in agg_apps {
-            if row.b == 0 && row.u == 0 && row.d == 0 && row.dd == 0 && row.du == 0 && row.pd == 0 && row.pu == 0 {
+            if row.is_zero() {
                 continue;
             }
             let lw = if detail {
@@ -1367,6 +1369,7 @@ impl ZoraDispatcher {
                 up_bytes: row.u,
                 dn_bytes: row.d,
                 q: [row.dd, row.du, row.pd, row.pu],
+                mins: row.m,
                 low: lw,
             });
         }
@@ -1383,6 +1386,7 @@ impl ZoraDispatcher {
                 obj.insert("du_bytes".to_string(), Value::from(r.q[1]));
                 obj.insert("pd_bytes".to_string(), Value::from(r.q[2]));
                 obj.insert("pu_bytes".to_string(), Value::from(r.q[3]));
+                obj.insert("mins".to_string(), Value::from(r.mins));
                 if detail {
                     obj.insert("low".to_string(), Value::from(r.low));
                 }
@@ -1397,11 +1401,13 @@ impl ZoraDispatcher {
             up_bytes: u64,
             dn_bytes: u64,
             q: [u64; 4],
+            mins: u64,
         }
         enum PerAppItem {
             Slim {
                 ip: String,
                 bytes: u64,
+                mins: u64,
             },
             Detail {
                 ip: String,
@@ -1409,6 +1415,7 @@ impl ZoraDispatcher {
                 up_bytes: u64,
                 dn_bytes: u64,
                 q: [u64; 4],
+                mins: u64,
                 name: Option<String>,
                 mac: Option<String>,
                 ingress: &'static str,
@@ -1428,10 +1435,11 @@ impl ZoraDispatcher {
             }
             fn into_value(self) -> Value {
                 match self {
-                    Self::Slim { ip, bytes } => {
+                    Self::Slim { ip, bytes, mins } => {
                         let mut obj = Map::new();
                         obj.insert("ip".to_string(), Value::String(ip));
                         obj.insert("bytes".to_string(), Value::from(bytes));
+                        obj.insert("mins".to_string(), Value::from(mins));
                         Value::Object(obj)
                     }
                     Self::Detail {
@@ -1440,6 +1448,7 @@ impl ZoraDispatcher {
                         up_bytes,
                         dn_bytes,
                         q,
+                        mins,
                         name,
                         mac,
                         ingress,
@@ -1453,6 +1462,7 @@ impl ZoraDispatcher {
                         "du_bytes": q[1],
                         "pd_bytes": q[2],
                         "pu_bytes": q[3],
+                        "mins": mins,
                         "name": name,
                         "mac": mac,
                         "ingress": ingress,
@@ -1512,7 +1522,7 @@ impl ZoraDispatcher {
                 .or_else(|| d_vendor.map(str::to_string))
                 .or_else(|| d_mac.clone());
 
-            let (mut rb, mut rub, mut rdb) = (0u64, 0u64, 0u64);
+            let (mut rb, mut rub, mut rdb, mut rm) = (0u64, 0u64, 0u64, 0u64);
             let (mut rdd, mut rdu, mut rpd, mut rpu) = (0u64, 0u64, 0u64, 0u64);
             let mut inner_apps: Vec<DevInnerApp> = Vec::with_capacity(amap.len());
 
@@ -1523,6 +1533,7 @@ impl ZoraDispatcher {
                 rb = rb.saturating_add(row.b);
                 rub = rub.saturating_add(row.u);
                 rdb = rdb.saturating_add(row.d);
+                rm = rm.saturating_add(row.m);
                 rdd = rdd.saturating_add(row.dd);
                 rdu = rdu.saturating_add(row.du);
                 rpd = rpd.saturating_add(row.pd);
@@ -1534,6 +1545,7 @@ impl ZoraDispatcher {
                     up_bytes: row.u,
                     dn_bytes: row.d,
                     q: [row.dd, row.du, row.pd, row.pu],
+                    mins: row.m,
                 });
 
                 let ing_m_pa = detail.then(|| tunnel_ing.match_ip(&ip)).flatten();
@@ -1550,6 +1562,7 @@ impl ZoraDispatcher {
                         up_bytes: row.u,
                         dn_bytes: row.d,
                         q: [row.dd, row.du, row.pd, row.pu],
+                        mins: row.m,
                         name: pa_name,
                         mac: d_mac.clone(),
                         ingress: ing_m_pa.as_ref().map(|m| m.ingress).unwrap_or(""),
@@ -1559,6 +1572,7 @@ impl ZoraDispatcher {
                     PerAppItem::Slim {
                         ip: ip.clone(),
                         bytes: row.b,
+                        mins: row.m,
                     }
                 };
                 per_app_raw.entry(name).or_default().push(pa_item);
@@ -1580,6 +1594,7 @@ impl ZoraDispatcher {
                     obj.insert("name".to_string(), Value::String(a.name));
                     obj.insert("class".to_string(), Value::String(cls.to_string()));
                     obj.insert("bytes".to_string(), Value::from(a.bytes));
+                    obj.insert("mins".to_string(), Value::from(a.mins));
                     if detail {
                         obj.insert("up_bytes".to_string(), Value::from(a.up_bytes));
                         obj.insert("dn_bytes".to_string(), Value::from(a.dn_bytes));
@@ -1603,6 +1618,7 @@ impl ZoraDispatcher {
             dev_obj.insert("du_bytes".to_string(), Value::from(rdu));
             dev_obj.insert("pd_bytes".to_string(), Value::from(rpd));
             dev_obj.insert("pu_bytes".to_string(), Value::from(rpu));
+            dev_obj.insert("mins".to_string(), Value::from(rm));
             dev_obj.insert("apps".to_string(), Value::Array(inner_vals));
             dev_obj.insert(
                 "mac".to_string(),
@@ -1690,6 +1706,7 @@ impl ZoraDispatcher {
         out.insert("total_bytes".to_string(), Value::from(total_b));
         out.insert("total_up_bytes".to_string(), Value::from(total_u));
         out.insert("total_dn_bytes".to_string(), Value::from(total_d));
+        out.insert("total_mins".to_string(), Value::from(total_m));
         out.insert(
             "hourly_available".to_string(),
             Value::Bool(hourly_available),
@@ -4277,5 +4294,80 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&eroot);
+    }
+
+    #[tokio::test]
+    async fn test_rpc_appstats_exposes_conserved_active_minutes() {
+        let (root, state, tmp) = temp_dirs("appstats-mins");
+        let today = format_local_day(now_unix_secs() as i64);
+
+        // Device A: small-packet game (120 KB, 95 active mins!) + huge video download (500 MB, 12 mins)
+        // Device B: same game (40 KB, 30 active mins)
+        let ledger = json!({
+            "v": 2,
+            "day": today,
+            "days": {
+                today.clone(): {
+                    "devs": {
+                        "aa:bb:cc:dd:ee:01": { "ip": "192.168.1.101", "mac": "aa:bb:cc:dd:ee:01" },
+                        "aa:bb:cc:dd:ee:02": { "ip": "192.168.1.102", "mac": "aa:bb:cc:dd:ee:02" }
+                    },
+                    "hours": {
+                        "14": {
+                            "aa:bb:cc:dd:ee:01": {
+                                "HonorOfKings": [120_000, 40_000, 80_000, 80_000, 40_000, 0, 0, 50],
+                                "YouTube":      [500_000_000, 1_000_000, 499_000_000, 0, 0, 499_000_000, 1_000_000, 12]
+                            },
+                            "aa:bb:cc:dd:ee:02": {
+                                "HonorOfKings": [40_000, 15_000, 25_000, 25_000, 15_000, 0, 0, 30]
+                            }
+                        },
+                        "15": {
+                            "aa:bb:cc:dd:ee:01": {
+                                "HonorOfKings": [90_000, 30_000, 60_000, 60_000, 30_000, 0, 0, 45]
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        fs::write(
+            state.join("appstats.json"),
+            serde_json::to_string(&ledger).unwrap(),
+        )
+        .unwrap();
+
+        let disp = make_dispatcher(&state, &tmp).await;
+        let res = disp.rpc_appstats(&json!({"range": "today", "detail": true}));
+        assert_eq!(res["success"], json!(true));
+        // Total active device-minutes: (50 + 45) + 12 + 30 = 137
+        assert_eq!(res["total_mins"], json!(137));
+
+        let apps = res["apps"].as_array().unwrap();
+        let hok = apps.iter().find(|a| a["name"] == "HonorOfKings").unwrap();
+        let yt = apps.iter().find(|a| a["name"] == "YouTube").unwrap();
+        assert_eq!(hok["mins"], json!(125));
+        assert_eq!(yt["mins"], json!(12));
+
+        let devs = res["dev"].as_array().unwrap();
+        let dev_a = devs.iter().find(|d| d["ip"] == "192.168.1.101").unwrap();
+        let dev_b = devs.iter().find(|d| d["ip"] == "192.168.1.102").unwrap();
+        assert_eq!(dev_a["mins"], json!(107));
+        assert_eq!(dev_b["mins"], json!(30));
+
+        // Exact conservation: SUM(apps[].mins) === SUM(dev[].mins) === total_mins
+        let app_sum_m: u64 = apps.iter().map(|a| a["mins"].as_u64().unwrap()).sum();
+        let dev_sum_m: u64 = devs.iter().map(|d| d["mins"].as_u64().unwrap()).sum();
+        assert_eq!(app_sum_m, 137);
+        assert_eq!(dev_sum_m, 137);
+
+        // per_app also carries exact per-device mins
+        let hok_pa = res["per_app"]["HonorOfKings"].as_array().unwrap();
+        let pa_a = hok_pa.iter().find(|x| x["ip"] == "192.168.1.101").unwrap();
+        let pa_b = hok_pa.iter().find(|x| x["ip"] == "192.168.1.102").unwrap();
+        assert_eq!(pa_a["mins"], json!(95));
+        assert_eq!(pa_b["mins"], json!(30));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

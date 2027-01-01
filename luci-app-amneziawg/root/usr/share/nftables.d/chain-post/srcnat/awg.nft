@@ -1,0 +1,1 @@
+ip saddr 10.66.66.0/24 oifname "pppoe-wan" counter masquerade comment "AWG-VPN"

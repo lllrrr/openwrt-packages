@@ -79,6 +79,7 @@ impl ZoraDispatcher {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let pol_map = self.load_curfew_policies_map();
         let (leases, statics) = self.load_lease_and_static_maps();
         let now_u64 = now_ts.max(0) as u64;
         let mut out = Vec::new();
@@ -143,6 +144,10 @@ impl ZoraDispatcher {
                     crate::rpc_write_firewall::parse_group_app_block_mode_lenient(
                         obj.get("app_block_mode"),
                     );
+                let lan_isolate_mode =
+                    crate::rpc_write_firewall::parse_group_lan_isolate_mode_lenient(
+                        obj.get("lan_isolate_mode"),
+                    );
                 let auto_enroll_unknown = obj
                     .get("auto_enroll_unknown")
                     .and_then(Value::as_bool)
@@ -169,8 +174,68 @@ impl ZoraDispatcher {
                 };
 
                 let schedule_active = self.group_schedule_active_now(grp, &sched_rules, now_ts);
-                let soft_limit_active = self.group_soft_limit_active(grp, &sched_rules, now_ts);
-                let app_block_active = self.group_app_block_active(grp, &sched_rules, now_ts);
+                let schedule_block_active =
+                    self.group_schedule_block_active_now(grp, &sched_rules, now_ts);
+                let policy_block_active =
+                    self.group_policy_block_active_now(grp, &pol_map, &sched_rules, now_ts);
+                let eff_scope = self.group_effective_block_scope(grp, &sched_rules, now_ts);
+                let eff_soft_limit = self.group_effective_soft_limit(grp, &sched_rules, now_ts);
+                let eff_blocked_apps = self.group_effective_blocked_apps(grp, &sched_rules, now_ts);
+                let eff_lan_isolate = self.group_effective_lan_isolate(grp, &sched_rules, now_ts);
+                let soft_limit_active = eff_soft_limit.is_some();
+                let app_block_active = !eff_blocked_apps.is_empty();
+                let lan_isolate_active = eff_lan_isolate;
+                let block_mode =
+                    crate::rpc_write_firewall::parse_group_block_mode_lenient(obj.get("block_mode"));
+                let policy_ids =
+                    crate::schedule::parse_id_list_opt(obj.get("policy_ids")).unwrap_or_default();
+                let bound_policies: Vec<Value> = policy_ids
+                    .iter()
+                    .filter_map(|pid| {
+                        pol_map
+                            .get(pid)
+                            .map(|p| json!({ "id": pid, "name": p.name }))
+                    })
+                    .collect();
+                let mut sched_name_by_id: HashMap<u64, String> = HashMap::new();
+                for sr in &sched_rules {
+                    if let Some(sid) = sr.get("id").and_then(|v| v.as_u64()) {
+                        let nm = sr.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                        sched_name_by_id.insert(sid, nm);
+                    }
+                }
+                let snoozed_now = now_u64 < curfew_snooze_until;
+                let rules_pub: Vec<Value> = crate::schedule::parse_group_rules_lenient(obj.get("rules"))
+                    .into_iter()
+                    .filter(|r| !r.is_expired_at(now_ts))
+                    .map(|r| {
+                        let pol_name = pol_map.get(&r.policy_id).map(|p| p.name.clone()).unwrap_or_default();
+                        let pol_block = pol_map.get(&r.policy_id).is_some_and(|p| p.block);
+                        let sched_name = if r.when == "schedule" {
+                            sched_name_by_id.get(&r.schedule_id).cloned().unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+                        let active = !snoozed_now && r.is_active_at(&sched_rules, now_ts);
+                        let rem_min = if r.when == "timed" && r.until > now_u64 {
+                            (r.until - now_u64).div_ceil(60)
+                        } else {
+                            0
+                        };
+                        json!({
+                            "id": r.id,
+                            "policy_id": r.policy_id,
+                            "policy_name": pol_name,
+                            "policy_block": pol_block,
+                            "when": r.when,
+                            "schedule_id": r.schedule_id,
+                            "schedule_name": sched_name,
+                            "until": r.until,
+                            "remaining_min": rem_min,
+                            "active": active,
+                        })
+                    })
+                    .collect();
 
                 let mut item = Map::new();
                 if let Some(id) = obj.get("id").filter(|v| !v.is_null()) {
@@ -183,15 +248,27 @@ impl ZoraDispatcher {
                 item.insert("macs".to_string(), json!(macs));
                 item.insert("members".to_string(), Value::Array(members));
                 item.insert("count".to_string(), json!(count));
+                item.insert("rules".to_string(), Value::Array(rules_pub));
                 item.insert("schedules".to_string(), Value::Array(schedules));
+                item.insert("policy_ids".to_string(), json!(policy_ids));
+                item.insert("bound_policies".to_string(), Value::Array(bound_policies));
                 item.insert("policy".to_string(), policy);
                 item.insert("preset".to_string(), Value::String(preset.to_string()));
+                item.insert("block_mode".to_string(), Value::String(block_mode.to_string()));
+                item.insert(
+                    "policy_block_active".to_string(),
+                    Value::Bool(policy_block_active),
+                );
                 item.insert("allow_dests".to_string(), json!(allow_dests));
                 item.insert("soft_limit".to_string(), soft_limit.to_json());
                 item.insert("blocked_apps".to_string(), json!(blocked_apps));
                 item.insert(
                     "app_block_mode".to_string(),
                     Value::String(app_block_mode.to_string()),
+                );
+                item.insert(
+                    "lan_isolate_mode".to_string(),
+                    Value::String(lan_isolate_mode.to_string()),
                 );
                 item.insert(
                     "auto_enroll_unknown".to_string(),
@@ -212,12 +289,43 @@ impl ZoraDispatcher {
                 );
                 item.insert("schedule_active".to_string(), Value::Bool(schedule_active));
                 item.insert(
+                    "schedule_block_active".to_string(),
+                    Value::Bool(schedule_block_active),
+                );
+                item.insert(
+                    "effective_block_scope".to_string(),
+                    Value::String(eff_scope.to_string()),
+                );
+                item.insert(
+                    "effective_soft_limit".to_string(),
+                    match eff_soft_limit {
+                        Some((up, down, ct)) => json!({
+                            "up_mbps": up,
+                            "down_mbps": down,
+                            "ct_limit": ct,
+                        }),
+                        None => Value::Null,
+                    },
+                );
+                item.insert(
+                    "effective_blocked_apps".to_string(),
+                    json!(eff_blocked_apps),
+                );
+                item.insert(
+                    "effective_lan_isolate".to_string(),
+                    Value::Bool(eff_lan_isolate),
+                );
+                item.insert(
                     "soft_limit_active".to_string(),
                     Value::Bool(soft_limit_active),
                 );
                 item.insert(
                     "app_block_active".to_string(),
                     Value::Bool(app_block_active),
+                );
+                item.insert(
+                    "lan_isolate_active".to_string(),
+                    Value::Bool(lan_isolate_active),
                 );
                 out.push(Value::Object(item));
             }
@@ -231,8 +339,22 @@ impl ZoraDispatcher {
     }
 
     // =========================================================================
-    // 2. schedlist
+    // 2. policylist + schedlist
     // =========================================================================
+    pub(crate) fn rpc_policylist(&self) -> Value {
+        let doc = crate::write_util::read_json_object_fresh(&self.state_path("curfew_policies.json"));
+        let raw_policies = doc
+            .get("policies")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        json!({
+            "success": true,
+            "running": true,
+            "policies": self.build_curfew_public_policies(&raw_policies),
+        })
+    }
+
     pub(crate) fn rpc_schedlist(&self) -> Value {
         self.build_schedlist_at(now_unix_secs() as i64)
     }
@@ -246,6 +368,7 @@ impl ZoraDispatcher {
             .load_object_or_empty(&self.state_path("groups.json"));
 
         let mut bound_by_sid: HashMap<String, Vec<String>> = HashMap::new();
+        let pol_map = self.load_curfew_policies_map();
         if let Some(groups) = groups_doc.get("groups").and_then(Value::as_array) {
             for grp in groups {
                 let Some(obj) = grp.as_object() else {
@@ -257,6 +380,14 @@ impl ZoraDispatcher {
                     .unwrap_or("")
                     .to_string();
                 let mut seen_s = HashSet::new();
+                for rule in crate::schedule::parse_group_rules_lenient(grp.get("rules")) {
+                    if rule.when == "schedule" && rule.schedule_id > 0 {
+                        let k = rule.schedule_id.to_string();
+                        if seen_s.insert(k.clone()) && !gname.is_empty() {
+                            bound_by_sid.entry(k).or_default().push(gname.clone());
+                        }
+                    }
+                }
                 if let Some(sids) = obj.get("schedules").and_then(Value::as_array) {
                     for sid in sids {
                         let Some(k) = norm_sched_id_key(sid) else {
@@ -312,6 +443,18 @@ impl ZoraDispatcher {
                 item.insert("active".to_string(), Value::Bool(active));
                 item.insert("is_template".to_string(), Value::Bool(is_template));
                 item.insert("bound_groups".to_string(), json!(bound_groups));
+                let pids = crate::schedule::parse_id_list_opt(rule.get("policy_ids"))
+                    .unwrap_or_default();
+                let pnames: Vec<String> = pids
+                    .iter()
+                    .filter_map(|pid| pol_map.get(pid).map(|p| p.name.clone()))
+                    .collect();
+                item.insert("policy_ids".to_string(), json!(pids));
+                item.insert("policy_names".to_string(), json!(pnames));
+                item.insert(
+                    "actions".to_string(),
+                    crate::schedule::parse_schedule_actions_lenient(rule.get("actions")).to_json(),
+                );
                 insert_sched_mode_fields(&mut item, rule, now_ts);
                 out.push(Value::Object(item));
             }
@@ -533,10 +676,20 @@ impl ZoraDispatcher {
                 let max_len = val_u64_opt(obj.get("max_len"))
                     .or(cfg_max_len)
                     .unwrap_or(512);
+                let dscp = obj
+                    .get("dscp")
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| matches!(s.as_str(), "ef" | "cs4" | "af41" | "cs0" | "cs1"))
+                    .unwrap_or_else(|| "ef".to_string());
                 let raw_ep = obj
                     .get("extra_ports")
                     .filter(|v| !v.is_null())
-                    .or_else(|| cfg.get("extra_ports").filter(|v| !v.is_null()));
+                    .or_else(|| {
+                        (dscp == "ef")
+                            .then(|| cfg.get("extra_ports").filter(|v| !v.is_null()))
+                            .flatten()
+                    });
                 let ep_str = format_game_extra_ports(raw_ep);
 
                 let mut item = Map::new();
@@ -545,6 +698,15 @@ impl ZoraDispatcher {
                 }
                 if let Some(name) = obj.get("name").filter(|v| !v.is_null()) {
                     item.insert("name".to_string(), name.clone());
+                }
+                item.insert("dscp".to_string(), Value::String(dscp));
+                if let Some(note) = obj
+                    .get("note")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    item.insert("note".to_string(), Value::String(note.to_string()));
                 }
                 item.insert("mode".to_string(), Value::String(mode.to_string()));
                 item.insert("max_len".to_string(), json!(max_len));
@@ -3554,7 +3716,7 @@ mod tests {
                 "interval": 15,
                 "devices": [
                     { "ip": "192.168.1.50", "name": "PS5", "mode": "both", "max_len": 400 },
-                    { "ip": "192.168.1.51", "name": "PC", "mode": "and", "extra_ports": "udp/3074" }
+                    { "ip": "192.168.1.51", "name": "PC", "dscp": "CS4", "note": "Moonlight", "mode": "and", "extra_ports": "udp/3074" }
                 ]
             })
             .to_string(),
@@ -3571,21 +3733,27 @@ mod tests {
 
         let devs = res["devices"].as_array().unwrap();
         assert_eq!(devs.len(), 2);
+        assert_eq!(devs[0]["dscp"], "ef");
+        assert!(devs[0].get("note").is_none());
         assert_eq!(devs[0]["mode"], "or");
         assert_eq!(devs[0]["max_len"], 400);
         assert_eq!(devs[0]["extra_ports"], "3074, 27015-27030");
+        assert_eq!(devs[1]["dscp"], "cs4");
+        assert_eq!(devs[1]["note"], "Moonlight");
         assert_eq!(devs[1]["mode"], "and");
         assert_eq!(devs[1]["max_len"], 512);
         assert_eq!(devs[1]["extra_ports"], "udp/3074");
 
-        // Verify nft hit parser directly
+        // Verify nft hit parser directly (including multi-tier game:{dscp}:... comments)
         let nft_sample = "\
             \tip saddr 192.168.1.50 udp length <= 400 counter packets 12 bytes 3000 ip dscp set cs5 comment \"game:192.168.1.50\"\n\
             \tip saddr 192.168.1.50 udp dport 3074 counter packets 8 bytes 1600 ip dscp set cs5 comment \"game:192.168.1.50\"\n\
-            \tip saddr 192.168.1.51 counter packets 5 bytes 500 ip dscp set ef comment \"game:pc\"\n";
+            \tip saddr 192.168.1.51 counter packets 5 bytes 500 ip dscp set ef comment \"game:pc\"\n\
+            \tip saddr 192.168.1.51 udp dport 47984-48010 ip dscp set cs4 counter packets 9 bytes 900 comment \"game:cs4:udp-ports:192.168.1.51\"\n";
         let hits = parse_gameqos_nft_hits(nft_sample);
         assert_eq!(hits.get("192.168.1.50"), Some(&20));
         assert_eq!(hits.get("pc"), Some(&5));
+        assert_eq!(hits.get("cs4:udp-ports:192.168.1.51"), Some(&9));
     }
 
     #[tokio::test]

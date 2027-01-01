@@ -9,6 +9,100 @@
 
 var esc = S.esc, pad2 = S.pad2, asArr = S.asArr, safeCall = S.safeCall, fmtTime = S.fmtTime, toast = S.toast, CLOSE_SVG = S.CLOSE_SVG, L = S.L, fmtNum = S.fmtNum, fmtRemaining = S.fmtRemaining, gEl = S.gEl, gVal = S.gVal, gTrim = S.gTrim, onClick = S.onClick, emptyBox = S.emptyBox, actBtn = S.actBtn, switchBtn = S.switchBtn, checkPill = S.checkPill, numField = S.numField, toggleRow = S.toggleRow, secCard = S.secCard, runBtn = S.runBtn, bindSwitch = S.bindSwitch, zConfirm = S.zConfirm, formatGeoHtml = S.formatGeoHtml;
 
+var APP_CAT_LABELS = {
+	game: ['游戏', 'Games'], social: ['社交', 'Social'], video: ['影音', 'Video'],
+	music: ['音乐', 'Music'], live: ['直播', 'Live'], shop: ['购物', 'Shopping'],
+	shopping: ['购物', 'Shopping'], ai: ['AI', 'AI'], dev: ['开发', 'Dev'],
+	cloud: ['云服务', 'Cloud'], work: ['办公', 'Work'], news: ['资讯', 'News'],
+	finance: ['金融', 'Finance'], download: ['下载', 'Downloads'], tool: ['工具', 'Tools'],
+	system: ['系统', 'System'], proxy: ['代理', 'Proxy'], media: ['媒体', 'Media']
+};
+var PRESET_GROUP_DEFS = [
+	{ key: 'game',     id: 'preset:game',     zh: '游戏',   en: 'Games' },
+	{ key: 'video',    id: 'preset:video',    zh: '影音',   en: 'Video' },
+	{ key: 'social',   id: 'preset:social',   zh: '社交',   en: 'Social' },
+	{ key: 'music',    id: 'preset:music',    zh: '音乐',   en: 'Music' },
+	{ key: 'shopping', id: 'preset:shopping', zh: '购物',   en: 'Shopping' },
+	{ key: 'work',     id: 'preset:work',     zh: '办公',   en: 'Work' },
+	{ key: 'ai',       id: 'preset:ai',       zh: 'AI',     en: 'AI' },
+	{ key: 'cloud',    id: 'preset:cloud',    zh: '云服务', en: 'Cloud' },
+	{ key: 'dev',      id: 'preset:dev',      zh: '开发',   en: 'Dev' }
+];
+var PRESET_DEF_BY_KEY = (function() {
+	var m = Object.create(null);
+	PRESET_GROUP_DEFS.forEach(function(d) { m[d.key] = d; });
+	m.shop = m.shopping;
+	return m;
+})();
+var COMBO_SEARCH_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+var COMBO_CHEVRON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+var COMBO_CHECK_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+
+function fmtAppCat(cat) {
+	var k = String(cat || '').trim().toLowerCase();
+	var pair = APP_CAT_LABELS[k];
+	return pair ? L(pair[0], pair[1]) : (k ? (k.charAt(0).toUpperCase() + k.slice(1)) : '');
+}
+function resolvePresetGroups(rawPresets, catalog, apps) {
+	if (Array.isArray(rawPresets) && rawPresets.length) {
+		return rawPresets.map(function(pg) {
+			var rawId = String((pg && pg.id) || '').trim();
+			var key = String((pg && (pg.key || pg.category || pg.class)) || rawId.replace(/^preset:/, '')).trim().toLowerCase();
+			var def = PRESET_DEF_BY_KEY[key] || null;
+			var id = rawId || ('preset:' + (def ? def.key : key));
+			var zh = (pg && (pg.name_zh || pg.zh)) || (def ? def.zh : (pg && pg.name) || key);
+			var en = (pg && (pg.name_en || pg.en)) || (def ? def.en : (pg && pg.name) || key);
+			return {
+				id: id,
+				key: def ? def.key : key,
+				zh: String(zh || ''),
+				en: String(en || ''),
+				name: L(zh, en),
+				apps: asArr(pg && pg.apps).map(function(a) { return String(a || '').trim(); }).filter(Boolean)
+			};
+		}).filter(function(pg) { return !!pg.id; });
+	}
+	var buckets = Object.create(null);
+	var seenByKey = Object.create(null);
+	PRESET_GROUP_DEFS.forEach(function(d) { buckets[d.key] = []; seenByKey[d.key] = Object.create(null); });
+	var pushApp = function(name, cls) {
+		var nm = String(name || '').trim();
+		if (!nm) return;
+		var def = PRESET_DEF_BY_KEY[String(cls || '').trim().toLowerCase()];
+		if (!def) return;
+		var lk = nm.toLowerCase();
+		if (seenByKey[def.key][lk]) return;
+		seenByKey[def.key][lk] = true;
+		buckets[def.key].push(nm);
+	};
+	asArr(catalog).forEach(function(it) { if (it && typeof it === 'object') pushApp(it.name, it.class); });
+	asArr(apps).forEach(function(it) { if (it && typeof it === 'object') pushApp(it.name, it.class); });
+	var nonEmpty = PRESET_GROUP_DEFS.filter(function(d) { return buckets[d.key].length > 0; });
+	var src = nonEmpty.length ? nonEmpty : PRESET_GROUP_DEFS;
+	return src.map(function(d) {
+		return { id: d.id, key: d.key, zh: d.zh, en: d.en, name: L(d.zh, d.en), apps: buckets[d.key] };
+	});
+}
+function buildAppCatalogItems(catalog, apps) {
+	var seen = Object.create(null), out = [];
+	var addItem = function(name, cls) {
+		var nm = String(name || '').trim();
+		if (!nm) return;
+		var k = nm.toLowerCase();
+		if (seen[k]) return;
+		seen[k] = true;
+		out.push({ name: nm, cls: String(cls || '').trim().toLowerCase() });
+	};
+	asArr(apps).slice().sort(function(x, y) {
+		return ((y.curated ? 2 : (y.custom ? 1 : 0)) - (x.curated ? 2 : (x.custom ? 1 : 0))) || ((Number(y.bytes) || 0) - (Number(x.bytes) || 0));
+	}).forEach(function(a) { if (a && (a.name || a.app)) addItem(a.name || a.app, a.class); });
+	asArr(catalog).forEach(function(it) {
+		if (typeof it === 'string') addItem(it, '');
+		else if (it && it.name) addItem(it.name, it.class);
+	});
+	return out;
+}
+
 return baseclass.extend({
 	/* ======================================================================
 	   SECTION 2: GUARD (AUTO-BAN, TRUSTED PROXIES, IP BLACKLIST, DOMAINS, SCHED)
@@ -21,13 +115,21 @@ return baseclass.extend({
 		Promise.all([
 			safeCall(zrpc.callAutoGet()), safeCall(zrpc.callProxyList()), safeCall(zrpc.callIpList('500', this.guardIpCat)),
 			safeCall(zrpc.callDomainList(this.guardDomQuery || '')), safeCall(zrpc.callSchedList()), safeCall(zrpc.callList('0')),
-			safeCall(zrpc.callKnownList()), safeCall(zrpc.callAdguardStatus ? zrpc.callAdguardStatus() : Promise.resolve({}))
+			safeCall(zrpc.callKnownList()), safeCall(zrpc.callAdguardStatus ? zrpc.callAdguardStatus() : Promise.resolve({})),
+			safeCall(zrpc.callAppQuotaList ? zrpc.callAppQuotaList() : Promise.resolve({})),
+			safeCall(zrpc.callGroupList ? zrpc.callGroupList() : Promise.resolve({})),
+			safeCall(zrpc.callPolicyList ? zrpc.callPolicyList() : Promise.resolve({})),
+			safeCall(zrpc.callAppList ? zrpc.callAppList() : Promise.resolve({}))
 		]).then(function(res) {
 			if (self.section !== 'guard') return;
 			self.guardData = {
 				auto: res[0] || {}, proxies: (res[1] && res[1].proxies) || [], ipsRes: res[2] || {},
 				domainsRes: res[3] || {}, scheds: (res[4] && res[4].rules) || [], devices: (res[5] && res[5].devices) || [],
-				knownRes: res[6] || {}, adguard: res[7] || {}
+				knownRes: res[6] || {}, adguard: res[7] || {},
+				quotasRes: res[8] || {}, groups: (res[9] && res[9].groups) || [],
+				policies: (res[10] && res[10].policies) || [],
+				apps: (res[11] && Array.isArray(res[11].apps)) ? res[11].apps : [],
+				appGroups: (res[8] && Array.isArray(res[8].app_groups)) ? res[8].app_groups : []
 			};
 			self.cache.devices = self.guardData.devices;
 			self.paintPreservingScroll(silent, function() { self.paintGuard(); });
@@ -38,7 +140,19 @@ return baseclass.extend({
 		var self = this, g = this.guardData || {}, a = g.auto || {}, proxies = g.proxies || [];
 		var ips = (g.ipsRes && g.ipsRes.ips) || [], ipTotal = (g.ipsRes && g.ipsRes.count) || ips.length;
 		var domRes = g.domainsRes || {}, domains = domRes.items || domRes.domains || [], domAllow = domRes.allow || [];
-		var scheds = g.scheds || [], devs = g.devices || [], knownRes = g.knownRes || {};
+		var scheds = g.scheds || [], policies = g.policies || [], devs = g.devices || [], knownRes = g.knownRes || {};
+		var crTab = this.guardCrTab || 'policies';
+		var quotasRes = g.quotasRes || {}, groups = asArr(g.groups);
+		var presetGroups = resolvePresetGroups(quotasRes.preset_groups, quotasRes.app_catalog, g.apps);
+		var customAppGroups = asArr(quotasRes.app_groups);
+		var groupMetaById = Object.create(null);
+		presetGroups.forEach(function(pg) { groupMetaById[pg.id] = { id: pg.id, isPreset: true, name: pg.name, count: pg.apps.length, apps: pg.apps }; });
+		customAppGroups.forEach(function(ag) {
+			if (!ag || !ag.id) return;
+			var nm = zrpc.stripEmoji(ag.name) || ag.name || ag.id;
+			var members = asArr(ag.apps).filter(Boolean);
+			groupMetaById[String(ag.id)] = { id: String(ag.id), isPreset: false, name: nm, count: members.length, apps: members };
+		});
 		var blockedDevs = devs.filter(function(d) { return !!d.blocked; }).sort(function(x, y) { return String(x.host || x.mac || '').localeCompare(String(y.host || y.mac || '')); });
 		var pendingMap = {}, pendingDevs = [];
 		asArr(knownRes.pending).concat(devs.filter(function(d) { return d && d.is_new; })).forEach(function(p) {
@@ -149,10 +263,142 @@ return baseclass.extend({
 				actBtn(L('管理规则订阅 →', 'Feeds →'), 'btn-ghost is-xs', { id: 'zora-g-ip-goto-feeds' }) + '</div>' +
 			'<div class="zora-scroll-table" id="zora-g-ip-list">' + self.renderIpRowsHtml(ips, '') + '</div>';
 
-		/* Card 4: Reusable Block Schedules (Weekly / Monthly / One-time) */
-		var schedBody =
+		/* Card 4: Curfew Rules = Reusable Policies (Pool A) + Scheduled Windows (Pool B) */
+		var renderPolicyTags = function(p) {
+			var tags = [];
+			if (p.block) {
+				var bLbl = p.block_scope === 'full_isolate' ? zi18n.t('gc.scope_short_full') : (p.block_scope === 'infra_only' ? zi18n.t('gc.scope_short_infra') : zi18n.t('gc.scope_short_wan'));
+				var bCls = p.block_scope === 'full_isolate' ? 'is-isolate' : (p.block_scope === 'infra_only' ? 'is-infra' : 'is-wan');
+				tags.push('<span class="zora-gc-ind ' + bCls + '">' + esc(bLbl) + '</span>');
+			}
+			if (p.lan_isolate) tags.push('<span class="zora-gc-ind is-lan-iso">' + esc(zi18n.t('gc.lan_iso_badge')) + '</span>');
+			if (p.soft_limit && (Number(p.soft_limit.down_mbps) > 0 || Number(p.soft_limit.up_mbps) > 0 || Number(p.soft_limit.ct_limit) > 0)) {
+				var dm = Number(p.soft_limit.down_mbps) || 0;
+				tags.push('<span class="zora-gc-ind is-cap">' + esc(dm > 0 ? zi18n.t('gc.cap_badge', { down: dm }) : L('限速', 'Cap')) + '</span>');
+			}
+			var gArr = asArr(p.blocked_app_groups).filter(Boolean), aArr = asArr(p.blocked_apps).filter(Boolean);
+			if (gArr.length || aArr.length) {
+				var gNames = gArr.map(function(gid) { return (groupMetaById[gid] && groupMetaById[gid].name) || gid; });
+				var tipParts = [];
+				if (gNames.length) tipParts.push(L('应用组: ', 'Groups: ') + gNames.join(', '));
+				if (aArr.length) tipParts.push(L('应用: ', 'Apps: ') + aArr.join(', '));
+				var badgeTxt = (gArr.length && aArr.length)
+					? L('封禁 ' + gArr.length + ' 组 · ' + aArr.length + ' 应用', 'Block ' + gArr.length + ' grp · ' + aArr.length + ' app' + (aArr.length > 1 ? 's' : ''))
+					: (gArr.length
+						? L('封禁 ' + gArr.length + ' 组', 'Block ' + gArr.length + ' grp' + (gArr.length > 1 ? 's' : ''))
+						: L('封禁 ' + aArr.length + ' 应用', 'Block ' + aArr.length + ' app' + (aArr.length > 1 ? 's' : '')));
+				tags.push('<span class="zora-gc-ind is-apps" title="' + esc(tipParts.join(' · ')) + '">' + esc(badgeTxt) + '</span>');
+			}
+			if (Array.isArray(p.ports) && p.ports.length) {
+				tags.push('<span class="zora-gc-ind is-muted">' + esc(L('封 ' + p.ports.length + ' 端口', p.ports.length + ' Ports')) + '</span>');
+			}
+			return tags.join('');
+		};
+		var policiesPanelHtml =
+			'<div class="zora-pol-form">' +
+				'<input type="text" class="zora-input" id="zora-g-pol-name" placeholder="' + esc(zi18n.t('gc.pol_name_ph')) + '">' +
+				'<div class="zora-gd-presets" id="zora-g-pol-presets">' +
+					'<button type="button" class="micro-pill zora-gd-preset-pill" data-pol-preset="kids">' + esc(zi18n.t('gc.preset_kids')) + '</button>' +
+					'<button type="button" class="micro-pill zora-gd-preset-pill" data-pol-preset="iot">' + esc(zi18n.t('gc.preset_iot')) + '</button>' +
+					'<button type="button" class="micro-pill zora-gd-preset-pill" data-pol-preset="guest">' + esc(zi18n.t('gc.preset_guest')) + '</button>' +
+					'<button type="button" class="micro-pill zora-gd-preset-pill" data-pol-preset="isolate">' + esc(zi18n.t('gc.preset_isolate')) + '</button>' +
+				'</div>' +
+				'<div class="zora-sch-act-box">' +
+					'<div class="zora-sch-act-row">' +
+						'<label class="zora-sch-act-chk"><input type="checkbox" id="zora-g-pol-block" checked><span>' + esc(zi18n.t('gc.act_block')) + '</span></label>' +
+						'<select class="zora-select zora-sch-act-sel" id="zora-g-pol-scope">' +
+							'<option value="wan_only">' + esc(zi18n.t('gc.scope_short_wan')) + '</option>' +
+							'<option value="infra_only">' + esc(zi18n.t('gc.scope_short_infra')) + '</option>' +
+							'<option value="full_isolate">' + esc(zi18n.t('gc.scope_short_full')) + '</option>' +
+						'</select>' +
+						'<select class="zora-select zora-sch-act-sel" id="zora-g-pol-action" style="min-width:108px;">' +
+							'<option value="reject">Reject</option>' +
+							'<option value="drop">Drop</option>' +
+						'</select>' +
+					'</div>' +
+					'<details class="zora-ep-ref" id="zora-g-pol-adv">' +
+						'<summary class="zora-ep-ref-sum">' + esc(L('高级阻断选项（放行目标 / 基础协议 / 本机端口）', 'Advanced Block Options (allowlist / DHCP / DNS / local ports)')) + '</summary>' +
+						'<div class="zora-ep-ref-body" style="display:flex;flex-direction:column;gap:8px;padding-top:8px;">' +
+							'<input type="text" class="zora-input mono" id="zora-g-pol-dests" placeholder="' + esc(zi18n.t('gc.allow_dests_ph')) + '">' +
+							'<div class="zora-chip-toggles">' +
+								'<label class="zora-check-pill is-on"><input type="checkbox" id="zora-g-pol-dhcp" checked><span>DHCP/NDP</span></label>' +
+								'<label class="zora-check-pill is-on"><input type="checkbox" id="zora-g-pol-dns" checked><span>DNS (53)</span></label>' +
+								'<label class="zora-check-pill is-on"><input type="checkbox" id="zora-g-pol-ping" checked><span>Ping</span></label>' +
+								'<label class="zora-check-pill is-on"><input type="checkbox" id="zora-g-pol-lanfwd" checked><span>' + esc(L('LAN 转发', 'LAN Fwd')) + '</span></label>' +
+							'</div>' +
+							'<input type="text" class="zora-input mono" id="zora-g-pol-lports" placeholder="' + esc(L('仅留基础时放行的本机端口，如 8123, 1883', 'Allowed local ports for Infra Only, e.g. 8123, 1883')) + '">' +
+						'</div>' +
+					'</details>' +
+					'<div class="zora-sch-act-row">' +
+						'<label class="zora-sch-act-chk"><input type="checkbox" id="zora-g-pol-laniso"><span>' + esc(zi18n.t('gc.act_lan_iso')) + '</span></label>' +
+					'</div>' +
+					'<div class="zora-sch-act-row">' +
+						'<label class="zora-sch-act-chk"><input type="checkbox" id="zora-g-pol-limit"><span>' + esc(zi18n.t('gc.act_limit')) + '</span></label>' +
+						'<div class="zora-sch-act-sub" id="zora-g-pol-limit-wrap" hidden>' +
+							'<div class="zora-pol-lim-grid">' +
+								'<input type="number" class="zora-input zora-sch-num" id="zora-g-pol-down" min="0" step="0.5" placeholder="' + esc(zi18n.t('gc.down_mbps')) + '">' +
+								'<input type="number" class="zora-input zora-sch-num" id="zora-g-pol-up" min="0" step="0.5" placeholder="' + esc(zi18n.t('gc.up_mbps')) + '">' +
+								'<input type="number" class="zora-input zora-sch-num" id="zora-g-pol-ct" min="0" step="10" placeholder="' + esc(L('连接上限', 'Conn Cap')) + '">' +
+							'</div>' +
+						'</div>' +
+					'</div>' +
+					'<div class="zora-sch-act-row is-top">' +
+						'<label class="zora-sch-act-chk"><input type="checkbox" id="zora-g-pol-apps"><span>' + esc(zi18n.t('gc.act_apps')) + '</span></label>' +
+						'<div class="zora-sch-act-sub" id="zora-g-pol-apps-wrap" hidden>' +
+							'<div class="zora-pol-app-picker">' +
+								'<div class="zora-pol-port-chips" id="zora-g-pol-app-selected"></div>' +
+								'<div class="zora-app-combo" id="zora-g-pol-app-combo">' +
+									'<div class="zora-app-combo-trigger">' +
+										'<span class="zora-app-combo-ico" aria-hidden="true">' + COMBO_SEARCH_SVG + '</span>' +
+										'<input type="text" class="zora-bare-input zora-app-combo-input" id="zora-g-pol-app-search" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="zora-g-pol-app-menu" placeholder="' + esc(L('选择应用组或搜索应用…', 'Select app groups or search apps…')) + '" autocomplete="off">' +
+										'<button type="button" class="zora-app-combo-toggle" id="zora-g-pol-app-toggle" aria-label="' + esc(L('展开应用列表', 'Toggle app list')) + '" tabindex="-1">' + COMBO_CHEVRON_SVG + '</button>' +
+									'</div>' +
+									'<div class="zora-app-combo-menu" id="zora-g-pol-app-menu" role="listbox" aria-multiselectable="true" hidden></div>' +
+								'</div>' +
+							'</div>' +
+						'</div>' +
+					'</div>' +
+					'<div class="zora-sch-act-row is-top">' +
+						'<label class="zora-sch-act-chk"><input type="checkbox" id="zora-g-pol-ports"><span>' + esc(zi18n.t('gc.pol_ports_sec')) + '</span></label>' +
+						'<div class="zora-sch-act-sub" id="zora-g-pol-ports-wrap" hidden style="flex-direction:column;align-items:stretch;">' +
+							'<div class="zora-pol-port-add">' +
+								'<input type="text" class="zora-input mono" id="zora-g-pol-p-port" placeholder="8080 / 8000-8080">' +
+								'<select class="zora-select" id="zora-g-pol-p-proto"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">' + esc(L('全部', 'Both')) + '</option></select>' +
+								'<select class="zora-select" id="zora-g-pol-p-dir"><option value="forward">' + esc(zi18n.t('gc.port_dir_badge_fwd')) + '</option><option value="input">' + esc(zi18n.t('gc.port_dir_badge_in')) + '</option><option value="both">' + esc(zi18n.t('gc.port_dir_badge_both')) + '</option></select>' +
+								'<button type="button" class="btn-ghost zora-pol-padd-btn" id="zora-g-pol-p-add" aria-label="' + esc(L('添加端口', 'Add port')) + '" title="' + esc(L('添加端口', 'Add port')) + '"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>' +
+							'</div>' +
+							'<div class="zora-pol-port-chips" id="zora-g-pol-p-chips"></div>' +
+						'</div>' +
+					'</div>' +
+				'</div>' +
+				'<div class="zora-sch-footer">' +
+					'<div class="zora-sch-actions">' +
+						'<button type="button" class="btn-ghost" id="zora-g-pol-cancel" hidden>' + esc(L('取消', 'Cancel')) + '</button>' +
+						'<button type="button" class="btn-tactile is-primary" id="zora-g-pol-save">' + esc(zi18n.t('gc.pol_add_btn')) + '</button>' +
+					'</div>' +
+				'</div>' +
+			'</div><div class="zora-divider"></div>' +
+			'<div><div class="zora-field-label">' + esc(L('已创建管控策略', 'Saved Policies')) + ' (' + policies.length + ')</div><div class="zora-list-stack" style="margin-top:8px;">' +
+				(policies.length ? policies.map(function(p) {
+					var bg = asArr(p.bound_groups).filter(Boolean), bs = asArr(p.bound_schedules).filter(Boolean);
+					var bindTxt = [];
+					if (bg.length) bindTxt.push(L('分组: ', 'Groups: ') + bg.join(', '));
+					if (bs.length) bindTxt.push(L('定时: ', 'Sched: ') + bs.join(', '));
+					var bindH = bindTxt.length ? dom.badge(bindTxt.join(' · ')) : '<span class="zora-muted-note">' + esc(L('未绑定', 'Unbound')) + '</span>';
+					return toggleRow(
+						esc(p.name || ('#' + p.id)),
+						'<span class="zora-sch-act-tags">' + renderPolicyTags(p) + '</span> ' + bindH,
+						'<div class="zora-btn-row">' +
+							actBtn(L('编辑', 'Edit'), 'btn-ghost', { 'data-edit-pol': p.id }) +
+							actBtn(L('删除', 'Delete'), 'btn-ghost is-danger-txt', { 'data-del-pol': p.id }) + '</div>',
+						{ rawTitle: true, rawDesc: true, rowAttrs: 'data-pol-row="' + esc(p.id) + '"' }
+					);
+				}).join('') : '<div class="zora-muted-note">' + esc(zi18n.t('gc.pol_empty')) + '</div>') +
+			'</div></div>';
+
+		var schedPanelHtml =
 			'<div class="zora-sch-form">' +
-				'<input type="text" class="zora-input" id="zora-g-sch-name" placeholder="' + esc(L('策略名称，如：工作日夜间', 'Profile name, e.g. Weeknight')) + '">' +
+				'<input type="text" class="zora-input" id="zora-g-sch-name" placeholder="' + esc(L('定时名称，如：工作日夜间', 'Schedule name, e.g. Weeknight')) + '">' +
 				'<div class="seg-control zora-sch-mode-seg" id="zora-g-sch-mode" role="group" aria-label="' + esc(L('定时模式', 'Schedule mode')) + '">' +
 					'<button type="button" class="seg-btn is-active" data-sch-mode="weekly" aria-pressed="true">' + esc(L('每周循环', 'Weekly')) + '</button>' +
 					'<button type="button" class="seg-btn" data-sch-mode="monthly" aria-pressed="false">' + esc(L('每月固定日', 'Monthly')) + '</button>' +
@@ -187,16 +433,16 @@ return baseclass.extend({
 				'<div class="zora-sch-footer">' +
 					'<div class="zora-sch-actions">' +
 						'<button type="button" class="btn-ghost" id="zora-g-sch-cancel" hidden>' + esc(L('取消', 'Cancel')) + '</button>' +
-						'<button type="button" class="btn-tactile is-primary" id="zora-g-sch-add">' + esc(L('+ 添加策略', '+ Add Schedule')) + '</button>' +
+						'<button type="button" class="btn-tactile is-primary" id="zora-g-sch-add">' + esc(L('+ 添加定时', '+ Add Schedule')) + '</button>' +
 					'</div>' +
 				'</div>' +
 			'</div><div class="zora-divider"></div>' +
-			'<div><div class="zora-field-label">' + esc(L('已创建策略', 'Saved Profiles')) + ' (' + scheds.length + ')</div><div class="zora-list-stack" style="margin-top:8px;">' +
+			'<div><div class="zora-field-label">' + esc(L('已创建定时', 'Saved Schedules')) + ' (' + scheds.length + ')</div><div class="zora-list-stack" style="margin-top:8px;">' +
 				(scheds.length ? scheds.map(function(r) {
 					var summaryTxt = (zwidgets && typeof zwidgets.formatSchedSummary === 'function') ? zwidgets.formatSchedSummary(r, zi18n.isEn()) : (r.start_at ? (r.start_at + ' → ' + r.end_at) : ((r.start || '') + '–' + (r.stop || '')));
 					var titleTxt = zrpc.stripEmoji(r.name) || summaryTxt;
 					var bg = asArr(r.bound_groups).filter(Boolean);
-					var boundH = bg.length ? dom.badge(L('已绑定: ', 'Bound: ') + bg.join(', ')) : '<span class="zora-muted-note">' + esc(L('未绑定分组', 'Unbound')) + '</span>';
+					var boundH = bg.length ? dom.badge(L('已用于: ', 'Used by: ') + bg.join(', ')) : '<span class="zora-muted-note">' + esc(L('未被使用', 'Unused')) + '</span>';
 					var stateBadge = r.expired === true
 						? (' ' + dom.badge(L('已结束', 'Expired'), 'zora-sched-expired'))
 						: (r.active ? (' ' + dom.badge(L('生效中', 'Active'), 'is-danger')) : '');
@@ -208,7 +454,15 @@ return baseclass.extend({
 							actBtn(L('删除', 'Delete'), 'btn-ghost is-danger-txt', { 'data-del-sch': r.id }) + '</div>',
 						{ rawTitle: true, rawDesc: true, rowAttrs: 'data-sch-row="' + esc(r.id) + '"' }
 					);
-				}).join('') : '<div class="zora-muted-note">' + esc(L('暂无定时断网策略', 'No block schedules yet')) + '</div>') + '</div></div>';
+				}).join('') : '<div class="zora-muted-note">' + esc(L('暂无定时规则', 'No scheduled rules yet')) + '</div>') + '</div></div>';
+
+		var schedBody =
+			'<div class="seg-control zora-cr-tabs" id="zora-g-cr-tabs">' +
+				'<button type="button" class="seg-btn' + (crTab === 'policies' ? ' is-active' : '') + '" data-cr-tab="policies">' + esc(zi18n.t('gc.tab_policies')) + ' (' + policies.length + ')</button>' +
+				'<button type="button" class="seg-btn' + (crTab === 'schedules' ? ' is-active' : '') + '" data-cr-tab="schedules">' + esc(zi18n.t('gc.tab_schedules')) + ' (' + scheds.length + ')</button>' +
+			'</div>' +
+			'<div id="zora-g-cr-policies"' + (crTab !== 'policies' ? ' hidden' : '') + '>' + policiesPanelHtml + '</div>' +
+			'<div id="zora-g-cr-schedules"' + (crTab !== 'schedules' ? ' hidden' : '') + '>' + schedPanelHtml + '</div>';
 
 		this.bodyEl.innerHTML = '<div class="zora-settings-grid">' +
 			'<div class="zora-settings-stack">' +
@@ -217,10 +471,10 @@ return baseclass.extend({
 				secCard(L('终端准入', 'Client Access'), L('管理已封禁终端与待审新设备 · 已信任 ' + (knownRes.trusted || 0) + ' 台', 'Manage blocked clients and pending devices · ' + (knownRes.trusted || 0) + ' trusted'), accessBody, { right: actBtn(L('全部解封', 'Unblock All') + ' (' + blockedDevs.length + ')', 'btn-ghost is-danger-txt', { id: 'zora-g-unblock-all', disabled: !blockedDevs.length }) }) +
 			'</div><div class="zora-settings-stack">' +
 				secCard(L('IP 封禁', 'IP Blocklist'), L('共 ' + ipTotal + ' 条内核封禁记录（当前显示 ' + ips.length + ' 条）', ipTotal + ' kernel entries total (' + ips.length + ' shown)'), ipBody, { id: 'zora-guard-ip-card', descId: 'zora-g-ip-desc', right: actBtn(L('清空列表', 'Flush All'), 'btn-ghost is-danger-txt', { id: 'zora-g-ip-flush' }) }) +
-				secCard(L('定时断网策略', 'Block Schedules'), L('创建可复用的定时断网时间段，在仪表盘「宵禁」卡片中为各分组按需多选绑定', 'Create reusable cutoff time windows, then multi-select them per group in Dashboard → Curfew'), schedBody) +
+				secCard(zi18n.t('gc.curfew_rules'), L('分别定义「管控策略（做什么）」与「定时时段（什么时候）」，在首页宵禁卡片「管控 ▾」里按「策略 × 时间」自由组合', 'Define Policies (what) and Schedules (when), then pair them as Policy × Time rules in Dashboard → Curfew → Control ▾'), schedBody, { id: 'zora-guard-curfew-card' }) +
 			'</div></div>';
 
-		this.bindGuardEvents(ips, domains, scheds);
+		this.bindGuardEvents(ips, domains, scheds, devs, groups);
 		this._consumePendingAnchor();
 	},
 
@@ -292,8 +546,12 @@ return baseclass.extend({
 		}).join('');
 	},
 
-	bindGuardEvents: function(ips, domains, scheds) {
+	bindGuardEvents: function(ips, domains, scheds, devs, groups) {
 		var self = this, curIps = ips || [], curDomains = domains || [], curScheds = scheds || (this.guardData && this.guardData.scheds) || [];
+		if (self._onGuardComboDocDown) {
+			try { document.removeEventListener('pointerdown', self._onGuardComboDocDown, true); } catch (e) {}
+			self._onGuardComboDocDown = null;
+		}
 		zui.bindTimeTrack(this.bodyEl);
 		bindSwitch(gEl('zora-g-auto-sw'), function(next) { return zrpc.callAutoSet(next ? '1' : '0'); }, function(next) {
 			if (self.guardData && self.guardData.auto) self.guardData.auto.enabled = next;
@@ -453,6 +711,477 @@ return baseclass.extend({
 				.catch(function(e) { btn.disabled = false; toast(zi18n.t('dom.toast_allow_del_failed', { msg: (e && e.message) || '' }), 'danger'); });
 		});
 
+		/* Sub-tabs + Policy CRUD inside Curfew Rules card */
+		var curPolicies = (self.guardData && self.guardData.policies) || [];
+		var polMap = {}; curPolicies.forEach(function(p) { if (p && p.id != null) polMap[String(p.id)] = p; });
+		self.bodyEl.querySelectorAll('#zora-g-cr-tabs [data-cr-tab]').forEach(function(tb) {
+			tb.addEventListener('click', function() {
+				var t = tb.getAttribute('data-cr-tab') || 'policies';
+				self.guardCrTab = t;
+				self.bodyEl.querySelectorAll('#zora-g-cr-tabs [data-cr-tab]').forEach(function(b) { b.classList.toggle('is-active', b.getAttribute('data-cr-tab') === t); });
+				var pp = gEl('zora-g-cr-policies'), sp = gEl('zora-g-cr-schedules');
+				if (pp) pp.hidden = (t !== 'policies');
+				if (sp) sp.hidden = (t !== 'schedules');
+			});
+		});
+
+		var editingPolId = null, polPorts = [], polPreset = '', polSelectedGroups = [], polSelectedApps = [];
+		var polQuotasRes = (self.guardData && self.guardData.quotasRes) || {};
+		var polPresetGroups = resolvePresetGroups(polQuotasRes.preset_groups, polQuotasRes.app_catalog, self.guardData && self.guardData.apps);
+		var polCustomGroups = asArr(polQuotasRes.app_groups).map(function(ag) {
+			return {
+				id: String((ag && ag.id) || '').trim(),
+				name: String(zrpc.stripEmoji(ag && ag.name) || (ag && ag.name) || (ag && ag.id) || '').trim(),
+				apps: asArr(ag && ag.apps).filter(Boolean)
+			};
+		}).filter(function(ag) { return !!ag.id; });
+		var polGroupById = Object.create(null);
+		polPresetGroups.forEach(function(pg) { polGroupById[pg.id] = { id: pg.id, isPreset: true, name: pg.name, apps: pg.apps }; });
+		polCustomGroups.forEach(function(ag) { polGroupById[ag.id] = { id: ag.id, isPreset: false, name: ag.name, apps: ag.apps }; });
+		var polAppCatalog = buildAppCatalogItems(polQuotasRes.app_catalog, self.guardData && self.guardData.apps);
+
+		var polNameEl = gEl('zora-g-pol-name'), polBlkEl = gEl('zora-g-pol-block'), polScopeEl = gEl('zora-g-pol-scope'), polActEl = gEl('zora-g-pol-action');
+		var polDestsEl = gEl('zora-g-pol-dests'), polDhcpEl = gEl('zora-g-pol-dhcp'), polDnsEl = gEl('zora-g-pol-dns'), polPingEl = gEl('zora-g-pol-ping'), polLanFwdEl = gEl('zora-g-pol-lanfwd'), polLportsEl = gEl('zora-g-pol-lports');
+		var polLanIsoEl = gEl('zora-g-pol-laniso'), polLimEl = gEl('zora-g-pol-limit'), polLimWrap = gEl('zora-g-pol-limit-wrap');
+		var polDownEl = gEl('zora-g-pol-down'), polUpEl = gEl('zora-g-pol-up'), polCtEl = gEl('zora-g-pol-ct');
+		var polAppsEl = gEl('zora-g-pol-apps'), polAppsWrap = gEl('zora-g-pol-apps-wrap');
+		var polAppComboEl = gEl('zora-g-pol-app-combo'), polAppSearchEl = gEl('zora-g-pol-app-search'), polAppToggleBtn = gEl('zora-g-pol-app-toggle');
+		var polAppSelEl = gEl('zora-g-pol-app-selected'), polAppMenuEl = gEl('zora-g-pol-app-menu');
+		var comboOpen = false, comboActiveIdx = -1;
+
+		var hasPolGroup = function(gid) { return polSelectedGroups.indexOf(String(gid || '')) !== -1; };
+		var hasPolApp = function(nm) { var k = String(nm || '').toLowerCase(); return polSelectedApps.some(function(a) { return a.toLowerCase() === k; }); };
+		var renderPolSelectedChips, renderPolComboMenu, setComboOpen;
+		var togglePolGroup = function(gid) {
+			var id = String(gid || '').trim(); if (!id) return;
+			if (hasPolGroup(id)) polSelectedGroups = polSelectedGroups.filter(function(x) { return x !== id; });
+			else polSelectedGroups.push(id);
+			renderPolSelectedChips();
+			if (comboOpen) renderPolComboMenu();
+		};
+		var togglePolApp = function(nm) {
+			var t = String(nm || '').trim(); if (!t) return;
+			var k = t.toLowerCase();
+			if (hasPolApp(t)) polSelectedApps = polSelectedApps.filter(function(a) { return a.toLowerCase() !== k; });
+			else polSelectedApps.push(t);
+			renderPolSelectedChips();
+			if (comboOpen) renderPolComboMenu();
+		};
+		var syncComboActiveOption = function(scrollInto) {
+			if (!polAppMenuEl) return;
+			var opts = polAppMenuEl.querySelectorAll('[role="option"]');
+			if (!opts.length) { comboActiveIdx = -1; return; }
+			if (comboActiveIdx >= opts.length) comboActiveIdx = opts.length - 1;
+			opts.forEach(function(el, i) {
+				var on = i === comboActiveIdx;
+				el.classList.toggle('is-active', on);
+				if (on && scrollInto && typeof el.scrollIntoView === 'function') {
+					try { el.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+				}
+			});
+		};
+		renderPolSelectedChips = function() {
+			if (!polAppSelEl) return;
+			var grpChips = polSelectedGroups.map(function(gid) {
+				var meta = polGroupById[gid];
+				var isPreset = meta ? meta.isPreset : (gid.indexOf('preset:') === 0);
+				var gName = meta ? meta.name : gid;
+				var cnt = meta ? meta.apps.length : 0;
+				var prefix = isPreset ? L('预设', 'Preset') : L('应用组', 'Group');
+				var lbl = prefix + ' · ' + gName + (cnt > 0 ? (' (' + cnt + ')') : '');
+				var tip = (meta && meta.apps.length) ? meta.apps.slice(0, 12).join(', ') : gName;
+				return '<span class="zora-pol-port-chip is-grp" title="' + esc(tip) + '">' +
+					'<span class="zora-pol-grp-dot" aria-hidden="true"></span>' +
+					'<span>' + esc(lbl) + '</span>' +
+					'<button type="button" data-pol-gdel="' + esc(gid) + '" aria-label="' + esc(L('移除', 'Remove')) + '">×</button></span>';
+			}).join('');
+			var appChips = polSelectedApps.map(function(nm, idx) {
+				return '<span class="zora-pol-port-chip">' + esc(nm) + '<button type="button" data-pol-adel="' + idx + '" aria-label="' + esc(L('移除', 'Remove')) + '">×</button></span>';
+			}).join('');
+			polAppSelEl.innerHTML = grpChips + appChips;
+			polAppSelEl.querySelectorAll('[data-pol-gdel]').forEach(function(b) {
+				b.addEventListener('click', function() {
+					var gid = b.getAttribute('data-pol-gdel');
+					polSelectedGroups = polSelectedGroups.filter(function(x) { return x !== gid; });
+					renderPolSelectedChips();
+					if (comboOpen) renderPolComboMenu();
+				});
+			});
+			polAppSelEl.querySelectorAll('[data-pol-adel]').forEach(function(b) {
+				b.addEventListener('click', function() {
+					polSelectedApps.splice(Number(b.getAttribute('data-pol-adel')), 1);
+					renderPolSelectedChips();
+					if (comboOpen) renderPolComboMenu();
+				});
+			});
+		};
+		renderPolComboMenu = function() {
+			if (!polAppMenuEl) return;
+			var rawQ = String((polAppSearchEl && polAppSearchEl.value) || '').trim();
+			var q = rawQ.toLowerCase();
+			var matchGroup = function(grp) {
+				if (!q) return true;
+				var hay = (String(grp.name || '') + ' ' + String(grp.zh || '') + ' ' + String(grp.en || '') + ' ' + String(grp.key || '') + ' ' + String(grp.id || '')).toLowerCase();
+				if (hay.indexOf(q) !== -1) return true;
+				return asArr(grp.apps).some(function(a) { return String(a || '').toLowerCase().indexOf(q) !== -1; });
+			};
+			var presetMatches = polPresetGroups.filter(matchGroup);
+			var customMatches = polCustomGroups.filter(matchGroup);
+			var appMatches = polAppCatalog.filter(function(it) {
+				if (!q) return true;
+				var catLbl = fmtAppCat(it.cls).toLowerCase();
+				return it.name.toLowerCase().indexOf(q) !== -1 || it.cls.indexOf(q) !== -1 || (catLbl && catLbl.indexOf(q) !== -1);
+			});
+			if (q) {
+				appMatches.sort(function(x, y) {
+					var xl = x.name.toLowerCase(), yl = y.name.toLowerCase();
+					var xs = (xl === q ? 0 : (xl.indexOf(q) === 0 ? 1 : 2));
+					var ys = (yl === q ? 0 : (yl.indexOf(q) === 0 ? 1 : 2));
+					return xs - ys;
+				});
+			}
+			appMatches = appMatches.slice(0, 40);
+
+			var html = '';
+			if (presetMatches.length) {
+				html += '<div class="zora-app-combo-sec">' + esc(L('预设应用组', 'Preset Groups')) + '</div>';
+				html += presetMatches.map(function(pg) {
+					var sel = hasPolGroup(pg.id);
+					var sample = pg.apps.slice(0, 3).join(', ') + (pg.apps.length > 3 ? '…' : '');
+					return '<button type="button" class="zora-app-combo-opt is-grp' + (sel ? ' is-selected' : '') + '" role="option" aria-selected="' + (sel ? 'true' : 'false') + '" data-pol-grp="' + esc(pg.id) + '">' +
+						'<span class="zora-app-combo-main">' +
+							'<span class="zora-app-combo-name">' + esc(pg.name) + '</span>' +
+							'<span class="zora-app-combo-pill tabular">' + pg.apps.length + '</span>' +
+							(sample ? '<span class="zora-app-combo-sample">' + esc(sample) + '</span>' : '') +
+						'</span>' +
+						'<span class="zora-app-combo-chk" aria-hidden="true">' + (sel ? COMBO_CHECK_SVG : '') + '</span>' +
+					'</button>';
+				}).join('');
+			}
+			if (customMatches.length || !polCustomGroups.length) {
+				html += '<div class="zora-app-combo-sec">' + esc(L('自定义应用组', 'Custom Groups')) + '</div>';
+				if (customMatches.length) {
+					html += customMatches.map(function(ag) {
+						var sel = hasPolGroup(ag.id);
+						var sample = ag.apps.slice(0, 3).join(', ') + (ag.apps.length > 3 ? '…' : '');
+						return '<button type="button" class="zora-app-combo-opt is-grp' + (sel ? ' is-selected' : '') + '" role="option" aria-selected="' + (sel ? 'true' : 'false') + '" data-pol-grp="' + esc(ag.id) + '">' +
+							'<span class="zora-app-combo-main">' +
+								'<span class="zora-app-combo-name">' + esc(ag.name) + '</span>' +
+								'<span class="zora-app-combo-pill tabular">' + ag.apps.length + '</span>' +
+								(sample ? '<span class="zora-app-combo-sample">' + esc(sample) + '</span>' : '') +
+							'</span>' +
+							'<span class="zora-app-combo-chk" aria-hidden="true">' + (sel ? COMBO_CHECK_SVG : '') + '</span>' +
+						'</button>';
+					}).join('');
+				} else {
+					html += '<div class="zora-app-combo-empty-row">' +
+						'<span class="zora-muted-note">' + esc(L('尚未创建自定义应用组', 'No custom app groups yet')) + '</span>' +
+						'<button type="button" class="zora-app-combo-link" data-pol-goto-ag="1">' + esc(L('去流控新建应用组 →', 'Create in QoS →')) + '</button>' +
+					'</div>';
+				}
+			}
+			if (appMatches.length) {
+				html += '<div class="zora-app-combo-sec">' + esc(L('单个应用', 'Individual Apps')) + '</div>';
+				html += appMatches.map(function(it) {
+					var sel = hasPolApp(it.name);
+					var catLbl = fmtAppCat(it.cls);
+					return '<button type="button" class="zora-app-combo-opt' + (sel ? ' is-selected' : '') + '" role="option" aria-selected="' + (sel ? 'true' : 'false') + '" data-pol-app="' + esc(it.name) + '">' +
+						'<span class="zora-app-combo-main">' +
+							'<span class="zora-app-combo-name">' + esc(it.name) + '</span>' +
+							(catLbl ? '<span class="zora-app-combo-pill">' + esc(catLbl) + '</span>' : '') +
+						'</span>' +
+						'<span class="zora-app-combo-chk" aria-hidden="true">' + (sel ? COMBO_CHECK_SVG : '') + '</span>' +
+					'</button>';
+				}).join('');
+			}
+			var exactMatch = rawQ && (polAppCatalog.some(function(it) { return it.name.toLowerCase() === q; }) || hasPolApp(rawQ));
+			if (rawQ && !exactMatch) {
+				html += '<button type="button" class="zora-app-combo-opt is-custom" role="option" aria-selected="false" data-pol-custom="' + esc(rawQ) + '">' +
+					'<span class="zora-app-combo-main"><span class="zora-app-combo-name">+ ' + esc(L('直接添加应用「' + rawQ + '」', 'Add custom app "' + rawQ + '"')) + '</span></span>' +
+				'</button>';
+			}
+			if (!html) {
+				html = '<div class="zora-app-combo-empty-row"><span class="zora-muted-note">' + esc(L('无匹配应用', 'No matching apps')) + '</span></div>';
+			}
+			polAppMenuEl.innerHTML = html;
+			syncComboActiveOption(false);
+		};
+		setComboOpen = function(next) {
+			var open = !!next;
+			comboOpen = open;
+			if (polAppComboEl) polAppComboEl.classList.toggle('is-open', open);
+			if (polAppSearchEl) polAppSearchEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+			if (polAppMenuEl) {
+				polAppMenuEl.hidden = !open;
+				if (open) renderPolComboMenu();
+				else comboActiveIdx = -1;
+			}
+		};
+		if (polAppMenuEl) {
+			polAppMenuEl.addEventListener('mousedown', function(ev) { ev.preventDefault(); });
+			polAppMenuEl.addEventListener('click', function(ev) {
+				var t = ev.target;
+				if (!t || !t.closest) return;
+				var gotoBtn = t.closest('[data-pol-goto-ag]');
+				if (gotoBtn) {
+					ev.preventDefault();
+					setComboOpen(false);
+					window._zoraSettingsAnchor = { id: 'zora-qos-appgroups-card' };
+					self.switchSection('qos');
+					return;
+				}
+				var grpOpt = t.closest('[data-pol-grp]');
+				if (grpOpt) {
+					ev.preventDefault();
+					togglePolGroup(grpOpt.getAttribute('data-pol-grp'));
+					return;
+				}
+				var appOpt = t.closest('[data-pol-app]');
+				if (appOpt) {
+					ev.preventDefault();
+					togglePolApp(appOpt.getAttribute('data-pol-app'));
+					return;
+				}
+				var custOpt = t.closest('[data-pol-custom]');
+				if (custOpt) {
+					ev.preventDefault();
+					var val = String(custOpt.getAttribute('data-pol-custom') || '').trim();
+					if (val && !hasPolApp(val)) polSelectedApps.push(val);
+					if (polAppSearchEl) polAppSearchEl.value = '';
+					comboActiveIdx = -1;
+					renderPolSelectedChips();
+					renderPolComboMenu();
+				}
+			});
+		}
+		if (polAppToggleBtn) {
+			polAppToggleBtn.addEventListener('mousedown', function(ev) { ev.preventDefault(); });
+			polAppToggleBtn.addEventListener('click', function(ev) {
+				ev.preventDefault();
+				var next = !comboOpen;
+				setComboOpen(next);
+				if (next && polAppSearchEl) { try { polAppSearchEl.focus(); } catch (e) {} }
+			});
+		}
+		if (polAppSearchEl) {
+			polAppSearchEl.addEventListener('focus', function() { setComboOpen(true); });
+			polAppSearchEl.addEventListener('click', function() { if (!comboOpen) setComboOpen(true); });
+			polAppSearchEl.addEventListener('input', function() {
+				comboActiveIdx = -1;
+				setComboOpen(true);
+			});
+			polAppSearchEl.addEventListener('keydown', function(ev) {
+				if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+					ev.preventDefault();
+					if (!comboOpen) setComboOpen(true);
+					var opts = polAppMenuEl ? polAppMenuEl.querySelectorAll('[role="option"]') : [];
+					if (!opts.length) return;
+					if (ev.key === 'ArrowDown') comboActiveIdx = (comboActiveIdx + 1) % opts.length;
+					else comboActiveIdx = (comboActiveIdx <= 0) ? (opts.length - 1) : (comboActiveIdx - 1);
+					syncComboActiveOption(true);
+					return;
+				}
+				if (ev.key === 'Enter') {
+					ev.preventDefault();
+					if (comboOpen && polAppMenuEl && comboActiveIdx >= 0) {
+						var opts2 = polAppMenuEl.querySelectorAll('[role="option"]');
+						if (opts2[comboActiveIdx]) { opts2[comboActiveIdx].click(); return; }
+					}
+					var raw = String(polAppSearchEl.value || '').trim();
+					if (raw) {
+						raw.split(/[,，;\n]+/).forEach(function(t) { var s = t.trim(); if (s && !hasPolApp(s)) polSelectedApps.push(s); });
+						polAppSearchEl.value = '';
+						comboActiveIdx = -1;
+						renderPolSelectedChips();
+						if (comboOpen) renderPolComboMenu();
+					}
+					return;
+				}
+				if (ev.key === 'Escape') {
+					if (document.querySelector && document.querySelector('.zora-cselect-menu.is-open')) return;
+					if (comboOpen) {
+						ev.preventDefault();
+						ev.stopPropagation();
+						setComboOpen(false);
+					}
+				}
+			});
+		}
+		self._onGuardComboDocDown = function(ev) {
+			if (!polAppComboEl || !polAppComboEl.isConnected) {
+				try { document.removeEventListener('pointerdown', self._onGuardComboDocDown, true); } catch (e) {}
+				self._onGuardComboDocDown = null;
+				return;
+			}
+			if (!comboOpen) return;
+			var t = ev && ev.target;
+			if (t && t.closest && (t.closest('#zora-g-pol-app-combo') || t.closest('.zora-cselect-menu'))) return;
+			setComboOpen(false);
+		};
+		try { document.addEventListener('pointerdown', self._onGuardComboDocDown, true); } catch (e) {}
+
+		var polPortsEl = gEl('zora-g-pol-ports'), polPortsWrap = gEl('zora-g-pol-ports-wrap'), polPChips = gEl('zora-g-pol-p-chips');
+		var polSaveBtn = gEl('zora-g-pol-save'), polCancelBtn = gEl('zora-g-pol-cancel'), polAdvEl = gEl('zora-g-pol-adv');
+		var syncPolVis = function() {
+			var bOn = !!(polBlkEl && polBlkEl.checked);
+			if (polScopeEl) polScopeEl.hidden = !bOn;
+			if (polActEl) polActEl.hidden = !bOn;
+			if (polAdvEl) polAdvEl.hidden = !bOn;
+			if (polLimWrap) polLimWrap.hidden = !(polLimEl && polLimEl.checked);
+			if (polAppsWrap) {
+				var appsOn = !!(polAppsEl && polAppsEl.checked);
+				polAppsWrap.hidden = !appsOn;
+				if (!appsOn && comboOpen) setComboOpen(false);
+			}
+			if (polPortsWrap) polPortsWrap.hidden = !(polPortsEl && polPortsEl.checked);
+		};
+		var renderPolPortChips = function() {
+			if (!polPChips) return;
+			polPChips.innerHTML = polPorts.map(function(pt, idx) {
+				return '<span class="zora-pol-port-chip mono">' + esc(String(pt.proto || 'tcp').toUpperCase() + '/' + pt.port + ' · ' + pt.direction) +
+					'<button type="button" data-pol-pdel="' + idx + '" aria-label="Remove">×</button></span>';
+			}).join('');
+			polPChips.querySelectorAll('[data-pol-pdel]').forEach(function(b) {
+				b.addEventListener('click', function() { polPorts.splice(Number(b.getAttribute('data-pol-pdel')), 1); renderPolPortChips(); });
+			});
+		};
+		var syncChipPill = function(cb) { var lb = cb && cb.closest ? cb.closest('label') : null; if (lb) lb.classList.toggle('is-on', !!cb.checked); };
+		[polBlkEl, polLimEl, polAppsEl, polPortsEl].forEach(function(el) { if (el) el.addEventListener('change', syncPolVis); });
+		[polDhcpEl, polDnsEl, polPingEl, polLanFwdEl].forEach(function(el) { if (el) el.addEventListener('change', function() { syncChipPill(el); }); });
+		var polPAdd = gEl('zora-g-pol-p-add');
+		if (polPAdd) polPAdd.addEventListener('click', function() {
+			var pr = String(gVal('zora-g-pol-p-port') || '').trim();
+			if (!/^\d{1,5}(\s*-\s*\d{1,5})?$/.test(pr)) { toast(zi18n.t('gc.port_invalid'), 'warn'); return; }
+			polPorts.push({ port: pr.replace(/\s+/g, ''), proto: gVal('zora-g-pol-p-proto') || 'tcp', direction: gVal('zora-g-pol-p-dir') || 'forward', note: '' });
+			var pInp = gEl('zora-g-pol-p-port'); if (pInp) pInp.value = '';
+			renderPolPortChips();
+		});
+		var setPolEdit = function(p) {
+			setComboOpen(false);
+			if (p) {
+				editingPolId = String(p.id);
+				polPreset = p.preset || '';
+				if (polNameEl) polNameEl.value = p.name || '';
+				if (polBlkEl) polBlkEl.checked = !!p.block;
+				if (polScopeEl) polScopeEl.value = p.block_scope || 'wan_only';
+				if (polActEl) polActEl.value = p.block_action || 'reject';
+				if (polDestsEl) polDestsEl.value = asArr(p.allow_dests).join(', ');
+				if (polDhcpEl) { polDhcpEl.checked = p.allow_dhcp !== false; syncChipPill(polDhcpEl); }
+				if (polDnsEl) { polDnsEl.checked = p.allow_dns !== false; syncChipPill(polDnsEl); }
+				if (polPingEl) { polPingEl.checked = p.allow_ping !== false; syncChipPill(polPingEl); }
+				if (polLanFwdEl) { polLanFwdEl.checked = p.allow_lan_fwd !== false; syncChipPill(polLanFwdEl); }
+				if (polLportsEl) polLportsEl.value = p.allow_local_ports || '';
+				if (polLanIsoEl) polLanIsoEl.checked = !!p.lan_isolate;
+				var sl = p.soft_limit || {};
+				var hasSl = !!(Number(sl.down_mbps) > 0 || Number(sl.up_mbps) > 0 || Number(sl.ct_limit) > 0);
+				if (polLimEl) polLimEl.checked = hasSl;
+				if (polDownEl) polDownEl.value = Number(sl.down_mbps) > 0 ? String(sl.down_mbps) : '';
+				if (polUpEl) polUpEl.value = Number(sl.up_mbps) > 0 ? String(sl.up_mbps) : '';
+				if (polCtEl) polCtEl.value = Number(sl.ct_limit) > 0 ? String(sl.ct_limit) : '';
+				var bGrps = asArr(p.blocked_app_groups).filter(Boolean);
+				var apps = asArr(p.blocked_apps).filter(Boolean);
+				polSelectedGroups = bGrps.slice();
+				polSelectedApps = apps.slice();
+				if (polAppsEl) polAppsEl.checked = (bGrps.length > 0 || apps.length > 0);
+				if (polAppSearchEl) polAppSearchEl.value = '';
+				polPorts = asArr(p.ports).map(function(x) { return { port: String(x.port || ''), proto: x.proto || 'tcp', direction: x.direction || 'forward', note: x.note || '' }; });
+				if (polPortsEl) polPortsEl.checked = polPorts.length > 0;
+				if (polSaveBtn) polSaveBtn.textContent = L('保存修改', 'Save Changes');
+				if (polCancelBtn) polCancelBtn.hidden = false;
+			} else {
+				editingPolId = null; polPreset = ''; polPorts = []; polSelectedGroups = []; polSelectedApps = [];
+				if (polNameEl) polNameEl.value = '';
+				if (polBlkEl) polBlkEl.checked = true;
+				if (polScopeEl) polScopeEl.value = 'wan_only';
+				if (polActEl) polActEl.value = 'reject';
+				if (polDestsEl) polDestsEl.value = '';
+				[polDhcpEl, polDnsEl, polPingEl, polLanFwdEl].forEach(function(cb) { if (cb) { cb.checked = true; syncChipPill(cb); } });
+				if (polLportsEl) polLportsEl.value = '';
+				if (polLanIsoEl) polLanIsoEl.checked = false;
+				if (polLimEl) polLimEl.checked = false;
+				if (polDownEl) polDownEl.value = ''; if (polUpEl) polUpEl.value = ''; if (polCtEl) polCtEl.value = '';
+				if (polAppsEl) polAppsEl.checked = false; if (polAppSearchEl) polAppSearchEl.value = '';
+				if (polPortsEl) polPortsEl.checked = false;
+				if (polSaveBtn) polSaveBtn.textContent = zi18n.t('gc.pol_add_btn');
+				if (polCancelBtn) polCancelBtn.hidden = true;
+			}
+			renderPolPortChips();
+			renderPolSelectedChips();
+			syncPolVis();
+		};
+		renderPolSelectedChips();
+		syncPolVis();
+		self.bodyEl.querySelectorAll('#zora-g-pol-presets [data-pol-preset]').forEach(function(pb) {
+			pb.addEventListener('click', function() {
+				var k = pb.getAttribute('data-pol-preset');
+				setPolEdit(null); polPreset = k;
+				if (k === 'kids') {
+					if (polNameEl) polNameEl.value = zi18n.t('gc.preset_kids');
+					if (polBlkEl) polBlkEl.checked = true; if (polScopeEl) polScopeEl.value = 'wan_only'; if (polActEl) polActEl.value = 'reject';
+					if (polLimEl) polLimEl.checked = true; if (polDownEl) polDownEl.value = '5'; if (polUpEl) polUpEl.value = '2';
+				} else if (k === 'iot') {
+					if (polNameEl) polNameEl.value = zi18n.t('gc.preset_iot');
+					if (polBlkEl) polBlkEl.checked = true; if (polScopeEl) polScopeEl.value = 'infra_only'; if (polActEl) polActEl.value = 'drop';
+					if (polLportsEl) polLportsEl.value = '8123, 1883'; if (polAdvEl) polAdvEl.open = true;
+				} else if (k === 'guest') {
+					if (polNameEl) polNameEl.value = L('访客隔离', 'Guest Isolation');
+					if (polBlkEl) polBlkEl.checked = false; if (polLanIsoEl) polLanIsoEl.checked = true;
+					if (polLimEl) polLimEl.checked = true; if (polDownEl) polDownEl.value = '20'; if (polUpEl) polUpEl.value = '10';
+				} else if (k === 'isolate') {
+					if (polNameEl) polNameEl.value = zi18n.t('gc.preset_isolate');
+					if (polBlkEl) polBlkEl.checked = true; if (polScopeEl) polScopeEl.value = 'full_isolate'; if (polActEl) polActEl.value = 'drop';
+					[polDhcpEl, polDnsEl, polPingEl, polLanFwdEl].forEach(function(cb) { if (cb) { cb.checked = false; syncChipPill(cb); } });
+				}
+				syncPolVis();
+			});
+		});
+		if (polCancelBtn) polCancelBtn.addEventListener('click', function() { setPolEdit(null); });
+		if (polSaveBtn) polSaveBtn.addEventListener('click', function() {
+			var nm = String(polNameEl && polNameEl.value || '').trim();
+			if (!nm) { toast(L('请填写策略名称', 'Enter a policy name'), 'warn'); return; }
+			var bOn = !!(polBlkEl && polBlkEl.checked), isoOn = !!(polLanIsoEl && polLanIsoEl.checked);
+			var limOn = !!(polLimEl && polLimEl.checked), appOn = !!(polAppsEl && polAppsEl.checked), ptOn = !!(polPortsEl && polPortsEl.checked);
+			var dv = limOn ? (parseFloat(polDownEl && polDownEl.value || '') || 0) : 0;
+			var uv = limOn ? (parseFloat(polUpEl && polUpEl.value || '') || 0) : 0;
+			var cv = limOn ? (parseInt(polCtEl && polCtEl.value || '', 10) || 0) : 0;
+			var appGroups = appOn ? polSelectedGroups.slice() : [];
+			var apps = appOn ? polSelectedApps.slice() : [];
+			var pts = ptOn ? polPorts.slice() : [];
+			var hasLim = dv > 0 || uv > 0 || cv > 0;
+			if (!bOn && !isoOn && !hasLim && !appGroups.length && !apps.length && !pts.length) { toast(zi18n.t('gc.pol_none_err'), 'warn'); return; }
+			var payload = {
+				name: nm, preset: polPreset || '', block: bOn,
+				block_scope: polScopeEl ? polScopeEl.value : 'wan_only',
+				block_action: polActEl ? polActEl.value : 'reject',
+				allow_dhcp: !!(polDhcpEl && polDhcpEl.checked), allow_dns: !!(polDnsEl && polDnsEl.checked),
+				allow_ping: !!(polPingEl && polPingEl.checked), allow_lan_fwd: !!(polLanFwdEl && polLanFwdEl.checked),
+				allow_local_ports: String(polLportsEl && polLportsEl.value || '').trim(),
+				allow_dests: String(polDestsEl && polDestsEl.value || '').split(/[,，;\s]+/).map(function(s) { return s.trim(); }).filter(Boolean),
+				lan_isolate: isoOn,
+				soft_limit: hasLim ? { down_mbps: Math.max(0, dv), up_mbps: Math.max(0, uv), ct_limit: Math.max(0, cv) } : null,
+				blocked_app_groups: appGroups, blocked_apps: apps, ports: pts
+			};
+			var pJson = JSON.stringify(payload), eid = editingPolId;
+			runBtn(polSaveBtn, function() {
+				return eid ? zrpc.callPolicySet(eid, pJson, nm) : zrpc.callPolicyAdd(pJson, nm);
+			}, function() {
+				editingPolId = null; toast(zi18n.t('gc.pol_saved'), 'ok'); self.renderGuard(true);
+			}, L('保存失败', 'Save failed'), true);
+		});
+		self.bodyEl.querySelectorAll('[data-edit-pol]').forEach(function(b) {
+			b.addEventListener('click', function() {
+				var p = polMap[String(b.getAttribute('data-edit-pol'))]; if (p) setPolEdit(p);
+			});
+		});
+		self.bodyEl.querySelectorAll('[data-del-pol]').forEach(function(b) {
+			b.addEventListener('click', function() {
+				var pid = b.getAttribute('data-del-pol');
+				runBtn(b, function() { return zrpc.callPolicyDel(pid); }, function() {
+					toast(zi18n.t('gc.pol_deleted'), 'ok'); self.renderGuard(true);
+				}, L('删除失败', 'Delete failed'), true);
+			});
+		});
+
 		var editingSchedId = null, schedMap = {}, schedMode = 'weekly';
 		curScheds.forEach(function(r) { if (r && r.id != null) schedMap[String(r.id)] = r; });
 		var schAdd = gEl('zora-g-sch-add'), schCancel = gEl('zora-g-sch-cancel'), schName = gEl('zora-g-sch-name');
@@ -574,7 +1303,7 @@ return baseclass.extend({
 				if (schStartAt) schStartAt.value = '';
 				if (schEndAt) schEndAt.value = '';
 				applySchedMode('weekly');
-				if (schAdd) schAdd.textContent = L('+ 添加策略', '+ Add Schedule');
+				if (schAdd) schAdd.textContent = L('+ 添加定时', '+ Add Schedule');
 				if (schCancel) schCancel.hidden = true;
 				self.bodyEl.querySelectorAll('[data-sch-row]').forEach(function(row) {
 					row.classList.remove('is-editing');
@@ -606,14 +1335,14 @@ return baseclass.extend({
 			}
 			var editId = editingSchedId;
 			if (editId) {
-				runBtn(schAdd, function() { return zrpc.callSchedSet(editId, daysStr, st, sp, name, mode, monthStr, startAt, endAt); }, function() {
+				runBtn(schAdd, function() { return zrpc.callSchedSet(editId, daysStr, st, sp, name, mode, monthStr, startAt, endAt, '', ''); }, function() {
 					editingSchedId = null;
-					toast(L('策略已更新', 'Schedule updated'), 'ok');
+					toast(L('定时规则已更新', 'Schedule updated'), 'ok');
 					self.renderGuard(true);
 				}, L('更新失败', 'Update failed'), true);
 			} else {
-				runBtn(schAdd, function() { return zrpc.callSchedAdd('', daysStr, st, sp, name, mode, monthStr, startAt, endAt); }, function() {
-					toast(L('策略已添加', 'Schedule added'), 'ok');
+				runBtn(schAdd, function() { return zrpc.callSchedAdd('', daysStr, st, sp, name, mode, monthStr, startAt, endAt, '', ''); }, function() {
+					toast(L('定时规则已添加', 'Schedule added'), 'ok');
 					self.renderGuard(true);
 				}, L('添加失败', 'Add failed'), true);
 			}

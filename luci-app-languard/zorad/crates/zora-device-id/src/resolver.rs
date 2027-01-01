@@ -423,6 +423,29 @@ impl DeviceResolver {
         removed || det_removed
     }
 
+    /// Thoroughly forget all unmerged base records and shared-MAC observations
+    /// associated with `mac` (used by `deviceforget`).
+    pub fn forget_mac(&mut self, mac: MacAddr) -> usize {
+        if !mac.is_client() {
+            return 0;
+        }
+        self.detector.forget_mac(&mac);
+        let ids: Vec<DeviceId> = self
+            .base_records
+            .values()
+            .filter(|r| {
+                (r.primary_mac == mac || r.alias_macs.contains(&mac))
+                    && !self.is_merged_id(&r.device_id)
+            })
+            .map(|r| r.device_id.clone())
+            .collect();
+        let count = ids.len();
+        for id in &ids {
+            self.remove_base_record_clean(id);
+        }
+        count
+    }
+
     /// Re-evaluate shared-MAC grace timers at monotonic `now`, splitting any
     /// MAC whose >1 active IPv4 observation has crossed the grace threshold,
     /// and pruning idle unpinned/unmerged devices older than 30 days.

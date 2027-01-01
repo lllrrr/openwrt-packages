@@ -10,22 +10,101 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::netlink;
 use crate::rpc::ZoraDispatcher;
 use crate::state::{
-    is_private_or_special_ip, now_unix_secs, parse_wg_ini, parse_wg_uapi_get, read_string_bounded,
-    WgUapiState,
+    is_private_or_special_ip, normalize_mac, now_unix_secs, parse_wg_ini, parse_wg_uapi_get,
+    read_arp_entries, read_ifindex_name_map, read_string_bounded, WgUapiState,
 };
 
 const INGRESS_CACHE_TTL: Duration = Duration::from_secs(15);
 const UAPI_TIMEOUT: Duration = Duration::from_millis(60);
 const MAX_UAPI_BYTES: usize = 256 * 1024;
 const WG_ONLINE_WINDOW_SECS: u64 = 180;
+const LOCAL_API_TIMEOUT: Duration = Duration::from_millis(120);
+const MAX_LOCAL_API_BYTES: usize = 1024 * 1024;
+const TAILSCALE_SOCK_PATHS: &[&str] = &[
+    "/var/run/tailscale/tailscaled.sock",
+    "/run/tailscale/tailscaled.sock",
+];
+const TAILSCALE_SMALL_NET_LIMIT: usize = 16;
+const TAILSCALE_LARGE_NET_CAP: usize = 64;
+const ZEROTIER_AUTH_PATHS: &[&str] = &[
+    "/var/lib/zerotier-one/authtoken.secret",
+    "/etc/zerotier-one/authtoken.secret",
+];
+const ZEROTIER_ACTIVE_MS: u64 = 180_000;
+
+/// Canonical presence/device key for a tunnel peer (`ing_<ingress>_<ip_underscored>`).
+pub(crate) fn tunnel_presence_key(ingress: &str, ip: &str) -> String {
+    format!("ing_{}_{}", ingress, ip.replace('.', "_"))
+}
+
+/// Returns true when a presence key refers to a tunnel peer (`ing_*`).
+pub(crate) fn is_tunnel_presence_key(k: &str) -> bool {
+    k.starts_with("ing_")
+}
+
+/// Normalize a presence map key: returns canonical lowercase MAC for LAN devices,
+/// or a validated `ing_*` tunnel key (`[a-z0-9_]`, len `<= 64`), otherwise `None`.
+pub(crate) fn normalize_presence_key(raw: &str) -> Option<String> {
+    if let Some(mac) = normalize_mac(raw) {
+        return Some(mac);
+    }
+    if is_tunnel_presence_key(raw)
+        && raw.len() > 4
+        && raw.len() <= 64
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Some(raw.to_string());
+    }
+    None
+}
+
+pub(crate) fn ingress_tag_for(ingress: &str) -> &'static str {
+    match ingress {
+        "wg" => "WG",
+        "tailscale" => "TS",
+        "zerotier" => "ZT",
+        _ => "",
+    }
+}
+
+/// Parse a canonical `ing_<ingress>_<ip_underscored>` key back into `(ingress, tag, ip)`.
+pub(crate) fn parse_tunnel_presence_key(k: &str) -> Option<(&'static str, &'static str, String)> {
+    let rest = k.strip_prefix("ing_")?;
+    let (ing, ip_part) = if let Some(r) = rest.strip_prefix("wg_") {
+        ("wg", r)
+    } else if let Some(r) = rest.strip_prefix("tailscale_") {
+        ("tailscale", r)
+    } else {
+        let r = rest.strip_prefix("zerotier_")?;
+        ("zerotier", r)
+    };
+    let ip = ip_part.replace('_', ".");
+    if ip.parse::<Ipv4Addr>().is_err() {
+        return None;
+    }
+    Some((ing, ingress_tag_for(ing), ip))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ZeroTierPeerInfo {
+    #[allow(dead_code)]
+    pub(crate) address: String,
+    pub(crate) online: bool,
+    #[allow(dead_code)]
+    pub(crate) latency: i64,
+    pub(crate) endpoint: String,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct TunnelSubnet {
@@ -304,7 +383,336 @@ fn parse_ip_addr_tunnels(raw: &str) -> Vec<TunnelSubnet> {
     subnets
 }
 
+/// Read an HTTP/1.0 (or simple HTTP/1.1) response body up to `max_bytes`, returning `None`
+/// on non-2xx status or malformed response.
+fn read_http_body_bounded<R: Read>(stream: &mut R, max_bytes: usize) -> Option<String> {
+    let mut buf = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let take = n.min(max_bytes.saturating_sub(buf.len()));
+                buf.extend_from_slice(&chunk[..take]);
+                if buf.len() >= max_bytes {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    if buf.is_empty() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&buf);
+    let (hdr, body) = raw
+        .split_once("\r\n\r\n")
+        .or_else(|| raw.split_once("\n\n"))?;
+    let status_line = hdr.lines().next()?;
+    let code = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse::<u16>().ok())?;
+    if !(200..300).contains(&code) {
+        return None;
+    }
+    let is_chunked = hdr.lines().any(|l| {
+        let low = l.to_ascii_lowercase();
+        low.starts_with("transfer-encoding:") && low.contains("chunked")
+    });
+    if is_chunked {
+        return decode_http_chunked(body);
+    }
+    Some(body.to_string())
+}
+
+fn decode_http_chunked(mut rest: &str) -> Option<String> {
+    let mut out = String::with_capacity(rest.len());
+    loop {
+        let (size_line, after_size) = rest
+            .split_once("\r\n")
+            .or_else(|| rest.split_once('\n'))?;
+        let hex = size_line.split(';').next()?.trim();
+        let sz = usize::from_str_radix(hex, 16).ok()?;
+        if sz == 0 {
+            break;
+        }
+        if after_size.len() < sz || !after_size.is_char_boundary(sz) {
+            return None;
+        }
+        out.push_str(&after_size[..sz]);
+        rest = &after_size[sz..];
+        if let Some(r) = rest.strip_prefix("\r\n") {
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix('\n') {
+            rest = r;
+        }
+    }
+    Some(out)
+}
+
+/// Query `tailscaled` local API over its Unix socket with a strict 120ms timeout (zero fork).
+fn read_tailscale_status_sync() -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::net::UnixStream;
+        let sock = TAILSCALE_SOCK_PATHS
+            .iter()
+            .map(Path::new)
+            .find(|p| p.exists())?;
+        let mut stream = UnixStream::connect(sock).ok()?;
+        let _ = stream.set_read_timeout(Some(LOCAL_API_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(LOCAL_API_TIMEOUT));
+        stream
+            .write_all(b"GET /localapi/v0/status HTTP/1.0\r\nHost: local-tailscaled.sock\r\n\r\n")
+            .ok()?;
+        read_http_body_bounded(&mut stream, MAX_LOCAL_API_BYTES)
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// Parse Tailscale `/localapi/v0/status` JSON into `(self_ipv4s, remote_peers)`.
+///
+/// - Extracts `Self.TailscaleIPs` IPv4s so the router itself is registered as `self_ip`
+///   and excluded from peer rows.
+/// - Guards large corporate Tailnets: includes all peers when total `<= 16`; when `> 16`,
+///   retains only `online || rx_bytes > 0 || tx_bytes > 0` capped at `64`.
+pub(crate) fn parse_tailscale_status_json(body: &str) -> (Vec<String>, Vec<TunnelPeer>) {
+    let Ok(doc) = serde_json::from_str::<Value>(body) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut self_ips: Vec<String> = Vec::new();
+    let mut self_set: HashSet<String> = HashSet::new();
+    if let Some(arr) = doc
+        .get("Self")
+        .and_then(|s| s.get("TailscaleIPs"))
+        .and_then(Value::as_array)
+    {
+        for v in arr {
+            if let Some(ip) = v.as_str().map(str::trim) {
+                if ip.parse::<Ipv4Addr>().is_ok() && self_set.insert(ip.to_string()) {
+                    self_ips.push(ip.to_string());
+                }
+            }
+        }
+    }
+    let primary_self = self_ips.first().cloned().unwrap_or_default();
+
+    let mut all_peers: Vec<TunnelPeer> = Vec::new();
+    let mut seen_ips: HashSet<String> = HashSet::new();
+    if let Some(pmap) = doc.get("Peer").and_then(Value::as_object) {
+        for peer in pmap.values() {
+            let Some(ip) = peer
+                .get("TailscaleIPs")
+                .and_then(Value::as_array)
+                .and_then(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .find(|s| s.parse::<Ipv4Addr>().is_ok())
+                })
+            else {
+                continue;
+            };
+            if self_set.contains(ip) || !seen_ips.insert(ip.to_string()) {
+                continue;
+            }
+            let host_name = peer
+                .get("HostName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let dns_label = peer
+                .get("DNSName")
+                .and_then(Value::as_str)
+                .and_then(|s| s.trim().split('.').next())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let name = host_name.or(dns_label).unwrap_or(ip).to_string();
+            let online = peer.get("Online").and_then(Value::as_bool).unwrap_or(false)
+                || peer.get("Active").and_then(Value::as_bool).unwrap_or(false);
+            let endpoint = peer
+                .get("CurAddr")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            let rx_bytes = peer.get("RxBytes").and_then(Value::as_u64).unwrap_or(0);
+            let tx_bytes = peer.get("TxBytes").and_then(Value::as_u64).unwrap_or(0);
+            let is_local_ep = endpoint_is_local(&endpoint);
+
+            all_peers.push(TunnelPeer {
+                ingress: "tailscale",
+                tag: "TS",
+                ip: ip.to_string(),
+                name,
+                online,
+                self_ip: primary_self.clone(),
+                is_local_endpoint: is_local_ep,
+                endpoint,
+                endpoint_geo: String::new(),
+                last_handshake: 0,
+                rx_bytes,
+                tx_bytes,
+            });
+        }
+    }
+
+    // Deterministic ordering: online first, highest traffic next, then IP ascending.
+    all_peers.sort_by(|a, b| {
+        b.online
+            .cmp(&a.online)
+            .then_with(|| {
+                b.rx_bytes
+                    .saturating_add(b.tx_bytes)
+                    .cmp(&a.rx_bytes.saturating_add(a.tx_bytes))
+            })
+            .then_with(|| a.ip.cmp(&b.ip))
+    });
+
+    if all_peers.len() > TAILSCALE_SMALL_NET_LIMIT {
+        all_peers.retain(|p| p.online || p.rx_bytes > 0 || p.tx_bytes > 0);
+        all_peers.truncate(TAILSCALE_LARGE_NET_CAP);
+    }
+
+    (self_ips, all_peers)
+}
+
+fn read_zerotier_auth_token() -> Option<String> {
+    for p in ZEROTIER_AUTH_PATHS {
+        if let Some(raw) = read_string_bounded(Path::new(p), 4096) {
+            let tok = raw.trim();
+            if !tok.is_empty() && !tok.contains(['\r', '\n']) {
+                return Some(tok.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Query ZeroTier One local HTTP API on `127.0.0.1:9993` with a strict 120ms timeout (zero fork).
+fn read_zerotier_local_api_sync(token: &str, path: &str) -> Option<String> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], 9993));
+    let mut stream = TcpStream::connect_timeout(&addr, LOCAL_API_TIMEOUT).ok()?;
+    let _ = stream.set_read_timeout(Some(LOCAL_API_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(LOCAL_API_TIMEOUT));
+    let req = format!(
+        "GET {path} HTTP/1.0\r\nHost: 127.0.0.1:9993\r\nX-ZT1-Auth: {token}\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    read_http_body_bounded(&mut stream, MAX_LOCAL_API_BYTES)
+}
+
+/// Parse ZeroTier `GET /network` JSON into `(self_ip, cidr)` tuples for IPv4 assigned addresses.
+pub(crate) fn parse_zerotier_networks_json(body: &str) -> Vec<(String, String)> {
+    let Ok(Value::Array(nets)) = serde_json::from_str::<Value>(body) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for net in nets {
+        let Some(addrs) = net.get("assignedAddresses").and_then(Value::as_array) else {
+            continue;
+        };
+        for a in addrs {
+            let Some(raw) = a.as_str().map(str::trim) else {
+                continue;
+            };
+            let (ip, mask) = raw.split_once('/').unwrap_or((raw, "32"));
+            if ip.parse::<Ipv4Addr>().is_ok()
+                && mask.parse::<u8>().is_ok_and(|m| m <= 32)
+                && seen.insert(format!("{ip}/{mask}"))
+            {
+                out.push((ip.to_string(), format!("{ip}/{mask}")));
+            }
+        }
+    }
+    out
+}
+
+/// Parse ZeroTier `GET /peer` JSON, retaining only `role == "LEAF"` peers and computing
+/// online state (`latency >= 0` or an active path with `lastReceive` within `180_000ms`).
+pub(crate) fn parse_zerotier_peers_json(body: &str, now_ms: u64) -> Vec<ZeroTierPeerInfo> {
+    let Ok(Value::Array(peers)) = serde_json::from_str::<Value>(body) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for peer in peers {
+        let role = peer.get("role").and_then(Value::as_str).unwrap_or("");
+        if !role.eq_ignore_ascii_case("LEAF") {
+            continue;
+        }
+        let address = peer
+            .get("address")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        if address.is_empty() {
+            continue;
+        }
+        let latency = peer.get("latency").and_then(Value::as_i64).unwrap_or(-1);
+        let mut path_active = false;
+        let mut best_ep = String::new();
+        let mut best_preferred = false;
+        if let Some(paths) = peer.get("paths").and_then(Value::as_array) {
+            for path in paths {
+                let active = path.get("active").and_then(Value::as_bool).unwrap_or(false);
+                let preferred = path
+                    .get("preferred")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let last_rx = path
+                    .get("lastReceive")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let recent = active
+                    && last_rx > 0
+                    && now_ms.saturating_sub(last_rx) <= ZEROTIER_ACTIVE_MS;
+                if recent {
+                    path_active = true;
+                }
+                if let Some(raw_addr) = path
+                    .get("address")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let formatted = if let Some((h, p)) = raw_addr.rsplit_once('/') {
+                        if h.contains(':') {
+                            format!("[{h}]:{p}")
+                        } else {
+                            format!("{h}:{p}")
+                        }
+                    } else {
+                        raw_addr.to_string()
+                    };
+                    if best_ep.is_empty() || ((preferred || recent) && !best_preferred) {
+                        best_ep = formatted;
+                        best_preferred = preferred;
+                    }
+                }
+            }
+        }
+        let online = latency >= 0 || path_active;
+        out.push(ZeroTierPeerInfo {
+            address,
+            online,
+            latency,
+            endpoint: best_ep,
+        });
+    }
+    out
+}
+
 impl TunnelIngressSnapshot {
+    pub(crate) fn is_self_ip(&self, ip: &str) -> bool {
+        !ip.is_empty() && self.subnets.iter().any(|s| s.self_ip == ip)
+    }
+
     fn find_self_ip(&self, ip: &str, ingress: &str) -> String {
         let mut fallback = String::new();
         for sub in &self.subnets {
@@ -560,17 +968,174 @@ impl ZoraDispatcher {
             }
         }
 
+        // Tailscale discovery (zero cost when neither `tailscale*` iface nor local socket exists).
+        let has_tailscale = snap.subnets.iter().any(|s| s.ingress == "tailscale")
+            || TAILSCALE_SOCK_PATHS.iter().any(|p| Path::new(p).exists());
+        if has_tailscale {
+            if let Some(body) = read_tailscale_status_sync() {
+                let (self_ips, ts_peers) = parse_tailscale_status_json(&body);
+                for sip in &self_ips {
+                    let k_host = format!("tailscale|{sip}/32");
+                    if seen_sub.insert(k_host) {
+                        snap.subnets.push(TunnelSubnet {
+                            ingress: "tailscale",
+                            tag: "TS",
+                            cidr: format!("{sip}/32"),
+                            self_ip: sip.clone(),
+                        });
+                    }
+                    let k_cgnat = "tailscale|100.64.0.0/10".to_string();
+                    if seen_sub.insert(k_cgnat) {
+                        snap.subnets.push(TunnelSubnet {
+                            ingress: "tailscale",
+                            tag: "TS",
+                            cidr: "100.64.0.0/10".to_string(),
+                            self_ip: sip.clone(),
+                        });
+                    }
+                }
+                for mut p in ts_peers {
+                    if snap.is_self_ip(&p.ip) || snap.peers.contains_key(&p.ip) {
+                        continue;
+                    }
+                    if p.self_ip.is_empty() {
+                        p.self_ip = snap.find_self_ip(&p.ip, "tailscale");
+                    }
+                    let ep_ip = endpoint_ip(&p.endpoint);
+                    if !ep_ip.is_empty() && !endpoint_is_local(ep_ip) {
+                        p.endpoint_geo = self.geoip.short(ep_ip);
+                    }
+                    snap.ordered_ips.push(p.ip.clone());
+                    snap.peers.insert(p.ip.clone(), p);
+                }
+            }
+        }
+
+        // ZeroTier discovery (only when `scan_tunnel_ifaces()` found a `zt*` interface).
+        let has_zerotier = snap.subnets.iter().any(|s| s.ingress == "zerotier");
+        if has_zerotier {
+            let mut zt_leaf_peers: Vec<ZeroTierPeerInfo> = Vec::new();
+            if let Some(token) = read_zerotier_auth_token() {
+                if let Some(net_body) = read_zerotier_local_api_sync(&token, "/network") {
+                    for (sip, cidr) in parse_zerotier_networks_json(&net_body) {
+                        let k = format!("zerotier|{cidr}");
+                        if seen_sub.insert(k) {
+                            snap.subnets.push(TunnelSubnet {
+                                ingress: "zerotier",
+                                tag: "ZT",
+                                cidr,
+                                self_ip: sip,
+                            });
+                        }
+                    }
+                }
+                if let Some(peer_body) = read_zerotier_local_api_sync(&token, "/peer") {
+                    zt_leaf_peers = parse_zerotier_peers_json(&peer_body, now.saturating_mul(1000));
+                }
+            }
+            let zt_neighbors = self.collect_zerotier_neighbors();
+            let online_leafs: Vec<&ZeroTierPeerInfo> =
+                zt_leaf_peers.iter().filter(|p| p.online).collect();
+            let single_leaf_ep = if online_leafs.len() == 1 && zt_neighbors.len() == 1 {
+                online_leafs[0].endpoint.as_str()
+            } else {
+                ""
+            };
+            for (ip, neigh_online) in zt_neighbors {
+                if snap.is_self_ip(&ip) || snap.peers.contains_key(&ip) {
+                    continue;
+                }
+                let self_ip = snap.find_self_ip(&ip, "zerotier");
+                let ep_str = single_leaf_ep.to_string();
+                let ep_ip = endpoint_ip(&ep_str);
+                let ep_geo = if !ep_ip.is_empty() && !endpoint_is_local(ep_ip) {
+                    self.geoip.short(ep_ip)
+                } else {
+                    String::new()
+                };
+                let is_local_ep = endpoint_is_local(&ep_str);
+                snap.ordered_ips.push(ip.clone());
+                snap.peers.insert(
+                    ip.clone(),
+                    TunnelPeer {
+                        ingress: "zerotier",
+                        tag: "ZT",
+                        ip,
+                        name: String::new(),
+                        online: neigh_online,
+                        self_ip,
+                        is_local_endpoint: is_local_ep,
+                        endpoint: ep_str,
+                        endpoint_geo: ep_geo,
+                        last_handshake: 0,
+                        rx_bytes: 0,
+                        tx_bytes: 0,
+                    },
+                );
+            }
+        }
+
         snap
     }
 
-    /// Build `list` RPC inventory rows for configured WireGuard / tunnel peers.
-    /// Kept separate from `collect_devices_readonly()` so MAC-keyed `devicetimeline`
-    /// and alias merge logic never collide on `mac: ""`.
+    /// Collect IPv4 neighbors on `zt*` interfaces via rtnetlink (or `arp_path` fallback).
+    /// `REACHABLE`/`DELAY`/`PROBE`/`PERMANENT` => `online: true`; `STALE` => `online: false`.
+    fn collect_zerotier_neighbors(&self) -> Vec<(String, bool)> {
+        const NUD_LIVE_MASK: u16 = netlink::NUD_REACHABLE
+            | netlink::NUD_DELAY
+            | netlink::NUD_PROBE
+            | netlink::NUD_PERMANENT;
+        const NUD_SKIP_MASK: u16 =
+            netlink::NUD_FAILED | netlink::NUD_INCOMPLETE | netlink::NUD_NOARP;
+
+        let mut by_ip: HashMap<String, bool> = HashMap::new();
+        let mut used_netlink = false;
+        if self.cfg.arp_path == Path::new("/proc/net/arp") {
+            if let Ok(neighbors) = netlink::dump_neighbors() {
+                used_netlink = true;
+                let ifindex_map = read_ifindex_name_map();
+                for n in neighbors {
+                    if n.family != netlink::LINUX_AF_INET
+                        || (n.state & NUD_SKIP_MASK) != 0
+                        || (n.state & (NUD_LIVE_MASK | netlink::NUD_STALE)) == 0
+                    {
+                        continue;
+                    }
+                    let Some(dev) = ifindex_map.get(&n.ifindex) else {
+                        continue;
+                    };
+                    if !dev.starts_with("zt") || n.ip.parse::<Ipv4Addr>().is_err() {
+                        continue;
+                    }
+                    let is_live = (n.state & NUD_LIVE_MASK) != 0;
+                    by_ip
+                        .entry(n.ip)
+                        .and_modify(|cur| *cur = *cur || is_live)
+                        .or_insert(is_live);
+                }
+            }
+        }
+        if !used_netlink {
+            for a in read_arp_entries(&self.cfg.arp_path) {
+                if a.dev.starts_with("zt") && a.ip.parse::<Ipv4Addr>().is_ok() {
+                    by_ip.insert(a.ip, true);
+                }
+            }
+        }
+        let mut out: Vec<(String, bool)> = by_ip.into_iter().collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// Build `list` RPC inventory rows for configured WireGuard / Tailscale / ZeroTier peers.
+    /// Kept separate from `collect_devices_readonly()` so MAC-keyed LAN inventory and
+    /// alias merge logic never collide on `mac: ""`.
     pub(crate) fn collect_tunnel_list_rows(&self) -> Vec<Value> {
         let snap = self.tunnel_ingress_snapshot();
         snap.ordered_ips
             .iter()
             .filter_map(|ip| snap.peers.get(ip))
+            .filter(|p| !snap.is_self_ip(&p.ip))
             .map(|p| {
                 let disp = if !p.name.is_empty() {
                     p.name.clone()
@@ -602,7 +1167,7 @@ impl ZoraDispatcher {
                     "rx_bytes": p.rx_bytes,
                     "tx_bytes": p.tx_bytes,
                     "identity_mode": "ip",
-                    "device_id": format!("ing_{}_{}", p.ingress, p.ip.replace('.', "_")),
+                    "device_id": tunnel_presence_key(p.ingress, &p.ip),
                 })
             })
             .collect()
@@ -848,5 +1413,199 @@ mod tests {
         assert_eq!(tl_iphone["ingress"], "wg");
         assert_eq!(tl_iphone["ingress_tag"], "WG");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_tunnel_presence_key_helpers() {
+        let k = tunnel_presence_key("wg", "10.66.0.4");
+        assert_eq!(k, "ing_wg_10_66_0_4");
+        assert!(is_tunnel_presence_key(&k));
+        assert!(!is_tunnel_presence_key("aa:bb:cc:dd:ee:ff"));
+
+        assert_eq!(
+            normalize_presence_key("AA:BB:CC:DD:EE:FF").as_deref(),
+            Some("aa:bb:cc:dd:ee:ff")
+        );
+        assert_eq!(
+            normalize_presence_key("ing_tailscale_100_80_1_10").as_deref(),
+            Some("ing_tailscale_100_80_1_10")
+        );
+        assert_eq!(normalize_presence_key("ing_"), None);
+        assert_eq!(normalize_presence_key("ing_BAD_CAPS"), None);
+        assert_eq!(normalize_presence_key("ing_wg_10.66.0.4"), None);
+        assert_eq!(normalize_presence_key(&format!("ing_{}", "a".repeat(61))), None);
+        assert_eq!(normalize_presence_key("not-a-key"), None);
+
+        assert_eq!(
+            parse_tunnel_presence_key("ing_wg_10_66_0_4"),
+            Some(("wg", "WG", "10.66.0.4".to_string()))
+        );
+        assert_eq!(
+            parse_tunnel_presence_key("ing_tailscale_100_80_1_10"),
+            Some(("tailscale", "TS", "100.80.1.10".to_string()))
+        );
+        assert_eq!(
+            parse_tunnel_presence_key("ing_zerotier_172_25_0_9"),
+            Some(("zerotier", "ZT", "172.25.0.9".to_string()))
+        );
+        assert_eq!(parse_tunnel_presence_key("ing_unknown_1_2_3_4"), None);
+    }
+
+    #[test]
+    fn test_parse_tailscale_status_json_online_offline_self_and_cap() {
+        let small = json!({
+            "Self": {
+                "HostName": "openwrt-router",
+                "TailscaleIPs": ["100.80.1.2", "fd7a:115c:a1e0::2"],
+                "Online": true
+            },
+            "Peer": {
+                "self-dup": {
+                    "HostName": "openwrt-router",
+                    "TailscaleIPs": ["100.80.1.2"],
+                    "Online": true
+                },
+                "p1": {
+                    "HostName": " iPhone-15 ",
+                    "DNSName": "iphone-15.tail.ts.net.",
+                    "TailscaleIPs": ["100.80.1.10", "fd7a:115c:a1e0::10"],
+                    "Online": true,
+                    "Active": false,
+                    "CurAddr": "203.0.113.5:41641",
+                    "RxBytes": 1200,
+                    "TxBytes": 3400
+                },
+                "p2": {
+                    "HostName": "",
+                    "DNSName": "macbook.tail.ts.net.",
+                    "TailscaleIPs": ["100.80.1.11"],
+                    "Online": false,
+                    "Active": true,
+                    "CurAddr": "",
+                    "RxBytes": 0,
+                    "TxBytes": 0
+                },
+                "p3": {
+                    "HostName": "",
+                    "DNSName": "",
+                    "TailscaleIPs": ["100.80.1.12"],
+                    "Online": false,
+                    "Active": false,
+                    "CurAddr": "192.168.1.55:41641",
+                    "RxBytes": 0,
+                    "TxBytes": 0
+                }
+            }
+        });
+        let (self_ips, peers) = parse_tailscale_status_json(&small.to_string());
+        assert_eq!(self_ips, vec!["100.80.1.2".to_string()]);
+        // Self IP excluded; all 3 remote peers retained because total <= 16.
+        assert_eq!(peers.len(), 3);
+        assert!(peers.iter().all(|p| p.ip != "100.80.1.2"));
+
+        let p1 = peers.iter().find(|p| p.ip == "100.80.1.10").unwrap();
+        assert_eq!(p1.ingress, "tailscale");
+        assert_eq!(p1.tag, "TS");
+        assert_eq!(p1.name, "iPhone-15");
+        assert!(p1.online);
+        assert_eq!(p1.self_ip, "100.80.1.2");
+        assert!(!p1.is_local_endpoint);
+        assert_eq!(p1.rx_bytes, 1200);
+        assert_eq!(p1.tx_bytes, 3400);
+
+        let p2 = peers.iter().find(|p| p.ip == "100.80.1.11").unwrap();
+        assert_eq!(p2.name, "macbook");
+        assert!(p2.online, "Active: true must count as online");
+
+        let p3 = peers.iter().find(|p| p.ip == "100.80.1.12").unwrap();
+        assert_eq!(p3.name, "100.80.1.12");
+        assert!(!p3.online);
+        assert!(p3.is_local_endpoint);
+
+        // Large corporate Tailnet (> 16 peers): drops idle offline peers and caps at 64.
+        let mut big_peers = serde_json::Map::new();
+        for i in 0..80u32 {
+            let online = i < 70;
+            let bytes = if i == 70 { 500u64 } else { 0u64 };
+            big_peers.insert(
+                format!("node-{i}"),
+                json!({
+                    "HostName": format!("host-{i}"),
+                    "TailscaleIPs": [format!("100.90.0.{}", i + 1)],
+                    "Online": online,
+                    "Active": false,
+                    "RxBytes": bytes,
+                    "TxBytes": 0
+                }),
+            );
+        }
+        let big = json!({
+            "Self": { "TailscaleIPs": ["100.90.1.1"] },
+            "Peer": big_peers,
+        });
+        let (_, filtered) = parse_tailscale_status_json(&big.to_string());
+        assert_eq!(filtered.len(), TAILSCALE_LARGE_NET_CAP);
+        assert!(filtered.iter().all(|p| p.online || p.rx_bytes > 0 || p.tx_bytes > 0));
+    }
+
+    #[test]
+    fn test_parse_zerotier_networks_and_peers_json() {
+        let nets = json!([
+            {
+                "id": "8056c2e21c000001",
+                "assignedAddresses": ["172.25.0.2/16", "fd00::2/64", "172.25.0.2/16"]
+            }
+        ]);
+        let parsed_nets = parse_zerotier_networks_json(&nets.to_string());
+        assert_eq!(
+            parsed_nets,
+            vec![("172.25.0.2".to_string(), "172.25.0.2/16".to_string())]
+        );
+
+        let now_ms = 1_700_000_000_000u64;
+        let peers = json!([
+            {
+                "address": "planet0001",
+                "role": "PLANET",
+                "latency": 20,
+                "paths": [{ "active": true, "address": "1.2.3.4/9993", "lastReceive": now_ms - 1000 }]
+            },
+            {
+                "address": "moon000001",
+                "role": "MOON",
+                "latency": 10,
+                "paths": [{ "active": true, "address": "5.6.7.8/9993", "lastReceive": now_ms - 1000 }]
+            },
+            {
+                "address": "leaf_lat",
+                "role": "LEAF",
+                "latency": 15,
+                "paths": [{ "active": true, "preferred": true, "address": "203.0.113.10/9993", "lastReceive": now_ms - 500_000 }]
+            },
+            {
+                "address": "leaf_path",
+                "role": "LEAF",
+                "latency": -1,
+                "paths": [{ "active": true, "preferred": false, "address": "198.51.100.7/9993", "lastReceive": now_ms - 60_000 }]
+            },
+            {
+                "address": "leaf_off",
+                "role": "LEAF",
+                "latency": -1,
+                "paths": [{ "active": true, "preferred": false, "address": "198.51.100.8/9993", "lastReceive": now_ms - 250_000 }]
+            }
+        ]);
+        let parsed = parse_zerotier_peers_json(&peers.to_string(), now_ms);
+        assert_eq!(parsed.len(), 3, "PLANET and MOON must be excluded");
+        let p_lat = parsed.iter().find(|p| p.address == "leaf_lat").unwrap();
+        assert!(p_lat.online, "latency >= 0 means online");
+        assert_eq!(p_lat.endpoint, "203.0.113.10:9993");
+
+        let p_path = parsed.iter().find(|p| p.address == "leaf_path").unwrap();
+        assert!(p_path.online, "active path within 180s means online");
+        assert_eq!(p_path.endpoint, "198.51.100.7:9993");
+
+        let p_off = parsed.iter().find(|p| p.address == "leaf_off").unwrap();
+        assert!(!p_off.online, "latency < 0 and stale lastReceive means offline");
     }
 }

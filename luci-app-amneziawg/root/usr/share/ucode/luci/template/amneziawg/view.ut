@@ -1,0 +1,30 @@
+{%
+	import { stat } from 'fs';
+
+	const path = ctx.path ?? [];
+	let view = path[length(path) - 1] ?? 'overview';
+
+	if (!match(view, /^(overview|devices|tunnel-config|install|logs)$/))
+		view = 'overview';
+
+	let css = 'view/amneziawg/compact.css';
+	const sheet = stat('/www' + resource + '/' + css);
+
+	if (sheet)
+		css += '?v=' + sprintf('%d-%d-%d', sheet.mtime, sheet.ctime, sheet.size);
+
+	const node = dispatched ?? { title: null };
+	if (type(node.title) == 'string')
+		node.title = _(node.title);
+	node.css = css;
+%}
+{% include('header', { node: node }); %}
+<div id="view">
+	<div class="spinning">{{ _('Loading view…') }}</div>
+	<script>
+		L.require('ui').then(function(ui) {
+			ui.instantiateView('amneziawg/{{ view }}');
+		});
+	</script>
+</div>
+{% include('footer'); %}

@@ -1,0 +1,2586 @@
+/*
+ * luci-app-amneziawg
+ *
+ * Colours come from the active LuCI theme (Bootstrap light/dark, Argon 2/3)
+ * with explicit fallbacks. theme.js sets data-awg-theme on <html>, so theme
+ * switches apply without a reload.
+ */
+
+:root {
+	--awg-bg: var(--background-color-high, var(--surface-color, #ffffff));
+	--awg-surface: var(--background-color-medium, var(--surface-raised, #f5f6f8));
+	--awg-surface-2: var(--background-color-low, var(--surface-muted, #eceef2));
+	--awg-text: var(--text-color-high, var(--text-color, #23272e));
+	--awg-strong: var(--text-color-highest, var(--text-strong, #0e1116));
+	--awg-muted: var(--text-color-medium, var(--muted-text, #646d78));
+	--awg-faint: var(--text-color-low, #98a0aa);
+	--awg-border: var(--border-color-medium, var(--border-color, #dfe3e8));
+	--awg-border-strong: var(--border-color-high, var(--border-strong, #c3c9d1));
+	--awg-accent: var(--primary-color-high, var(--primary, #2f6fed));
+	--awg-danger: var(--error-color-high, var(--danger, #d64545));
+	--awg-ok: #1f7a4d;
+	--awg-warn: #8a5a00;
+	--awg-ok-soft: rgba(31, 157, 99, 0.13);
+	--awg-warn-soft: rgba(202, 139, 4, 0.15);
+	--awg-danger-soft: rgba(214, 69, 69, 0.13);
+	--awg-neutral-soft: rgba(128, 128, 128, 0.13);
+	--awg-accent-soft: rgba(47, 111, 237, 0.13);
+	--awg-info-soft: rgba(47, 111, 237, 0.14);
+	--awg-ok-border: rgba(31, 157, 99, 0.42);
+	--awg-warn-border: rgba(202, 139, 4, 0.45);
+	--awg-danger-border: rgba(214, 69, 69, 0.42);
+	--awg-accent-border: rgba(47, 111, 237, 0.42);
+	--awg-shadow: 0 1px 2px rgba(12, 18, 28, 0.06), 0 8px 24px rgba(12, 18, 28, 0.07);
+	--awg-ts-bg0: #f3f6fb;
+	--awg-ts-bg1: #e9eff8;
+	--awg-ts-orb: rgba(76, 194, 255, 0.18);
+	--awg-ts-orb-2: rgba(123, 97, 255, 0.12);
+	--awg-ts-glass: rgba(255, 255, 255, 0.74);
+	--awg-ts-glass-strong: rgba(255, 255, 255, 0.9);
+	--awg-ts-glass-brd: rgba(255, 255, 255, 0.78);
+	--awg-ts-field: rgba(120, 140, 170, 0.09);
+	--awg-ts-line: rgba(120, 140, 170, 0.22);
+	--awg-ts-shadow: 0 10px 32px rgba(20, 40, 80, 0.1);
+	--awg-down: #3b82f6;
+	--awg-up: #22a06b;
+}
+
+:root[data-awg-theme="dark"] {
+	color-scheme: dark;
+	--awg-bg: var(--background-color-high, var(--surface-color, #16181d));
+	--awg-surface: var(--background-color-medium, var(--surface-raised, #1e2127));
+	--awg-surface-2: var(--background-color-low, var(--surface-muted, #262a32));
+	--awg-text: var(--text-color-high, var(--text-color, #d9dde3));
+	--awg-strong: var(--text-color-highest, var(--text-strong, #f2f4f7));
+	--awg-muted: var(--text-color-medium, var(--muted-text, #9aa3ad));
+	--awg-faint: var(--text-color-low, #6d7681);
+	--awg-border: var(--border-color-medium, var(--border-color, #2f343d));
+	--awg-border-strong: var(--border-color-high, var(--border-strong, #414852));
+	--awg-accent: var(--primary-color-high, var(--primary, #6f9dff));
+	--awg-danger: var(--error-color-high, var(--danger, #ff7a76));
+	--awg-ok: #5fd39b;
+	--awg-warn: #e5ad57;
+	--awg-ok-soft: rgba(76, 195, 138, 0.16);
+	--awg-warn-soft: rgba(229, 173, 87, 0.17);
+	--awg-danger-soft: rgba(255, 122, 118, 0.16);
+	--awg-neutral-soft: rgba(160, 170, 185, 0.15);
+	--awg-accent-soft: rgba(111, 157, 255, 0.16);
+	--awg-info-soft: rgba(111, 157, 255, 0.18);
+	--awg-ok-border: rgba(95, 211, 155, 0.48);
+	--awg-warn-border: rgba(229, 173, 87, 0.48);
+	--awg-danger-border: rgba(255, 122, 118, 0.48);
+	--awg-accent-border: rgba(111, 157, 255, 0.5);
+	--awg-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.3);
+	--awg-ts-bg0: #0e1116;
+	--awg-ts-bg1: #141a23;
+	--awg-ts-orb: rgba(76, 194, 255, 0.14);
+	--awg-ts-orb-2: rgba(123, 97, 255, 0.12);
+	--awg-ts-glass: rgba(27, 32, 41, 0.72);
+	--awg-ts-glass-strong: rgba(34, 40, 51, 0.86);
+	--awg-ts-glass-brd: rgba(255, 255, 255, 0.08);
+	--awg-ts-field: rgba(255, 255, 255, 0.055);
+	--awg-ts-line: rgba(255, 255, 255, 0.14);
+	--awg-ts-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+	--awg-down: #4cc2ff;
+	--awg-up: #4ade80;
+}
+
+.awg-page {
+	padding-bottom: env(safe-area-inset-bottom, 0px);
+	color: var(--awg-text);
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
+.awg-muted {
+	color: var(--awg-muted);
+	font-size: 0.9em;
+}
+
+.awg-center {
+	text-align: center;
+}
+
+.awg-break {
+	word-break: break-all;
+	overflow-wrap: anywhere;
+}
+
+.awg-code {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.9em;
+	padding: 0.1em 0.35em;
+	border-radius: 6px;
+	background: var(--awg-surface-2);
+	color: var(--awg-text);
+}
+
+/* ------------------------------------------------------------------ */
+/* cards                                                                */
+/* ------------------------------------------------------------------ */
+
+.awg-page .awg-status-card,
+.awg-page .awg-compact-card {
+	border: 1px solid var(--awg-border);
+	border-radius: 16px;
+	background: var(--awg-bg);
+	box-shadow: var(--awg-shadow);
+	overflow: hidden;
+}
+
+.awg-page .awg-compact-card {
+	margin-bottom: 0.9rem;
+}
+
+.awg-page .awg-status-card {
+	margin-bottom: 0.9rem;
+}
+
+.awg-page .awg-compact-card > h3 {
+	display: flex;
+	align-items: center;
+	gap: 0.55em;
+	margin: 0;
+	padding: 1rem 1.25rem 0;
+	font-size: 1rem;
+	font-weight: 600;
+	line-height: 1.4;
+	color: var(--awg-strong);
+}
+
+.awg-page .awg-compact-card > h3::before {
+	content: '';
+	flex: none;
+	width: 0.22rem;
+	height: 1.05em;
+	border-radius: 999px;
+	background: var(--awg-accent);
+}
+
+.awg-card-content {
+	padding: 0.75rem 1.25rem 1.2rem;
+	box-sizing: border-box;
+}
+
+/* ------------------------------------------------------------------ */
+/* status header                                                        */
+/* ------------------------------------------------------------------ */
+
+.awg-status-summary {
+	display: flex;
+	align-items: center;
+	gap: 0.5em;
+	padding: 0.9em 1.1em 0.55em;
+	cursor: pointer;
+	list-style: none;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.awg-status-summary::-webkit-details-marker {
+	display: none;
+}
+
+.awg-status-caption {
+	display: inline-flex;
+	align-items: center;
+	font-size: 1.05rem;
+	font-weight: 600;
+	color: var(--awg-strong);
+}
+
+.awg-status-caption::before {
+	content: '';
+	flex: none;
+	width: 0.22rem;
+	height: 1.05em;
+	margin-right: 0.55em;
+	border-radius: 999px;
+	background: var(--awg-accent);
+}
+
+.awg-status-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5em;
+	margin-left: auto;
+}
+
+.awg-status-chevron {
+	flex: none;
+	width: 0.5em;
+	height: 0.5em;
+	margin-left: 0.25em;
+	border-right: 2px solid currentColor;
+	border-bottom: 2px solid currentColor;
+	transform: rotate(45deg);
+	transition: transform 0.2s ease;
+	opacity: 0.55;
+}
+
+.awg-status-details[open] > .awg-status-summary .awg-status-chevron {
+	transform: rotate(225deg);
+}
+
+.awg-status-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 0;
+	padding: 0.35em 1.1em 1em;
+}
+
+.awg-status-row {
+	display: grid;
+	grid-template-columns: 9em minmax(0, 1fr);
+	align-items: center;
+	gap: 0.45em 1em;
+	padding: 0.6em 0;
+	border-top: 1px solid var(--awg-border);
+}
+
+.awg-status-row:first-child {
+	border-top: 0;
+}
+
+.awg-status-label {
+	font-size: 0.8rem;
+	font-weight: 500;
+	color: var(--awg-muted);
+	overflow-wrap: anywhere;
+}
+
+.awg-status-value {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5em;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.awg-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.35em;
+	padding: 0.3em 0.75em;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	background: var(--awg-neutral-soft);
+	color: var(--awg-text);
+	font: inherit;
+	font-size: 0.82rem;
+	font-weight: 600;
+	line-height: 1.4;
+	text-align: center;
+	white-space: nowrap;
+}
+
+.awg-badge--ok {
+	background: var(--awg-ok-soft);
+	border-color: var(--awg-ok-border);
+	color: var(--awg-ok);
+}
+
+.awg-badge--warn {
+	background: var(--awg-warn-soft);
+	border-color: var(--awg-warn-border);
+	color: var(--awg-warn);
+}
+
+.awg-badge--bad {
+	background: var(--awg-danger-soft);
+	border-color: var(--awg-danger-border);
+	color: var(--awg-danger);
+}
+
+.awg-badge--info {
+	background: var(--awg-info-soft);
+	border-color: var(--awg-accent-border);
+	color: var(--awg-accent);
+}
+
+.awg-badge--inline {
+	margin-left: 0.4em;
+	font-size: 0.75em;
+}
+
+/* ------------------------------------------------------------------ */
+/* forms, buttons and toolbar                                           */
+/* ------------------------------------------------------------------ */
+
+.awg-page .cbi-value {
+	margin-bottom: 0;
+	padding-top: 0.55rem;
+	padding-bottom: 0.55rem;
+}
+
+.awg-page .cbi-value + .cbi-value {
+	border-top: 1px solid var(--awg-border);
+}
+
+.awg-page .cbi-value-title {
+	color: var(--awg-muted);
+	font-weight: 500;
+}
+
+.awg-page .cbi-value-description {
+	margin-top: 0.25rem;
+	color: var(--awg-muted);
+}
+
+.awg-page .cbi-input-text,
+.awg-page .cbi-input-password,
+.awg-page .cbi-input-select,
+.awg-page .cbi-input-textarea,
+.awg-page .cbi-input-file {
+	max-width: 100%;
+	box-sizing: border-box;
+}
+
+.awg-page .cbi-input-text,
+.awg-page .cbi-input-select {
+	min-height: 2.2em;
+}
+
+.awg-page .cbi-input-text:focus,
+.awg-page .cbi-input-select:focus,
+.awg-page .cbi-input-textarea:focus {
+	outline: 2px solid var(--awg-accent-soft);
+	border-color: var(--awg-accent);
+}
+
+.awg-toolbar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem 0.75rem;
+}
+
+.awg-toolbar > * {
+	margin: 0;
+}
+
+.awg-service-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.awg-service-controls > .btn,
+.awg-form-actions > .btn {
+	width: auto;
+	flex: 0 0 auto;
+	margin: 0;
+}
+
+.awg-form-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	padding-top: 0.35rem;
+}
+
+.awg-row-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem;
+}
+
+.awg-row-actions > .btn {
+	width: auto;
+	flex: 0 0 auto;
+	margin: 0;
+}
+
+.awg-inline-control {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	flex-wrap: wrap;
+}
+
+.awg-cell-stack {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.35rem;
+	min-width: 0;
+}
+.awg-cell-stack > .awg-inline-control {
+	max-width: 100%;
+}
+.awg-cell-stack > select {
+	width: 100%;
+	max-width: 100%;
+}
+.awg-cell-stack > .cbi-value-description {
+	margin: 0;
+	text-align: left;
+	font-size: 0.8rem;
+}
+
+.awg-inline-control > select {
+	flex: 1 1 8rem;
+	min-width: 0;
+}
+
+.awg-inline-control > .btn {
+	width: auto;
+	flex: 0 0 auto;
+	margin: 0;
+}
+
+.awg-check-label {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.5rem;
+	margin: 0.5rem 0;
+	line-height: 1.5;
+}
+
+.awg-check-label > input[type="checkbox"] {
+	position: static;
+	flex: 0 0 auto;
+	margin: 0.2em 0 0;
+}
+
+.cbi-modal.awg-modal .cbi-value.awg-route-row {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: nowrap;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 12px;
+}
+
+.cbi-modal.awg-modal .cbi-value.awg-route-row > .cbi-value-title {
+	flex: 0 0 auto;
+	width: auto;
+	margin: 0;
+	padding: 0;
+	text-align: left;
+}
+
+.cbi-modal.awg-modal .cbi-value.awg-route-row > .cbi-value-field {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	width: auto;
+	min-width: 0;
+}
+
+.cbi-modal.awg-modal .cbi-value.awg-route-row > .cbi-value-field > input[type="checkbox"] {
+	margin: 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* tables                                                               */
+/* ------------------------------------------------------------------ */
+
+.awg-table-wrap {
+	box-sizing: border-box;
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+}
+
+.awg-page .awg-table {
+	display: table;
+	width: 100%;
+	min-width: 52rem;
+	border-collapse: collapse;
+	table-layout: auto;
+	background: transparent;
+}
+.awg-page .awg-table thead {
+	display: table-header-group;
+}
+.awg-page .awg-table tbody {
+	display: table-row-group;
+}
+.awg-page .awg-table tr {
+	display: table-row;
+}
+.awg-page .awg-table .tr.table-titles {
+	display: table-row;
+}
+.awg-page .awg-table .th,
+.awg-page .awg-table .td {
+	display: table-cell;
+	flex: none;
+	min-width: 0;
+	max-width: none;
+}
+
+.awg-page .awg-table .th {
+	font-size: 0.78rem;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.03em;
+	color: var(--awg-muted);
+	border-bottom: 1px solid var(--awg-border);
+	text-align: left;
+	padding: 0.55rem 0.6rem;
+	white-space: nowrap;
+}
+
+.awg-page .awg-table .td {
+	padding: 0.65rem 0.6rem;
+	border-bottom: 1px solid var(--awg-border);
+	vertical-align: middle;
+}
+
+.awg-page .awg-table tbody tr:last-child .td {
+	border-bottom: 0;
+}
+
+.awg-page .awg-table .tr:hover {
+	background: transparent;
+}
+
+.awg-empty-row .td {
+	text-align: center;
+	color: var(--awg-muted);
+	padding: 1.4rem 0.6rem;
+}
+
+.awg-table-toolbar {
+	padding-top: 0.75rem;
+}
+
+/* ------------------------------------------------------------------ */
+/* dialogs and content inside dialogs                                   */
+/* ------------------------------------------------------------------ */
+
+.awg-dialog-text {
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+
+.awg-modal-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	padding-top: 0.75rem;
+	margin-top: 0.35rem;
+	border-top: 1px solid var(--awg-border);
+}
+
+.awg-modal-actions > .btn {
+	width: auto;
+	flex: 0 0 auto;
+	margin: 0;
+}
+
+.awg-conf-textarea {
+	display: block;
+	width: 100%;
+	min-height: 14em;
+	height: 18em;
+	box-sizing: border-box;
+	margin-top: 0.65rem;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.82rem;
+	line-height: 1.5;
+	white-space: pre;
+	overflow: auto;
+	resize: vertical;
+}
+
+.awg-update-message {
+	display: block;
+	margin: 0.65rem 0 0;
+	min-height: 1.2em;
+	font-size: 0.88rem;
+	color: var(--awg-muted);
+}
+
+.awg-update-options {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	margin-top: 0.55rem;
+	font-size: 0.85rem;
+	color: var(--awg-muted);
+}
+
+.awg-update-log {
+	display: block;
+	width: 100%;
+	min-height: 10em;
+	height: 14em;
+	box-sizing: border-box;
+	margin-top: 0.45rem;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.78rem;
+	line-height: 1.45;
+	white-space: pre;
+	overflow: auto;
+	resize: vertical;
+}
+
+.awg-upload-digest {
+	margin-top: 0.75rem;
+}
+
+.awg-upload-digest > label {
+	display: block;
+	margin-bottom: 0.3rem;
+	font-weight: 500;
+}
+
+.awg-upload-digest .cbi-input-text {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.awg-field-error {
+	margin: 0.35rem 0 0;
+	font-size: 0.82rem;
+	color: var(--awg-danger);
+}
+
+.awg-qr-wrap {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	min-height: 120px;
+	margin: 0.7rem 0 0.4rem;
+}
+
+.awg-qr {
+	display: block;
+	width: 260px;
+	max-width: 72vw;
+	height: auto;
+	padding: 10px;
+	border: 1px solid var(--awg-border);
+	border-radius: 12px;
+	background: #fff;
+}
+
+.awg-qr > svg {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+
+.awg-qr-fallback {
+	display: none;
+	padding: 1rem;
+	text-align: center;
+	color: var(--awg-muted);
+	font-size: 0.9rem;
+}
+
+.awg-inline-note {
+	min-height: 0;
+	margin: 0.35rem 0;
+}
+
+.awg-inline-note:empty {
+	display: none;
+}
+
+.awg-plugin-version {
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+	margin-top: 0.45rem;
+	padding: 0 14px;
+	font-size: 0.85rem;
+	font-weight: 400;
+	line-height: 1.4;
+	white-space: nowrap;
+}
+
+.awg-plugin-version a {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+	font: inherit;
+	color: inherit;
+	opacity: 0.7;
+	text-decoration: none;
+}
+
+.awg-plugin-version a:hover,
+.awg-plugin-version a:focus-visible {
+	color: var(--awg-accent);
+	opacity: 1;
+	text-decoration: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* theme-specific tweaks                                                */
+/* ------------------------------------------------------------------ */
+
+/* Argon 3 cards sit on a coloured background; keep our cards readable. */
+:root.awg-on-argon .awg-page .awg-status-card,
+:root.awg-on-argon .awg-page .awg-compact-card {
+	background: var(--awg-bg);
+}
+
+/* Material (luci-theme-material) uses its own typography and radii. */
+:root .awg-page .awg-compact-card > h3,
+:root .awg-page .awg-status-summary {
+	letter-spacing: 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* phones                                                               */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 760px) {
+	.awg-card-content,
+	.awg-status-rows {
+		padding-left: 0.75rem;
+		padding-right: 0.75rem;
+	}
+
+	.awg-page .awg-compact-card > h3 {
+		padding-left: 0.75rem;
+		padding-right: 0.75rem;
+	}
+
+	.awg-status-summary {
+		padding-left: 0.75rem;
+		padding-right: 0.75rem;
+	}
+}
+
+@media (max-width: 1152px) {
+	/* Tables turn into stacked cards; labels come from data-label. */
+	.awg-page .awg-table,
+	.awg-page .awg-table thead,
+	.awg-page .awg-table tbody,
+	.awg-page .awg-table tr,
+	.awg-page .awg-table td {
+		display: block;
+		width: 100%;
+		min-width: 0;
+		box-sizing: border-box;
+	}
+
+	.awg-page .awg-table thead {
+		display: none;
+	}
+
+	.awg-page .awg-table tbody {
+		display: flex;
+		flex-direction: column;
+		gap: 0.65rem;
+	}
+
+	.awg-page .awg-table tr {
+		border: 1px solid var(--awg-border);
+		border-radius: 12px;
+		background: var(--awg-surface);
+		padding: 0.55rem 0.75rem;
+	}
+
+	.awg-page .awg-table .td {
+		position: relative;
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding: 0.4rem 0;
+		border-bottom: 1px solid var(--awg-border);
+		text-align: right;
+		overflow-wrap: anywhere;
+	}
+
+	.awg-page .awg-table .td::before {
+		content: attr(data-label);
+		flex: 0 0 42%;
+		max-width: 42%;
+		text-align: left;
+		font-size: 0.78rem;
+		font-weight: 600;
+		color: var(--awg-muted);
+	}
+
+	.awg-page .awg-table .td:last-child {
+		border-bottom: 0;
+	}
+
+	.awg-page .awg-table .td > .awg-cell-stack {
+		flex: 1 1 0;
+		width: auto;
+		min-width: 0;
+		align-items: stretch;
+	}
+
+	.awg-page .awg-table .awg-cell-stack > .cbi-value-description {
+		text-align: right;
+	}
+
+	.awg-page .awg-table .awg-actions-cell {
+		display: block;
+		text-align: left;
+	}
+
+	.awg-page .awg-table .awg-actions-cell::before {
+		display: block;
+		max-width: none;
+		margin-bottom: 0.45rem;
+	}
+
+	.awg-page .awg-table .awg-row-actions {
+		width: 100%;
+	}
+
+	.awg-page .awg-table .awg-inline-control {
+		align-items: stretch;
+	}
+
+	.awg-page .awg-table .td > * {
+		min-width: 0;
+	}
+
+	.awg-empty-row .td {
+		display: block;
+		text-align: center;
+	}
+
+	.awg-empty-row .td::before {
+		display: none;
+	}
+
+}
+
+@media (max-width: 600px) {
+	.awg-status-summary {
+		padding-top: 0.7em;
+		padding-bottom: 0.7em;
+		font-size: 0.95em;
+	}
+
+	.awg-status-caption {
+		font-size: 1em;
+	}
+
+	/* Status rows become a single column, each label above its value. */
+	.awg-status-row {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.2em;
+		padding: 0.55em 0;
+	}
+
+	.awg-status-label {
+		font-size: 0.75rem;
+	}
+
+	.awg-service-controls,
+	.awg-form-actions,
+	.awg-row-actions,
+	.awg-inline-control {
+		flex-direction: column;
+		align-items: stretch;
+		width: 100%;
+	}
+
+	.awg-service-controls > .btn,
+	.awg-form-actions > .btn,
+	.awg-row-actions > .btn,
+	.awg-inline-control > .btn,
+	.awg-inline-control > select {
+		width: 100%;
+		flex: 1 1 auto;
+		box-sizing: border-box;
+	}
+
+	.awg-plugin-version {
+		justify-content: center;
+		padding: 0 12px;
+	}
+
+	.awg-page {
+		padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+	}
+}
+
+@media (max-width: 480px) {
+	.awg-conf-textarea {
+		height: 14em;
+		font-size: 0.78rem;
+	}
+
+	.awg-qr {
+		width: 100%;
+		max-width: 240px;
+	}
+}
+
+@media (min-width: 601px) {
+	/* A details element collapsed on a phone must show its rows again
+	   after rotating or widening the window. */
+	.awg-status-details > .awg-status-rows {
+		display: flex;
+	}
+
+	.awg-status-summary {
+		cursor: default;
+	}
+
+	.awg-status-chevron {
+		display: none;
+	}
+}
+
+/* Form fields become a single column on narrow screens. */
+@media (max-width: 640px) {
+	.awg-page .cbi-value {
+		display: block;
+	}
+
+	.awg-page .cbi-value-title {
+		float: none;
+		width: auto;
+		margin: 0;
+		padding: 0 0 0.3em;
+		text-align: left;
+	}
+
+	.awg-page .cbi-value-field {
+		display: block;
+		margin: 0;
+		padding: 0;
+		min-width: 0;
+	}
+
+	.awg-page .cbi-value-description {
+		margin-left: 0;
+	}
+
+	.awg-page .cbi-input-text,
+	.awg-page .cbi-input-password,
+	.awg-page .cbi-input-select,
+	.awg-page .cbi-input-textarea,
+	.awg-page .cbi-input-file {
+		width: 100%;
+		max-width: 100%;
+	}
+}
+
+/* Desktop dialogs: keep them compact and scroll inside the viewport. */
+@media (min-width: 721px) {
+	#modal_overlay .modal.awg-modal {
+		width: min(640px, calc(100vw - 48px));
+		max-width: min(640px, calc(100vw - 48px));
+		max-height: calc(100vh - 56px);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		box-sizing: border-box;
+	}
+	#modal_overlay .modal.awg-modal--sm {
+		width: min(460px, calc(100vw - 48px));
+		max-width: min(460px, calc(100vw - 48px));
+	}
+	#modal_overlay .modal.awg-modal--device {
+		width: min(640px, calc(100vw - 48px));
+		max-width: min(640px, calc(100vw - 48px));
+	}
+	#modal_overlay .modal.awg-modal--config {
+		width: min(760px, calc(100vw - 48px));
+		max-width: min(760px, calc(100vw - 48px));
+	}
+	#modal_overlay .modal.awg-modal--upload {
+		width: min(440px, calc(100vw - 48px));
+		max-width: min(440px, calc(100vw - 48px));
+	}
+	#modal_overlay .modal.awg-modal .awg-modal-actions > .btn {
+		flex: 0 0 auto;
+		width: auto;
+	}
+}
+
+.cbi-modal.awg-modal--sm .cbi-value {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: nowrap;
+	align-items: center;
+	gap: 12px;
+	padding-left: 0;
+	padding-right: 0;
+}
+.cbi-modal.awg-modal--sm .cbi-value > .cbi-value-title {
+	flex: 0 0 34%;
+	width: auto;
+	margin: 0;
+	padding: 0;
+	text-align: left;
+}
+.cbi-modal.awg-modal--sm .cbi-value > .cbi-value-field {
+	flex: 1 1 0;
+	width: auto;
+	min-width: 0;
+}
+.cbi-modal.awg-modal--sm .cbi-value > .cbi-value-field .cbi-input-text,
+.cbi-modal.awg-modal--sm .cbi-value > .cbi-value-field .cbi-input-select {
+	width: 100%;
+	max-width: 100%;
+}
+
+.cbi-modal.awg-modal--device .awg-device-mode-row {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: nowrap;
+	align-items: flex-start;
+	gap: 12px;
+	padding-left: 0;
+	padding-right: 0;
+}
+.cbi-modal.awg-modal--device .awg-device-mode-row > .cbi-value-title {
+	flex: 0 0 auto;
+	width: auto;
+	margin: 0;
+	padding: 8px 0;
+	text-align: left;
+}
+.cbi-modal.awg-modal--device .awg-device-mode-row > .cbi-value-field {
+	flex: 1 1 0;
+	width: auto;
+	min-width: 0;
+}
+.cbi-modal.awg-modal--device .awg-device-mode-row .cbi-input-select {
+	width: 100%;
+	max-width: 100%;
+}
+.cbi-modal.awg-modal--device .awg-qr {
+	box-sizing: border-box;
+	width: calc(var(--awg-qr-modules, 71) * 4px + 18px);
+	max-width: 100%;
+	padding: 8px;
+}
+.cbi-modal.awg-modal--device .awg-conf-textarea {
+	height: 11em;
+	min-height: 8em;
+}
+
+.cbi-modal.awg-modal--config > h4 {
+	margin-bottom: 6px;
+}
+.cbi-modal.awg-modal--config .awg-config-form {
+	gap: 4px;
+}
+.cbi-modal.awg-modal--config .awg-form-section {
+	padding: 9px 12px 10px;
+	border-radius: 12px;
+}
+.cbi-modal.awg-modal--config .awg-form-section-title {
+	margin-bottom: 4px;
+	font-size: 0.86rem;
+}
+.cbi-modal.awg-modal--config .awg-form-grid {
+	gap: 4px 12px;
+}
+.cbi-modal.awg-modal--config .awg-form-field {
+	gap: 2px;
+}
+.cbi-modal.awg-modal--config .awg-form-hint {
+	font-size: 0.68rem;
+	line-height: 1.2;
+}
+.cbi-modal.awg-modal--config .awg-form-advanced {
+	margin-top: 0;
+}
+.cbi-modal.awg-modal--config .awg-form-section {
+	padding: 6px 12px 7px;
+}
+.cbi-modal.awg-modal--config .awg-form-label {
+	line-height: 1.25;
+}
+.cbi-modal.awg-modal--config .cbi-input-text,
+.cbi-modal.awg-modal--config .cbi-input-select,
+.cbi-modal.awg-modal--config .cbi-input-password {
+	height: 34px;
+	min-height: 34px;
+	padding: 4px 10px;
+	line-height: 1.3;
+	box-sizing: border-box;
+}
+.cbi-modal.awg-modal--config .awg-key-row .btn {
+	height: 34px;
+	min-height: 34px;
+	padding: 4px 12px;
+	line-height: 1.3;
+	box-sizing: border-box;
+}
+.cbi-modal.awg-modal--config .awg-form-grid {
+	gap: 4px 12px;
+}
+.cbi-modal.awg-modal--config .awg-form-field {
+	gap: 1px;
+}
+.cbi-modal.awg-modal--config .awg-modal-actions {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
+	margin-top: 0;
+	padding-top: 0.6rem;
+	padding-bottom: 0.15rem;
+	background: var(--awg-surface, var(--awg-bg, #fff));
+}
+
+/* Dialogs become bottom sheets on phones and respect the safe area. */
+@media (max-width: 720px) {
+	.cbi-modal.awg-modal--device .awg-conf-textarea {
+		height: 8em;
+	}
+	.cbi-modal.awg-modal--device .awg-qr {
+		width: calc(var(--awg-qr-modules, 71) * 4px + 18px);
+		max-width: 100%;
+	}
+
+	.cbi-modal.awg-modal .cbi-value.awg-route-row {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: flex-start;
+		gap: 0.75rem;
+	}
+
+	.cbi-modal.awg-modal .cbi-value.awg-route-row > .cbi-value-title {
+		flex: 0 1 auto;
+		width: auto;
+		margin: 0;
+		padding: 8px 0;
+		text-align: left;
+	}
+
+	.cbi-modal.awg-modal .cbi-value.awg-route-row > .cbi-value-field {
+		flex: 0 0 auto;
+		width: auto;
+	}
+
+	#modal_overlay {
+		display: flex;
+		align-items: flex-end;
+		justify-content: center;
+	}
+
+	#modal_overlay .modal {
+		width: 100%;
+		max-width: 100%;
+		min-width: 0;
+		max-height: 88vh;
+		margin: 0;
+		box-sizing: border-box;
+		overflow-y: auto;
+		border-radius: 20px 20px 0 0;
+		border-bottom: 0;
+		padding:
+			0.5em
+			calc(1em + env(safe-area-inset-right, 0px))
+			calc(1em + env(safe-area-inset-bottom, 0px))
+			calc(1em + env(safe-area-inset-left, 0px));
+		box-shadow: 0 -12px 48px rgba(0, 0, 0, 0.3);
+	}
+
+	#modal_overlay .modal::before {
+		content: '';
+		display: block;
+		width: 38px;
+		height: 4px;
+		margin: 0.35em auto 0.65em;
+		border-radius: 99px;
+		background: var(--awg-border-strong);
+	}
+
+	#modal_overlay .modal > .right,
+	#modal_overlay .modal > .button-row,
+	#modal_overlay .modal .awg-modal-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5em;
+	}
+
+	#modal_overlay .modal > .right > .btn,
+	#modal_overlay .modal > .right > button,
+	#modal_overlay .modal > .button-row > .btn,
+	#modal_overlay .modal .awg-modal-actions > .btn {
+		flex: 1 1 auto;
+		margin: 0;
+	}
+}
+
+@media (max-width: 480px) {
+	#modal_overlay .modal .awg-modal-actions {
+		flex-direction: column-reverse;
+		align-items: stretch;
+	}
+
+	#modal_overlay .modal .awg-modal-actions > .btn {
+		width: 100%;
+		flex: 1 1 auto;
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Tailscale-style shell, overview cards and install page               */
+/* ------------------------------------------------------------------ */
+
+.awg-shell {
+	box-sizing: border-box;
+	border-radius: 22px;
+	padding: 16px;
+	background:
+		radial-gradient(900px 420px at 8% -12%, var(--awg-ts-orb), transparent 62%),
+		radial-gradient(700px 380px at 96% 0%, var(--awg-ts-orb-2), transparent 60%),
+		linear-gradient(180deg, var(--awg-ts-bg0), var(--awg-ts-bg1));
+	color: var(--awg-text);
+}
+
+.awg-wrap {
+	width: 100%;
+	max-width: 1060px;
+	margin: 0 auto;
+}
+
+/* keep the LuCI page tab bar compact and centred on plugin pages.
+   A static body[data-page] selector applies from the server-rendered
+   stylesheet link before the page script runs, avoiding a left/centre flash. */
+body[data-page^="admin-services-amneziawg"] #tabmenu > ul.tabs {
+	box-sizing: border-box;
+	width: calc(100% - 32px);
+	max-width: 1060px;
+	margin-left: auto;
+	margin-right: auto;
+	justify-content: flex-start;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+
+body[data-page^="admin-services-amneziawg"] #tabmenu > ul.tabs::-webkit-scrollbar {
+	display: none;
+}
+
+.awg-main {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	margin-top: 16px;
+}
+
+.awg-glass {
+	background: var(--awg-ts-glass);
+	border: 1px solid var(--awg-ts-glass-brd);
+	border-radius: 20px;
+	box-shadow: var(--awg-ts-shadow);
+	-webkit-backdrop-filter: blur(14px) saturate(1.15);
+	backdrop-filter: blur(14px) saturate(1.15);
+	box-sizing: border-box;
+}
+
+.awg-page .awg-card {
+	padding: 18px;
+	color: var(--awg-text);
+}
+
+.awg-card h3 {
+	display: flex;
+	align-items: center;
+	gap: 0.5em;
+	margin: 0 0 12px;
+	padding: 0 !important;
+	font-size: 1rem;
+	font-weight: 600;
+	line-height: 1.4;
+	color: var(--awg-strong);
+	background: transparent !important;
+	border-radius: 0 !important;
+}
+
+.awg-ic {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 1.15em;
+	height: 1.15em;
+	line-height: 0;
+	vertical-align: -0.18em;
+}
+
+.awg-ic svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+/* top bar */
+
+.awg-topbar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 12px;
+	padding: 14px 18px;
+}
+
+.awg-logo {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 42px;
+	height: 42px;
+	border-radius: 13px;
+	background: linear-gradient(135deg, var(--awg-accent), #7b61ff);
+	color: #fff;
+	box-shadow: 0 6px 18px var(--awg-accent-soft);
+}
+
+.awg-logo .awg-ic {
+	width: 24px;
+	height: 24px;
+}
+
+.awg-topbar-title-wrap {
+	min-width: 0;
+}
+
+.awg-topbar-title {
+	font-size: 1.12rem;
+	font-weight: 700;
+	line-height: 1.25;
+	color: var(--awg-strong);
+}
+
+.awg-topbar-sub {
+	margin-top: 2px;
+	font-size: 0.78rem;
+	line-height: 1.35;
+	color: var(--awg-muted);
+}
+
+.awg-spacer {
+	flex: 1 1 auto;
+}
+
+.awg-topbar-badge {
+	white-space: nowrap;
+}
+
+.awg-dot {
+	display: inline-block;
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--awg-faint);
+}
+
+.awg-dot--ok {
+	background: var(--awg-ok);
+	box-shadow: 0 0 0 3px var(--awg-ok-soft);
+}
+
+.awg-dot--off {
+	background: var(--awg-faint);
+}
+
+.awg-badge--neutral {
+	background: var(--awg-neutral-soft);
+	border-color: var(--awg-border);
+	color: var(--awg-muted);
+}
+
+/* missing core banner */
+
+.awg-core-banner {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.75rem 1rem;
+	padding: 14px 18px;
+	background: var(--awg-warn-soft);
+	border-color: var(--awg-warn-border);
+	color: var(--awg-warn);
+}
+
+.awg-core-banner > b {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4em;
+	color: var(--awg-warn);
+}
+
+.awg-banner-text {
+	flex: 1 1 220px;
+	min-width: 0;
+	font-size: 0.86rem;
+	line-height: 1.45;
+	color: var(--awg-text);
+}
+
+.awg-core-banner > .btn {
+	margin: 0 0 0 auto;
+}
+
+/* four-column overview grid */
+
+.awg-grid.awg-g4 {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 16px;
+	align-items: stretch;
+}
+
+.awg-grid.awg-g4 > .awg-card {
+	min-width: 0;
+	height: 100%;
+}
+
+/* service card */
+
+.awg-service-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+.awg-service-head > h3 {
+	margin: 0;
+}
+
+.awg-stat-v {
+	font-weight: 700;
+	line-height: 1.3;
+}
+
+.awg-run-state {
+	margin: 0;
+	font-size: 13.5px;
+	font-weight: 700;
+	line-height: 1.45;
+	text-align: right;
+	white-space: nowrap;
+	color: var(--awg-muted);
+}
+
+.awg-stat-s {
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--awg-muted);
+	overflow-wrap: anywhere;
+}
+
+.awg-service-controls-tail {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	width: 100%;
+	margin: 18px 0 10px;
+}
+
+.awg-page .awg-power-btn,
+.awg-page .awg-iconbtn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	box-sizing: border-box;
+	padding: 0;
+	margin: 0;
+	min-height: 0;
+	line-height: 0;
+	cursor: pointer;
+	-webkit-appearance: none;
+	appearance: none;
+	box-shadow: none;
+	text-shadow: none;
+	transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease, opacity 0.18s ease;
+}
+
+.awg-page .awg-power-btn {
+	width: 56px;
+	height: 56px;
+	border-radius: 50%;
+	border: 1px solid var(--awg-border);
+	background: var(--awg-surface);
+	color: var(--awg-muted);
+}
+
+.awg-page .awg-power-btn .awg-ic {
+	width: 25px;
+	height: 25px;
+}
+
+.awg-page .awg-power-btn.is-enabled {
+	background: var(--awg-ok-soft);
+	border-color: var(--awg-ok-border);
+	color: var(--awg-ok);
+}
+
+.awg-page .awg-power-btn.is-disabled {
+	background: var(--awg-danger-soft);
+	border-color: var(--awg-danger-border);
+	color: var(--awg-danger);
+}
+
+.awg-page .awg-power-btn.is-waiting {
+	opacity: 0.62;
+}
+
+.awg-page .awg-iconbtn {
+	width: 44px;
+	height: 44px;
+	border-radius: 50%;
+	border: 1px solid var(--awg-border);
+	background: var(--awg-ts-field);
+	color: var(--awg-muted);
+}
+
+.awg-page .awg-iconbtn .awg-ic {
+	width: 20px;
+	height: 20px;
+}
+
+.awg-page .awg-power-btn:hover:not(:disabled),
+.awg-page .awg-iconbtn:hover:not(:disabled) {
+	border-color: var(--awg-accent);
+	color: var(--awg-accent);
+}
+
+.awg-page .awg-power-btn:active:not(:disabled),
+.awg-page .awg-iconbtn:active:not(:disabled) {
+	transform: scale(0.96);
+}
+
+.awg-page .awg-power-btn:disabled,
+.awg-page .awg-iconbtn:disabled {
+	cursor: not-allowed;
+	opacity: 0.45;
+}
+
+.awg-page .awg-power-btn:focus-visible,
+.awg-page .awg-iconbtn:focus-visible,
+.awg-ver-card:focus-visible {
+	outline: 2px solid var(--awg-accent);
+	outline-offset: 2px;
+}
+
+.awg-iconbtn.is-spinning .awg-ic {
+	animation: awg-spin 0.9s linear infinite;
+}
+
+.awg-breathing {
+	animation: awg-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes awg-breathe {
+	0%, 100% { opacity: 1; }
+	50% { opacity: 0.68; }
+}
+
+@keyframes awg-spin {
+	to { transform: rotate(360deg); }
+}
+
+.awg-run-transition {
+	display: none;
+	align-items: center;
+	gap: 0.5rem;
+	margin-top: 0.55rem;
+	font-size: 0.82rem;
+	line-height: 1.4;
+	color: var(--awg-muted);
+}
+
+.awg-run-transition.show {
+	display: flex;
+}
+
+.awg-spinner {
+	display: inline-block;
+	flex: none;
+	width: 14px;
+	height: 14px;
+	box-sizing: border-box;
+	border: 2px solid currentColor;
+	border-right-color: transparent;
+	border-radius: 50%;
+	animation: awg-spin 0.8s linear infinite;
+}
+
+/* version card */
+
+.awg-ver-card {
+	cursor: pointer;
+	transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.awg-ver-card:hover {
+	border-color: var(--awg-accent-border);
+	transform: translateY(-1px);
+}
+
+.awg-ver-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.awg-ver-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	font-size: 0.84rem;
+	line-height: 1.4;
+	color: var(--awg-muted);
+}
+
+.awg-ver-row > b {
+	min-width: 0;
+	font-weight: 600;
+	color: var(--awg-strong);
+	text-align: right;
+	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
+}
+
+.awg-ver-row > b.awg-ver-missing {
+	color: var(--awg-danger);
+}
+
+/* merged resource usage card (CPU and memory charts) */
+
+.awg-grid.awg-g4 > .awg-card.awg-res-card {
+	grid-column: span 2;
+}
+
+.awg-res-card {
+	display: flex;
+	flex-direction: column;
+}
+
+.awg-res-list {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+	flex: 1;
+}
+
+.awg-res-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--awg-border);
+	border-radius: 14px;
+	background: var(--awg-ts-field);
+}
+
+.awg-res-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+}
+
+.awg-res-name {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	font-size: 0.76rem;
+	font-weight: 600;
+	line-height: 1.35;
+	color: var(--awg-muted);
+}
+
+.awg-res-name .awg-ic {
+	width: 14px;
+	height: 14px;
+}
+
+.awg-res-value {
+	flex: none;
+	font-size: 1rem;
+	font-weight: 700;
+	color: var(--awg-strong);
+	font-variant-numeric: tabular-nums;
+}
+
+.awg-res-chart {
+	width: 100%;
+	height: 58px;
+}
+
+.awg-res-svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+}
+
+.awg-res-grid line {
+	stroke: var(--awg-ts-line);
+	stroke-width: 1;
+	vector-effect: non-scaling-stroke;
+}
+
+.awg-res-area {
+	stroke: none;
+}
+
+.awg-res-cpu-area {
+	fill: rgba(76, 194, 255, 0.18);
+}
+
+.awg-res-cpu-line {
+	fill: none;
+	stroke: #4cc2ff;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	vector-effect: non-scaling-stroke;
+}
+
+.awg-res-cpu-dot {
+	fill: #4cc2ff;
+}
+
+.awg-res-mem-area {
+	fill: rgba(123, 97, 255, 0.18);
+}
+
+.awg-res-mem-line {
+	fill: none;
+	stroke: #7b61ff;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	vector-effect: non-scaling-stroke;
+}
+
+.awg-res-mem-dot {
+	fill: #7b61ff;
+}
+
+.awg-res-sub {
+	font-size: 0.7rem;
+	line-height: 1.35;
+	color: var(--awg-faint);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-variant-numeric: tabular-nums;
+}
+
+/* traffic card */
+
+.awg-traffic-metrics {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+	margin-bottom: 14px;
+}
+
+.awg-traffic-group {
+	min-width: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--awg-border);
+	border-radius: 14px;
+	background: var(--awg-ts-field);
+}
+
+.awg-traffic-group-title {
+	margin-bottom: 8px;
+	font-size: 0.7rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--awg-muted);
+}
+
+.awg-traffic-group-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.awg-traffic-metric {
+	min-width: 0;
+}
+
+.awg-traffic-metric-label {
+	display: flex;
+	align-items: center;
+	gap: 0.4em;
+	font-size: 0.78rem;
+	color: var(--awg-muted);
+}
+
+.awg-traffic-metric-value {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 0.25em;
+	margin-top: 2px;
+	font-variant-numeric: tabular-nums;
+}
+
+.awg-traffic-metric-value > b {
+	font-size: 1.05rem;
+	font-weight: 700;
+	color: var(--awg-strong);
+}
+
+.awg-traffic-metric-value > span {
+	font-size: 0.74rem;
+	color: var(--awg-muted);
+}
+
+.awg-swd {
+	display: inline-block;
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	font-style: normal;
+}
+
+.awg-traffic-down-bg {
+	background: var(--awg-down);
+}
+
+.awg-traffic-up-bg {
+	background: var(--awg-up);
+}
+
+.awg-traffic-chart-wrap {
+	display: grid;
+	grid-template-columns: 66px minmax(0, 1fr);
+	grid-template-rows: 160px auto;
+	column-gap: 8px;
+	row-gap: 5px;
+	padding-top: 6px;
+}
+
+.awg-traffic-y-axis {
+	position: relative;
+	grid-column: 1;
+	grid-row: 1;
+	height: 100%;
+}
+
+.awg-traffic-y-axis > span {
+	position: absolute;
+	right: 0;
+	transform: translateY(-50%);
+	font-size: 0.68rem;
+	line-height: 1.2;
+	white-space: nowrap;
+	color: var(--awg-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.awg-traffic-plot {
+	position: relative;
+	grid-column: 2;
+	grid-row: 1;
+	min-width: 0;
+	height: 160px;
+	touch-action: pan-y;
+}
+
+.awg-traffic-mini-chart {
+	display: block;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+}
+
+.awg-traffic-mini-grid line {
+	stroke: var(--awg-ts-line);
+	stroke-width: 1;
+}
+
+.awg-tline {
+	fill: none;
+	stroke-width: 2.2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.awg-traffic-down-line {
+	stroke: var(--awg-down);
+}
+
+.awg-traffic-up-line {
+	stroke: var(--awg-up);
+}
+
+.awg-traffic-mini-head {
+	stroke: var(--awg-ts-bg0);
+	stroke-width: 1.5;
+}
+
+.awg-traffic-hover-guide {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 1px;
+	background: var(--awg-border-strong);
+	opacity: 0.75;
+	transform: translateX(-0.5px);
+	pointer-events: none;
+	z-index: 1;
+}
+
+.awg-traffic-hover-guide[hidden],
+.awg-traffic-hover-dot[hidden],
+.awg-traffic-tooltip[hidden] {
+	display: none;
+}
+
+.awg-traffic-hover-dot {
+	position: absolute;
+	width: 10px;
+	height: 10px;
+	box-sizing: border-box;
+	border: 2px solid var(--awg-bg);
+	border-radius: 50%;
+	transform: translate(-50%, -50%);
+	pointer-events: none;
+	z-index: 2;
+}
+
+.awg-traffic-hover-down {
+	background: var(--awg-down);
+}
+
+.awg-traffic-hover-up {
+	background: var(--awg-up);
+}
+
+.awg-traffic-tooltip {
+	position: absolute;
+	z-index: 3;
+	min-width: 132px;
+	padding: 8px 10px;
+	border: 1px solid var(--awg-border);
+	border-radius: 10px;
+	background: var(--awg-bg);
+	box-shadow: var(--awg-shadow);
+	font-size: 0.75rem;
+	line-height: 1.4;
+	pointer-events: none;
+}
+
+.awg-traffic-tooltip-head {
+	margin-bottom: 4px;
+	font-weight: 600;
+	color: var(--awg-strong);
+}
+
+.awg-traffic-tooltip-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+
+.awg-traffic-tooltip-row > span {
+	color: var(--awg-muted);
+}
+
+.awg-traffic-tooltip-row > b {
+	margin-left: auto;
+	font-weight: 600;
+	color: var(--awg-strong);
+	font-variant-numeric: tabular-nums;
+}
+
+.awg-traffic-x-axis {
+	position: relative;
+	grid-column: 2;
+	grid-row: 2;
+	height: 1.2em;
+}
+
+.awg-traffic-x-axis > span {
+	position: absolute;
+	top: 0;
+	transform: translateX(-50%);
+	font-size: 0.68rem;
+	line-height: 1.2;
+	white-space: nowrap;
+	color: var(--awg-faint);
+}
+
+.awg-traffic-x-axis > span:first-child {
+	transform: translateX(0);
+}
+
+.awg-traffic-x-axis > span:last-child {
+	transform: translateX(-100%);
+}
+
+/* service details card */
+
+.awg-details-card .awg-detail-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.awg-detail-item {
+	min-width: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--awg-border);
+	border-radius: 14px;
+	background: var(--awg-ts-field);
+}
+
+.awg-detail-label {
+	display: block;
+	margin-bottom: 4px;
+	font-size: 0.72rem;
+	font-weight: 600;
+	line-height: 1.35;
+	color: var(--awg-muted);
+}
+
+.awg-detail-value {
+	font-size: 0.9rem;
+	font-weight: 600;
+	line-height: 1.45;
+	color: var(--awg-strong);
+	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
+}
+
+.awg-detail-value .awg-code {
+	font-size: 0.86em;
+}
+
+/* quick links card removed in 1.2.0 */
+
+/* install & deploy page */
+
+.awg-install-card .awg-install-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 0.5rem 0.75rem;
+}
+
+.awg-install-card .awg-install-head > h3 {
+	margin: 0;
+}
+
+.awg-version-chip {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.4em;
+	padding: 0.28em 0.75em;
+	border: 1px solid var(--awg-border);
+	border-radius: 999px;
+	background: var(--awg-ts-field);
+	font-size: 0.78rem;
+	line-height: 1.4;
+	color: var(--awg-muted);
+}
+
+.awg-version-chip > b {
+	font-weight: 600;
+	color: var(--awg-strong);
+	overflow-wrap: anywhere;
+}
+
+.awg-card-desc {
+	margin: 0.5rem 0 0;
+	font-size: 0.84rem;
+	line-height: 1.5;
+	color: var(--awg-muted);
+}
+
+.awg-card-block {
+	margin-top: 0.85rem;
+}
+
+.awg-install-actions {
+	margin-top: 0.9rem;
+}
+
+.awg-page .awg-install-actions > .btn {
+	width: auto;
+	flex: 0 0 auto;
+	margin: 0;
+}
+
+.awg-install-card .awg-field-error[hidden] {
+	display: none;
+}
+
+.awg-luci-meta {
+	display: flex;
+	flex-direction: column;
+	margin-top: 0.9rem;
+	border: 1px solid var(--awg-border);
+	border-radius: 14px;
+	background: var(--awg-ts-field);
+	overflow: hidden;
+}
+
+.awg-luci-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 0.25rem 1rem;
+	padding: 0.6rem 0.85rem;
+	font-size: 0.84rem;
+	line-height: 1.45;
+}
+
+.awg-luci-row + .awg-luci-row {
+	border-top: 1px solid var(--awg-border);
+}
+
+.awg-luci-label {
+	flex: none;
+	color: var(--awg-muted);
+}
+
+.awg-luci-value {
+	min-width: 0;
+	font-weight: 600;
+	color: var(--awg-strong);
+	text-align: right;
+	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
+}
+
+.awg-luci-link {
+	font-weight: 500;
+	color: var(--awg-accent);
+	text-decoration: none;
+	word-break: break-all;
+}
+
+.awg-luci-link:hover,
+.awg-luci-link:focus-visible {
+	text-decoration: underline;
+}
+
+.awg-luci-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-top: 0.9rem;
+}
+
+.awg-page .awg-luci-actions > .btn {
+	width: auto;
+	flex: 0 0 auto;
+	margin: 0;
+}
+
+.awg-luci-status {
+	min-height: 1.2em;
+}
+
+/* runtime log page */
+
+.awg-log-card .awg-card-desc {
+	margin-bottom: 0;
+}
+
+.awg-seg {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	max-width: 100%;
+	margin-top: 12px;
+	padding: 3px;
+	border: 1px solid var(--awg-ts-line);
+	border-radius: 12px;
+	background: var(--awg-ts-field);
+	box-sizing: border-box;
+}
+
+.awg-page .awg-seg > button {
+	width: auto;
+	min-height: 0;
+	margin: 0;
+	padding: 0.42em 0.9em;
+	border: 0;
+	border-radius: 9px;
+	background: transparent;
+	box-shadow: none;
+	text-shadow: none;
+	color: var(--awg-muted);
+	font-size: 0.85rem;
+	font-weight: 500;
+	line-height: 1.4;
+	cursor: pointer;
+	-webkit-appearance: none;
+	appearance: none;
+	transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.awg-page .awg-seg > button:hover {
+	color: var(--awg-strong);
+}
+
+.awg-page .awg-seg > button.on {
+	background: var(--awg-accent-soft);
+	color: var(--awg-accent);
+	font-weight: 600;
+}
+
+.awg-page .awg-seg > button:focus-visible {
+	outline: 2px solid var(--awg-accent);
+	outline-offset: 1px;
+}
+
+.awg-log-actions {
+	margin-top: 12px;
+}
+
+.awg-page .awg-log-actions > .btn {
+	width: auto;
+	flex: 0 0 auto;
+	margin: 0;
+}
+
+.awg-page pre.awg-log {
+	margin: 12px 0 0;
+	padding: 14px;
+	min-height: 140px;
+	max-height: 420px;
+	overflow: auto;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 12px;
+	background: rgba(8, 12, 18, 0.92);
+	color: #c9e8c9;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 12px;
+	line-height: 1.7;
+	white-space: pre-wrap;
+	word-break: break-word;
+	box-sizing: border-box;
+}
+
+.awg-log-seg {
+	display: inline-flex;
+}
+
+
+/* structured config editor */
+
+.awg-config-form {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	text-align: left;
+}
+
+.awg-form-section {
+	padding: 12px 14px 14px;
+	border: 1px solid var(--awg-border);
+	border-radius: 14px;
+	background: var(--awg-surface);
+	box-sizing: border-box;
+}
+
+.awg-form-section-title {
+	margin: 0 0 10px;
+	font-size: 0.92rem;
+	font-weight: 600;
+	line-height: 1.4;
+	color: var(--awg-strong);
+}
+
+.awg-form-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px 14px;
+}
+
+.awg-form-grid--3 {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.awg-form-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.awg-form-field--wide {
+	grid-column: 1 / -1;
+}
+
+.awg-form-label {
+	font-size: 0.8rem;
+	font-weight: 500;
+	line-height: 1.35;
+	color: var(--awg-muted);
+}
+
+.awg-form-input {
+	width: 100%;
+	min-height: 2.2em;
+	box-sizing: border-box;
+}
+
+.awg-key-row {
+	display: flex;
+	align-items: stretch;
+	gap: 8px;
+	min-width: 0;
+}
+
+.awg-key-row .awg-form-input {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.awg-key-row .awg-key-btn {
+	flex: 0 0 auto;
+	white-space: nowrap;
+	width: auto;
+	margin: 0;
+}
+
+.awg-form-hint {
+	font-size: 0.72rem;
+	line-height: 1.35;
+	color: var(--awg-faint);
+}
+
+.awg-select-custom {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.awg-form-file {
+	max-width: 100%;
+	font-size: 0.82rem;
+}
+
+.awg-form-advanced {
+	padding: 10px 14px 12px;
+	border: 1px solid var(--awg-border);
+	border-radius: 14px;
+	background: var(--awg-surface);
+	box-sizing: border-box;
+}
+
+.awg-form-advanced > summary {
+	cursor: pointer;
+	font-size: 0.88rem;
+	font-weight: 500;
+	color: var(--awg-strong);
+}
+
+.awg-form-advanced[open] > summary {
+	margin-bottom: 8px;
+}
+
+.awg-form-advanced-hint {
+	margin: 0 0 10px;
+	font-size: 0.75rem;
+	line-height: 1.4;
+	color: var(--awg-faint);
+}
+
+.awg-form-checks {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 18px;
+	margin-top: 10px;
+}
+
+.awg-form-check {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 0.84rem;
+	color: var(--awg-text);
+}
+
+.awg-form-check > input {
+	position: static;
+	margin: 0;
+}
+
+@media (max-width: 640px) {
+	.awg-form-grid,
+	.awg-form-grid--3 {
+		grid-template-columns: 1fr;
+	}
+}
+
+/* themes: keep glass cards readable on coloured Argon backgrounds */
+:root.awg-on-argon .awg-page .awg-glass {
+	background: var(--awg-ts-glass-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.awg-breathing,
+	.awg-spinner,
+	.awg-iconbtn.is-spinning .awg-ic {
+		animation: none;
+	}
+
+	.awg-res-line,
+	.awg-res-area,
+	.awg-power-btn,
+	.awg-iconbtn,
+	.awg-ver-card {
+		transition: none;
+	}
+}
+
+@media (max-width: 980px) {
+	.awg-grid.awg-g4 {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.awg-details-card .awg-detail-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 760px) {
+	.awg-shell {
+		padding: 10px;
+		border-radius: 18px;
+	}
+
+	body[data-page^="admin-services-amneziawg"] #tabmenu > ul.tabs {
+		width: calc(100% - 20px);
+	}
+
+	.awg-main {
+		gap: 12px;
+		margin-top: 12px;
+	}
+
+	.awg-glass {
+		border-radius: 16px;
+	}
+
+	.awg-page .awg-card {
+		padding: 14px;
+	}
+
+	.awg-topbar {
+		padding: 12px 14px;
+	}
+
+	.awg-logo {
+		width: 36px;
+		height: 36px;
+		border-radius: 11px;
+	}
+
+	.awg-logo .awg-ic {
+		width: 20px;
+		height: 20px;
+	}
+
+	.awg-topbar-title {
+		font-size: 1rem;
+	}
+
+	.awg-topbar-sub {
+		font-size: 0.72rem;
+	}
+}
+
+@media (max-width: 600px) {
+	.awg-grid.awg-g4 {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.awg-grid.awg-g4 > .awg-card.awg-res-card {
+		grid-column: auto;
+	}
+
+	.awg-res-list {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.awg-traffic-metrics {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.awg-traffic-chart-wrap {
+		grid-template-columns: 56px minmax(0, 1fr);
+	}
+
+	.awg-install-actions,
+	.awg-luci-actions {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.awg-page .awg-install-actions > .btn,
+	.awg-page .awg-luci-actions > .btn {
+		width: 100%;
+		flex: 1 1 auto;
+	}
+
+	.awg-core-banner > .btn {
+		width: 100%;
+		margin-left: 0;
+	}
+
+	.awg-log-actions {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.awg-page .awg-log-actions > .btn {
+		width: 100%;
+		flex: 1 1 auto;
+	}
+
+	.awg-luci-row {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.15rem;
+	}
+
+	.awg-luci-value {
+		text-align: left;
+	}
+}
+
+@media (max-width: 480px) {
+	.awg-details-card .awg-detail-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 400px) {
+	.awg-topbar-badge {
+		font-size: 0.75rem;
+		padding: 0.24em 0.6em;
+	}
+}
+

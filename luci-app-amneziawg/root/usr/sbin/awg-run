@@ -1,0 +1,53 @@
+#!/bin/sh
+# AmneziaWG 服务端守护（amneziawg-go 用户态实现）
+# 单实例：自己写 pidfile，重复启动直接退出，避免两个守护互相删接口
+IF=awg0
+D=/etc/amneziawg
+PIDF=/var/run/awg-run.pid
+
+[ -x /usr/bin/amneziawg-go ] || exit 1
+
+if [ -f "$PIDF" ]; then
+	OLD=$(cat "$PIDF" 2>/dev/null)
+	if [ -n "$OLD" ] && [ "$OLD" != "$$" ] && kill -0 "$OLD" 2>/dev/null; then
+		exit 0
+	fi
+fi
+echo $$ > "$PIDF"
+
+cleanup() {
+	ip link del $IF 2>/dev/null
+	rm -f "$PIDF"
+}
+trap cleanup EXIT
+
+while true; do
+	[ -f /tmp/awg0.stopped ] && exit 0
+
+	/usr/bin/amneziawg-go -f $IF >/var/log/amneziawg.log 2>&1 &
+	PID=$!
+
+	n=0
+	while [ $n -lt 60 ]; do
+		ip link show $IF >/dev/null 2>&1 && break
+		sleep 0.25; n=$((n+1))
+	done
+
+	if ip link show $IF >/dev/null 2>&1; then
+		ADDR=$(uci -q get amneziawg.server.address)
+		[ -z "$ADDR" ] && ADDR=10.66.66.1
+		MTU=$(uci -q get amneziawg.server.mtu)
+		[ -z "$MTU" ] && MTU=1380
+		ip addr add "$ADDR/24" dev $IF 2>/dev/null
+		ip link set mtu $MTU dev $IF 2>/dev/null
+		ip link set up dev $IF 2>/dev/null
+		sleep 0.3
+		/usr/bin/awg setconf $IF $D/awg0.setconf 2>>/var/log/amneziawg.log
+	fi
+
+	wait $PID
+	ip link del $IF 2>/dev/null
+
+	[ -f /tmp/awg0.stopped ] && exit 0
+	sleep 2
+done

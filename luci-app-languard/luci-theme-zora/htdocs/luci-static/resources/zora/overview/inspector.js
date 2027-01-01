@@ -237,6 +237,11 @@ return baseclass.extend({
 		var histToken = this._inspHistToken, appsToken = this._inspAppsToken, activeTab = (initialTab === 'apps' && !focusLimits) ? 'apps' : 'overview';
 		this._inspTab = activeTab; this._inspAppsLoaded = false; this._inspSchedApp = null;
 		var r = dev.rule || {}, initD = Number(r.down_mbps || 0), initU = Number(r.up_mbps || 0), initC = Number(r.ct_limit || 0), initBlocked = !!dev.blocked, blocked = initBlocked;
+		var devMacLower = dev.mac ? String(dev.mac).trim().toLowerCase() : '';
+		var zw = self.zwidgets || self.widgets;
+		var gcCache = (zw && zw.data && zw.data.groups_curfew) ? zw.data.groups_curfew : null;
+		var cachedGroups = (gcCache && Array.isArray(gcCache.groups)) ? gcCache.groups : null;
+		var groupList = [], initGroupIds = {}, selectedGroupIds = {};
 		var dispTitle = zrpc.stripEmoji(dev.name) || dev.ip || dev.mac;
 		dom.byId('zora-insp-name').textContent = dispTitle;
 		var ingSlot = dom.byId('zora-insp-ingress');
@@ -244,6 +249,7 @@ return baseclass.extend({
 		dom.byId('zora-insp-meta').textContent = (dev.ip || Ltxt('无 IP', 'No IP')) + (dev.mac ? (' · ' + dev.mac) : (dev.ingress_tag ? (' · ' + Ltxt('隧道接入', 'Tunnel Ingress')) : ''));
 		var identityEl = dom.byId('zora-insp-identity');
 		var deviceId = String(dev.device_id || dev.deviceId || '').trim();
+		var isTunnelPeer = (!dev.mac && !!dev.ingress) || deviceId.indexOf('ing_') === 0;
 		var identityMode = String(dev.identity_mode || dev.identityMode || '').trim().toLowerCase();
 		var modeNorm = identityMode === 'ip' ? 'ip' : (identityMode === 'mac' ? 'mac' : '');
 		var mergeKey = String(dev.alias_key || dev.merge_key || dev.merge_alias || (dev.merge && dev.merge.alias_key) || (Array.isArray(dev.alias_keys) && dev.alias_keys[0]) || '').trim();
@@ -288,12 +294,12 @@ return baseclass.extend({
 				'<section class="zora-dh-wrap" id="zora-insp-history" aria-label="' + esc(Ltxt('流量时光轴', 'Traffic Timeline')) + '"></section>' +
 				(!dev.mac && dev.ingress ? ('<div class="zora-drawer-stat-bar"><div class="switch-info"><span class="switch-title">' + Ltxt('隧道接入终端', 'Tunnel Ingress Peer') + ' ' + ingressTagHtml(dev) + '</span><span class="switch-desc">' + Ltxt('经由 ' + esc(dev.ingress_tag || dev.ingress) + ' 隧道连入 · 方向按家庭宽带出口统计（访问家里内网影音/NAS 计为宽带上传）', 'Connected via ' + esc(dev.ingress_tag || dev.ingress) + ' tunnel · Directions reflect home WAN exit (LAN media/NAS counts as WAN upload)') + '</span></div><button type="button" class="btn-ghost is-xs" id="zora-insp-tunnel-btn">' + Ltxt('隧道设置', 'Tunnel Settings') + '</button></div>') : '') +
 				(dev.mac ? ('<div class="zora-drawer-sec is-divided"><div class="zora-drawer-sec-head"><span>' + Ltxt('设备备注名称', 'Client Alias') + '</span></div><div class="zora-inline-form"><input type="text" class="zora-input" id="zora-insp-rename-inp" value="' + esc(dev.rawHost || '') + '" placeholder="' + esc(dev.vendor ? (Ltxt('输入设备名称 (厂商: ', 'Client name (Vendor: ') + dev.vendor + ')') : Ltxt('输入设备名称，留空清除', 'Enter alias (blank to clear)')) + '"><button type="button" class="btn-tactile" id="zora-insp-rename-btn">' + Ltxt('改名', 'Rename') + '</button></div></div>') : '') +
-				((deviceId || modeNorm || mergeKey || isMerged || dev.mac || dev.ip) ? (function() {
+				((!isTunnelPeer && (deviceId || modeNorm || mergeKey || isMerged || dev.mac || dev.ip)) ? (function() {
 					var seenIds = {}, mergeOpts = ['<option value="">' + esc(Ltxt('选择要合并的目标设备…', 'Select target device…')) + '</option>'];
 					var addMergeCandidate = function(cand) {
-						if (!cand) return;
+						if (!cand || (!cand.mac && cand.ingress)) return;
 						var cid = String(cand.device_id || cand.deviceId || '').trim();
-						if (!cid || cid === deviceId || seenIds[cid]) return;
+						if (!cid || cid === deviceId || cid.indexOf('ing_') === 0 || seenIds[cid]) return;
 						seenIds[cid] = 1;
 						var cname = zrpc.stripEmoji(cand.host || cand.name || cand.vendor || '') || cand.ip || cand.mac || cid;
 						var cmeta = [cand.ip || '', cand.mac || ''].filter(Boolean).join(' · ');
@@ -327,8 +333,9 @@ return baseclass.extend({
 						zui.buildLogSliderHtml({ inputId: 'zora-rng-ctcap', label: Ltxt('Conntrack 上限', 'Conntrack Limit'), value: initC, unit: '', unitShort: '', max: 65535, stops: [0, 256, 512, 1024, 2048, 4096, 8192, 65535], labels: [Ltxt('不限', 'Unl'), '256', '512', '1k', '2k', '4k', '8k', '64k'] }) +
 					'</div>'
 				) : '<div class="zora-drawer-stat-bar" id="zora-insp-limit-box"><div class="switch-info"><span class="switch-title">' + Ltxt('IP 限速与连接数管控', 'IP Rate & Conntrack Limits') + '</span><span class="switch-desc">' + Ltxt('该设备当前未分配 IP，仅支持改名与 MAC 断网控制', 'No IP assigned; only rename and MAC block available') + '</span></div></div>') +
+				(devMacLower && (cachedGroups === null || cachedGroups.length > 0) ? ('<div class="zora-drawer-sec is-divided" id="zora-insp-groups-box"' + (cachedGroups && cachedGroups.length > 0 ? '' : ' hidden') + '></div>') : '') +
 				(dev.mac ? ('<div class="zora-drawer-toggle-row"><div class="switch-info"><span class="switch-title">' + Ltxt('阻断外网访问', 'Block WAN Access') + '</span><span class="switch-desc">' + Ltxt('按 MAC 实时阻断或恢复访问', 'Block or allow outbound access by MAC') + '</span></div><button type="button" class="zora-switch is-danger" id="zora-insp-block-sw" role="switch" aria-checked="' + blocked + '"></button></div>') : '') +
-				'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:12px;border-top:1px solid var(--hairline);">' + '<div style="display:flex;gap:8px;flex-wrap:wrap;">' + ((dev.ip || dev.mac || deviceId) ? '<button type="button" class="btn-ghost is-sm is-danger-txt" id="zora-insp-forget-btn"' + (devIsOnline ? ' disabled aria-disabled="true"' : '') + ' title="' + esc(forgetTip) + '">' + Ltxt('移除设备', 'Remove Device') + '</button>' : '') + ((dev.ip && dev.rule) ? '<button type="button" class="btn-ghost" id="zora-insp-del-btn">' + Ltxt('清除限速规则', 'Clear Limit') + '</button>' : '') + '</div>' + '<button type="button" class="btn-tactile is-primary" id="zora-insp-apply-btn">' + Ltxt('保存并下发内核', 'Apply Policy') + '</button></div>' +
+				'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:12px;border-top:1px solid var(--hairline);">' + '<div style="display:flex;gap:8px;flex-wrap:wrap;">' + ((!isTunnelPeer && (dev.ip || dev.mac || deviceId)) ? '<button type="button" class="btn-ghost is-sm is-danger-txt" id="zora-insp-forget-btn"' + (devIsOnline ? ' disabled aria-disabled="true"' : '') + ' title="' + esc(forgetTip) + '">' + Ltxt('移除设备', 'Remove Device') + '</button>' : '') + ((dev.ip && dev.rule) ? '<button type="button" class="btn-ghost" id="zora-insp-del-btn">' + Ltxt('清除限速规则', 'Clear Limit') + '</button>' : '') + '</div>' + '<button type="button" class="btn-tactile is-primary" id="zora-insp-apply-btn">' + Ltxt('保存并下发内核', 'Apply Policy') + '</button></div>' +
 			'</div><div id="zora-insp-pane-apps" class="zora-insp-pane' + (activeTab === 'apps' ? '' : ' is-hidden') + '"></div>';
 
 		var paneOverview = dom.byId('zora-insp-pane-overview'), paneApps = dom.byId('zora-insp-pane-apps');
@@ -458,6 +465,50 @@ return baseclass.extend({
 		var rngDn = dom.byId('zora-rng-dncap'), rngUp = dom.byId('zora-rng-upcap'), rngCt = dom.byId('zora-rng-ctcap');
 		zui.bindLogSliders(body);
 
+		var groupsBox = dom.byId('zora-insp-groups-box');
+		var hydrateGroupsBox = function(groups) {
+			groupList = asArr(groups).filter(function(g) { return g && g.id != null; });
+			initGroupIds = {};
+			selectedGroupIds = {};
+			if (!groupsBox) return;
+			if (!groupList.length) { groupsBox.remove(); return; }
+			groupList.forEach(function(g) {
+				var gid = String(g.id);
+				var member = asArr(g.macs).some(function(m) { return String(m || '').trim().toLowerCase() === devMacLower; });
+				if (member) { initGroupIds[gid] = true; selectedGroupIds[gid] = true; }
+			});
+			groupsBox.innerHTML =
+				'<div class="zora-drawer-sec-head"><span>' + Ltxt('所属分组', 'Control Groups') + '</span></div>' +
+				hRow('zora-day-pills', groupList.map(function(g) {
+					var gid = String(g.id), on = !!selectedGroupIds[gid];
+					var lbl = zrpc.stripEmoji(g.name) || g.name || ('#' + gid);
+					return '<button type="button" class="micro-pill' + (on ? ' is-live' : '') + '" aria-pressed="' + String(on) + '" data-insp-gid="' + esc(gid) + '">' + esc(lbl) + '</button>';
+				}));
+			groupsBox.hidden = false;
+			groupsBox.querySelectorAll('[data-insp-gid]').forEach(function(btn) {
+				btn.addEventListener('click', function() {
+					var gid = btn.getAttribute('data-insp-gid');
+					if (!gid) return;
+					var next = !selectedGroupIds[gid];
+					if (next) selectedGroupIds[gid] = true; else delete selectedGroupIds[gid];
+					btn.classList.toggle('is-live', next);
+					btn.setAttribute('aria-pressed', String(next));
+				});
+			});
+		};
+		if (devMacLower && groupsBox) {
+			if (cachedGroups !== null) {
+				hydrateGroupsBox(cachedGroups);
+			} else {
+				Promise.resolve(zrpc.callGroupList()).then(function(res) {
+					if (self._inspHistToken !== histToken || self._inspAppsToken !== appsToken || !groupsBox.isConnected) return;
+					hydrateGroupsBox(res && res.groups);
+				}).catch(function() {
+					if (groupsBox && groupsBox.isConnected) groupsBox.remove();
+				});
+			}
+		}
+
 		var swBlock = dom.byId('zora-insp-block-sw');
 		if (swBlock) swBlock.addEventListener('click', function() { blocked = !blocked; swBlock.setAttribute('aria-checked', String(blocked)); });
 		var delBtn = dom.byId('zora-insp-del-btn');
@@ -499,7 +550,7 @@ return baseclass.extend({
 
 		var applyBtn = dom.byId('zora-insp-apply-btn');
 		applyBtn.addEventListener('click', function() {
-			var jobs = [];
+			var jobs = [], groupMutations = [];
 			if (dev.ip && rngDn && rngUp && rngCt) {
 				var dVal = Number(rngDn.value), uVal = Number(rngUp.value), cVal = Number(rngCt.value);
 				if (isNaN(dVal) || dVal < 0 || dVal > 10000 || isNaN(uVal) || uVal < 0 || uVal > 10000 || isNaN(cVal) || cVal < 0 || cVal > 65535) {
@@ -511,11 +562,45 @@ return baseclass.extend({
 					else if (dev.rule) jobs.push(zrpc.callLimitDel(dev.ip));
 				}
 			}
+			if (devMacLower && groupList.length) {
+				groupList.forEach(function(g) {
+					var gid = String(g.id), wasIn = !!initGroupIds[gid], wantIn = !!selectedGroupIds[gid];
+					if (wasIn === wantIn) return;
+					var seen = {}, nextMacs = [];
+					asArr(g.macs).forEach(function(m) {
+						var low = String(m || '').trim().toLowerCase();
+						if (!low || seen[low]) return;
+						if (!wantIn && low === devMacLower) return;
+						seen[low] = true;
+						nextMacs.push(low);
+					});
+					if (wantIn && !seen[devMacLower]) nextMacs.push(devMacLower);
+					groupMutations.push({ gid: gid, name: String(g.name || ''), macs: nextMacs.join(',') });
+				});
+				if (groupMutations.length) {
+					// Serialize groupset calls so concurrent writes cannot race on groups.json; omit schedules/policy/extra to preserve them verbatim.
+					jobs.push(groupMutations.reduce(function(chain, gm) {
+						return chain.then(function() { return zrpc.callGroupSet(gm.gid, gm.name, gm.macs); });
+					}, Promise.resolve()));
+				}
+			}
 			if (dev.mac && blocked !== initBlocked) jobs.push(blocked ? zrpc.callBlock(dev.mac, dev.rawHost || '', dev.ip || '') : zrpc.callUnblock(dev.mac));
 			if (!jobs.length) { toast(Ltxt('策略未发生变化', 'No policy changes')); self.closeInspector(true); return; }
 			applyBtn.disabled = true;
-			Promise.all(jobs).then(function() { toast(Ltxt('已更新 ' + dispTitle + ' 内核策略', 'Updated policy for ' + dispTitle), 'ok'); self.closeInspector(true); return self.fetchAllDashboardData(true); })
-				.then(function() { self.updateAllWidgets(true); }).catch(function(err) { applyBtn.disabled = false; toast(Ltxt('下发失败: ', 'Apply failed: ') + (err.message || ''), 'danger'); });
+			Promise.all(jobs).then(function() {
+				toast(Ltxt('已更新 ' + dispTitle + ' 内核策略', 'Updated policy for ' + dispTitle), 'ok');
+				self.closeInspector(true);
+				var refreshJobs = [self.fetchAllDashboardData(true)];
+				if (groupMutations.length) {
+					var gcRef = (zw && typeof zw.refreshGroupsCurfew === 'function')
+						? function() { return zw.refreshGroupsCurfew(); }
+						: ((zw && typeof zw.fetchGroupsCurfew === 'function')
+							? function() { return zw.fetchGroupsCurfew(); }
+							: ((typeof self.fetchGroupsCurfew === 'function') ? function() { return self.fetchGroupsCurfew(); } : null));
+					if (gcRef) refreshJobs.push(Promise.resolve().then(gcRef).catch(function() {}));
+				}
+				return Promise.all(refreshJobs);
+			}).then(function() { self.updateAllWidgets(true); }).catch(function(err) { applyBtn.disabled = false; toast(Ltxt('下发失败: ', 'Apply failed: ') + (err.message || ''), 'danger'); });
 		});
 
 		if (focusLimits && rngDn) {

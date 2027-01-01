@@ -450,8 +450,15 @@ var RPC_DEFS = {
 	callDomainAdd: ['domainadd', 'name,note', 1], callDomainDel: ['domaindel', 'name', 1],
 	callDomainAllow: ['domainallow', 'name,note', 1], callDomainAllowDel: ['domainallowdel', 'name', 1],
 	callDomainToggle: ['domaintoggle', 'on_', 1], callWlList: ['wllist'], callWlAdd: ['wladd', 'mac', 1], callWlDel: ['wldel', 'mac', 1],
-	callSchedList: ['schedlist'], callSchedAdd: ['schedadd', 'mac,days,start,stop,name,mode,month_days,start_at,end_at', 1], callSchedSet: ['schedset', 'id,days,start,stop,name,mode,month_days,start_at,end_at', 1],
+	callPolicyList: ['policylist'], callPolicyAdd: ['policyadd', 'policy,name', 1], callPolicySet: ['policyset', 'id,policy,name', 1], callPolicyDel: ['policydel', 'id', 1],
+	callSchedList: ['schedlist'], callSchedAdd: ['schedadd', 'mac,days,start,stop,name,mode,month_days,start_at,end_at,actions,policy_ids', 1], callSchedSet: ['schedset', 'id,days,start,stop,name,mode,month_days,start_at,end_at,actions,policy_ids', 1],
 	callSchedDel: ['scheddel', 'id', 1], callSchedToggle: ['schedtoggle', 'id,enabled', 1],
+	callAppQuotaList: ['appquotalist'],
+	callAppGroupSet: ['appgroupset', 'id,name,apps', 1],
+	callAppGroupDel: ['appgroupdel', 'id', 1],
+	callAppQuotaSet: ['appquotaset', 'id,name,enabled,target_type,target,app_groups,apps,daily_limit_min,warn_pct,action,limit_kbps,days', 1],
+	callAppQuotaDel: ['appquotadel', 'id', 1],
+	callAppQuotaBonus: ['appquotabonus', 'id,add_min,reset', 1],
 	callFeedList: ['feedlist'], callFeedAdd: ['feedadd', 'name,url,interval,kind,cls', 1],
 	callFeedSet: ['feedset', 'id,interval', 1], callFeedDel: ['feeddel', 'id', 1], callFeedRefresh: ['feedrefresh', 'id', 1],
 	callWgGet: ['wgget'], callWgAdd: ['wgadd', 'name', 1], callWgDel: ['wgdel', 'pubkey', 1],
@@ -476,6 +483,7 @@ var RPC_DEFS = {
 	callProxySelect: ['proxyselect', 'group,node', 1], callAutoDirectAct: ['autodirectact', 'action,target,group', 1],
 	callGroupAdd: ['groupadd', 'name,macs,schedules,policy,extra', 1], callGroupDel: ['groupdel', 'id', 1],
 	callGroupSet: ['groupset', 'id,name,macs,schedules,policy,extra', 1], callCurfew: ['curfew', 'id,minutes', 1],
+	callGroupRuleAdd: ['groupruleadd', 'group_id,policy_id,when,schedule_id,minutes', 1], callGroupRuleDel: ['groupruledel', 'group_id,rule_id', 1],
 	callCurfewSnooze: ['curfewsnooze', 'id,minutes', 1],
 	callPortTemplate: ['porttemplate', 'macs,preset', 1], callPortAdd: ['portadd', 'mac,port,proto,note,direction', 1],
 	callPortDel: ['portdel', 'id', 1], callPortToggle: ['porttoggle', 'id,enabled', 1],
@@ -511,6 +519,26 @@ function declareMap(defs) {
 }
 
 var rpcApi = declareMap(RPC_DEFS);
+var _callGroupAddBase = rpcApi.callGroupAdd;
+var _callGroupSetBase = rpcApi.callGroupSet;
+var _callGroupAddWithLanIso = unwrapWrite(rpc.declare({
+	object: 'zora.core',
+	method: 'groupadd',
+	params: ['name', 'macs', 'schedules', 'policy', 'extra', 'lan_isolate_mode']
+}));
+var _callGroupSetWithLanIso = unwrapWrite(rpc.declare({
+	object: 'zora.core',
+	method: 'groupset',
+	params: ['id', 'name', 'macs', 'schedules', 'policy', 'extra', 'lan_isolate_mode']
+}));
+function callGroupAdd(name, macs, schedules, policy, extra, lanIsolateMode) {
+	if (lanIsolateMode !== undefined) return _callGroupAddWithLanIso(name, macs, schedules, policy, extra, lanIsolateMode);
+	return _callGroupAddBase.apply(null, arguments);
+}
+function callGroupSet(id, name, macs, schedules, policy, extra, lanIsolateMode) {
+	if (lanIsolateMode !== undefined) return _callGroupSetWithLanIso(id, name, macs, schedules, policy, extra, lanIsolateMode);
+	return _callGroupSetBase.apply(null, arguments);
+}
 var _callTrafficLive = rpc.declare({ object: 'zora.core', method: 'trafficlive', params: ['range', 'day', 'start_at', 'end_at', 'start_ts', 'end_ts'] });
 var _callTrafficLiveV4 = rpc.declare({ object: 'zora.core', method: 'trafficlive', params: ['range', 'day', 'start_at', 'end_at', 'start_ts', 'end_ts', 'want_1s'] });
 function callTrafficLive() {
@@ -587,21 +615,97 @@ var WIDGET_DEFS = [
 	{ id: 'aps', defW: 4, defH: 2, defVisible: false }
 ];
 
-var WIDGET_CATALOG = WIDGET_DEFS.map(function(w) {
+var _dynamicWidgets = Object.create(null);
+
+function resolveWidgetText(val, fallback) {
+	if (val && typeof val === 'object') {
+		var lang = (typeof zi18n.getLang === 'function') ? zi18n.getLang() : (zi18n.isEn() ? 'en' : 'zh');
+		if (val[lang] != null && val[lang] !== '') return String(val[lang]);
+		if (val.en != null && val.en !== '') return String(val.en);
+		if (val.zh != null && val.zh !== '') return String(val.zh);
+		return fallback || '';
+	}
+	if (val != null && String(val) !== '') return String(val);
+	return fallback || '';
+}
+
+function makeWidgetCatalogItem(w) {
 	var item = { id: w.id, defW: w.defW, defH: w.defH, defVisible: w.defVisible };
 	if (w.requiresCap) item.requiresCap = w.requiresCap;
+	if (w.extModId) item.extModId = w.extModId;
+	if (w.dynamic) item.dynamic = true;
 	Object.defineProperties(item, {
-		title: { enumerable: true, get: function() { return zi18n.t('card.' + w.id + '.title'); } },
-		badge: { enumerable: true, get: function() { return zi18n.t('card.' + w.id + '.badge'); } },
-		desc:  { enumerable: true, get: function() { return zi18n.t('card.' + w.id + '.desc'); } }
+		title: { enumerable: true, get: function() { return w.dynamic ? resolveWidgetText(w.title, w.id) : zi18n.t('card.' + w.id + '.title'); } },
+		badge: { enumerable: true, get: function() { return w.dynamic ? resolveWidgetText(w.badge, 'L2') : zi18n.t('card.' + w.id + '.badge'); } },
+		desc:  { enumerable: true, get: function() { return w.dynamic ? resolveWidgetText(w.desc, '') : zi18n.t('card.' + w.id + '.desc'); } }
 	});
 	return item;
-});
+}
+
+var WIDGET_CATALOG = WIDGET_DEFS.map(makeWidgetCatalogItem);
 
 function snapshotWidgetMeta(w) {
-	var out = { id: w.id, title: zi18n.t('card.' + w.id + '.title'), badge: zi18n.t('card.' + w.id + '.badge'), desc: zi18n.t('card.' + w.id + '.desc'), defW: w.defW, defH: w.defH, defVisible: w.defVisible };
+	var out = {
+		id: w.id,
+		title: w.dynamic ? resolveWidgetText(w.title, w.id) : zi18n.t('card.' + w.id + '.title'),
+		badge: w.dynamic ? resolveWidgetText(w.badge, 'L2') : zi18n.t('card.' + w.id + '.badge'),
+		desc: w.dynamic ? resolveWidgetText(w.desc, '') : zi18n.t('card.' + w.id + '.desc'),
+		defW: w.defW,
+		defH: w.defH,
+		defVisible: w.defVisible
+	};
 	if (w.requiresCap) out.requiresCap = w.requiresCap;
+	if (w.extModId) out.extModId = w.extModId;
+	if (w.dynamic) out.dynamic = true;
 	return out;
+}
+function registerDynamicWidget(def) {
+	if (!def || typeof def !== 'object') return null;
+	var id = String(def.id || '').trim();
+	if (!/^[a-z0-9_]{1,40}$/.test(id) || isRetiredId(id)) return null;
+	var defW = normalizeWidth(def.defW, 4);
+	var defH = normalizeHeight(def.defH, 2);
+	var defVisible = def.defVisible !== false;
+	var extModId = String(def.extModId || '').trim();
+	for (var i = 0; i < WIDGET_DEFS.length; i++) {
+		if (WIDGET_DEFS[i].id === id) {
+			if (!WIDGET_DEFS[i].dynamic) return snapshotWidgetMeta(WIDGET_DEFS[i]);
+			var existing = WIDGET_DEFS[i];
+			existing.title = def.title != null ? def.title : existing.title;
+			existing.badge = def.badge != null ? def.badge : existing.badge;
+			existing.desc = def.desc != null ? def.desc : existing.desc;
+			existing.defW = defW;
+			existing.defH = defH;
+			existing.defVisible = defVisible;
+			if (extModId) existing.extModId = extModId;
+			_dynamicWidgets[id] = existing;
+			for (var c = 0; c < WIDGET_CATALOG.length; c++) {
+				if (WIDGET_CATALOG[c].id === id) {
+					WIDGET_CATALOG[c].defW = defW;
+					WIDGET_CATALOG[c].defH = defH;
+					WIDGET_CATALOG[c].defVisible = defVisible;
+					if (extModId) WIDGET_CATALOG[c].extModId = extModId;
+					break;
+				}
+			}
+			return snapshotWidgetMeta(existing);
+		}
+	}
+	var entry = {
+		id: id,
+		title: def.title != null ? def.title : id,
+		badge: def.badge != null ? def.badge : 'L2',
+		desc: def.desc != null ? def.desc : '',
+		defW: defW,
+		defH: defH,
+		defVisible: defVisible,
+		extModId: extModId,
+		dynamic: true
+	};
+	WIDGET_DEFS.push(entry);
+	WIDGET_CATALOG.push(makeWidgetCatalogItem(entry));
+	_dynamicWidgets[id] = entry;
+	return snapshotWidgetMeta(entry);
 }
 function getWidgetMeta(id) {
 	for (var i = 0; i < WIDGET_DEFS.length; i++) if (WIDGET_DEFS[i].id === id) return snapshotWidgetMeta(WIDGET_DEFS[i]);
@@ -929,9 +1033,41 @@ function hydrateRemotePrefs() {
 	});
 }
 
+function getSavedWidgetPref(id) {
+	var target = String(id || '').trim();
+	if (!target) return null;
+	var meta = getWidgetMeta(target);
+	var scan = function(arr) {
+		if (!Array.isArray(arr)) return null;
+		for (var i = 0; i < arr.length; i++) {
+			var it = arr[i];
+			if (it && it.id === target) {
+				return {
+					id: target,
+					w: normalizeWidth(it.w, meta ? meta.defW : 4),
+					h: normalizeHeight(it.h, meta ? meta.defH : 2),
+					visible: it.visible !== false
+				};
+			}
+		}
+		return null;
+	};
+	try {
+		var raw = localStorage.getItem(BENTO_STORAGE_KEY);
+		if (raw) {
+			var found = scan(JSON.parse(raw));
+			if (found) return found;
+		}
+	} catch (e) {}
+	if (_remotePrefsCache && Array.isArray(_remotePrefsCache.bento)) {
+		var remFound = scan(_remotePrefsCache.bento);
+		if (remFound) return remFound;
+	}
+	return null;
+}
+
 function isPreV5Bento(parsed) {
 	if (!Array.isArray(parsed) || !parsed.length) return false;
-	if (parsed.length > WIDGET_CATALOG.length) return true;
 	for (var i = 0; i < parsed.length; i++) if (parsed[i] && isRetiredId(parsed[i].id)) return true;
 	return false;
 }
@@ -1423,6 +1559,7 @@ var extras = {
 	wsSubscribe: wsSubscribe,
 	getTelemetrySnapshot: getTelemetrySnapshot,
 	getWsAuthScope: getWsAuthScope,
+	callGroupAdd: callGroupAdd, callGroupSet: callGroupSet,
 	callTrafficLive: callTrafficLive, callDnsLog: callDnsLog, callFlowLog: callFlowLog, uploadCustomWallpaper: uploadCustomWallpaper,
 	uploadFile: uploadFile, downloadBackup: downloadBackup,
 	i18n: zi18n, t: zi18n.t, isEn: zi18n.isEn, getLang: zi18n.getLang, getLangPref: zi18n.getLangPref, syncLuciLang: syncLuciLang, commitLuciOption: commitLuciOption, hasPendingLuciLangSync: hasPendingLuciLangSync, waitLuciLangSync: waitLuciLangSync, getInstalledLuciLangs: getInstalledLuciLangs,
@@ -1440,6 +1577,7 @@ var extras = {
 	},
 	BENTO_STORAGE_KEY: BENTO_STORAGE_KEY, RETIRED_WIDGET_IDS: RETIRED_WIDGET_IDS,
 	WIDGET_CATALOG: WIDGET_CATALOG, getWidgetMeta: getWidgetMeta, getWidgetCatalog: getWidgetCatalog,
+	registerDynamicWidget: registerDynamicWidget, getSavedWidgetPref: getSavedWidgetPref,
 	VALID_WIDTHS: VALID_WIDTHS, VALID_HEIGHTS: VALID_HEIGHTS, AVATAR_PALETTE: AVATAR_PALETTE,
 	buildWgTemplate: buildWgTemplate, safeCall: safeCall,
 	fmtBytes: fmtBytes, fmtRate: fmtRate, fmtMbps: fmtMbps, fmtUptime: fmtUptime, fmtTime: fmtTime,

@@ -1,4 +1,5 @@
 'use strict';
+'require baseclass';
 'require uci';
 
 var CONFIG = 'AdGuardHome';
@@ -33,7 +34,7 @@ function warning() {
 		_('AdGuardHome configuration is missing; restore /etc/config/AdGuardHome.'));
 }
 
-return {
+return baseclass.extend({
 	prepare: prepare,
 	warning: warning
-};
+});

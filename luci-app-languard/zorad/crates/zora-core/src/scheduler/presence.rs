@@ -16,15 +16,35 @@ use crate::rpc::{resolve_alias_mac, val_u64, TrafficHistHoursSlim, ZoraDispatche
 use crate::state::{
     format_local_hour, normalize_mac, now_unix_secs, read_json_typed, read_storage_policy,
 };
+use crate::tunnel_ingress::{
+    ingress_tag_for, is_tunnel_presence_key, normalize_presence_key, parse_tunnel_presence_key,
+    tunnel_presence_key,
+};
 use crate::write_util::{read_json_object_fresh, write_json_atomic};
 
 use super::{is_valid_ipv4_str, FLASH_CHECKPOINT_SEC, PRESENCE_MAX_EVENTS};
 
 const PRESENCE_SLOT_SEC: u64 = 900;
 const PRESENCE_PRUNE_SLOT_AGE: u64 = 900 * 100;
-const PRESENCE_OFFLINE_GRACE_SEC: u64 = 90;
+const PRESENCE_OFFLINE_GRACE_SEC: u64 = 60;
+const TUNNEL_OFFLINE_GRACE_SEC: u64 = 30;
 const PRESENCE_OFFLINE_MISS_LIMIT: u64 = 2;
 const PRESENCE_MAX_L2_PROBES: usize = 12;
+const PRESENCE_MAX_DURATION_SEC: u64 = 365 * 86400;
+const PRESENCE_MIN_VALID_WALL_TS: u64 = 946_684_800; // 2000-01-01T00:00:00Z
+
+/// Compute a persisted wall-clock duration without truncating across daemon restarts
+/// (where `mono_now` resets to 0), while guarding against pre-NTP 1970->2026 jumps.
+fn safe_wall_duration(now_ts: u64, since_ts: u64) -> u64 {
+    if since_ts == 0 || now_ts <= since_ts {
+        return 0;
+    }
+    if since_ts < PRESENCE_MIN_VALID_WALL_TS && now_ts >= PRESENCE_MIN_VALID_WALL_TS {
+        return 0;
+    }
+    let diff = now_ts - since_ts;
+    if diff > PRESENCE_MAX_DURATION_SEC { 0 } else { diff }
+}
 
 fn merge_presence_dev_entry(dst: &mut Map<String, Value>, src: &Map<String, Value>) {
     let dst_fs = val_u64(dst.get("first_seen"));
@@ -76,7 +96,7 @@ fn merge_presence_dev_entry(dst: &mut Map<String, Value>, src: &Map<String, Valu
     };
     dst.insert("miss_count".to_string(), json!(merged_miss));
 
-    for key in ["ip", "name", "vendor"] {
+    for key in ["ip", "name", "vendor", "ingress", "ingress_tag", "device_id"] {
         let cur = dst.get(key).and_then(|v| v.as_str()).unwrap_or("");
         if cur.is_empty() {
             if let Some(sv) = src
@@ -132,11 +152,23 @@ fn merge_presence_dev_entry(dst: &mut Map<String, Value>, src: &Map<String, Valu
 }
 
 
+struct TunnelCandidate {
+    ingress: &'static str,
+    tag: &'static str,
+    ip: String,
+    name: String,
+    online: bool,
+    first_seen: u64,
+}
+
 struct PresenceEval {
-    mac: String,
+    key: String,
+    is_tunnel: bool,
     ip: String,
     name: String,
     vendor: String,
+    ingress: String,
+    ingress_tag: String,
     has_dv: bool,
     owns_ip: bool,
     seen_now: bool,
@@ -151,7 +183,15 @@ impl ZoraDispatcher {
     // 3b. Transition-only presence sampler (15s cadence, 900s flash checkpoint)
     // =========================================================================
     #[cfg(test)]
-    fn probe_l2_batch(&self, _ips: &[String]) -> HashSet<String> {
+    fn probe_l2_batch(&self, ips: &[String]) -> HashSet<String> {
+        // Guardrail: L2 probes (`arping` / `ping` on `br-lan`) must never target tunnel peers.
+        let snap = self.tunnel_ingress_snapshot();
+        for ip in ips {
+            assert!(
+                snap.match_ip(ip).is_none(),
+                "L2 probe must never be invoked for tunnel IP {ip}"
+            );
+        }
         HashSet::new()
     }
 
@@ -321,25 +361,30 @@ impl ZoraDispatcher {
             .and_then(|hb| hb.0.as_ref())
             .map(|hb| &hb.dev);
 
-        // Resolve aliases.json on existing devs_map keys first so `live_ip_owner` can
-        // tie-break momentary ARP expiries by `prev_last_seen` in presence.
+        // Resolve aliases.json on existing LAN MAC keys while preserving `ing_*` tunnel keys
+        // across 15s ticks and restarts.
         let mut changed = false;
-        let mut all_macs: HashSet<String> = HashSet::new();
+        let mut all_keys: HashSet<String> = HashSet::new();
         let raw_devs_map = doc
             .remove("devs")
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default();
-        let mut raw_entries: Vec<(String, String, Map<String, Value>)> =
+        let mut raw_entries: Vec<(String, String, bool, Map<String, Value>)> =
             Vec::with_capacity(raw_devs_map.len());
         for (raw_k, v) in raw_devs_map {
             let Some(obj) = v.as_object().cloned() else {
                 continue;
             };
-            let Some(nm) = normalize_mac(&raw_k) else {
+            let Some(nk) = normalize_presence_key(&raw_k) else {
                 continue;
             };
-            let canon = resolve_alias_mac(&alias_map, &nm);
-            raw_entries.push((raw_k, canon, obj));
+            let is_tunnel = is_tunnel_presence_key(&nk);
+            let canon = if is_tunnel {
+                nk
+            } else {
+                resolve_alias_mac(&alias_map, &nk)
+            };
+            raw_entries.push((raw_k, canon, is_tunnel, obj));
         }
         raw_entries.sort_by(|a, b| {
             let a_is_canon = a.0 == a.1;
@@ -347,18 +392,23 @@ impl ZoraDispatcher {
             b_is_canon.cmp(&a_is_canon).then_with(|| a.0.cmp(&b.0))
         });
         let mut devs_map: Map<String, Value> = Map::new();
-        for (raw_k, canon, mut obj) in raw_entries {
+        for (raw_k, canon, is_tunnel, mut obj) in raw_entries {
             if raw_k != canon {
                 changed = true;
             }
-            obj.insert("mac".to_string(), json!(canon));
+            if is_tunnel {
+                obj.insert("mac".to_string(), json!(""));
+                obj.insert("device_id".to_string(), json!(canon));
+            } else {
+                obj.insert("mac".to_string(), json!(canon));
+            }
             if let Some(existing_obj) = devs_map.get_mut(&canon).and_then(|v| v.as_object_mut()) {
                 merge_presence_dev_entry(existing_obj, &obj);
                 changed = true;
             } else {
                 devs_map.insert(canon.clone(), Value::Object(obj));
             }
-            all_macs.insert(canon);
+            all_keys.insert(canon);
         }
 
         // Authoritative IP -> canonical MAC owner map ranked by
@@ -384,7 +434,7 @@ impl ZoraDispatcher {
                         live_ip_best.insert(d.ip.clone(), (rank, canon.clone()));
                     }
                 }
-                all_macs.insert(canon.clone());
+                all_keys.insert(canon.clone());
                 dev_by_mac.insert(canon, d);
             }
         }
@@ -392,6 +442,77 @@ impl ZoraDispatcher {
             .into_iter()
             .map(|(ip, (_, mac))| (ip, mac))
             .collect();
+
+        // Build unified tunnel peer candidates (WireGuard + Tailscale + ZeroTier) plus
+        // traffic fallback so active tunnel peers track online/offline even without local API access.
+        let tunnel_snap = self.tunnel_ingress_snapshot();
+        let mut tunnel_by_key: HashMap<String, TunnelCandidate> = HashMap::new();
+        for p in tunnel_snap.peers.values() {
+            if p.ip.is_empty() || tunnel_snap.is_self_ip(&p.ip) {
+                continue;
+            }
+            let key = tunnel_presence_key(p.ingress, &p.ip);
+            all_keys.insert(key.clone());
+            tunnel_by_key.insert(
+                key,
+                TunnelCandidate {
+                    ingress: p.ingress,
+                    tag: p.tag,
+                    ip: p.ip.clone(),
+                    name: p.name.clone(),
+                    online: p.online,
+                    first_seen: p.last_handshake,
+                },
+            );
+        }
+        let mut synth_tunnel_ip = |ip: &str| {
+            if ip.is_empty()
+                || tunnel_snap.is_self_ip(ip)
+                || tunnel_snap.peers.contains_key(ip)
+                || live_ip_owner.contains_key(ip)
+            {
+                return;
+            }
+            if let Some(ing) = tunnel_snap.match_ip(ip) {
+                let key = tunnel_presence_key(ing.ingress, ip);
+                all_keys.insert(key.clone());
+                tunnel_by_key.entry(key).or_insert(TunnelCandidate {
+                    ingress: ing.ingress,
+                    tag: ing.tag,
+                    ip: ip.to_string(),
+                    name: ing.name,
+                    online: false,
+                    first_seen: 0,
+                });
+            }
+        };
+        if live_fresh {
+            for (ip, m) in &live.bps {
+                let sum = m
+                    .0
+                    .as_ref()
+                    .map(|b| {
+                        b.du.saturating_add(b.dd)
+                            .saturating_add(b.pu)
+                            .saturating_add(b.pd)
+                    })
+                    .unwrap_or(0);
+                if sum > 0 {
+                    synth_tunnel_ip(ip);
+                }
+            }
+        }
+        if let Some(hb_dev) = cur_hb_dev {
+            for (ip, arr) in hb_dev {
+                let sum = arr[0]
+                    .saturating_add(arr[1])
+                    .saturating_add(arr[2])
+                    .saturating_add(arr[3]);
+                if sum > 0 {
+                    synth_tunnel_ip(ip);
+                }
+            }
+        }
 
         let mut events: Vec<Value> = doc
             .remove("events")
@@ -403,74 +524,161 @@ impl ZoraDispatcher {
         let cur_slot_key = ((now / PRESENCE_SLOT_SEC) * PRESENCE_SLOT_SEC).to_string();
         let slot_cutoff = now.saturating_sub(PRESENCE_PRUNE_SLOT_AGE);
 
-        let mut mac_list: Vec<String> = all_macs.into_iter().collect();
-        mac_list.sort();
+        let mut key_list: Vec<String> = all_keys.into_iter().collect();
+        key_list.sort();
 
-        // Pass 1: evaluate liveness, enforce IP-owner guard, and collect bounded L2 probe candidates.
-        let mut evals: Vec<PresenceEval> = Vec::with_capacity(mac_list.len());
+        // Pass 1: evaluate liveness, enforce IP-owner guard (LAN only), and collect bounded L2 probe candidates.
+        let mut evals: Vec<PresenceEval> = Vec::with_capacity(key_list.len());
         let mut probe_candidates: Vec<String> = Vec::new();
         let mut cand_seen: HashSet<String> = HashSet::new();
 
-        for mac in mac_list {
-            let dv = dev_by_mac.get(&mac);
+        let forgotten = self.load_forgotten_macs();
+        let mut revived: Vec<String> = Vec::new();
+        for key in key_list {
+            let is_tunnel = is_tunnel_presence_key(&key);
+            let dv = if is_tunnel { None } else { dev_by_mac.get(&key) };
+            let tc = if is_tunnel { tunnel_by_key.get(&key) } else { None };
+            let parsed_t = if is_tunnel {
+                parse_tunnel_presence_key(&key)
+            } else {
+                None
+            };
+            if !is_tunnel && forgotten.contains(&key) {
+                if dv.map(|x| x.online).unwrap_or(false) {
+                    revived.push(key.clone());
+                } else {
+                    if devs_map.remove(&key).is_some() {
+                        changed = true;
+                    }
+                    continue;
+                }
+            }
             let mut entry = devs_map
-                .remove(&mac)
+                .remove(&key)
                 .and_then(|v| v.as_object().cloned())
                 .unwrap_or_else(|| {
                     changed = true;
                     let mut m = Map::new();
-                    m.insert("mac".to_string(), json!(mac));
+                    m.insert(
+                        "mac".to_string(),
+                        json!(if is_tunnel { "" } else { key.as_str() }),
+                    );
                     m.insert("ip".to_string(), json!(""));
                     m.insert("name".to_string(), json!(""));
                     m.insert("vendor".to_string(), json!(""));
+                    if is_tunnel {
+                        m.insert("ingress".to_string(), json!(""));
+                        m.insert("ingress_tag".to_string(), json!(""));
+                        m.insert("device_id".to_string(), json!(key));
+                    }
                     m.insert("online".to_string(), json!(false));
                     m.insert("online_since".to_string(), json!(0));
                     m.insert("offline_since".to_string(), json!(0));
                     m.insert("last_seen".to_string(), json!(0));
                     m.insert("miss_count".to_string(), json!(0));
-                    m.insert(
-                        "first_seen".to_string(),
-                        json!(dv.map(|x| x.first_seen).filter(|&t| t > 0).unwrap_or(now)),
-                    );
+                    let init_fs = if is_tunnel {
+                        tc.map(|x| x.first_seen).filter(|&t| t > 0).unwrap_or(now)
+                    } else {
+                        dv.map(|x| x.first_seen).filter(|&t| t > 0).unwrap_or(now)
+                    };
+                    m.insert("first_seen".to_string(), json!(init_fs));
                     m.insert("slots".to_string(), json!({}));
                     m
                 });
 
             let old_ip = entry.get("ip").and_then(|v| v.as_str()).unwrap_or("");
-            let ip = dv
-                .map(|x| x.ip.as_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(old_ip)
-                .to_string();
             let old_name = entry.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let name = names
-                .get(&mac)
-                .map(String::as_str)
-                .filter(|s| !s.is_empty())
-                .or_else(|| dv.map(|x| x.host.as_str()).filter(|s| !s.is_empty()))
-                .unwrap_or(old_name)
-                .to_string();
             let old_vendor = entry.get("vendor").and_then(|v| v.as_str()).unwrap_or("");
-            let vendor = dv
-                .map(|x| x.vendor.as_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(old_vendor)
-                .to_string();
+            let old_ingress = entry.get("ingress").and_then(|v| v.as_str()).unwrap_or("");
+            let old_ingress_tag = entry
+                .get("ingress_tag")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let old_device_id = entry
+                .get("device_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
 
-            if ip != old_ip || name != old_name || vendor != old_vendor {
+            let (ip, name, vendor, ingress, ingress_tag) = if is_tunnel {
+                let ip = tc
+                    .map(|x| x.ip.as_str())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| (!old_ip.is_empty()).then_some(old_ip))
+                    .or_else(|| parsed_t.as_ref().map(|x| x.2.as_str()))
+                    .unwrap_or("")
+                    .to_string();
+                let name = tc
+                    .map(|x| x.name.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(old_name)
+                    .to_string();
+                let ingress = tc
+                    .map(|x| x.ingress)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| (!old_ingress.is_empty()).then_some(old_ingress))
+                    .or_else(|| parsed_t.as_ref().map(|x| x.0))
+                    .unwrap_or("")
+                    .to_string();
+                let ingress_tag = tc
+                    .map(|x| x.tag)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| (!old_ingress_tag.is_empty()).then_some(old_ingress_tag))
+                    .or_else(|| parsed_t.as_ref().map(|x| x.1))
+                    .unwrap_or_else(|| ingress_tag_for(&ingress))
+                    .to_string();
+                (ip, name, String::new(), ingress, ingress_tag)
+            } else {
+                let ip = dv
+                    .map(|x| x.ip.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(old_ip)
+                    .to_string();
+                let name = names
+                    .get(&key)
+                    .map(String::as_str)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| dv.map(|x| x.host.as_str()).filter(|s| !s.is_empty()))
+                    .unwrap_or(old_name)
+                    .to_string();
+                let vendor = dv
+                    .map(|x| x.vendor.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(old_vendor)
+                    .to_string();
+                (ip, name, vendor, String::new(), String::new())
+            };
+
+            if ip != old_ip
+                || name != old_name
+                || vendor != old_vendor
+                || (is_tunnel
+                    && (ingress != old_ingress
+                        || ingress_tag != old_ingress_tag
+                        || old_device_id != key))
+            {
                 changed = true;
             }
-            entry.insert("mac".to_string(), json!(mac));
-            entry.insert("ip".to_string(), json!(ip));
-            entry.insert("name".to_string(), json!(name));
-            entry.insert("vendor".to_string(), json!(vendor));
+            if is_tunnel {
+                entry.insert("mac".to_string(), json!(""));
+                entry.insert("ip".to_string(), json!(ip));
+                entry.insert("name".to_string(), json!(name));
+                entry.insert("vendor".to_string(), json!(""));
+                entry.insert("ingress".to_string(), json!(ingress));
+                entry.insert("ingress_tag".to_string(), json!(ingress_tag));
+                entry.insert("device_id".to_string(), json!(key));
+            } else {
+                entry.insert("mac".to_string(), json!(key));
+                entry.insert("ip".to_string(), json!(ip));
+                entry.insert("name".to_string(), json!(name));
+                entry.insert("vendor".to_string(), json!(vendor));
+            }
 
-            let owns_ip = if ip.is_empty() {
+            let owns_ip = if is_tunnel || ip.is_empty() {
                 true
             } else {
                 live_ip_owner
                     .get(&ip)
-                    .map(|owner| owner == &mac)
+                    .map(|owner| owner == &key)
                     .unwrap_or(true)
             };
 
@@ -517,12 +725,13 @@ impl ZoraDispatcher {
                 (0, 0)
             };
 
-            let raw_online = dv.map(|x| x.online).unwrap_or(false);
-            let raw_neigh_stale = dv.map(|x| x.neigh_stale).unwrap_or(false);
-            let seen_now = raw_online
-                || (is_cold_init && raw_neigh_stale)
-                || eff_bps > 0
-                || eff_h_delta > 0;
+            let seen_now = if is_tunnel {
+                tc.map(|x| x.online).unwrap_or(false) || eff_bps > 0 || eff_h_delta > 0
+            } else {
+                let raw_online = dv.map(|x| x.online).unwrap_or(false);
+                let raw_neigh_stale = dv.map(|x| x.neigh_stale).unwrap_or(false);
+                raw_online || (is_cold_init && raw_neigh_stale) || eff_bps > 0 || eff_h_delta > 0
+            };
             let active_traffic = eff_bps.saturating_mul(live_dt) > 1024
                 || eff_bps > 1024
                 || eff_h_delta > 1024;
@@ -537,9 +746,9 @@ impl ZoraDispatcher {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 if seen_now {
-                    map.insert(mac.clone(), mono_now.max(1));
+                    map.insert(key.clone(), mono_now.max(1));
                     0
-                } else if let Some(&prev_m) = map.get(&mac) {
+                } else if let Some(&prev_m) = map.get(&key) {
                     mono_now.saturating_sub(prev_m)
                 } else {
                     // First observation after restart without an in-RAM monotonic anchor:
@@ -548,13 +757,15 @@ impl ZoraDispatcher {
                     if ls > 0 && now >= ls {
                         now - ls
                     } else {
-                        map.insert(mac.clone(), mono_now.max(1));
+                        map.insert(key.clone(), mono_now.max(1));
                         0
                     }
                 }
             };
 
-            if !seen_now
+            // Never L2-probe tunnel peers on `br-lan`.
+            if !is_tunnel
+                && !seen_now
                 && was_online
                 && owns_ip
                 && seen_mono_age >= PRESENCE_OFFLINE_GRACE_SEC
@@ -567,17 +778,23 @@ impl ZoraDispatcher {
             }
 
             evals.push(PresenceEval {
-                mac,
+                key,
+                is_tunnel,
                 ip,
                 name,
                 vendor,
-                has_dv: dv.is_some(),
+                ingress,
+                ingress_tag,
+                has_dv: if is_tunnel { tc.is_some() } else { dv.is_some() },
                 owns_ip,
                 seen_now,
                 active_traffic,
                 was_online,
                 entry,
             });
+        }
+        if !revived.is_empty() {
+            self.unforget_macs(&revived);
         }
 
         let l2_alive = if !probe_candidates.is_empty() {
@@ -589,10 +806,13 @@ impl ZoraDispatcher {
         // Pass 2: apply state transitions using live + L2 probe verdicts.
         for ev in evals {
             let PresenceEval {
-                mac,
+                key,
+                is_tunnel,
                 ip,
                 name,
                 vendor,
+                ingress,
+                ingress_tag,
                 has_dv,
                 owns_ip,
                 seen_now,
@@ -605,7 +825,7 @@ impl ZoraDispatcher {
                 .and_then(|v| v.as_object().cloned())
                 .unwrap_or_default();
 
-            if !ip.is_empty() && !owns_ip {
+            if !is_tunnel && !ip.is_empty() && !owns_ip {
                 // Another MAC is currently the authoritative `live_ip_owner` of `ip`
                 // (e.g., recreated Docker/VM container). Silently demote this superseded
                 // MAC without appending a fake "offline" transition event.
@@ -622,32 +842,39 @@ impl ZoraDispatcher {
                 entry.insert("miss_count".to_string(), json!(0));
                 if !was_online {
                     let off_ts = val_u64(entry.get("offline_since"));
-                    let mut off_dur = if off_ts > 0 && now > off_ts {
-                        now - off_ts
-                    } else {
-                        0
-                    };
-                    if mono_now > 0 && off_dur > mono_now {
-                        off_dur = mono_now;
-                    }
+                    let off_dur = safe_wall_duration(now, off_ts);
                     entry.insert("online".to_string(), json!(true));
                     entry.insert("online_since".to_string(), json!(now));
                     entry.insert("offline_since".to_string(), json!(0));
                     changed = true;
                     if !is_cold_init {
-                        events.insert(
-                            0,
+                        let ev_val = if is_tunnel {
                             json!({
                                 "ts": now,
                                 "kind": "online",
-                                "mac": mac,
+                                "mac": "",
+                                "ip": ip,
+                                "name": name,
+                                "vendor": "",
+                                "ingress": ingress,
+                                "ingress_tag": ingress_tag,
+                                "device_id": key,
+                                "duration_s": off_dur,
+                                "inferred": false,
+                            })
+                        } else {
+                            json!({
+                                "ts": now,
+                                "kind": "online",
+                                "mac": key,
                                 "ip": ip,
                                 "name": name,
                                 "vendor": vendor,
                                 "duration_s": off_dur,
                                 "inferred": false,
-                            }),
-                        );
+                            })
+                        };
+                        events.insert(0, ev_val);
                     }
                 } else {
                     if val_u64(entry.get("online_since")) == 0 {
@@ -668,19 +895,24 @@ impl ZoraDispatcher {
                         .presence_seen_mono
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
-                    if let Some(&prev_m) = map.get(&mac) {
+                    if let Some(&prev_m) = map.get(&key) {
                         mono_now.saturating_sub(prev_m)
                     } else {
                         now.saturating_sub(ls)
                     }
                 };
-                if offline_age >= PRESENCE_OFFLINE_GRACE_SEC {
-                    let can_probe = owns_ip && is_valid_ipv4_str(&ip);
+                let grace_sec = if is_tunnel {
+                    TUNNEL_OFFLINE_GRACE_SEC
+                } else {
+                    PRESENCE_OFFLINE_GRACE_SEC
+                };
+                if offline_age >= grace_sec {
+                    let can_probe = !is_tunnel && owns_ip && is_valid_ipv4_str(&ip);
                     if can_probe && l2_alive.contains(&ip) {
                         self.presence_seen_mono
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .insert(mac.clone(), mono_now.max(1));
+                            .insert(key.clone(), mono_now.max(1));
                         entry.insert("last_seen".to_string(), json!(now));
                         entry.insert("miss_count".to_string(), json!(0));
                         entry.insert("online".to_string(), json!(true));
@@ -694,32 +926,39 @@ impl ZoraDispatcher {
                         if misses >= PRESENCE_OFFLINE_MISS_LIMIT {
                             let ev_ts = if ls > 0 { ls } else { now };
                             let os_ts = val_u64(entry.get("online_since"));
-                            let mut dur = if os_ts > 0 && ev_ts > os_ts {
-                                ev_ts - os_ts
-                            } else {
-                                0
-                            };
-                            if mono_now > 0 && dur > mono_now {
-                                dur = mono_now;
-                            }
+                            let dur = safe_wall_duration(ev_ts, os_ts);
                             entry.insert("online".to_string(), json!(false));
                             entry.insert("online_since".to_string(), json!(0));
                             entry.insert("offline_since".to_string(), json!(ev_ts));
                             entry.insert("miss_count".to_string(), json!(0));
                             changed = true;
-                            events.insert(
-                                0,
+                            let ev_val = if is_tunnel {
                                 json!({
                                     "ts": ev_ts,
                                     "kind": "offline",
-                                    "mac": mac,
+                                    "mac": "",
+                                    "ip": ip,
+                                    "name": name,
+                                    "vendor": "",
+                                    "ingress": ingress,
+                                    "ingress_tag": ingress_tag,
+                                    "device_id": key,
+                                    "duration_s": dur,
+                                    "inferred": false,
+                                })
+                            } else {
+                                json!({
+                                    "ts": ev_ts,
+                                    "kind": "offline",
+                                    "mac": key,
                                     "ip": ip,
                                     "name": name,
                                     "vendor": vendor,
                                     "duration_s": dur,
                                     "inferred": false,
-                                }),
-                            );
+                                })
+                            };
+                            events.insert(0, ev_val);
                         } else {
                             entry.insert("miss_count".to_string(), json!(misses));
                         }
@@ -757,7 +996,7 @@ impl ZoraDispatcher {
                 continue;
             }
             entry.insert("slots".to_string(), Value::Object(slots));
-            devs_map.insert(mac, Value::Object(entry));
+            devs_map.insert(key, Value::Object(entry));
         }
 
         // Prune monotonic seen cache to keys still retained in devs_map so evicted/ephemeral
@@ -805,4 +1044,230 @@ impl ZoraDispatcher {
         self.cache.invalidate(&tmp_path);
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rpc::ZoraConfig;
+    use crate::tunnel_ingress::{TunnelIngressSnapshot, TunnelPeer, TunnelSubnet};
+    use crate::write_util::write_text_atomic;
+    use std::sync::Arc;
+    use std::time::Instant;
+    use zora_ebpf::{EbpfConfig, EbpfRuntime};
+
+    async fn make_presence_disp(tag: &str) -> (std::path::PathBuf, ZoraDispatcher) {
+        let base = std::env::temp_dir().join(format!(
+            "zora-pres-tunnel-{tag}-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
+        let state = base.join("state");
+        let tmp = base.join("tmp");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        let cfg = ZoraConfig {
+            state_dir: state.clone(),
+            tmp_dir: tmp.clone(),
+            wal_dir: tmp.join("wal"),
+            leases_path: tmp.join("dhcp.leases"),
+            dhcp_uci_path: tmp.join("dhcp"),
+            arp_path: tmp.join("arp"),
+            conntrack_path: tmp.join("nf_conntrack"),
+            wg_conf_path: state.join("wg0.conf"),
+            wg_sb_conf_path: state.join("wg-config.json"),
+            wg_sock_path: tmp.join("wg0.sock"),
+            rule_file: state.join("blocked.json"),
+            uci_dir: tmp.join("uci"),
+            run_nft_selfcheck: false,
+            ..ZoraConfig::default()
+        };
+        let geoip = Arc::new(zora_geoip::GeoIpManager::new(zora_geoip::GeoIpConfig {
+            cfg_file: state.join("geoip.json"),
+            managed_dir: state.join("ipdb"),
+            dl_status_file: tmp.join("zora-geoip-dl.json"),
+            v4_candidates: vec![],
+            v6_candidates: vec![],
+            overlay_path: state.clone(),
+        }));
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        let ebpf = Arc::new(
+            EbpfRuntime::start(
+                EbpfConfig {
+                    enabled: false,
+                    ..EbpfConfig::default()
+                },
+                rx,
+            )
+            .await,
+        );
+        (base, ZoraDispatcher::new(cfg, geoip, ebpf))
+    }
+
+    fn set_tunnel_snap(disp: &ZoraDispatcher, wg_online: bool) {
+        let mut snap = TunnelIngressSnapshot {
+            subnets: vec![
+                TunnelSubnet {
+                    ingress: "wg",
+                    tag: "WG",
+                    cidr: "10.66.0.1/24".to_string(),
+                    self_ip: "10.66.0.1".to_string(),
+                },
+                TunnelSubnet {
+                    ingress: "tailscale",
+                    tag: "TS",
+                    cidr: "100.64.0.0/10".to_string(),
+                    self_ip: "100.80.1.2".to_string(),
+                },
+            ],
+            peers: HashMap::new(),
+            ordered_ips: vec!["10.66.0.4".to_string()],
+        };
+        snap.peers.insert(
+            "10.66.0.4".to_string(),
+            TunnelPeer {
+                ingress: "wg",
+                tag: "WG",
+                ip: "10.66.0.4".to_string(),
+                name: "iPhone".to_string(),
+                online: wg_online,
+                self_ip: "10.66.0.1".to_string(),
+                is_local_endpoint: false,
+                endpoint: "112.81.77.8:53188".to_string(),
+                endpoint_geo: String::new(),
+                last_handshake: if wg_online { 1_767_000_000 } else { 0 },
+                rx_bytes: 0,
+                tx_bytes: 0,
+            },
+        );
+        *disp.tunnel_ingress_cache.lock().unwrap() = Some((Instant::now(), snap));
+    }
+
+    #[tokio::test]
+    async fn test_tunnel_presence_lifecycle_active_slot_grace_and_lan_coexistence() {
+        let (base, disp) = make_presence_disp("lifecycle").await;
+        let tmp = base.join("tmp");
+        let lan_mac = "aa:bb:cc:dd:ee:01";
+        let lan_ip = "192.168.1.50";
+        let wg_key = "ing_wg_10_66_0_4";
+        let ts_fallback_key = "ing_tailscale_100_80_1_99";
+        let t0 = now_unix_secs();
+        let slot_t15 = (((t0 + 15) / PRESENCE_SLOT_SEC) * PRESENCE_SLOT_SEC).to_string();
+        let slot_t30 = (((t0 + 30) / PRESENCE_SLOT_SEC) * PRESENCE_SLOT_SEC).to_string();
+
+        // Seed 1 LAN device in ARP + DHCP leases.
+        write_text_atomic(
+            &tmp.join("dhcp.leases"),
+            &format!("1999999999 {lan_mac} {lan_ip} desktop *\n"),
+            0o644,
+        )
+        .unwrap();
+        write_text_atomic(
+            &tmp.join("arp"),
+            &format!(
+                "IP address       HW type     Flags       HW address            Mask     Device\n\
+                 {lan_ip}     0x1         0x2         {lan_mac}     *        br-lan\n"
+            ),
+            0o644,
+        )
+        .unwrap();
+
+        // Cold init at t0: LAN device is online, WG peer is offline.
+        set_tunnel_snap(&disp, false);
+        disp.sched_sample_presence_at(t0, false);
+        let doc0 = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        let devs0 = doc0["devs"].as_object().unwrap();
+        assert_eq!(devs0[lan_mac]["online"], json!(true));
+        assert_eq!(devs0[wg_key]["online"], json!(false));
+        assert_eq!(devs0[wg_key]["mac"], json!(""));
+        assert_eq!(devs0[wg_key]["ingress"], json!("wg"));
+        assert_eq!(devs0[wg_key]["ingress_tag"], json!("WG"));
+        assert_eq!(devs0[wg_key]["device_id"], json!(wg_key));
+
+        // t0 + 15: WG peer comes online (idle -> slot 1) -> emits "online" event.
+        set_tunnel_snap(&disp, true);
+        disp.sched_sample_presence_at(t0 + 15, false);
+        let doc1 = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        let devs1 = doc1["devs"].as_object().unwrap();
+        assert_eq!(devs1[wg_key]["online"], json!(true));
+        assert_eq!(devs1[wg_key]["slots"][&slot_t15], json!(1));
+        let evs1 = doc1["events"].as_array().unwrap();
+        assert_eq!(evs1.len(), 1);
+        assert_eq!(evs1[0]["kind"], json!("online"));
+        assert_eq!(evs1[0]["mac"], json!(""));
+        assert_eq!(evs1[0]["ip"], json!("10.66.0.4"));
+        assert_eq!(evs1[0]["ingress"], json!("wg"));
+        assert_eq!(evs1[0]["ingress_tag"], json!("WG"));
+        assert_eq!(evs1[0]["device_id"], json!(wg_key));
+
+        // t0 + 30: active traffic upgrades WG slot to 2 AND synthesizes active TS fallback peer
+        //          while skipping router self_ip (100.80.1.2).
+        write_json_atomic(
+            &tmp.join("zora-traffic-live.json"),
+            &json!({
+                "ts": t0 + 30,
+                "dt": 2,
+                "bps": {
+                    "10.66.0.4": { "du": 1000, "dd": 2000, "pu": 0, "pd": 0 },
+                    "100.80.1.99": { "du": 500, "dd": 1500, "pu": 0, "pd": 0 },
+                    "100.80.1.2": { "du": 9999, "dd": 9999, "pu": 0, "pd": 0 }
+                }
+            }),
+            0o644,
+        )
+        .unwrap();
+        disp.reset_traffic_ram_state();
+        disp.sched_sample_presence_at(t0 + 30, false);
+        let doc2 = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        let devs2 = doc2["devs"].as_object().unwrap();
+        assert_eq!(devs2[wg_key]["slots"][&slot_t30], json!(2));
+        assert_eq!(devs2[ts_fallback_key]["online"], json!(true));
+        assert_eq!(devs2[ts_fallback_key]["ingress"], json!("tailscale"));
+        assert_eq!(devs2[ts_fallback_key]["ingress_tag"], json!("TS"));
+        assert!(
+            !devs2.contains_key("ing_tailscale_100_80_1_2"),
+            "router self_ip must never be synthesized as a tunnel peer"
+        );
+
+        // Stop live traffic & mark WG peer offline; keep LAN device alive in ARP.
+        write_json_atomic(
+            &tmp.join("zora-traffic-live.json"),
+            &json!({ "ts": t0 + 45, "dt": 2, "bps": {} }),
+            0o644,
+        )
+        .unwrap();
+        disp.reset_traffic_ram_state();
+        set_tunnel_snap(&disp, false);
+
+        // t0 + 45 (age 15s < 30s grace): stays online, miss_count 0.
+        disp.sched_sample_presence_at(t0 + 45, false);
+        let doc3 = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        assert_eq!(doc3["devs"][wg_key]["online"], json!(true));
+        assert_eq!(doc3["devs"][wg_key]["miss_count"], json!(0));
+
+        // t0 + 60 (age 30s >= 30s grace): miss 1 -> still online (debounced), no L2 probe panic.
+        disp.sched_sample_presence_at(t0 + 60, false);
+        let doc4 = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        assert_eq!(doc4["devs"][wg_key]["online"], json!(true));
+        assert_eq!(doc4["devs"][wg_key]["miss_count"], json!(1));
+
+        // t0 + 75 (age 45s >= 30s grace): miss 2 -> transitions offline & emits "offline" event!
+        disp.sched_sample_presence_at(t0 + 75, false);
+        let doc5 = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        assert_eq!(doc5["devs"][wg_key]["online"], json!(false));
+        assert_eq!(doc5["devs"][ts_fallback_key]["online"], json!(false));
+        assert_eq!(doc5["devs"][lan_mac]["online"], json!(true));
+        let evs5 = doc5["events"].as_array().unwrap();
+        let wg_off = evs5
+            .iter()
+            .find(|e| e["device_id"] == wg_key && e["kind"] == "offline")
+            .expect("WG peer must emit offline event after TUNNEL_OFFLINE_GRACE_SEC + 2 misses");
+        assert_eq!(wg_off["mac"], json!(""));
+        assert_eq!(wg_off["ip"], json!("10.66.0.4"));
+        assert_eq!(wg_off["ingress"], json!("wg"));
+        assert_eq!(wg_off["ingress_tag"], json!("WG"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

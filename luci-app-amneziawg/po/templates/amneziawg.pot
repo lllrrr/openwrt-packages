@@ -1,0 +1,651 @@
+# AmneziaWG LuCI application - translation template
+# Copyright (C) 2026 Arthur97172 <Arthur97172@users.noreply.github.com>
+# This file is distributed under the same license as the luci-app-amneziawg package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-amneziawg 1.6.1\n"
+"Report-Msgid-Bugs-To: https://github.com/Arthur97172/luci-app-amneziawg/issues\n"
+"POT-Creation-Date: 2026-12-30 00:00+0000\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Never"
+msgstr ""
+
+msgid "%d s ago"
+msgstr ""
+
+msgid "%d min ago"
+msgstr ""
+
+msgid "%d h ago"
+msgstr ""
+
+msgid "%d d ago"
+msgstr ""
+
+msgid "Operation failed: %s"
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Confirm"
+msgstr ""
+
+msgid "Missing [Interface] PrivateKey."
+msgstr ""
+
+msgid "Missing [Peer] section."
+msgstr ""
+
+msgid "Missing [Peer] PublicKey."
+msgstr ""
+
+msgid "Name"
+msgstr ""
+
+msgid "Endpoint"
+msgstr ""
+
+msgid "Address"
+msgstr ""
+
+msgid "Active on"
+msgstr ""
+
+msgid "Apply to tunnel"
+msgstr ""
+
+msgid "Apply"
+msgstr ""
+
+msgid "Actions"
+msgstr ""
+
+msgid "Edit"
+msgstr ""
+
+msgid "Delete"
+msgstr ""
+
+msgid "No configs yet. Click “Add config” to create one."
+msgstr ""
+
+msgid "Stored configs"
+msgstr ""
+
+msgid "Plain AmneziaWG configs are kept in %s. Use the Tunnels page to run them."
+msgstr ""
+
+msgid "Add config"
+msgstr ""
+
+msgid "Refresh"
+msgstr ""
+
+msgid "Config not found."
+msgstr ""
+
+msgid "Apply config"
+msgstr ""
+
+msgid "Apply config “%s” to tunnel “%s”? Existing key, address and peer settings of the tunnel are replaced."
+msgstr ""
+
+msgid "Route Allowed IPs (a 0.0.0.0/0 config becomes the default route)"
+msgstr ""
+
+msgid "Applying…"
+msgstr ""
+
+msgid "Edit config “%s”"
+msgstr ""
+
+msgid "Load from file"
+msgstr ""
+
+msgid "Re-apply to tunnel(s): %s"
+msgstr ""
+
+msgid "Name: letters, digits, dot, dash, underscore (max 40)."
+msgstr ""
+
+msgid "A config named “%s” already exists."
+msgstr ""
+
+msgid "Saving…"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Delete config “%s”?"
+msgstr ""
+
+msgid "It is active on %s; that tunnel keeps running with its current settings."
+msgstr ""
+
+msgid "Delete config"
+msgstr ""
+
+msgid "Full"
+msgstr ""
+
+msgid "Split"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "IP address"
+msgstr ""
+
+msgid "Mode"
+msgstr ""
+
+msgid "Last handshake"
+msgstr ""
+
+msgid "RX"
+msgstr ""
+
+msgid "TX"
+msgstr ""
+
+msgid "Config / QR"
+msgstr ""
+
+msgid "Disable"
+msgstr ""
+
+msgid "Enable"
+msgstr ""
+
+msgid "No devices yet. Add one below."
+msgstr ""
+
+msgid "Full — all traffic goes through the router"
+msgstr ""
+
+msgid "Split — only the router LAN and VPN subnet"
+msgstr ""
+
+msgid "Enter a device name first."
+msgstr ""
+
+msgid "Device added: %s"
+msgstr ""
+
+msgid "Add device"
+msgstr ""
+
+msgid "Device name"
+msgstr ""
+
+msgid "Letters, digits, underscore and dash only. The IP address and keys are generated automatically."
+msgstr ""
+
+msgid "Purpose"
+msgstr ""
+
+msgid "Full: all traffic from the device exits through this router. Split: only the router LAN and VPN subnet are reachable."
+msgstr ""
+
+msgid "Devices"
+msgstr ""
+
+msgid "The server is running."
+msgstr ""
+
+msgid "The server is stopped."
+msgstr ""
+
+msgid "Device enabled."
+msgstr ""
+
+msgid "Device disabled."
+msgstr ""
+
+msgid "Delete device"
+msgstr ""
+
+msgid "Delete device “%s”? Its generated config will stop working."
+msgstr ""
+
+msgid "Device deleted."
+msgstr ""
+
+msgid "QR code"
+msgstr ""
+
+msgid "QR code is unavailable."
+msgstr ""
+
+msgid "Configuration copied."
+msgstr ""
+
+msgid "Copy failed. Select the text and copy it manually."
+msgstr ""
+
+msgid "Copy configuration"
+msgstr ""
+
+msgid "Device config — %s"
+msgstr ""
+
+msgid "Routing mode"
+msgstr ""
+
+msgid "Full: every packet from the device exits through this router. Split: only the router LAN and VPN subnet."
+msgstr ""
+
+msgid "Import this profile in the AmneziaVPN app by scanning the QR code."
+msgstr ""
+
+msgid "Close"
+msgstr ""
+
+msgid "Collecting data..."
+msgstr ""
+
+msgid "Server status"
+msgstr ""
+
+msgid "Service status"
+msgstr ""
+
+msgid "Tools"
+msgstr ""
+
+msgid "Listen port"
+msgstr ""
+
+msgid "MTU"
+msgstr ""
+
+msgid "Server public key"
+msgstr ""
+
+msgid "Obfuscation"
+msgstr ""
+
+msgid "Client tunnels"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Installed"
+msgstr ""
+
+msgid "Not installed"
+msgstr ""
+
+msgid "up"
+msgstr ""
+
+msgid "Service started."
+msgstr ""
+
+msgid "Start service"
+msgstr ""
+
+msgid "Service stopped."
+msgstr ""
+
+msgid "Stop service"
+msgstr ""
+
+msgid "Service restarted."
+msgstr ""
+
+msgid "Restart service"
+msgstr ""
+
+msgid "Quick links"
+msgstr ""
+
+msgid "Add, disable, remove and show VPN configs and QR codes."
+msgstr ""
+
+msgid "Configs"
+msgstr ""
+
+msgid "Store and edit plain AmneziaWG config files."
+msgstr ""
+
+msgid "Tunnels"
+msgstr ""
+
+msgid "Create network interfaces and apply stored configs."
+msgstr ""
+
+msgid "Service control"
+msgstr ""
+
+msgid "— select config —"
+msgstr ""
+
+msgid "Tunnel"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Up"
+msgstr ""
+
+msgid "Down"
+msgstr ""
+
+msgid "Config"
+msgstr ""
+
+msgid "Select a config first."
+msgstr ""
+
+msgid "Custom / unmanaged settings"
+msgstr ""
+
+msgid "Not configured"
+msgstr ""
+
+msgid "RX / TX"
+msgstr ""
+
+msgid "Stop"
+msgstr ""
+
+msgid "Start"
+msgstr ""
+
+msgid "No AmneziaWG tunnels yet."
+msgstr ""
+
+msgid "Each tunnel is a network interface using the amneziawg protocol. Stored configs can be applied to any tunnel."
+msgstr ""
+
+msgid "Add tunnel"
+msgstr ""
+
+msgid "Add a config first, then create a tunnel for it."
+msgstr ""
+
+msgid "— none —"
+msgstr ""
+
+msgid "Interface name"
+msgstr ""
+
+msgid "Firewall zone"
+msgstr ""
+
+msgid "Route Allowed IPs"
+msgstr ""
+
+msgid "Interface name: letters, digits, underscore; start with a letter; max 15 chars."
+msgstr ""
+
+msgid "An interface named “%s” already exists."
+msgstr ""
+
+msgid "Creating tunnel…"
+msgstr ""
+
+msgid "Create"
+msgstr ""
+
+msgid "Delete tunnel"
+msgstr ""
+
+msgid "Delete tunnel “%s”, its peers and its firewall zone membership? Stored configs are kept. Other rules (e.g. policy routing) that reference it are not changed."
+msgstr ""
+
+msgid "Deleting…"
+msgstr ""
+
+msgid "AmneziaWG tools are not installed."
+msgstr ""
+
+msgid "Name may only contain letters, digits, underscore and dash."
+msgstr ""
+
+msgid "A device with this name already exists."
+msgstr ""
+
+msgid "The address pool is full."
+msgstr ""
+
+msgid "Device not found."
+msgstr ""
+
+msgid "Invalid routing mode."
+msgstr ""
+
+msgid "Failed to generate keys."
+msgstr ""
+
+msgid "Failed to apply the server configuration."
+msgstr ""
+
+msgid "The server public key is not available yet."
+msgstr ""
+
+msgid "qrencode is not installed; the QR code cannot be generated."
+msgstr ""
+
+msgid "The management backend could not be executed."
+msgstr ""
+
+msgid "Overview"
+msgstr ""
+
+msgid "AmneziaWG"
+msgstr ""
+
+msgid "Core version"
+msgstr ""
+
+msgid "Core operations"
+msgstr ""
+
+msgid "Update core"
+msgstr ""
+
+msgid "Force update"
+msgstr ""
+
+msgid "Upload core"
+msgstr ""
+
+msgid "Core file"
+msgstr ""
+
+msgid "Upload and install"
+msgstr ""
+
+msgid "Core update log"
+msgstr ""
+
+msgid "reverse"
+msgstr ""
+
+msgid "Already up to date"
+msgstr ""
+
+msgid "Updated"
+msgstr ""
+
+msgid "Update failed"
+msgstr ""
+
+msgid "Check..."
+msgstr ""
+
+msgid "Unable to start update"
+msgstr ""
+
+msgid "Uploading core..."
+msgstr ""
+
+msgid "Unable to upload or install the core."
+msgstr ""
+
+msgid "Update status unavailable"
+msgstr ""
+
+msgid "Another core task is running. This operation did not start. Try again when it finishes."
+msgstr ""
+
+msgid "Choose a non-empty file of up to 32 MiB."
+msgstr ""
+
+msgid "Enter 64 hexadecimal characters with or without the sha256: prefix."
+msgstr ""
+
+msgid "Choose an awg binary or the amneziawg-tools .tar.gz package for this device (up to 32 MiB). Use a trusted source."
+msgstr ""
+
+msgid "File SHA-256 (optional)"
+msgstr ""
+
+msgid "Tencent DNSPod (119.29.29.29, 119.28.28.28)"
+msgstr ""
+
+msgid "Alibaba DNS (223.5.5.5, 223.6.6.6)"
+msgstr ""
+
+msgid "Random key"
+msgstr ""
+
+msgid "Generate a random key"
+msgstr ""
+
+msgid "Click Random key to create a random key, or enter one manually."
+msgstr ""
+
+msgid "Unable to generate key."
+msgstr ""
+
+msgid "Device list"
+msgstr ""
+
+msgid "Tunnel list"
+msgstr ""
+
+msgid "Config list"
+msgstr ""
+
+msgid "Basic settings"
+msgstr ""
+
+msgid "Server"
+msgstr ""
+
+msgid "Save settings"
+msgstr ""
+
+msgid "Restore defaults"
+msgstr ""
+
+msgid "Restore default settings?"
+msgstr ""
+
+msgid "Restore server and obfuscation settings to their default values? This will save and apply the changes immediately."
+msgstr ""
+
+msgid "Default settings restored and saved."
+msgstr ""
+
+msgid "Settings saved."
+msgstr ""
+
+msgid "LAN subnet"
+msgstr ""
+
+msgid "UDP port the server listens on (1-65535)."
+msgstr ""
+
+msgid "Tunnel MTU (576-9000)."
+msgstr ""
+
+msgid "Public domain or IPv4 address clients use to connect."
+msgstr ""
+
+msgid "Comma-separated DNS servers pushed to clients."
+msgstr ""
+
+msgid "IPv4 CIDR reachable in split mode."
+msgstr ""
+
+msgid "Listen port must be between 1 and 65535."
+msgstr ""
+
+msgid "MTU must be between 576 and 9000."
+msgstr ""
+
+msgid "Enter the public domain or IPv4 address clients use to connect."
+msgstr ""
+
+msgid "Enter one or more valid DNS addresses."
+msgstr ""
+
+msgid "Enter a valid IPv4 CIDR, for example 192.168.10.0/24."
+msgstr ""
+
+msgid "Obfuscation parameters must be unsigned integers."
+msgstr ""
+
+msgid "Server tunnel IPv4 address."
+msgstr ""
+
+msgid "Enter a valid IPv4 address."
+msgstr ""
+
+msgid "Generated from the server private key (read-only)."
+msgstr ""
+
+msgid "Regenerate server key?"
+msgstr ""
+
+msgid "All clients must import a new configuration after the server key changes. Continue?"
+msgstr ""
+
+msgid "Generate"
+msgstr ""
+
+msgid "Server key regenerated."
+msgstr ""
+
+msgid "Number of junk packets sent before each handshake (Jc)."
+msgstr ""
+
+msgid "Minimum size in bytes of junk packets (Jmin)."
+msgstr ""
+
+msgid "Maximum size in bytes of junk packets (Jmax)."
+msgstr ""
+
+msgid "Extra bytes prepended to handshake initiation packets (S1)."
+msgstr ""
+
+msgid "Extra bytes prepended to handshake response packets (S2)."
+msgstr ""
+
+msgid "Magic header for handshake initiation packets (H1)."
+msgstr ""
+
+msgid "Magic header for handshake response packets (H2)."
+msgstr ""
+
+msgid "Magic header for transport data packets (H3)."
+msgstr ""
+
+msgid "Magic header for cookie reply packets (H4)."
+msgstr ""

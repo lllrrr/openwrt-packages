@@ -798,6 +798,7 @@ async fn run_serve(opts: ServeOptions) -> Result<(), String> {
         Arc::clone(&geoip),
         Arc::clone(&ebpf),
     ));
+    let _ = dispatcher.cleanup_obsolete_legacy_cache();
 
     let scheduler_handle = zora_core::spawn_background_schedulers(
         Arc::clone(&dispatcher),

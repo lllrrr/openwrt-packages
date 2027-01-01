@@ -152,7 +152,9 @@ CREATE TABLE IF NOT EXISTS presence_events (
     name TEXT NOT NULL,
     vendor TEXT NOT NULL,
     duration_s INTEGER NOT NULL DEFAULT 0,
-    inferred INTEGER NOT NULL DEFAULT 0
+    inferred INTEGER NOT NULL DEFAULT 0,
+    ingress TEXT NOT NULL DEFAULT '',
+    ingress_tag TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_presence_events_ts ON presence_events(ts DESC);
 CREATE TABLE IF NOT EXISTS device_aliases (
@@ -205,6 +207,8 @@ pub(crate) struct PresenceEventDbRow {
     pub vendor: String,
     pub duration_s: u64,
     pub inferred: bool,
+    pub ingress: String,
+    pub ingress_tag: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -285,6 +289,21 @@ impl HistoryDb {
             .map_err(|e| format!("history.db pragmas failed: {e}"))?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("history.db schema failed: {e}"))?;
+        // Idempotent migration for legacy 9-column presence_events tables (writable path only).
+        if !table_has_column(&conn, "presence_events", "ingress") {
+            conn.execute(
+                "ALTER TABLE presence_events ADD COLUMN ingress TEXT NOT NULL DEFAULT ''",
+                [],
+            )
+            .map_err(|e| format!("history.db presence_events add ingress failed: {e}"))?;
+        }
+        if !table_has_column(&conn, "presence_events", "ingress_tag") {
+            conn.execute(
+                "ALTER TABLE presence_events ADD COLUMN ingress_tag TEXT NOT NULL DEFAULT ''",
+                [],
+            )
+            .map_err(|e| format!("history.db presence_events add ingress_tag failed: {e}"))?;
+        }
         // Run the presence_events dedupe migration strictly once when the unique index
         // does not exist yet, avoiding a full-table scan on every cold boot.
         let has_presence_uniq: bool = conn
@@ -1040,10 +1059,25 @@ impl HistoryDb {
     ) -> Vec<PresenceEventDbRow> {
         let mut out = Vec::new();
         let lim = limit.max(1) as i64;
-        let sql = if since_ts.is_some() {
-            "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred FROM presence_events WHERE ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2"
-        } else {
-            "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred FROM presence_events ORDER BY ts DESC, id DESC LIMIT ?1"
+        let has_ingress = table_has_column(&self.conn, "presence_events", "ingress")
+            && table_has_column(&self.conn, "presence_events", "ingress_tag");
+        let sql = match (has_ingress, since_ts.is_some()) {
+            (true, true) => {
+                "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred, ingress, ingress_tag \
+                 FROM presence_events WHERE ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2"
+            }
+            (true, false) => {
+                "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred, ingress, ingress_tag \
+                 FROM presence_events ORDER BY ts DESC, id DESC LIMIT ?1"
+            }
+            (false, true) => {
+                "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred \
+                 FROM presence_events WHERE ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2"
+            }
+            (false, false) => {
+                "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred \
+                 FROM presence_events ORDER BY ts DESC, id DESC LIMIT ?1"
+            }
         };
         let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<PresenceEventDbRow> {
             Ok(PresenceEventDbRow {
@@ -1055,6 +1089,16 @@ impl HistoryDb {
                 vendor: r.get::<_, String>(5)?,
                 duration_s: r.get::<_, i64>(6)?.max(0) as u64,
                 inferred: r.get::<_, i64>(7)? != 0,
+                ingress: if has_ingress {
+                    r.get::<_, String>(8)?
+                } else {
+                    String::new()
+                },
+                ingress_tag: if has_ingress {
+                    r.get::<_, String>(9)?
+                } else {
+                    String::new()
+                },
             })
         };
         if let Some(since) = since_ts {
@@ -1733,6 +1777,16 @@ pub(crate) fn read_presence_events_from_files(
                     .get("inferred")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                ingress: o
+                    .get("ingress")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                ingress_tag: o
+                    .get("ingress_tag")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
             });
         }
     }
@@ -1917,10 +1971,21 @@ fn write_ledger_day(
     Ok(())
 }
 
+fn table_has_column(conn: &Connection, table: &str, col: &str) -> bool {
+    let sql = format!("PRAGMA table_info({table})");
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return false;
+    };
+    stmt.query_map([], |r| r.get::<_, String>(1))
+        .map(|rows| rows.flatten().any(|name| name == col))
+        .unwrap_or(false)
+}
+
 fn insert_presence_event(tx: &Transaction<'_>, ev: &PresenceEventDbRow) -> Result<(), String> {
     tx.execute(
-        "INSERT OR IGNORE INTO presence_events(ts, kind, mac, ip, name, vendor, duration_s, inferred)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT OR IGNORE INTO presence_events(
+             ts, kind, mac, ip, name, vendor, duration_s, inferred, ingress, ingress_tag
+         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             to_i64(ev.ts),
             &ev.kind,
@@ -1930,6 +1995,8 @@ fn insert_presence_event(tx: &Transaction<'_>, ev: &PresenceEventDbRow) -> Resul
             &ev.vendor,
             to_i64(ev.duration_s),
             if ev.inferred { 1i64 } else { 0i64 },
+            &ev.ingress,
+            &ev.ingress_tag,
         ],
     )
     .map_err(|e| format!("insert presence_events failed: {e}"))?;
@@ -2934,6 +3001,121 @@ mod tests {
         // Live write through rw must be visible to ro (mode=ro, NOT immutable=1).
         rw.delete_device_alias(&alias.alias_key).unwrap();
         assert!(ro.load_device_aliases().is_empty());
+    }
+
+    #[test]
+    fn test_presence_events_legacy_migration_readonly_compat_and_ingress_roundtrip() {
+        let dir = TempRoot::new("presence-ingress-mig");
+        let path = dir.state().join(HISTORY_DB_FILE);
+        let now = 1_767_000_000u64;
+
+        // 1. Create a legacy 9-column `presence_events` DB (no `ingress` / `ingress_tag`).
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 CREATE TABLE presence_events (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     ts INTEGER NOT NULL,
+                     kind TEXT NOT NULL,
+                     mac TEXT NOT NULL,
+                     ip TEXT NOT NULL,
+                     name TEXT NOT NULL,
+                     vendor TEXT NOT NULL,
+                     duration_s INTEGER NOT NULL DEFAULT 0,
+                     inferred INTEGER NOT NULL DEFAULT 0
+                 );
+                 INSERT INTO presence_events(ts, kind, mac, ip, name, vendor, duration_s, inferred)
+                 VALUES(1766999900, 'online', 'aa:bb:cc:dd:ee:01', '192.168.1.10', 'Laptop', 'Apple', 0, 0);",
+            )
+            .unwrap();
+        }
+        let bytes_before = fs::read(&path).unwrap();
+
+        // 2. Read-only open on unmigrated 9-column DB reads rows with empty ingress defaults
+        //    and performs ZERO file mutation.
+        {
+            let ro = HistoryDb::open_read_only_existing(&path).expect("ro open legacy db");
+            let evs = ro.load_presence_events(None, 10);
+            assert_eq!(evs.len(), 1);
+            assert_eq!(evs[0].mac, "aa:bb:cc:dd:ee:01");
+            assert_eq!(evs[0].ingress, "");
+            assert_eq!(evs[0].ingress_tag, "");
+        }
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            bytes_before,
+            "read-only open must never mutate legacy DB"
+        );
+
+        // 3. Writable open migrates idempotently to 11 columns and preserves existing rows.
+        let mut rw = HistoryDb::open_writable(&path).expect("writable open migrates");
+        assert!(table_has_column(&rw.conn, "presence_events", "ingress"));
+        assert!(table_has_column(&rw.conn, "presence_events", "ingress_tag"));
+        let col_count: i64 = rw
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('presence_events')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(col_count, 11);
+
+        // 4. Flush tunnel + LAN presence events and verify round-trip of ingress / ingress_tag.
+        rw.flush_checkpoint_payload(
+            HistoryFlushPayload {
+                events: vec![
+                    PresenceEventDbRow {
+                        ts: now - 30,
+                        kind: "online".to_string(),
+                        mac: String::new(),
+                        ip: "10.66.0.4".to_string(),
+                        name: "iPhone".to_string(),
+                        vendor: String::new(),
+                        duration_s: 0,
+                        inferred: false,
+                        ingress: "wg".to_string(),
+                        ingress_tag: "WG".to_string(),
+                    },
+                    PresenceEventDbRow {
+                        ts: now - 10,
+                        kind: "offline".to_string(),
+                        mac: String::new(),
+                        ip: "100.80.1.10".to_string(),
+                        name: "MacBook".to_string(),
+                        vendor: String::new(),
+                        duration_s: 600,
+                        inferred: false,
+                        ingress: "tailscale".to_string(),
+                        ingress_tag: "TS".to_string(),
+                    },
+                ],
+                ..HistoryFlushPayload::default()
+            },
+            now,
+            &StoragePolicy::default(),
+            true,
+        )
+        .unwrap();
+        drop(rw);
+
+        // Re-opening writable must be idempotent (no ALTER TABLE errors).
+        let rw2 = HistoryDb::open_writable(&path).expect("second writable open is idempotent");
+        let loaded = rw2.load_presence_events(None, 10);
+        assert_eq!(loaded.len(), 3);
+        let ts_ev = loaded.iter().find(|e| e.ip == "100.80.1.10").unwrap();
+        assert_eq!(ts_ev.kind, "offline");
+        assert_eq!(ts_ev.mac, "");
+        assert_eq!(ts_ev.ingress, "tailscale");
+        assert_eq!(ts_ev.ingress_tag, "TS");
+        assert_eq!(ts_ev.duration_s, 600);
+        let wg_ev = loaded.iter().find(|e| e.ip == "10.66.0.4").unwrap();
+        assert_eq!(wg_ev.ingress, "wg");
+        assert_eq!(wg_ev.ingress_tag, "WG");
+        let lan_ev = loaded.iter().find(|e| e.mac == "aa:bb:cc:dd:ee:01").unwrap();
+        assert_eq!(lan_ev.ingress, "");
+        assert_eq!(lan_ev.ingress_tag, "");
     }
 
 }

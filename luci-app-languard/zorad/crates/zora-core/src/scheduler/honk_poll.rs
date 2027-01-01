@@ -1592,9 +1592,14 @@ impl ZoraDispatcher {
         } else {
             0
         };
+        let has_quota_app_blocks = app_on
+            && !self
+                .active_quota_enforcement(now_unix_secs() as i64)
+                .app_blocks
+                .is_empty();
 
-        // Zero-op when neither Game QoS nor App QoS rules are configured.
-        if !gameqos_enabled && qos_rules_len == 0 {
+        // Zero-op when neither Game QoS, App QoS, nor active app-quota app_block rules are configured.
+        if !gameqos_enabled && qos_rules_len == 0 && !has_quota_app_blocks {
             return json!({
                 "success": true,
                 "running": true,

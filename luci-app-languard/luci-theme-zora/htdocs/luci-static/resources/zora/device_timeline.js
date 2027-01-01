@@ -5,10 +5,12 @@
 'require zora.i18n as zi18n';
 'require zora.icons as zicons';
 'require zora.ui_controls as zui';
+'require zora.overview.format as F';
 
 var esc = dom.esc, byId = dom.byId, asArr = dom.asArr, pad2 = dom.pad2;
 var fmtClockHM = dom.fmtClockHM, fmtClockHMS = dom.fmtClockHMS;
 var fmtTime = zrpc.fmtTime, stripEmoji = zrpc.stripEmoji;
+var ingressTagHtml = F.ingressTagHtml;
 
 var BUCKET_SECS = { '5m': 300, '1h': 3600 };
 var MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -130,8 +132,21 @@ function devDisplayName(item) {
 	return item ? (stripEmoji(item.name || item.host || '') || item.ip || item.mac || fb) : fb;
 }
 
+function timelineDevKey(obj) {
+	if (!obj) return '';
+	var mac = String(obj.mac || '').toLowerCase();
+	if (mac) return mac;
+	var did = String(obj.device_id || obj.deviceId || '').trim();
+	if (did) return did;
+	var ing = String(obj.ingress || '').trim();
+	var ip = String(obj.ip || '').trim();
+	if (ing && ip) return 'ing_' + ing + '_' + ip.replace(/\./g, '_');
+	return ip ? ('ip:' + ip) : '';
+}
+
 function formatEventTitle(ev) {
-	var en = zi18n.isEn(), parts = [devDisplayName(ev)];
+	var en = zi18n.isEn(), name = devDisplayName(ev);
+	var parts = [ev.ingress_tag ? (name + ' [' + String(ev.ingress_tag) + ']') : name];
 	if (ev.ip) parts.push(ev.ip);
 	if (ev.vendor) parts.push(stripEmoji(ev.vendor));
 	parts.push(ev.kind === 'offline' ? (en ? 'Disconnected' : '已离线') : (en ? 'Connected' : '已上线'), fmtTime(ev.ts));
@@ -240,12 +255,15 @@ return baseclass.extend({
 	_computeSnapshot: function() {
 		var d = this.data || {}, rawDevices = asArr(d.devices), rawEvents = asArr(d.events);
 		var nowTs = Number(d.ts) || Math.floor(Date.now() / 1000);
-		var devByMac = {}, onlineCount = 0, steadyCount = 0, invByMac = {}, invByIp = {};
+		var devByMac = {}, devByKey = {}, devByIp = {}, onlineCount = 0, steadyCount = 0, invByMac = {}, invByIp = {};
 		for (var i = 0; i < rawDevices.length; i++) {
 			var dev = rawDevices[i];
 			if (!dev) continue;
 			var mac = String(dev.mac || '').toLowerCase();
 			if (mac) devByMac[mac] = dev;
+			var dkey = timelineDevKey(dev);
+			if (dkey) devByKey[dkey] = dev;
+			if (dev.ip) devByIp[dev.ip] = dev;
 			if (dev.online) onlineCount++;
 			if (dev.always_online) steadyCount++;
 		}
@@ -261,14 +279,21 @@ return baseclass.extend({
 			var ev = rawEvents[j];
 			if (!ev || typeof ev !== 'object') continue;
 			var evTs = Number(ev.ts) || 0;
-			var emac = String(ev.mac || '').toLowerCase(), refDev = emac ? devByMac[emac] : null;
-			var eip = ev.ip || (refDev && refDev.ip) || '', inv = (emac && invByMac[emac]) || (eip && invByIp[eip]) || null;
+			var emac = String(ev.mac || '').toLowerCase(), evKey = timelineDevKey(ev), rawIp = ev.ip || '';
+			var refDev = (emac && devByMac[emac]) || (evKey && devByKey[evKey]) || (rawIp && devByIp[rawIp]) || null;
+			var eip = rawIp || (refDev && refDev.ip) || '', inv = (emac && invByMac[emac]) || (eip && invByIp[eip]) || null;
 			var kind = (ev.kind === 'offline') ? 'offline' : 'online';
 			if (evTs >= cutoff24) {
 				if (kind === 'online') joins24++; else leaves24++;
 			}
+			var evIngress = ev.ingress || (refDev && refDev.ingress) || (inv && inv.ingress) || '';
+			var evIngressTag = ev.ingress_tag || (refDev && refDev.ingress_tag) || (inv && inv.ingress_tag) || '';
+			var evDeviceId = ev.device_id || ev.deviceId || (refDev && (refDev.device_id || refDev.deviceId)) || (inv && (inv.device_id || inv.deviceId)) || '';
+			var evIdentityMode = ev.identity_mode || ev.identityMode || (refDev && (refDev.identity_mode || refDev.identityMode)) || (inv && (inv.identity_mode || inv.identityMode)) || '';
 			events.push({
 				ts: evTs, kind: kind, mac: emac, ip: eip || (inv && inv.ip) || '',
+				device_id: evDeviceId, identity_mode: evIdentityMode,
+				ingress: evIngress, ingress_tag: evIngressTag,
 				name: ev.name || (refDev && refDev.name) || (inv && inv.host) || '',
 				host: ev.host || (refDev && refDev.host) || (inv && inv.host) || '',
 				vendor: ev.vendor || (refDev && refDev.vendor) || (inv && inv.vendor) || '',
@@ -280,12 +305,14 @@ return baseclass.extend({
 		events.sort(function(a, b) {
 			if (a.ts !== b.ts) return b.ts - a.ts;
 			if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
-			return a.mac < b.mac ? -1 : (a.mac > b.mac ? 1 : 0);
+			var ka = (a.mac || a.device_id || a.ip || '') + ':' + (a.ingress_tag || '');
+			var kb = (b.mac || b.device_id || b.ip || '') + ':' + (b.ingress_tag || '');
+			return ka < kb ? -1 : (ka > kb ? 1 : 0);
 		});
 		var sum = (d.summary && typeof d.summary === 'object') ? d.summary : {};
 		var events24 = joins24 + leaves24;
 		return {
-			ts: nowTs, devByMac: devByMac, events: events, events24: events24, joins24: joins24, leaves24: leaves24,
+			ts: nowTs, devByMac: devByMac, devByKey: devByKey, devByIp: devByIp, events: events, events24: events24, joins24: joins24, leaves24: leaves24,
 			summary: {
 				total: sum.total_devices != null ? Number(sum.total_devices) : rawDevices.length,
 				online: sum.online_now != null ? Number(sum.online_now) : onlineCount,
@@ -328,10 +355,16 @@ return baseclass.extend({
 		var ov = this.ov;
 		if (!ov || typeof ov.openInspector !== 'function' || !ev) return;
 		var d = ev._dev || {};
+		var ingress = ev.ingress || d.ingress || '';
+		var ingressTag = ev.ingress_tag || d.ingress_tag || '';
+		var deviceId = ev.device_id || d.device_id || d.deviceId || '';
+		var identityMode = ev.identity_mode || d.identity_mode || d.identityMode || (ingress ? 'ip' : '');
 		ov.openInspector(ev.ip || d.ip || '', ev.mac || d.mac || '', false, {
 			ip: ev.ip || d.ip || '', mac: ev.mac || d.mac || '', host: ev.host || ev.name || d.name || '',
 			name: devDisplayName(ev), vendor: ev.vendor || d.vendor || '', device_type: ev.device_type || d.device_type || '',
-			icon: ev.icon || d.icon || '', blocked: !!d.blocked, dn_bps: Number(d.dn_bps) || 0, up_bps: Number(d.up_bps) || 0,
+			icon: ev.icon || d.icon || '', ingress: ingress, ingress_tag: ingressTag,
+			device_id: deviceId, identity_mode: identityMode,
+			blocked: !!d.blocked, dn_bps: Number(d.dn_bps) || 0, up_bps: Number(d.up_bps) || 0,
 			dn: Number(d.bytes_24h) || 0, up: 0, conns: Number(d.conns) || 0
 		});
 	},
@@ -498,7 +531,7 @@ return baseclass.extend({
 			if (!matchTimeFilter(ev.ts, tf, nowTs, csk, cek)) return false;
 			if (kind !== 'all' && ev.kind !== kind) return false;
 			if (!q) return true;
-			return (devDisplayName(ev) + ' ' + (ev.name || '') + ' ' + (ev.ip || '') + ' ' + (ev.mac || '') + ' ' + (ev.vendor || '')).toLowerCase().indexOf(q) !== -1;
+			return (devDisplayName(ev) + ' ' + (ev.name || '') + ' ' + (ev.ip || '') + ' ' + (ev.mac || '') + ' ' + (ev.vendor || '') + ' ' + (ev.ingress_tag || '') + ' ' + (ev.ingress || '')).toLowerCase().indexOf(q) !== -1;
 		});
 	},
 
@@ -516,7 +549,7 @@ return baseclass.extend({
 					'<div class="zora-ut-row ' + stCls + (item.inferred ? ' is-inferred' : '') + '" role="button" tabindex="0" data-ut-ev-idx="' + evIdx + '" title="' + esc(formatEventTitle(item)) + '">' +
 					'<div class="zora-ut-time"><span class="zora-ut-clock mono tabular">' + esc(fmtClockHMS(item.ts)) + '</span><span class="zora-ut-rel">' + esc(relTxt) + '</span></div>' +
 					spineHtml(stCls) + '<div class="zora-ut-main">' + zicons.deviceBadgeHTML(item, 18, 'is-micro') +
-					'<div class="zora-ut-ident"><span class="zora-ut-name">' + esc(devDisplayName(item)) + '</span>' +
+					'<div class="zora-ut-ident"><span class="zora-ut-name">' + esc(devDisplayName(item)) + '</span>' + ingressTagHtml(item) +
 					(item.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(item.ip) + '</span>') : '') + '</div>' +
 					'<div class="zora-ut-meta">' + statusPillHtml(isOff, en) + '<span class="zora-ut-dur tabular">' + esc(fmtEvDur(item, en)) + '</span></div></div></div>'
 				);
@@ -549,7 +582,7 @@ return baseclass.extend({
 					mini.push(
 						'<div class="zora-ut-mini-row ' + stCls + '" role="button" tabindex="0" data-ut-ev-idx="' + evIdx + '" title="' + esc(formatEventTitle(evItem)) + '">' +
 						'<span class="zora-ut-mini-dot ' + stCls + '" aria-hidden="true"></span>' + zicons.deviceBadgeHTML(evItem, 16, 'is-micro') +
-						'<span class="zora-ut-name">' + esc(devDisplayName(evItem)) + '</span>' +
+						'<span class="zora-ut-name">' + esc(devDisplayName(evItem)) + '</span>' + ingressTagHtml(evItem) +
 						(evItem.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(evItem.ip) + '</span>') : '') +
 						'<span class="zora-ut-mini-right"><span class="zora-ut-mini-ts mono tabular">' + esc(fmtClockHMS(evItem.ts)) + '</span>' +
 						statusPillHtml(isOff, en) + '<span class="zora-ut-dur tabular">' + esc(fmtEvDur(evItem, en)) + '</span></span></div>'
@@ -589,7 +622,7 @@ return baseclass.extend({
 		var ev0 = snap.events[0] || null, iconParts = [];
 		for (var ii = 0, lim = Math.min(snap.events.length, 80); ii < lim; ii++) {
 			var ie = snap.events[ii];
-			iconParts.push(ie.mac + ':' + (ie.name || '') + ':' + (ie.ip || '') + ':' + (ie.icon || '') + ':' + (ie.device_type || ''));
+			iconParts.push((ie.mac || ie.device_id || ie.ip || '') + ':' + (ie.ingress_tag || '') + ':' + (ie.name || '') + ':' + (ie.ip || '') + ':' + (ie.icon || '') + ':' + (ie.device_type || ''));
 		}
 		var sig = [this.mode, this.kindFilter, this.timeFilter, this.customStartKey, this.customEndKey, this.searchQuery, lang, w, h, snap.summary.online, snap.summary.steady, snap.events24, snap.joins24, snap.leaves24,
 			snap.events.length, ev0 ? ev0.ts : 0, ev0 ? ev0.kind : '', Math.floor((snap.ts || 0) / 60), iconParts.join(',')].join('|');

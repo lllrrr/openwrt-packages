@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Zora v4 External Panel API
-  version: 4.5.3
+  version: 4.5.4
   summary: Authenticated HTTP and WebSocket contract for zorad panels and integrations.
   description: >-
     External Panel API served by zorad on the loopback address 127.0.0.1:9530 by default
@@ -879,7 +879,7 @@ components:
           const: zorad
         version:
           type: string
-          example: 4.5.3
+          example: 4.5.4
       required:
         - ok
         - service
@@ -1364,7 +1364,9 @@ components:
       additionalProperties: true
     ModuleActionResponse:
       type: object
-      description: Module action execution result returned by POST /api/v1/modules/{id}/{action}.
+      description: >-
+        Module action execution result returned by POST /api/v1/modules/{id}/{action}.
+        When action is "ui_schema", data conforms to ModuleUiSchema (declarative SDUI v1).
       properties:
         success:
           type: boolean
@@ -1373,13 +1375,178 @@ components:
         action:
           type: string
         data:
-          type: object
-          additionalProperties: true
+          oneOf:
+            - $ref: '#/components/schemas/ModuleUiSchema'
+            - type: object
+              additionalProperties: true
       required:
         - success
         - id
         - action
         - data
+      additionalProperties: true
+    ModuleI18nText:
+      description: Plain display string or bilingual { zh, en } text map resolved by client locale.
+      oneOf:
+        - type: string
+        - type: object
+          properties:
+            zh:
+              type: string
+            en:
+              type: string
+          additionalProperties: false
+    ModuleUiTone:
+      type: string
+      enum:
+        - ok
+        - warn
+        - danger
+        - accent
+        - muted
+    ModuleUiAction:
+      type: object
+      description: Declarative write action descriptor invoked via module_write or POST /api/v1/modules/{id}/{action}.
+      properties:
+        label:
+          $ref: '#/components/schemas/ModuleI18nText'
+        action:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9._:-]{0,63}$'
+        params:
+          type: object
+          additionalProperties: true
+        tone:
+          $ref: '#/components/schemas/ModuleUiTone'
+        confirm:
+          oneOf:
+            - type: boolean
+            - $ref: '#/components/schemas/ModuleI18nText'
+      required:
+        - label
+        - action
+      additionalProperties: true
+    ModuleUiSchema:
+      type: object
+      description: >-
+        Declarative Zora ui_schema v1 (SDUI) contract returned by the optional read action
+        "ui_schema". Pure JSON with zero raw HTML so any open community frontend (LuCI, React,
+        Vue, SwiftUI, CLI) can safely render Bento overview cards and configuration drawers.
+      properties:
+        schema_version:
+          type: integer
+          const: 1
+        module_id:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9._-]{0,63}$'
+        poll_sec:
+          type: integer
+          minimum: 2
+          maximum: 300
+        card:
+          type: object
+          description: Declarative Bento overview card definition and live data blocks.
+          properties:
+            widget_id:
+              type: string
+              pattern: '^[a-z0-9_]{1,40}$'
+            title:
+              $ref: '#/components/schemas/ModuleI18nText'
+            badge:
+              $ref: '#/components/schemas/ModuleI18nText'
+            desc:
+              $ref: '#/components/schemas/ModuleI18nText'
+            default_w:
+              type: integer
+              enum:
+                - 4
+                - 6
+                - 8
+                - 12
+            default_h:
+              type: integer
+              enum:
+                - 1
+                - 2
+                - 3
+            status_pill:
+              type: object
+              properties:
+                text:
+                  $ref: '#/components/schemas/ModuleI18nText'
+                tone:
+                  $ref: '#/components/schemas/ModuleUiTone'
+              additionalProperties: true
+            blocks:
+              type: array
+              description: Ordered pure-JSON card blocks (kpi, kv, list, badge, empty).
+              items:
+                type: object
+                properties:
+                  type:
+                    type: string
+                    enum:
+                      - kpi
+                      - kv
+                      - list
+                      - badge
+                      - empty
+                required:
+                  - type
+                additionalProperties: true
+          additionalProperties: true
+        config:
+          type: object
+          description: Declarative settings form fields and interactive list sections.
+          properties:
+            write_action:
+              type: string
+              pattern: '^[a-z0-9][a-z0-9._:-]{0,63}$'
+            submit_label:
+              $ref: '#/components/schemas/ModuleI18nText'
+            fields:
+              type: array
+              description: Form inputs (bool, text, number, select, list_ip, action).
+              items:
+                type: object
+                properties:
+                  key:
+                    type: string
+                  type:
+                    type: string
+                    enum:
+                      - bool
+                      - text
+                      - number
+                      - select
+                      - list_ip
+                      - action
+                  label:
+                    $ref: '#/components/schemas/ModuleI18nText'
+                required:
+                  - type
+                additionalProperties: true
+            sections:
+              type: array
+              description: Interactive item lists with optional header_action and per-row actions.
+              items:
+                type: object
+                properties:
+                  title:
+                    $ref: '#/components/schemas/ModuleI18nText'
+                  empty:
+                    $ref: '#/components/schemas/ModuleI18nText'
+                  header_action:
+                    $ref: '#/components/schemas/ModuleUiAction'
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                additionalProperties: true
+          additionalProperties: true
+      required:
+        - schema_version
       additionalProperties: true
     UploadResponse:
       type: object

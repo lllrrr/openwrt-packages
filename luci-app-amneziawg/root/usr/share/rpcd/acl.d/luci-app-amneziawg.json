@@ -1,0 +1,136 @@
+{
+	"luci-app-amneziawg": {
+		"description": "Grant access to AmneziaWG management",
+		"read": {
+			"file": {
+				"/etc/amneziawg/configs": [
+					"list"
+				],
+				"/etc/amneziawg/configs/*": [
+					"read"
+				],
+				"/usr/bin/awg": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage status": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage peers": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage conf *": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage qr *": [
+					"exec"
+				]
+			},
+			"ubus": {
+				"network.interface": [
+					"dump"
+				],
+				"luci.amneziawg_tools": [
+					"getCoreUpdate",
+					"getGoUpdate",
+					"getLuciVersion",
+					"checkLuciUpdate",
+					"getLuciUpdateStatus",
+					"getLogs",
+					"diag"
+				]
+			},
+			"uci": [
+				"amneziawg",
+				"network",
+				"firewall"
+			]
+		},
+		"write": {
+			"file": {
+				"/etc/amneziawg/configs/*": [
+					"write"
+				],
+				"/usr/sbin/awg-manage add *": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage ensure_sample": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage del *": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage toggle *": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage route *": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage settings *": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage keygen": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage apply": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage restart": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage start": [
+					"exec"
+				],
+				"/usr/sbin/awg-manage stop": [
+					"exec"
+				],
+				"/bin/mkdir": [
+					"exec"
+				],
+				"/sbin/ifup": [
+					"exec"
+				],
+				"/sbin/ifdown": [
+					"exec"
+				],
+				"/etc/init.d/firewall": [
+					"exec"
+				],
+				"/var/run/amneziawg-tools-uploads/[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]/payload": [
+					"write"
+				],
+				"/var/run/amneziawg-go-uploads/[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]/payload": [
+					"write"
+				]
+			},
+			"ubus": {
+				"network": [
+					"reload"
+				],
+				"uci": [
+					"commit",
+					"revert"
+				],
+				"luci.amneziawg_tools": [
+					"startCoreUpdate",
+					"prepareCoreUpload",
+					"startCoreUpload",
+					"cancelCoreUpload",
+					"startGoUpdate",
+					"prepareGoUpload",
+					"startGoUpload",
+					"cancelGoUpload",
+					"startLuciUpdate",
+					"clearLogs"
+				]
+			},
+			"uci": [
+				"amneziawg",
+				"network",
+				"firewall"
+			],
+			"cgi-io": [
+				"upload"
+			]
+		}
+	}
+}

@@ -90,6 +90,52 @@ return baseclass.extend({
 		});
 	},
 
+	syncDynamicWidgets: function() {
+		var self = this;
+		if (!Array.isArray(this.layout)) this.layout = zrpc.loadBentoLayout();
+		var catalog = zrpc.getWidgetCatalog();
+		var byId = Object.create(null);
+		this.layout.forEach(function(item) { if (item && item.id) byId[item.id] = item; });
+		var added = [];
+		catalog.forEach(function(meta) {
+			if (!meta || !meta.id || byId[meta.id]) return;
+			var saved = (typeof zrpc.getSavedWidgetPref === 'function') ? zrpc.getSavedWidgetPref(meta.id) : null;
+			var cfg = saved
+				? { id: meta.id, w: saved.w, h: saved.h, visible: saved.visible }
+				: { id: meta.id, w: meta.defW, h: meta.defH, visible: meta.defVisible !== false };
+			self.layout.push(cfg);
+			byId[meta.id] = cfg;
+			added.push({ cfg: cfg, meta: meta });
+		});
+		this.bentoLayout = this.layout;
+		if (!added.length) return false;
+		if (this.gridEl) {
+			if (!this.cardEls) this.cardEls = {};
+			added.forEach(function(pair) {
+				var cfg = pair.cfg, meta = pair.meta;
+				if (cfg.visible === false || self.cardEls[cfg.id]) return;
+				var card = E('article', {
+					'class': 'bento-card bento-w-' + cfg.w + ' bento-h-' + cfg.h + ' bento-widget-' + cfg.id,
+					'data-widget-id': cfg.id, 'data-w': String(cfg.w), 'data-h': String(cfg.h), 'draggable': self.editMode ? 'true' : 'false'
+				});
+				card.appendChild(self.buildEditStrip(cfg, meta));
+				card.appendChild(self.buildWidgetShell(cfg, meta));
+				card.appendChild(self.buildResizeHandle(cfg, card));
+				self.bindCardDragEvents(card, cfg.id);
+				self.cardEls[cfg.id] = card;
+				self.gridEl.appendChild(card);
+				if (self._cardObserver) { card._zoraObserved = true; self._cardObserver.observe(card); }
+				else { card._zoraInView = true; card.classList.add('is-in-view'); }
+			});
+		}
+		if (this.widgetDrawerEl) {
+			var titleEl = this.widgetDrawerEl.querySelector('.zora-overlay-title');
+			if (titleEl) titleEl.textContent = T('studio.widget_library', { count: catalog.length });
+			if (this.widgetDrawerEl.classList.contains('is-open')) this.renderWidgetDrawerList();
+		}
+		return true;
+	},
+
 	buildEditStrip: function(cfg, meta) {
 		var self = this;
 		var gripEl = E('span', { 'class': 'bento-drag-grip', 'title': Ltxt('拖拽交换卡片顺序', 'Drag to reorder'), 'aria-hidden': 'true' });
@@ -339,7 +385,12 @@ return baseclass.extend({
 			return normDep(key, raw, fallbackOk);
 		};
 		box.innerHTML = '';
-		zrpc.getWidgetCatalog().forEach(function(meta) {
+		var catalog = zrpc.getWidgetCatalog();
+		if (this.widgetDrawerEl) {
+			var dTitle = this.widgetDrawerEl.querySelector('.zora-overlay-title');
+			if (dTitle) dTitle.textContent = T('studio.widget_library', { count: catalog.length });
+		}
+		catalog.forEach(function(meta) {
 			var cfg = self.getWidgetCfg(meta.id) || { w: meta.defW, h: meta.defH, visible: meta.defVisible };
 			var on = cfg.visible !== false, capOk = true, capReason = '', depInfo = null;
 			if (meta.id === 'qos' || meta.requiresCap === 'qosmate') {

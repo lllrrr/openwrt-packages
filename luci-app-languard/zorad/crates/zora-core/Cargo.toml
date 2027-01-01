@@ -1,6 +1,6 @@
 [package]
 name = "zora-core"
-version = "4.5.3"
+version = "4.5.4"
 edition = "2021"
 description = "Read-only M1 RPC dispatcher, state cache, and Honk HTTP client for zorad"
 

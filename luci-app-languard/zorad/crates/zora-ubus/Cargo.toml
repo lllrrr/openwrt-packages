@@ -1,6 +1,6 @@
 [package]
 name = "zora-ubus"
-version = "4.5.3"
+version = "4.5.4"
 edition = "2021"
 description = "Pure-Rust OpenWrt ubus and libubox blobmsg wire protocol client and server"
 license = "MIT"

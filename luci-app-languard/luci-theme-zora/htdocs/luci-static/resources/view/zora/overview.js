@@ -33,7 +33,7 @@ var T = F.T, isEn = F.isEn, Ltxt = F.Ltxt, getDepApi = F.getDepApi;
 var fmtGeoFlag = F.fmtGeoFlag, fmtCountryFlag = F.fmtCountryFlag, fmtGeoHtml = F.fmtGeoHtml, fmtCountryHtml = F.fmtCountryHtml;
 var readSlowPollSec = F.readSlowPollSec, hasZoraCore = F.hasZoraCore;
 var hBtn = F.hBtn, hEmpty = F.hEmpty, makeIconBtn = F.makeIconBtn, actIcoBtn = F.actIcoBtn, bindActivate = F.bindActivate;
-var formatAppName = F.formatAppName, fmtBytesCompact = F.fmtBytesCompact, readAppQuad = F.readAppQuad;
+var formatAppName = F.formatAppName, fmtBytesCompact = F.fmtBytesCompact, fmtMins = F.fmtMins, readAppQuad = F.readAppQuad;
 var fmtDirTip = F.fmtDirTip, fmtDirCompact = F.fmtDirCompact, ingressTagTitle = F.ingressTagTitle, ingressTagHtml = F.ingressTagHtml;
 var calcAppBarPcts = F.calcAppBarPcts, buildAppBarHtml = F.buildAppBarHtml, dscpPillCls = F.dscpPillCls, securityPillCls = F.securityPillCls;
 var VALID_SORTS = F.VALID_SORTS, rangeTriggerInner = F.rangeTriggerInner;
@@ -74,10 +74,12 @@ var viewSpec = {
 	handleReset: null,
 
 	load: function() {
-		var route = parseRoute(window.location.hash), self = this, savedEpSort = 'active';
+		var route = parseRoute(window.location.hash), self = this, savedEpSort = 'active', savedAppsMetric = 'bytes';
 		try {
 			var _epS = localStorage.getItem('zora_ep_sort');
 			if (_epS === 'active' || _epS === 'bytes' || _epS === 'time') savedEpSort = _epS;
+			var _amS = localStorage.getItem('zora_apps_metric');
+			if (_amS === 'bytes' || _amS === 'mins') savedAppsMetric = _amS;
 		} catch (_) {}
 		Object.assign(this, {
 			surface: route.surface, editMode: route.edit, settingsSection: route.section,
@@ -88,8 +90,8 @@ var viewSpec = {
 			_lastCapReprobeTs: 0, _capReprobeInFlight: null,
 			clientsFilter: 'all', clientsSort: 'total_desc', clientsQuery: '', clientsSearchOpen: false,
 			trendMode: '4way', trendSelectedIdx: null, _trendState: null, trendDrawerIdx: null, trendDrawerSort: 'total', _trendDrawerData: null,
-			appsRange: 'today', appsCustomStart: '', appsCustomEnd: '', appsViewMode: 'app', _inspStack: [], activeDrawerIp: null, activeDrawerMac: null,
-			_inspTab: 'overview', _inspAppTab: 'devices', _inspDevAppSchedOpen: false, _inspAppsRange: 'today', _inspAppsMetric: 'bytes', _inspAppsHour: null, _inspAppsPinnedHour: null,
+			appsRange: 'today', appsCustomStart: '', appsCustomEnd: '', appsViewMode: 'app', appsMetric: savedAppsMetric, _inspStack: [], activeDrawerIp: null, activeDrawerMac: null,
+			_inspTab: 'overview', _inspAppTab: 'devices', _inspDevAppSchedOpen: false, _inspAppsRange: 'today', _inspAppsMetric: savedAppsMetric, _inspAppsHour: null, _inspAppsPinnedHour: null,
 			_inspAppsToken: 0, _inspEpToken: 0, _inspEpRefresh: null, _inspEpBusy: false, _inspEpSort: savedEpSort, _inspEpExpanded: {},
 			_inspDevFlowsToken: 0, _inspDevFlowsRefresh: null, _inspDevFlowsBusy: false, _inspDevFlowsExpanded: false, _inspDevFlowsPaused: false,
 			timeSliceDrawerEl: null, _timeSliceSeq: 0, _timeSliceData: null, _timeSliceTs: 0, _timeSliceSource: '', _timeSliceWinSec: 30, _tsView: 'device', _tsExpanded: { apps: false, flows: false, dns: false }, _tsLastData: null, _onTimeSlice: null, _onOpenSettings: null,
@@ -954,7 +956,7 @@ var viewSpec = {
 					E('div', { 'class': 'orb-heading-wrap' }, [
 						E('div', { 'class': 'orb-title-row' }, [
 							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, meta.title),
-							E('span', { 'class': 'mono zora-muted-note zora-orb-ver', 'id': 'zora-orb-ver' }, 'v4.5.3'),
+							E('span', { 'class': 'mono zora-muted-note zora-orb-ver', 'id': 'zora-orb-ver' }, 'v4.5.4'),
 							E('span', { 'style': 'opacity:0.35;font-size:11px;' }, '·'),
 							orbUpdPill,
 							E('span', { 'class': 'zora-card-status', 'id': 'zora-orb-status-pill', 'style': 'color:var(--ok);' }, [E('span', { 'class': 'zora-status-dot' }), E('span', {}, T('common.healthy'))]),
@@ -1062,6 +1064,7 @@ var viewSpec = {
 				var devCard = t.closest('.zora-apps-dev-card');
 				if (devCard && appsBody.contains(devCard)) {
 					var dip = devCard.getAttribute('data-dev-ip') || '', dmac = devCard.getAttribute('data-dev-mac') || '';
+					self._inspAppsMetric = self.appsMetric || 'bytes';
 					self.openInspector(dip, dmac, false, { ip: dip, mac: dmac, name: devCard.getAttribute('data-dev-name') || '', vendor: devCard.getAttribute('data-dev-vendor') || '', ingress: devCard.getAttribute('data-dev-ingress') || '', ingress_tag: devCard.getAttribute('data-dev-ingress-tag') || '' }, 'apps');
 					return true;
 				}
@@ -1073,6 +1076,18 @@ var viewSpec = {
 					E('div', { 'class': 'card-head-right' }, [
 						E('div', { 'class': 'seg-control zora-mini-seg' }, [{ k: 'app', l: T('apps.mode_app') }, { k: 'device', l: T('apps.mode_device') }].map(function(o) {
 							return E('button', { 'type': 'button', 'class': 'seg-btn' + (self.appsViewMode === o.k ? ' is-active' : ''), 'data-app-mode': o.k, 'click': function() { self.appsViewMode = o.k; self.updateAppsHeader(); self.updateAppsCard(); } }, o.l);
+						})),
+						E('div', { 'class': 'seg-control zora-mini-seg' }, [{ k: 'bytes', l: T('apps.metric_bytes') }, { k: 'mins', l: T('apps.metric_mins'), tip: T('apps.metric_mins_tip') }].map(function(o) {
+							return E('button', {
+								'type': 'button', 'class': 'seg-btn' + (self.appsMetric === o.k ? ' is-active' : ''), 'data-app-metric': o.k, 'title': o.tip || '',
+								'click': function() {
+									self.appsMetric = o.k;
+									self._inspAppsMetric = o.k;
+									try { localStorage.setItem('zora_apps_metric', o.k); } catch (_) {}
+									self.updateAppsHeader();
+									self.updateAppsCard();
+								}
+							}, o.l);
 						})),
 						E('button', {
 							'type': 'button', 'class': 'micro-pill zora-range-trigger' + (self.appsRange === 'custom' ? ' is-active' : ''), 'id': 'zora-apps-range-btn',
@@ -1689,7 +1704,7 @@ var viewSpec = {
 		if (orb) { setAttrIf(orb, 'data-gw-state', gwState); setAttrIf(orb, 'data-orb-state', gwState); }
 		var orbMeta = zrpc.getWidgetMeta('orb');
 		setTextIf(this.byId('zora-orb-title'), (orbMeta && orbMeta.title) || Ltxt('网关', 'Gateway'));
-		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '4.5.3'));
+		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '4.5.4'));
 		if (updPill) {
 			if (this.updateInfo && this.updateInfo.has_update && this.updateInfo.latest) {
 				if (updPill.hidden) updPill.hidden = false;
@@ -2228,7 +2243,17 @@ var viewSpec = {
 
 	updateAppsHeader: function() {
 		if (!this.cardEls || !this.cardEls.apps) return;
-		this.cardEls.apps.querySelectorAll('[data-app-mode]').forEach(function(b) { b.classList.toggle('is-active', b.getAttribute('data-app-mode') === this.appsViewMode); }, this);
+		this.cardEls.apps.querySelectorAll('[data-app-mode]').forEach(function(b) {
+			var k = b.getAttribute('data-app-mode');
+			b.classList.toggle('is-active', k === this.appsViewMode);
+			b.textContent = T('apps.mode_' + k);
+		}, this);
+		this.cardEls.apps.querySelectorAll('[data-app-metric]').forEach(function(b) {
+			var k = b.getAttribute('data-app-metric');
+			b.classList.toggle('is-active', k === (this.appsMetric || 'bytes'));
+			b.textContent = T('apps.metric_' + k);
+			if (k === 'mins') b.title = T('apps.metric_mins_tip');
+		}, this);
 		var rngBtn = this.cardEls.apps.querySelector('#zora-apps-range-btn');
 		var st = this.appStats || {};
 		var customHour = this.appsRange === 'custom' && (/\s+\d{2}$/.test(String(this.appsCustomStart || '')) || /\s+\d{2}$/.test(String(this.appsCustomEnd || '')));
@@ -2256,41 +2281,65 @@ var viewSpec = {
 	updateAppsCard: function() {
 		var box = this.byId('zora-apps-body');
 		if (!box) return;
-		var self = this, lang = zi18n.getLang();
+		var self = this, lang = zi18n.getLang(), metric = (this.appsMetric === 'mins') ? 'mins' : 'bytes', isMins = (metric === 'mins');
+		var fmtActiveMins = function(m, b) {
+			var mv = Number(m || 0);
+			if (mv > 0) return fmtMins(mv);
+			return (Number(b || 0) > 0) ? T('da.less_1m') : '0m';
+		};
 
 		if (this.appsViewMode === 'device') {
 			cancelTweensWithPrefix(this._tweens, 'app-b:');
 			box._lastAppsEmptySig = '';
 			var devs = asArr(this.appStats && this.appStats.dev);
 			if (!devs.length) {
-				var devEmptySig = 'device:empty:' + lang;
+				var devEmptySig = 'device:empty:' + metric + ':' + lang;
 				if (box._lastAppsDevSig === devEmptySig && box.firstElementChild) return;
 				box._lastAppsDevSig = devEmptySig;
 				box.innerHTML = '<div class="clients-empty">' + Ltxt('暂无已识别的终端应用流量', 'No recognized per-device app traffic yet') + '</div>';
 				return;
 			}
-			var topDevs = devs.slice(0, 20);
+			var sortedDevs = isMins
+				? devs.slice().sort(function(a, b) { return (Number(b.mins || 0) - Number(a.mins || 0)) || (Number(b.bytes || 0) - Number(a.bytes || 0)); })
+				: devs;
+			var topDevs = sortedDevs.slice(0, 20);
 			var devEntries = topDevs.map(function(d) {
 				var dispName = zrpc.stripEmoji(d.name) || d.ip || d.mac || '-', devInfo = self.devInfoFor(d), devApps = asArr(d.apps);
-				return { d: d, dispName: dispName, devInfo: devInfo, iconKey: zicons.resolveDeviceKey(devInfo), topApps: devApps.slice(0, 3), appTotal: devApps.length };
+				var orderedApps = isMins
+					? devApps.slice().sort(function(a, b) { return (Number(b.mins || 0) - Number(a.mins || 0)) || (Number(b.bytes || 0) - Number(a.bytes || 0)); })
+					: devApps;
+				return { d: d, dispName: dispName, devInfo: devInfo, iconKey: zicons.resolveDeviceKey(devInfo), topApps: orderedApps.slice(0, 3), appTotal: orderedApps.length };
 			});
-			var devSig = 'device:' + lang + ':' + devEntries.map(function(ent) {
-				var d = ent.d, apSig = ent.topApps.map(function(ap) { return [ap.app || ap.name || '', ap.class || '', Number(ap.bytes || 0)].join(','); }).join(';') + ':' + ent.appTotal;
-				return [d.ip || '', d.mac || '', ent.dispName, d.vendor || '', ent.devInfo.ingress || '', ent.devInfo.ingress_tag || '', ent.iconKey, Number(d.bytes || 0), Number(d.up_bytes || 0), Number(d.dn_bytes || 0), Number(d.dd_bytes || 0), Number(d.du_bytes || 0), Number(d.pd_bytes || 0), Number(d.pu_bytes || 0), apSig].join('\x1f');
+			var devSig = 'device:' + metric + ':' + lang + ':' + devEntries.map(function(ent) {
+				var d = ent.d, apSig = ent.topApps.map(function(ap) { return [ap.app || ap.name || '', ap.class || '', Number(ap.bytes || 0), Number(ap.mins || 0)].join(','); }).join(';') + ':' + ent.appTotal;
+				return [d.ip || '', d.mac || '', ent.dispName, d.vendor || '', ent.devInfo.ingress || '', ent.devInfo.ingress_tag || '', ent.iconKey, Number(d.bytes || 0), Number(d.mins || 0), Number(d.up_bytes || 0), Number(d.dn_bytes || 0), Number(d.dd_bytes || 0), Number(d.du_bytes || 0), Number(d.pd_bytes || 0), Number(d.pu_bytes || 0), apSig].join('\x1f');
 			}).join('\x1e');
 			if (box._lastAppsDevSig === devSig && box.firstElementChild) return;
 
-			var prevDevScroll = box.scrollTop, maxDevBytes = Math.max(1, topDevs[0].bytes || 1);
+			var prevDevScroll = box.scrollTop;
+			var maxDevVal = Math.max(1, isMins ? Number(topDevs[0].mins || 0) : Number(topDevs[0].bytes || 0));
 			box.innerHTML = hRow('zora-app-list', devEntries.map(function(ent) {
-				var d = ent.d, dispName = ent.dispName, subIp = (d.ip && dispName !== d.ip) ? d.ip : '', pct = Math.max(4, Math.round((d.bytes || 0) * 100 / maxDevBytes));
+				var d = ent.d, dispName = ent.dispName, subIp = (d.ip && dispName !== d.ip) ? d.ip : '';
+				var curVal = isMins ? Number(d.mins || 0) : Number(d.bytes || 0);
+				var pct = curVal > 0 ? Math.max(4, Math.round(curVal * 100 / maxDevVal)) : 0;
 				var dQ = readAppQuad(d);
 				var dUp = Number(d.up_bytes || 0) || (dQ ? (dQ.du + dQ.pu) : 0);
 				var dDn = Number(d.dn_bytes || 0) || (dQ ? (dQ.dd + dQ.pd) : 0);
-				var dDirHtml = fmtDirCompact(dUp, dDn), dDirTip = fmtDirTip(dUp, dDn, d);
+				var dDirRaw = fmtDirCompact(dUp, dDn), dDirTip = fmtDirTip(dUp, dDn, d);
+				var dDirHtml = isMins
+					? (esc(fmtBytes(d.bytes || 0)) + (dDirRaw ? (' <span class="zora-app-dir-sep">·</span> ' + dDirRaw) : ''))
+					: dDirRaw;
+				var dMetricDisp = isMins ? esc(fmtActiveMins(d.mins, d.bytes)) : fmtBytes(d.bytes || 0);
+				var dMetricTip = isMins
+					? (fmtActiveMins(d.mins, d.bytes) + ' · ' + fmtBytes(d.bytes || 0) + ' · ' + T('apps.metric_mins_tip'))
+					: (fmtBytes(d.bytes || 0) + ((Number(d.mins || 0) > 0) ? (' · ' + fmtMins(d.mins)) : ''));
 				/* space #10A: compact inline micro app icons on the device row replace the second-row wide chips */
 				var appTip = ent.topApps.map(function(ap) {
 					var rawApp = ap.app || ap.name || '';
-					return (formatAppName(rawApp) || rawApp) + ' ' + fmtBytesCompact(ap.bytes || 0);
+					var appLabel = formatAppName(rawApp) || rawApp;
+					return isMins
+						? (appLabel + ' ' + fmtActiveMins(ap.mins, ap.bytes) + ' (' + fmtBytesCompact(ap.bytes || 0) + ')')
+						: (appLabel + ' ' + fmtBytesCompact(ap.bytes || 0) + ((Number(ap.mins || 0) > 0) ? (' · ' + fmtMins(ap.mins)) : ''));
 				}).join(' · ') + (ent.appTotal > 3 ? (' · +' + (ent.appTotal - 3)) : '');
 				var appAria = Ltxt('应用：', 'Apps: ') + appTip;
 				var appIconsHtml = ent.topApps.length ? '<span class="zora-apps-inline-icons" role="img" title="' + esc(appTip) + '" aria-label="' + esc(appAria) + '">' +
@@ -2309,7 +2358,7 @@ var viewSpec = {
 					hRow('zora-app-row', [
 						zicons.deviceBadgeHTML(ent.devInfo, 30),
 						hRow('zora-app-mid', [
-							'<div class="zora-app-top"><span class="zora-app-name">' + esc(dispName) + '</span>' + ingressTagHtml(ent.devInfo) + (subIp ? '<span class="zora-apps-sub mono">' + esc(subIp) + '</span>' : '') + '<span class="zora-app-bytes mono tabular">' + fmtBytes(d.bytes || 0) + '</span></div>',
+							'<div class="zora-app-top"><span class="zora-app-name">' + esc(dispName) + '</span>' + ingressTagHtml(ent.devInfo) + (subIp ? '<span class="zora-apps-sub mono">' + esc(subIp) + '</span>' : '') + '<span class="zora-app-bytes mono tabular" title="' + esc(dMetricTip) + '">' + dMetricDisp + '</span></div>',
 							buildAppBarHtml(pct, dUp, dDn, 'var(--accent)', d),
 							appBottomHtml
 						])
@@ -2324,7 +2373,7 @@ var viewSpec = {
 		var apps = asArr(this.appStats && this.appStats.apps);
 		if (!apps.length) {
 			cancelTweensWithPrefix(this._tweens, 'app-b:');
-			var appEmptySig = 'app:empty:' + lang;
+			var appEmptySig = 'app:empty:' + metric + ':' + lang;
 			if (box._lastAppsEmptySig === appEmptySig && box.firstElementChild) return;
 			box._lastAppsEmptySig = appEmptySig;
 			box.innerHTML = '<div class="clients-empty">' + Ltxt('暂无已识别的应用流量（仅统计可信特征匹配）', 'No recognized app traffic yet') + '</div>';
@@ -2335,7 +2384,11 @@ var viewSpec = {
 		asArr(this.qosRules).forEach(function(r) { if (r.app) dscpByApp[r.app] = r.action === 'block' ? 'BLOCK' : String(r.dscp || 'cs0').toUpperCase(); });
 		asArr(this.appStats && this.appStats.proxy).forEach(function(p) { if (p && p.name && (p.bytes || 0) > 0) proxySet[p.name] = true; });
 		var perApp = (this.appStats && this.appStats.per_app && typeof this.appStats.per_app === 'object') ? this.appStats.per_app : {};
-		var top = apps.slice(0, 20), maxBytes = Math.max(1, top[0].bytes || 1);
+		var sortedApps = isMins
+			? apps.slice().sort(function(a, b) { return (Number(b.mins || 0) - Number(a.mins || 0)) || (Number(b.bytes || 0) - Number(a.bytes || 0)); })
+			: apps;
+		var top = sortedApps.slice(0, 20);
+		var maxVal = Math.max(1, isMins ? Number(top[0].mins || 0) : Number(top[0].bytes || 0));
 
 		var listEl = box.querySelector('.zora-app-list[data-apps-mode="app"]');
 		if (!listEl) { box.innerHTML = ''; listEl = document.createElement('div'); listEl.className = 'zora-app-list'; listEl.setAttribute('data-apps-mode', 'app'); box.appendChild(listEl); }
@@ -2359,7 +2412,9 @@ var viewSpec = {
 		var isHoveringApps = !!(listEl.matches && listEl.matches(':hover'));
 		for (var idx = 0; idx < top.length; idx++) {
 			var a = top[idx], key = topKeys[idx], dispName = formatAppName(a.name) || a.name;
-			var barColor = proxySet[a.name] ? 'var(--proxy-down)' : 'var(--accent)', pct = Math.max(4, Math.round((a.bytes || 0) * 100 / maxBytes));
+			var barColor = proxySet[a.name] ? 'var(--proxy-down)' : 'var(--accent)';
+			var curAppVal = isMins ? Number(a.mins || 0) : Number(a.bytes || 0);
+			var pct = curAppVal > 0 ? Math.max(4, Math.round(curAppVal * 100 / maxVal)) : 0;
 			var aQ = readAppQuad(a);
 			var aUp = Number(a.up_bytes || 0) || (aQ ? (aQ.du + aQ.pu) : 0);
 			var aDn = Number(a.dn_bytes || 0) || (aQ ? (aQ.dd + aQ.pd) : 0);
@@ -2389,9 +2444,22 @@ var viewSpec = {
 			else setStyleIf(ar.dscpEl, 'display', 'none');
 			if (appDevs.length) { setStyleIf(ar.subEl, 'display', ''); setTextIf(ar.subEl, T('apps.dev_count', { n: appDevs.length })); }
 			else setStyleIf(ar.subEl, 'display', 'none');
-			tweenNum(this._tweens, 'app-b:' + key, ar.bytesEl, Number(a.bytes) || 0, fmtBytes, 240);
+			if (isMins) {
+				cancelTween(this._tweens, 'app-b:' + key);
+				var minsDisp = fmtActiveMins(a.mins, a.bytes);
+				setTextIf(ar.bytesEl, minsDisp);
+				setTitleIf(ar.bytesEl, minsDisp + ' · ' + fmtBytes(a.bytes || 0) + ' · ' + T('apps.metric_mins_tip'));
+			} else {
+				tweenNum(this._tweens, 'app-b:' + key, ar.bytesEl, Number(a.bytes) || 0, fmtBytes, 240);
+				setTitleIf(ar.bytesEl, fmtBytes(a.bytes || 0) + ((Number(a.mins || 0) > 0) ? (' · ' + fmtMins(a.mins)) : ''));
+			}
+			var wrapDirMeta = function(dirHtml) {
+				if (!isMins) return dirHtml;
+				var bStr = esc(fmtBytes(a.bytes || 0));
+				return dirHtml ? (bStr + ' <span class="zora-app-dir-sep">·</span> ' + dirHtml) : bStr;
+			};
 			if (barPcts.mode === 'quad') {
-				var aDirTip4 = fmtDirTip(aUp, aDn, a), aDirHtml4 = fmtDirCompact(aUp, aDn);
+				var aDirTip4 = fmtDirTip(aUp, aDn, a), aDirHtml4 = wrapDirMeta(fmtDirCompact(aUp, aDn));
 				setClassIf(ar.trackEl, 'zora-app-track is-quad' + (barPcts.split ? ' is-split' : ''));
 				setTitleIf(ar.trackEl, aDirTip4);
 				var qSegs = [
@@ -2421,7 +2489,7 @@ var viewSpec = {
 				setTitleIf(ar.dirEl, aDirTip4);
 				if (ar.dirSig !== aDirHtml4) { ar.dirSig = aDirHtml4; ar.dirEl.innerHTML = aDirHtml4; }
 			} else if (barPcts.dual) {
-				var aDirTip = fmtDirTip(aUp, aDn), aDirHtml = fmtDirCompact(aUp, aDn);
+				var aDirTip = fmtDirTip(aUp, aDn), aDirHtml = wrapDirMeta(fmtDirCompact(aUp, aDn));
 				setClassIf(ar.trackEl, 'zora-app-track is-dual' + (barPcts.split ? ' is-split' : ''));
 				setTitleIf(ar.trackEl, aDirTip);
 				if (barPcts.dnPct > 0) {
@@ -2459,7 +2527,13 @@ var viewSpec = {
 				setStyleIf(ar.fillPdEl, 'display', 'none'); setStyleIf(ar.fillPdEl, 'width', '0%');
 				setStyleIf(ar.fillDuEl, 'display', 'none'); setStyleIf(ar.fillDuEl, 'width', '0%');
 				setStyleIf(ar.fillPuEl, 'display', 'none'); setStyleIf(ar.fillPuEl, 'width', '0%');
-				setStyleIf(ar.dirEl, 'display', 'none');
+				if (isMins && (Number(a.bytes || 0) > 0)) {
+					var fbHtml = esc(fmtBytes(a.bytes || 0));
+					setStyleIf(ar.dirEl, 'display', '');
+					if (ar.dirSig !== fbHtml) { ar.dirSig = fbHtml; ar.dirEl.innerHTML = fbHtml; }
+				} else {
+					setStyleIf(ar.dirEl, 'display', 'none');
+				}
 			}
 			if (el.parentNode !== listEl) {
 				if (isHoveringApps) listEl.appendChild(el); else listEl.insertBefore(el, listEl.children[idx] || null);

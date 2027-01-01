@@ -1840,17 +1840,80 @@ impl ZoraDispatcher {
             });
         }
 
-        let dnshits = self
-            .cache
-            .load(&self.tmp_path("zora-dnshits.json"))
-            .or_else(|| self.cache.load(&self.state_path("dnshits.json")))
-            .unwrap_or_else(|| Arc::new(json!({})));
-        let hits = dnshits
-            .get("recent")
-            .or_else(|| dnshits.get("hits"))
-            .and_then(|v| v.as_array())
+        let dh = self.build_domainhits_doc(40, "24h", now_unix_secs());
+        let mut hits = dh
+            .get("hits")
+            .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+
+        // Build IP -> client label map so modules_snapshot matches rpc_dnsradar client attribution.
+        let devs: Vec<DeviceRow> = self.collect_devices_readonly();
+        let mut dev_by_ip: HashMap<String, String> = HashMap::with_capacity(devs.len());
+        for d in &devs {
+            let label = if !d.host.is_empty() {
+                &d.host
+            } else if !d.name.is_empty() {
+                &d.name
+            } else {
+                &d.vendor
+            };
+            if label.is_empty() {
+                continue;
+            }
+            if !d.ip.is_empty() {
+                dev_by_ip
+                    .entry(d.ip.clone())
+                    .or_insert_with(|| label.to_string());
+            }
+            for ip6 in &d.ipv6 {
+                if !ip6.is_empty() {
+                    dev_by_ip
+                        .entry(ip6.clone())
+                        .or_insert_with(|| label.to_string());
+                }
+            }
+        }
+
+        for h in &mut hits {
+            if let Some(obj) = h.as_object_mut() {
+                if let Some(name) = obj
+                    .get("ip")
+                    .and_then(Value::as_str)
+                    .and_then(|ip| dev_by_ip.get(ip))
+                {
+                    obj.insert("name".to_string(), Value::String(name.clone()));
+                }
+            }
+        }
+
+        let dh_clients = dh
+            .get("top_clients")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut top_clients: Vec<Value> = Vec::with_capacity(10);
+        if !dh_clients.is_empty() {
+            for c in dh_clients.into_iter().take(10) {
+                let ip = c.get("ip").and_then(Value::as_str).unwrap_or("").to_string();
+                let count = val_u64(c.get("count"));
+                let name = dev_by_ip.get(&ip).cloned().unwrap_or_default();
+                top_clients.push(json!({ "ip": ip, "count": count, "name": name }));
+            }
+        } else {
+            let mut cli_map: HashMap<String, u64> = HashMap::new();
+            for h in &hits {
+                if let Some(ip) = h.get("ip").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    *cli_map.entry(ip.to_string()).or_insert(0) += 1;
+                }
+            }
+            let mut arr: Vec<(String, u64)> = cli_map.into_iter().collect();
+            arr.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            for (ip, count) in arr.into_iter().take(10) {
+                let name = dev_by_ip.get(&ip).cloned().unwrap_or_default();
+                top_clients.push(json!({ "ip": ip, "count": count, "name": name }));
+            }
+        }
 
         let dns_ips: HashMap<String, MaybeObj<DnsIpEntrySlim>> =
             read_json_typed(&self.tmp_path("zora-dns-ips.json")).unwrap_or_default();
@@ -1878,17 +1941,28 @@ impl ZoraDispatcher {
             })
             .collect();
 
+        let hit_count = dh
+            .get("count")
+            .and_then(Value::as_u64)
+            .unwrap_or(hits.len() as u64);
+        let domain_log = dh
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| caps.get("domain_log").and_then(|v| v.as_bool()).unwrap_or(false));
+
         json!({
             "success": true,
             "running": true,
             "feature_enabled": true,
-            "domain_log": caps.get("domain_log").and_then(|v| v.as_bool()).unwrap_or(false),
-            "range": "24h",
+            "domain_log": domain_log,
+            "range": dh.get("range").and_then(Value::as_str).unwrap_or("24h"),
             "hits": hits,
-            "top_domains": [],
-            "hit_count": hits.len(),
-            "top_clients": [],
-            "series": [],
+            "top_domains": dh.get("top_domains").cloned().unwrap_or_else(|| json!([])),
+            "hit_count": hit_count,
+            "top_clients": top_clients,
+            "series": dh.get("series").cloned().unwrap_or_else(|| json!([])),
+            "persisted_hours": val_u64(dh.get("persisted_hours")),
+            "retention_days": dh.get("retention_days").and_then(Value::as_u64).unwrap_or(30),
             "dns_learn_active": caps.get("dns_learn").and_then(|v| v.as_bool()).unwrap_or(false),
             "dns_learn_reason": caps.get("dns_learn_reason").and_then(|v| v.as_str()).unwrap_or(""),
             "learned_count": learned_count,
@@ -1901,17 +1975,25 @@ impl ZoraDispatcher {
         let g = self.cache.load_object_or_empty(&self.state_path("groups.json"));
         let p = self.cache.load_object_or_empty(&self.state_path("ports.json"));
         let s = read_json_object_fresh(&self.state_path("schedule.json"));
+        let pol_doc = read_json_object_fresh(&self.state_path("curfew_policies.json"));
         let rules = s
             .get("rules")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let pols = pol_doc
+            .get("policies")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let schedules = self.build_sched_public_rules(&rules, now_unix_secs() as i64);
+        let policies = self.build_curfew_public_policies(&pols);
         json!({
             "groups": g.get("groups").cloned().unwrap_or_else(|| json!([])),
             "ports": p.get("rules").cloned().unwrap_or_else(|| json!([])),
             "presets": [],
             "schedules": schedules,
+            "policies": policies,
         })
     }
 }

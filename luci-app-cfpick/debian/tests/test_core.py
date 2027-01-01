@@ -89,7 +89,7 @@ class CoreConfigTests(unittest.TestCase):
         self.assertEqual(payload["inbounds"][0]["port"], 48900)
         outbound = payload["outbounds"][0]
         self.assertEqual(outbound["protocol"], "vless")
-        self.assertEqual(outbound["settings"]["vnext"][0]["address"], "9.9.9.9")
+        self.assertEqual(outbound["settings"]["address"], "9.9.9.9")
         self.assertEqual(outbound["streamSettings"]["security"], "tls")
         self.assertEqual(outbound["streamSettings"]["tlsSettings"]["serverName"],
                          "edge.example.com")
@@ -100,7 +100,7 @@ class CoreConfigTests(unittest.TestCase):
             core.write_config(path, proxy, 48900, core_type="xray")
             import json
             loaded = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(loaded["outbounds"][0]["settings"]["vnext"][0]["address"], "9.9.9.9")
+            self.assertEqual(loaded["outbounds"][0]["settings"]["address"], "9.9.9.9")
 
     def test_xray_reality(self):
         parsed = links.parse_link(
@@ -110,7 +110,7 @@ class CoreConfigTests(unittest.TestCase):
         stream = payload["outbounds"][0]["streamSettings"]
         self.assertEqual(stream["security"], "reality")
         self.assertEqual(stream["realitySettings"]["publicKey"], "PUBLICKEY")
-        self.assertEqual(payload["outbounds"][0]["settings"]["vnext"][0]["users"][0]["flow"],
+        self.assertEqual(payload["outbounds"][0]["settings"]["flow"],
                          "xtls-rprx-vision")
 
     def test_xray_trojan_forces_tls(self):
@@ -153,6 +153,24 @@ class CoreConfigTests(unittest.TestCase):
         self.assertEqual(stream["xhttpSettings"]["mode"], "stream-up")
         self.assertEqual(stream["tlsSettings"]["serverName"], "sni.example.com")
         self.assertEqual(stream["tlsSettings"]["alpn"], ["h2", "http/1.1"])
+
+    def test_xray_outbound_settings_are_flat(self):
+        """Xray 26.12.31 移除了 VMess/VLESS 的 settings.vnext，必须用扁平形式。"""
+        parsed = links.parse_link(self._vmess_xhttp_link())
+        vmess = core.build_config(parsed.proxy_for_ip("1.2.3.4"), 48900,
+                                  core_type="xray")["outbounds"][0]["settings"]
+        self.assertNotIn("vnext", vmess)
+        self.assertEqual(vmess["address"], "1.2.3.4")
+        self.assertEqual(vmess["port"], 443)
+        self.assertEqual(vmess["id"], "11111111-2222-3333-4444-555555555555")
+        self.assertEqual(vmess["alterId"], 0)
+        self.assertEqual(vmess["security"], "auto")
+
+        vless = core.build_config(self.parsed.proxy_for_ip("9.9.9.9"), 48900,
+                                  core_type="xray")["outbounds"][0]["settings"]
+        self.assertNotIn("vnext", vless)
+        self.assertEqual(vless["address"], "9.9.9.9")
+        self.assertEqual(vless["encryption"], "none")
 
     def test_mihomo_xhttp_restriction(self):
         parsed = links.parse_link(self._vmess_xhttp_link())

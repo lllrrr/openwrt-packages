@@ -490,7 +490,7 @@ return baseclass.extend({
 		var modal = E('div', { 'class': 'glass-modal glass-overlay-panel zora-wg-modal', 'id': 'zora-wg-modal', 'role': 'dialog', 'aria-modal': 'true' }, [
 			E('div', { 'class': 'sheet-grabber', 'aria-hidden': 'true' }),
 			E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;' }, [
-				E('div', {}, [
+				E('div', { 'style': 'min-width:0;flex:1;' }, [
 					E('div', { 'class': 'zora-overlay-title' }, title),
 					E('div', { 'class': 'zora-overlay-sub mono' },
 						isTemplate
@@ -500,7 +500,7 @@ return baseclass.extend({
 				E('button', { 'type': 'button', 'class': 'btn-ghost is-sm', 'id': 'zora-wg-modal-close' }, L('关闭', 'Close'))
 			]),
 			isTemplate ? E('div', { 'class': 'alert-message info', 'style': 'margin-bottom:12px;font-size:12px;' }, L('服务端不存储客户端私钥，已有节点仅展示配置模板；如需扫码导入请新建节点', 'Server does not retain client private keys. Existing peers show a template only; create a new peer to generate a scannable QR code.')) : null,
-			E('div', { 'class': 'zora-wg-modal-grid', 'style': isTemplate ? 'grid-template-columns:1fr;' : '' }, [
+			E('div', { 'class': 'zora-wg-modal-grid', 'style': isTemplate ? 'grid-template-columns:minmax(0, 1fr);' : '' }, [
 				isTemplate ? null : E('div', { 'class': 'zora-wg-qr-box', 'id': 'zora-wg-modal-qr' }),
 				E('pre', { 'class': 'zora-wg-conf-pre mono', 'id': 'zora-wg-modal-conf' }, confText)
 			].filter(Boolean)),

@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Arthur97172 <Arthur97172@users.noreply.github.com>
+#
+# Report the state of a background amneziawg-luci-update worker.
+# Kept separate from amneziawg-luci-update so polling keeps working while
+# the package (including the update helper itself) is being replaced.
+
+set -u
+umask 077
+
+LOCKFILE="/tmp/amneziawg-luci-update.lock"
+RESULT_FILE="/tmp/amneziawg-luci-update.result"
+
+lock_is_held() {
+	if command -v flock >/dev/null 2>&1; then
+		if ( exec 9>"$LOCKFILE" 2>/dev/null && flock -n 9 ) 2>/dev/null; then
+			return 1
+		fi
+		return 0
+	fi
+	_pid=$(cat "${LOCKFILE}.d/pid" 2>/dev/null)
+	[ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null
+}
+
+if [ -f "$RESULT_FILE" ]; then
+	cat "$RESULT_FILE"
+elif lock_is_held; then
+	printf 'PENDING\nSTATE=running\n'
+else
+	printf 'ERROR=worker_lost\n'
+fi

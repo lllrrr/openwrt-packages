@@ -152,7 +152,7 @@ return baseclass.extend({
 			if (self._destroyed || self.section !== 'system') return;
 			if (res[3] && typeof res[3] === 'object') self.caps = res[3];
 			self.sysData = {
-				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '4.5.3' },
+				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '4.5.4' },
 				selfcheck: res[0] || {},
 				storage: res[1] || null,
 				featuresData: res[2] || {},
@@ -540,7 +540,7 @@ return baseclass.extend({
 				.replace(/\brows\b/gi, '条')
 				.replace(/\blines\b/gi, '条');
 		};
-		var rowsHtml = items.map(function(it) {
+		var renderRow = function(it) {
 			var target = String(it.id || it.target || it.key || '');
 			var meta = getStorageItemMeta(target);
 			var rawLabel = isEn
@@ -578,7 +578,89 @@ return baseclass.extend({
 					'<button type="button" class="btn-ghost is-xs is-danger-txt" data-st-clean="' + esc(target) + '" data-st-name="' + esc(name) + '"' + (canClean ? '' : ' disabled') + '>' + esc(L('清理', 'Clear')) + '</button>' +
 				'</div>' +
 			'</div>';
-		}).join('');
+		};
+
+		if (st.sqlite_only) {
+			var canonOf = function(it) {
+				var raw = String((it && (it.id || it.target || it.key)) || '').toLowerCase();
+				return STORAGE_ALIASES[raw] || raw;
+			};
+			var bytesOf = function(it) {
+				return Number(it && (it.bytes != null ? it.bytes : (it.size || 0))) || 0;
+			};
+			var byCanon = Object.create(null);
+			var rest = [];
+			items.forEach(function(it) {
+				if (!it) return;
+				var c = canonOf(it);
+				if (!byCanon[c]) byCanon[c] = it;
+				else rest.push(it);
+			});
+			var primary = [];
+			var secondary = [];
+			var picked = Object.create(null);
+			var takePrimary = function(c) {
+				if (byCanon[c] && !picked[c]) {
+					picked[c] = true;
+					primary.push(byCanon[c]);
+				}
+			};
+			takePrimary('history_db');
+			takePrimary('logs_db');
+			if (byCanon.timeslice_archive) {
+				var tsa = byCanon.timeslice_archive;
+				var tsaDays = Number(tsa.days != null ? tsa.days : (tsa.retention_days || 0)) || 0;
+				if (bytesOf(tsa) > 0 || tsaDays > 0) takePrimary('timeslice_archive');
+			}
+			if (byCanon.legacy && bytesOf(byCanon.legacy) > 0) {
+				takePrimary('legacy');
+			}
+			var secOrder = ['wan_pulse', 'dnshits', 'sec', 'timeslice_archive', 'traffic', 'apps', 'ledger', 'presence', 'dns_log', 'flow_log', 'evlog'];
+			secOrder.forEach(function(c) {
+				if (byCanon[c] && !picked[c]) {
+					picked[c] = true;
+					secondary.push(byCanon[c]);
+				}
+			});
+			items.forEach(function(it) {
+				if (!it) return;
+				var c = canonOf(it);
+				if (!picked[c]) {
+					picked[c] = true;
+					secondary.push(it);
+				}
+			});
+			rest.forEach(function(it) { secondary.push(it); });
+
+			var secBytes = 0;
+			secondary.forEach(function(it) {
+				if (canonOf(it) === 'ledger') return;
+				if (it.flash_bytes != null || it.tmpfs_bytes != null) {
+					secBytes += (Number(it.flash_bytes || 0) || 0) + (Number(it.tmpfs_bytes || 0) || 0);
+				} else {
+					secBytes += bytesOf(it);
+				}
+			});
+			var detailsHtml = secondary.length ? (
+				'<details class="zora-storage-details" id="zora-storage-details">' +
+					'<summary class="zora-storage-details-sum">' +
+						'<span class="zora-storage-details-left">' +
+							'<span class="zora-storage-details-chev" aria-hidden="true">▸</span>' +
+							'<span class="zora-storage-details-title">' + esc(L('专项日志与实时内存缓存 (tmpfs)', 'Specialized Logs & Live RAM Cache (tmpfs)')) + '</span>' +
+							'<span class="zora-storage-loc">' + esc(L(secondary.length + ' 项', secondary.length + ' items')) + '</span>' +
+						'</span>' +
+						'<span class="zora-storage-size">' + esc(fmtBytes(secBytes)) + '</span>' +
+					'</summary>' +
+					'<div class="zora-storage-details-body">' + secondary.map(renderRow).join('') + '</div>' +
+				'</details>'
+			) : '';
+			return {
+				summary: summary,
+				listHtml: '<div class="zora-storage-list">' + primary.map(renderRow).join('') + detailsHtml + '</div>'
+			};
+		}
+
+		var rowsHtml = items.map(renderRow).join('');
 
 		return {
 			summary: summary,
@@ -658,7 +740,7 @@ return baseclass.extend({
 		var s = this.sysData || {};
 		var upd = s.update || {};
 		var updBadge = this.renderUpdateStatusBadge(upd);
-		var curVer = upd.current || this.currentVersion || '4.5.3';
+		var curVer = upd.current || this.currentVersion || '4.5.4';
 		var canUpdate = !!(upd.has_update && upd.latest);
 		var updBody = (typeof upd.body === 'string') ? upd.body.trim() : '';
 		var notesVer = String(upd.latest || curVer).replace(/^[vV]/, '');
@@ -815,7 +897,7 @@ return baseclass.extend({
 								{ k: 'dns_learn', t: L('被动 DNS 学习', 'DNS Learner'),  d: L('优先使用 CO-RE eBPF 内核零开销解析（无 eBPF 时回退 tcpdump）', 'Zero-overhead CO-RE eBPF kernel capture (falls back to tcpdump when unavailable)') },
 								{ k: 'dns_radar', t: L('DNS 命中雷达', 'DNS Radar'),     d: L('汇总 DNS 拦截查询与客户端统计', 'Blocked DNS hits & client breakdown') },
 								{ k: 'appid',     t: L('应用识别', 'AppID'),             d: L('按域名/IP 归类流量统计（关闭后将同步移除按应用 QoS DSCP/封禁规则与载荷指纹识别）', 'Per-app traffic attribution (disabling also removes per-app QoS DSCP/block rules & payload fingerprinting)') },
-								{ k: 'game_qos',  t: L('游戏 UDP 优先', 'Game QoS'),     d: L('zora_tag DSCP 标记（仅对未走代理的直连游戏 UDP 流量生效）', 'zora_tag DSCP tagging (direct non-proxied game UDP traffic only)') },
+								{ k: 'game_qos',  t: L('自定义 DSCP 规则', 'Custom DSCP Rules'), d: L('zora_tag 5 档自定义 DSCP 标记（仅对未走代理的直连流量生效）', 'zora_tag 5-tier custom DSCP tagging (direct non-proxied traffic only)') },
 								{ k: 'presence',  t: L('上下线时间线', 'Presence'),      d: L('15 秒设备在线状态变化记录', '15s transition-only presence timeline') },
 								{ k: 'wg',        t: L('隧道管理', 'Tunnel Manager'),  d: L('自动发现与观测 WireGuard / Tailscale / ZeroTier / HTTPS 反代 / SOCKS5 入站隧道，支持 WireGuard 端点与对端配置', 'Auto-discover & monitor WireGuard, Tailscale, ZeroTier, HTTPS reverse proxy & SOCKS5 inbound tunnels; manage WireGuard peers') }
 							];

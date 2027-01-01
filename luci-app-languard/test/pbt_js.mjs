@@ -1946,10 +1946,22 @@ check('P6.9a Space-saving UI: History/Security/Domains/Topology/Real-Time', () =
 	assert.ok(!overviewSrc.includes('zora-ev-summary'), 'Security duplicate summary rows must be removed');
 	assert.ok(overviewSrc.includes('data-ev-open-logs') && overviewSrc.includes('data-ev-open-ips'), 'Security actions must remain available');
 	assert.ok(/\.zora-heal-banner\.is-compact|#zora-sunburst-heal\.is-compact/.test(css), 'Security compact banner CSS missing');
-	// #5 Domains: health pill in header, body status strip removed, suffix hint tooltip
+	// #5 Domains: health pill in header, body status strip removed, quiet disable action in meta, split panel containers
 	assert.ok(widgetsSrc.includes("id: 'zora-dr-health-pill'") && widgetsSrc.includes("'class': 'zora-card-status', id: 'zora-dr-health-pill'"), 'Domains header health status must use .zora-card-status');
 	assert.ok(!widgetsSrc.includes('class="zora-dr-health tabular"'), 'Domains body health strip must be removed');
-	assert.ok(/zora-dr-meta-hint" title=/.test(widgetsSrc), 'Domains suffix hint must move to tooltip');
+	assert.ok(!widgetsSrc.includes('zora-dr-meta-hint') && widgetsSrc.includes('class="zora-dr-log-off" id="zora-dr-log-off"'), 'Domains quiet Disable stats link must sit in .zora-dr-meta instead of floating * hint');
+	assert.ok(
+		widgetsSrc.includes('id="zora-dr-meta"') &&
+		widgetsSrc.includes('id="zora-dr-trend"') &&
+		widgetsSrc.includes('id="zora-dr-list"') &&
+		widgetsSrc.includes('id="zora-dr-clients"') &&
+		widgetsSrc.includes("'_drMetaSig'") &&
+		widgetsSrc.includes('_drTrendSig') &&
+		widgetsSrc.includes("'_drListSig'") &&
+		widgetsSrc.includes("'_drClientsSig'"),
+		'Domains panel must split into independent meta/trend/list/clients containers with per-section signatures'
+	);
+	assert.ok(widgetsSrc.includes('zora-dr-repeat') && widgetsSrc.includes('prevHit._repeat += 1'), 'Domains log view must collapse consecutive identical (domain, ip) hits with xN badge');
 	assert.ok(!/\.zora-dr-health-pill\s*\{/.test(css) && /#zora-dr-health-pill\s*\{/.test(css), 'Domains health pill box CSS must be replaced by id layout only');
 	// #6 Topology: chips row gone; Proxy Egress / Direct pills open the right-side drawer
 	assert.ok(!proxySrc.includes('zora-pm-chips') && !proxySrc.includes('showChips'), 'Topology layout-shifting chips row must be removed');
@@ -2037,7 +2049,7 @@ check('P6.10c DNS/Flows log links sit at end of single .bento-body scroller (no 
 	assert.ok(/E\('div', \{ 'class': 'bento-body', id: bodyId \}\)/.test(widgetsSrc), 'widget shell body must be the single .bento-body scroller');
 	assert.ok(widgetsSrc.includes("}).join('') + '</div>' + cardLogLinkHtml('flows');"), 'Flows log link must follow .zora-lf-list inside #zora-lf-body');
 	assert.ok(widgetsSrc.includes("return bodyHtml + cardLogLinkHtml('dns');"), 'Domains samples/general log link must follow body content');
-	assert.ok(/return metaHtml \+ trendHtml \+ listHtml[\s\S]*?\+ cardLogLinkHtml\('dns'\);/.test(widgetsSrc), 'Domains hits log link must follow panel content');
+	assert.ok(widgetsSrc.includes('<div id="zora-dr-meta"></div><div id="zora-dr-trend"></div><div id="zora-dr-list"></div><div id="zora-dr-clients"></div>\' + cardLogLinkHtml(\'dns\') + \'</div>'), 'Domains hits log link must follow panel content');
 	assert.ok(/E\('div', \{ 'class': 'bento-body', 'id': 'zora-events-stack' \}\)/.test(overviewSrc), 'Security stack must share the same .bento-body scroller');
 	assert.ok(/\.bento-body\s*\{[^}]*overflow-y:\s*auto/.test(css), '.bento-body must be the scrolling container');
 	assert.ok(/#zora-dr-panel,\s*\.zora-dr-list,\s*\.zora-lf-list\s*\{[^}]*overflow:\s*visible/.test(css), 'DNS/Flows lists must not be nested scroll containers');
@@ -2205,34 +2217,33 @@ check('P6.14 Curfew UI polish: fixed-height schedule button, locked popover edge
 	assert.ok(!widgetsSrc.includes('schedTagsHtml'), 'dynamic schedule tags markup must be removed');
 	assert.ok(!css.includes('.zora-gc-sched-tags') && !css.includes('.zora-gc-sched-tag '), 'unused schedule-tags CSS must be removed');
 	assert.ok(/var schedCount = gs\.boundProfiles\.length;/.test(widgetsSrc), 'schedule trigger count must use boundProfiles.length');
-	assert.ok(widgetsSrc.includes("esc(L('断网 ▾', 'Block ▾'))"), 'schedule trigger label must be compact Block ▾');
-	assert.ok(widgetsSrc.includes("L('已绑定定时策略: ', 'Bound schedules: ')") && widgetsSrc.includes('r.active ? L(') && widgetsSrc.includes("'（生效中）'") && widgetsSrc.includes("'（未生效）'"), 'button tooltip must list full bound schedule names with active state');
+	assert.ok(widgetsSrc.includes("esc(zi18n.t('gc.sched_btn'))"), 'schedule trigger label must use gc.sched_btn (Schedule ▾)');
+	assert.ok(widgetsSrc.includes("L('已绑定定时规则: ', 'Bound schedules: ')") && widgetsSrc.includes('r.active ? L(') && widgetsSrc.includes("'（生效中）'") && widgetsSrc.includes("'（未生效）'"), 'button tooltip must list full bound schedule names with active state');
 	assert.ok(widgetsSrc.includes("esc(boundScheduleTip)"), 'bound schedule tooltip must be escaped into the trigger title');
-	assert.ok(widgetsSrc.includes('var optName = stripEmoji(r.name) || metaTxt;') && widgetsSrc.includes("var optTip = optName + ' · ' + stateTxt"), 'popover items must expose full name + active state in title');
+	assert.ok(widgetsSrc.includes('id="zora-gc-add-pol"') && widgetsSrc.includes('id="zora-gc-add-when"') && widgetsSrc.includes('id="zora-gc-add-rule-btn"') && widgetsSrc.includes('data-gc-del-rule=') && widgetsSrc.includes('callGroupRuleAdd') && widgetsSrc.includes('callGroupRuleDel'), 'unified Policy × Time popover controls missing');
 	// 2) Popover placement locked to initial edge, re-synced after updates, scroll/resize rAF-coalesced and cleaned up.
 	assert.ok(widgetsSrc.includes('var placement = null;'), 'popover placement lock variable missing');
 	assert.ok(widgetsSrc.includes("placement = (!fitsBelow && fitsAbove) ? 'top' : 'bottom';"), 'initial popover edge must be decided once from fit');
 	assert.ok(widgetsSrc.includes("var openAbove = placement === 'top';"), 'repositioning must reuse the locked edge, not flip across the button');
 	assert.ok(!/flipped\s*=/.test(widgetsSrc), 'old per-call flip logic must be removed');
-	assert.ok(/self\.updateGroupsCurfew\(\);[\s\S]{0,180}?positionMenu\(\)/.test(widgetsSrc), 'checkbox handler must re-sync positionMenu after updateGroupsCurfew');
-	assert.ok(/renderMenu\(false\); self\.updateGroupsCurfew\(\);[\s\S]{0,220}?positionMenu\(\);/.test(widgetsSrc), 'async schedule render must re-sync positionMenu after updateGroupsCurfew');
+	assert.ok(/renderMenu\(\); positionMenu\(\);/.test(widgetsSrc), 'popover must render and sync positionMenu immediately');
+	assert.ok(/renderMenu\(\); self\.updateGroupsCurfew\(\);[\s\S]{0,220}?positionMenu\(\);/.test(widgetsSrc), 'async schedule/policy render must re-sync positionMenu after updateGroupsCurfew');
 	assert.ok(widgetsSrc.includes("window.addEventListener('scroll', onScroll, { capture: true, passive: true });"), 'scroll capture listener must be passive');
 	assert.ok(widgetsSrc.includes("window.addEventListener('resize', onResize, { passive: true });"), 'resize listener must be passive');
 	assert.ok(widgetsSrc.includes('requestAnimationFrame(function()') && widgetsSrc.includes('cancelAnimationFrame(rafId)'), 'scroll/resize repositioning must coalesce with rAF and cancel on cleanup');
 	assert.ok(/window\.removeEventListener\('scroll', onScroll, true\);\s*window\.removeEventListener\('resize', onResize\);/.test(widgetsSrc), '_schedMenuCleanup must remove scroll and resize listeners');
 	assert.ok(widgetsSrc.includes('var schedulePosition = function()') && widgetsSrc.includes('schedulePosition();'), 'scroll/resize handlers must schedule repositioning');
-	// 3) Permanent block lives inside popover; release is standard btn-ghost row button with semantic tints.
-	assert.ok(widgetsSrc.includes('zora-gc-sched-perm zora-gc-perm-btn is-danger-txt') && widgetsSrc.includes('data-gc-mins="0"') && widgetsSrc.includes('data-gc-perm-forever="1"'), 'Forever item must live inside schedule popover with danger tint');
-	assert.ok(widgetsSrc.includes('class="btn-ghost is-xs zora-gc-rel-btn is-ok-txt"'), 'Release button must use standard btn-ghost row button with ok tint');
+	// 3) Unified Policy × Time popover removes legacy permanent/row-release actions; rule removal lives per row.
+	assert.ok(!widgetsSrc.includes('data-gc-perm-forever="1"'), 'Permanent-block item must be removed from decoupled Schedule popover');
+	assert.ok(!widgetsSrc.includes('data-gc-pop-release="1"'), 'Legacy on-demand Unblock action must be removed in favor of per-rule removal');
+	assert.ok(widgetsSrc.includes('data-gc-del-rule='), 'Per-rule removal button must live inside Control ▾ popover');
+	assert.ok(!widgetsSrc.includes('class="btn-ghost is-xs zora-gc-rel-btn is-ok-txt"'), 'Standalone row-level Release button must be removed');
 	assert.ok(!widgetsSrc.includes('class="btn-ghost is-xs zora-gc-perm-btn is-danger-txt"'), 'Standalone row-level Forever button must be removed');
 	assert.ok(!widgetsSrc.includes('class="micro-pill is-xs zora-gc-perm-btn"') && !widgetsSrc.includes('class="micro-pill is-xs zora-gc-rel-btn"'), 'Curfew perm/release must not use flashy custom micro-pill styling');
-	assert.ok(/\.zora-gc-sched-perm\s*\{[^}]*color:\s*var\(--danger\)/.test(css), 'perm item CSS must use danger text tint');
 	assert.ok(/\.zora-gc-controls \.btn-ghost\.zora-gc-rel-btn\.is-ok-txt\s*\{[^}]*color:\s*var\(--ok\)/.test(css), 'release button CSS must use ok text tint');
-	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-gc-sched-perm\s*\{[^}]*color:\s*#FCA5A5/.test(css), 'perm item needs dark-theme token override');
 	assert.ok(/html\[data-zora-mode="dark"[\s\S]*?\.zora-gc-controls \.btn-ghost\.zora-gc-rel-btn\.is-ok-txt/.test(css), 'release button needs dark-theme token override');
-	assert.ok(/\.zora-gc-sched-perm:hover:not\(\[disabled\]\)\s*\{[^}]*var\(--danger-soft\)/.test(css), 'perm item hover state missing');
 	assert.ok(/\.zora-gc-controls \.btn-ghost\.zora-gc-rel-btn\.is-ok-txt:hover:not\(\[disabled\]\)\s*\{[^}]*var\(--ok-soft\)/.test(css), 'release button hover state missing');
-	assert.ok(/\.zora-gc-sched-perm:focus-visible/.test(css) && /\.zora-gc-controls \.btn-ghost\.zora-gc-rel-btn:focus-visible/.test(css), 'perm/release focus-visible states missing');
+	assert.ok(/\.zora-gc-controls \.btn-ghost\.zora-gc-rel-btn:focus-visible/.test(css), 'release focus-visible state missing');
 });
 
 check('P6.15 Three-mode Block Schedules: weekly/monthly/once backend UI, formatting, expired state', () => {
@@ -2241,8 +2252,8 @@ check('P6.15 Three-mode Block Schedules: weekly/monthly/once backend UI, formatt
 	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
 	const css = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 	// rpc.js trailing optional args preserve existing callers while exposing new params.
-	assert.ok(rpcSrc.includes("callSchedAdd: ['schedadd', 'mac,days,start,stop,name,mode,month_days,start_at,end_at', 1]"), 'callSchedAdd signature must include mode/month_days/start_at/end_at');
-	assert.ok(rpcSrc.includes("callSchedSet: ['schedset', 'id,days,start,stop,name,mode,month_days,start_at,end_at', 1]"), 'callSchedSet signature must include mode/month_days/start_at/end_at');
+	assert.ok(rpcSrc.includes("callSchedAdd: ['schedadd', 'mac,days,start,stop,name,mode,month_days,start_at,end_at,actions,policy_ids', 1]"), 'callSchedAdd signature must include mode/month_days/start_at/end_at/actions/policy_ids');
+	assert.ok(rpcSrc.includes("callSchedSet: ['schedset', 'id,days,start,stop,name,mode,month_days,start_at,end_at,actions,policy_ids', 1]"), 'callSchedSet signature must include mode/month_days/start_at/end_at/actions/policy_ids');
 	// Settings 3-mode segmented control + panels.
 	assert.ok(settingsSrc.includes('zora-sch-mode-seg') && settingsSrc.includes('data-sch-mode="weekly"') && settingsSrc.includes('data-sch-mode="monthly"') && settingsSrc.includes('data-sch-mode="once"'), '3-mode segmented toggle missing');
 	for (const label of ["L('每周循环', 'Weekly')", "L('每月固定日', 'Monthly')", "L('指定时间段', 'One-time')"]) {
@@ -2253,13 +2264,13 @@ check('P6.15 Three-mode Block Schedules: weekly/monthly/once backend UI, formatt
 	assert.ok(settingsSrc.includes('type="datetime-local"') && settingsSrc.includes('id="zora-g-sch-start-at"') && settingsSrc.includes('id="zora-g-sch-end-at"'), 'one-time datetime-local inputs missing');
 	assert.ok(settingsSrc.includes('nowMs + 10 * 60 * 1000') && settingsSrc.includes('nowMs + 2 * 60 * 60 * 1000'), 'one-time defaults must be now+10m / now+2h');
 	assert.ok(settingsSrc.includes('writeMonthDays') && settingsSrc.includes('applySchedMode') && settingsSrc.includes('schStartAt') && settingsSrc.includes('schEndAt'), 'edit form must populate monthly/month/once fields');
-	assert.ok(settingsSrc.includes('zrpc.callSchedSet(editId, daysStr, st, sp, name, mode, monthStr, startAt, endAt)'), 'schedset must send mode/month_days/start_at/end_at');
-	assert.ok(settingsSrc.includes("zrpc.callSchedAdd('', daysStr, st, sp, name, mode, monthStr, startAt, endAt)"), 'schedadd must send mode/month_days/start_at/end_at');
+	assert.ok(settingsSrc.includes("zrpc.callSchedSet(editId, daysStr, st, sp, name, mode, monthStr, startAt, endAt, '', '')"), 'schedset must send mode/month_days/start_at/end_at with pure time window');
+	assert.ok(settingsSrc.includes("zrpc.callSchedAdd('', daysStr, st, sp, name, mode, monthStr, startAt, endAt, '', '')"), 'schedadd must send mode/month_days/start_at/end_at with pure time window');
 	assert.ok(settingsSrc.includes('zwidgets.formatSchedSummary(r, zi18n.isEn())') && settingsSrc.includes('r.expired === true') && settingsSrc.includes("L('已结束', 'Expired')"), 'settings list must use summary labels and expired pill');
-	// Widgets formatting helpers + popover/tooltip monthly/once labels and expired badge.
+	// Widgets formatting helpers + tooltip monthly/once labels and expired state.
 	assert.ok(widgetsSrc.includes('function formatSchedSummary(rule, en)') && widgetsSrc.includes('function formatSchedMonthLabel(') && widgetsSrc.includes('function formatSchedWeekLabel('), 'schedule formatting helpers missing');
 	assert.ok(widgetsSrc.includes('formatSchedSummary(r, en)') && widgetsSrc.includes('formatSchedStateLabel(r, en)'), 'popover/tooltip must use shared schedule formatter/state');
-	assert.ok(widgetsSrc.includes('r.expired === true') && widgetsSrc.includes("L('已结束', 'Expired')") && widgetsSrc.includes('zora-sched-expired'), 'popover must show expired badge');
+	assert.ok(settingsSrc.includes('zora-sched-expired'), 'settings schedule list must show expired badge');
 	assert.ok(widgetsSrc.includes("r.expired === true ? L('（已结束）', ' (expired)')"), 'tooltip must indicate expired state');
 	// Actual summary formatter outputs match examples.
 	const wmod = createLuciSandbox().load('zora.widgets', ['formatSchedSummary', 'formatSchedStateLabel']);
@@ -2366,18 +2377,16 @@ check('P6.18 Overview row-level icon buttons: shared .zora-act-ico, flows/domain
 	assert.ok(overviewSrc.includes("actIcoBtn(ACT_ICO_BAN, 'is-danger-txt', Ltxt('封禁终端', 'Block device'), { 'data-ev-ban': idx })"), 'Pending block ban icon missing');
 	assert.ok(overviewSrc.includes("actIcoBtn(ACT_ICO_UNLOCK, 'is-ok-txt', Ltxt('解禁 IP ', 'Unblock IP ') + ipStr, { 'data-ev-unblock-ip': ipStr })"), 'Attack unblock unlock icon missing');
 	assert.ok(overviewSrc.includes("var a = Object.assign({ 'type': 'button', 'class': 'btn-ghost is-xs is-bare is-ico zora-act-ico'") && overviewSrc.includes("'title': label, 'aria-label': label"), 'overview icon helper must set title + aria-label');
-	// 4) Groups port delete trash icon (toggle pill preserved).
-	assert.ok(widgetsSrc.includes('var ACT_ICO_TRASH =') && widgetsSrc.includes('data-gd-pdel=') && widgetsSrc.includes("title=\"' + esc(zi18n.t('common.delete')) + '\" aria-label=\"' + esc(zi18n.t('common.delete')) + '\">' + ACT_ICO_TRASH"), 'Groups port delete trash icon missing title/aria');
-	assert.ok(widgetsSrc.includes("data-gd-ptoggle=\"' + esc(String(r.id)) + '\"") && widgetsSrc.includes("micro-pill is-xs' + (r.enabled ? ' is-live' : '')"), 'Groups port enable/disable toggle pill must stay intact');
-	assert.ok(widgetsSrc.includes('ACT_ICO_TRASH +') && widgetsSrc.includes('data-gd-pdel='), 'Groups port delete icon must replace text button');
+	// 4) Policy port rule chip removal moved into Settings -> Guard -> Curfew Rules -> Policies.
+	assert.ok(widgetsSrc.includes('zora-gd-mem-search') && widgetsSrc.includes('zora-gd-open-rules'), 'Slim member drawer must provide search and jump to Curfew Rules');
 	// 5) AutoDirect dry-run toolbar refresh/chevron icons + preserved handlers.
 	assert.ok(widgetsSrc.includes('var ACT_ICO_REFRESH =') && widgetsSrc.includes('var ACT_ICO_CHEV_UP =') && widgetsSrc.includes('var ACT_ICO_CHEV_DOWN ='), 'AutoDirect dry-run icons missing');
 	assert.ok(widgetsSrc.includes("data-ad-dry-refresh=\"1\" title=\"' + esc(en ? 'Refresh preview result' : '刷新模拟检测结果') + '\" aria-label=\"' + esc(en ? 'Refresh preview result' : '刷新模拟检测结果') + '\">' + ACT_ICO_REFRESH"), 'AutoDirect refresh icon/title/aria missing');
 	assert.ok(widgetsSrc.includes("data-ad-dry-close=\"1\" title=\"' + esc(en ? 'Hide preview result' : '收起模拟检测结果') + '\" aria-label=\"' + esc(en ? 'Hide preview result' : '收起模拟检测结果') + '\">' + ACT_ICO_CHEV_UP"), 'AutoDirect hide chevron-up icon missing');
 	assert.ok(widgetsSrc.includes("data-ad-dry-open=\"1\" title=\"' + esc(en ? 'Show preview result' : '展开模拟检测结果') + '\" aria-label=\"' + esc(en ? 'Show preview result' : '展开模拟检测结果') + '\">' + ACT_ICO_CHEV_DOWN"), 'AutoDirect show chevron-down icon missing');
 	assert.ok(widgetsSrc.includes("box.querySelector('[data-ad-dry-open]')") && widgetsSrc.includes("box.querySelector('[data-ad-dry-close]')") && widgetsSrc.includes("box.querySelector('[data-ad-dry-refresh]')"), 'AutoDirect dry-run callbacks must remain');
-	// Preserve Curfew text buttons and AutoDirect row text actions (not part of icon conversion).
-	assert.ok(widgetsSrc.includes('zora-gc-perm-btn') && widgetsSrc.includes('zora-gc-rel-btn') && widgetsSrc.includes('zora-gc-sched-btn'), 'Curfew row text buttons must remain');
+	// Preserve Curfew text button and AutoDirect row text actions (not part of icon conversion).
+	assert.ok(widgetsSrc.includes('zora-gc-sched-btn'), 'Curfew row Control ▾ button must remain');
 	assert.ok(widgetsSrc.includes("(en ? 'Direct Test' : '直连测试')") && widgetsSrc.includes("(en ? 'Add Direct' : '加入直连')") && widgetsSrc.includes("(en ? 'Keep Proxy' : '保持代理')"), 'AutoDirect row text buttons must remain');
 });
 
@@ -2420,9 +2429,8 @@ check('P6.21 Batch 1 UX acceptance: mobile icon targets, confirms, Topology sect
 
 	// #1/#2 Lightweight confirm guards (Zora confirm helper if present, else window.confirm).
 	assert.ok(widgetsSrc.includes('function confirmDestructive(opts)') && widgetsSrc.includes('window.ZoraShell.confirm') && widgetsSrc.includes('window.confirm'), 'confirm helper must use ZoraShell.confirm with window.confirm fallback');
-	assert.ok((widgetsSrc.match(/confirmDestructive\(\{/g) || []).length >= 3, 'Block IP, Port Delete and Curfew Forever must each use confirm guard');
+	assert.ok((widgetsSrc.match(/confirmDestructive\(\{/g) || []).length >= 2, 'Block IP and Curfew Forever must each use confirm guard');
 	assert.ok(widgetsSrc.includes("L('确认封禁目标 IP', 'Confirm IP Block')") && widgetsSrc.includes('Block destination IP ') && widgetsSrc.includes("L('封禁 IP', 'Block IP')"), 'Flows Block IP confirm copy missing');
-	assert.ok(widgetsSrc.includes("L('确认删除端口规则', 'Confirm Delete Port Rule')") && widgetsSrc.includes("L('删除规则', 'Delete Rule')"), 'Groups port-rule delete confirm copy missing');
 	assert.ok(widgetsSrc.includes("L('确认永久断网', 'Confirm Permanent Block')") && widgetsSrc.includes('需要手动解除才会恢复') && widgetsSrc.includes('You must release manually to restore') && widgetsSrc.includes("if (String(minsStr) === '0')"), 'Curfew Forever confirm copy/guard missing');
 	assert.ok(widgetsSrc.includes('runCurfew') && widgetsSrc.includes('if (ok) runCurfew();'), 'Curfew must only invoke callCurfew after confirmation');
 
@@ -3617,7 +3625,7 @@ check('P6.31 Polling-interval label honesty for Gateway slowPollSec & Domains dn
 		widgetsSrc.includes('function getDnsPollSecSafe()') &&
 		widgetsSrc.includes('zrpc.getDnsPollSec') &&
 		widgetsSrc.includes("var dnsSec = getDnsPollSecSafe();") &&
-		/var panelSig = \[\s*lang,\s*curRange,\s*selfHitsView,\s*this\.dnsFrozen \? 1 : 0,\s*dnsSec,/.test(widgetsSrc) &&
+		/var metaSig = \[\s*lang,\s*this\.dnsFrozen \? 1 : 0,\s*dnsSec,/.test(widgetsSrc) &&
 		widgetsSrc.includes("('live ' + dnsSec + 's')") &&
 		widgetsSrc.includes("('实时 ' + dnsSec + 's')") &&
 		widgetsSrc.includes("(en ? 'manual' : '手动')"),
@@ -4560,7 +4568,7 @@ check('P6.37 Frontend v4 wiring: lazy modules broker UI, doctor/VACUUM backup ho
 		assert.ok(modulesSrc.includes('zrpc.' + fn), `settings/modules.js must call zrpc.${fn}`);
 	}
 	assert.ok(!modulesSrc.includes('data-mod-ui') && !modulesSrc.includes('打开界面') && !modulesSrc.includes('<iframe'), 'settings/modules.js must only expose configuration panels, not an Open UI iframe viewer');
-	for (const needle of ['已安装模块', 'Installed Modules', '模块目录（可下载）', 'Module Catalog', '本地', '远程', 'catalog', 'set_catalog_url', 'upgrade', 'rollback', 'uninstall', 'purge_data']) {
+	for (const needle of ['已安装', 'Installed', '模块商店', 'Module Store', '本地', '远程', 'catalog', 'set_catalog_url', 'upgrade', 'rollback', 'uninstall', 'purge_data']) {
 		assert.ok(modulesSrc.includes(needle), `settings/modules.js missing two-zone module manager hook: ${needle}`);
 	}
 	assert.ok(modulesSrc.includes('zora-ad-set-card') && modulesSrc.includes('zora-ext-mod-set-card') && modulesSrc.includes('BUILTIN_CONFIG_MODULES') && modulesSrc.includes('validUiModule'), 'AutoDirect builtin and dynamic ui_module loader must be wired');
@@ -4985,7 +4993,7 @@ await checkAsync('P6.39 Modules UI: top compact catalog strip, right config draw
 	for (const cls of ['.zora-mod-card', '.zora-mod-perms-fold', '.zora-mod-cat-grid', '.zora-cat-src-panel', '.zora-mod-drawer', '.zora-mod-drawer-backdrop', '.zora-mod-skel', '.zora-mod-ver-modal']) {
 		assert.ok(cssSrc.includes(cls), `cascade.css must style ${cls}`);
 	}
-	assert.ok(/\.zora-mod-drawer\.is-open\s*\{[^}]*transform:\s*translateX\(0\)[^}]*320ms cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/.test(cssSrc), 'config drawer must animate with 320ms cubic-bezier(0.22, 1, 0.36, 1) translateX(0)');
+	assert.ok(/\.zora-mod-drawer\.is-open\s*\{[^}]*transform:\s*translateX\(0\)[^}]*340ms cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/.test(cssSrc), 'config drawer must animate with 340ms cubic-bezier(0.22, 1, 0.36, 1) translateX(0)');
 	assert.ok(modulesSrc.includes("addEventListener('pointerenter'") && modulesSrc.includes('renderModSkelHtml()'), 'modules.js must preload ui_module on pointerenter and render 3-bar skeleton shimmer');
 
 	const sb = createLuciSandbox();
@@ -5124,7 +5132,7 @@ await checkAsync('P6.39 Modules UI: top compact catalog strip, right config draw
 	ctrl.paintModules();
 	const paintedHtml = ctrl.bodyEl.innerHTML;
 	const catIdx = paintedHtml.indexOf('id="zora-mod-catalog-card"');
-	const instHeadIdx = Math.max(paintedHtml.indexOf('已安装模块'), paintedHtml.indexOf('Installed Modules'));
+	const instHeadIdx = Math.max(paintedHtml.indexOf('已安装'), paintedHtml.indexOf('Installed'));
 	const drawerIdx = paintedHtml.indexOf('id="zora-mod-cfg-drawer"');
 	const adSlotIdx = paintedHtml.indexOf('id="zora-ad-set-card"');
 	const extSlotIdx = paintedHtml.indexOf('id="zora-ext-mod-set-card"');
@@ -5593,8 +5601,8 @@ check('P6.44 Trend Drawer pure helpers, close/cal/race/filter contracts, and CSS
 	);
 
 	const uiModCalls = modulesSrc.match(/\bmoduleUiModule\([A-Za-z0-9_$]+\)/g) || [];
-	// 1 definition + 5 call sites = 6 matches
-	assert.equal(uiModCalls.length, 6, 'modules.js must define moduleUiModule and use it across all 5 sites');
+	// 1 definition + call sites >= 6 matches
+	assert.ok(uiModCalls.length >= 6, 'modules.js must define moduleUiModule and use it across all call sites');
 	assert.ok(
 		modulesSrc.includes("querySelector('details.zora-cat-legacy-details')") &&
 		modulesSrc.includes("findCatEl(ctrl, 'zora-cat-url')") &&
@@ -5673,14 +5681,14 @@ check('P6.47 QoS card/banner scoping, App Signatures & IP Blocklist Feeds jumps,
 	const guardSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/guard.js'), 'utf8');
 	const cssSrc = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
 
-	// 1. QoS tab renders App Signatures ABOVE QoSmate dep banner, and QoSmate banner ABOVE Game UDP / DSCP Rules
+	// 1. QoS tab renders App Signatures ABOVE QoSmate dep banner, and QoSmate banner ABOVE merged Custom DSCP Rules
 	const gridIdx = qosSrc.indexOf("this.bodyEl.innerHTML = '<div class=\"zora-settings-grid\">'");
 	assert.ok(gridIdx > 0, 'qos.js settings grid missing');
 	const gridSlice = qosSrc.slice(gridIdx, gridIdx + 1800);
 	const sigIdx = gridSlice.indexOf("id: 'zora-sig-mgr-card'");
 	const depIdx = gridSlice.indexOf('(qosDepHtml ?');
-	const gameIdx = gridSlice.indexOf("L('游戏优先', 'Game UDP')");
-	assert.ok(sigIdx > 0 && depIdx > sigIdx && gameIdx > depIdx, 'QoS layout must place App Signatures above QoSmate dep banner and banner above Game UDP');
+	const gameIdx = gridSlice.indexOf("L('自定义 DSCP 规则', 'Custom DSCP Rules')");
+	assert.ok(sigIdx > 0 && depIdx > sigIdx && gameIdx > depIdx, 'QoS layout must place App Signatures above QoSmate dep banner and banner above Custom DSCP Rules');
 	assert.ok(
 		qosSrc.includes("id: 'zora-sig-goto-feeds'") &&
 		qosSrc.includes("'data-sig-goto-feeds': '1'") &&
@@ -5914,54 +5922,491 @@ check('P6.51 Curfew v2 fine-grained controls: RPC declarations, Guard settings g
 	assert.ok(schedMenuStart > 0 && schedMenuEnd > schedMenuStart, 'widgets.js must define openGroupSchedMenu before openGroupDrawer');
 	const schedMenuSrc = widgetsSrc.slice(schedMenuStart, schedMenuEnd);
 	assert.ok(
-		schedMenuSrc.includes("zi18n.t('gc.pop_1h')") &&
-		schedMenuSrc.includes("zi18n.t('gc.pop_until_8')") &&
+		schedMenuSrc.includes("zi18n.t('gc.rule_add_hdr')") &&
+		schedMenuSrc.includes("zi18n.t('gc.rule_when_always')") &&
+		schedMenuSrc.includes("zi18n.t('gc.rule_when_1h')") &&
+		schedMenuSrc.includes("zi18n.t('gc.rule_when_8am')") &&
 		schedMenuSrc.includes("zi18n.t('gc.pop_snooze_30')") &&
 		schedMenuSrc.includes("zi18n.t('gc.pop_resume_now')") &&
+		schedMenuSrc.includes('zrpc.callGroupRuleAdd') &&
+		schedMenuSrc.includes('zrpc.callGroupRuleDel') &&
 		!widgetsSrc.includes('gc.pop_30m') &&
 		!widgetsSrc.includes('gc.pop_2h') &&
 		!widgetsSrc.includes('gc.pop_snooze_60'),
-		'openGroupSchedMenu must offer gc.pop_1h, gc.pop_until_8, gc.pop_snooze_30, gc.pop_resume_now and exclude removed pop_30m/pop_2h/pop_snooze_60'
+		'openGroupSchedMenu must offer unified Policy × Time builder, always/1h/8am, snooze/resume, and exclude removed pop_30m/pop_2h/pop_snooze_60'
 	);
 
 	// 4) #zora-group-drawer renders 4 presets, honest .zora-gd-boundary box, allow_dests, soft_limit, blocked_apps, auto_enroll_unknown, custom port range/direction form, and router_admin preset
 	const drawerStart = widgetsSrc.indexOf("id: 'zora-group-drawer'");
 	assert.ok(drawerStart > 0, 'widgets.js must render #zora-group-drawer');
 	const drawerSrc = widgetsSrc.slice(drawerStart);
+	// Slim member drawer: name + auto-enroll + searchable members + bound rules summary
+	for (const tok of ['id="zora-gd-name"', 'id="zora-gd-auto-enroll"', 'auto_enroll_unknown:', 'id="zora-gd-mem-search"', 'id="zora-gd-open-rules"']) {
+		assert.ok(drawerSrc.includes(tok), `#zora-group-drawer missing expected slim control/wiring: ${tok}`);
+	}
+	// Policies & 4 presets now live in Settings -> Guard -> Curfew Rules -> Policies
+	const guardSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/guard.js'), 'utf8');
 	for (const preset of ['kids', 'iot', 'guest', 'isolate']) {
-		assert.ok(drawerSrc.includes(`data-gd-scenario="${preset}"`), `#zora-group-drawer missing scenario preset: ${preset}`);
+		assert.ok(guardSrc.includes(`data-pol-preset="${preset}"`), `guard.js missing policy preset: ${preset}`);
 	}
-	assert.ok(
-		drawerSrc.includes('class="zora-gd-boundary"') &&
-		drawerSrc.includes("zi18n.t('gc.boundary_title')") &&
-		drawerSrc.includes("zi18n.t('gc.boundary_ok')") &&
-		drawerSrc.includes("zi18n.t('gc.boundary_limit')"),
-		'#zora-group-drawer must render .zora-gd-boundary honest flat-LAN boundary box'
-	);
-	for (const tok of [
-		'id="zora-gd-allow-dests"',
-		'allow_dests:',
-		'id="zora-gd-limit-mode"',
-		'soft_limit:',
-		'id="zora-gd-app-mode"',
-		'blocked_apps:',
-		'id="zora-gd-auto-enroll"',
-		'auto_enroll_unknown:',
-		'id="zora-gd-port-form"',
-		'id="zora-gd-p-port"',
-		'id="zora-gd-p-dir"',
-		'id="zora-gd-p-add"',
-		"name: 'router_admin'",
-		'data-gd-preset="router_admin"'
-	]) {
-		assert.ok(drawerSrc.includes(tok), `#zora-group-drawer missing expected control/wiring: ${tok}`);
+	for (const tok of ['id="zora-g-cr-tabs"', 'id="zora-g-pol-save"', 'id="zora-g-pol-ports"', 'callPolicyAdd', 'callPolicySet', 'callPolicyDel']) {
+		assert.ok(guardSrc.includes(tok), `guard.js missing Curfew Rules control/wiring: ${tok}`);
 	}
+	assert.ok(rpcSrc.includes("callGroupRuleAdd: ['groupruleadd', 'group_id,policy_id,when,schedule_id,minutes', 1]") && rpcSrc.includes("callGroupRuleDel: ['groupruledel', 'group_id,rule_id', 1]"), 'rpc.js must expose callGroupRuleAdd/callGroupRuleDel');
 
-	// 5) ACLs in zora-core.json and luci-theme-zora.json both grant write access to curfewsnooze
+	// 5) ACLs in zora-core.json and luci-theme-zora.json grant curfewsnooze + curfew policy CRUD
+	const coreReads = (((coreAcl || {})['zora-core'] || {}).read || {}).ubus?.['zora.core'] || [];
+	const themeReads = (((themeAcl || {})['luci-theme-zora'] || {}).read || {}).ubus?.['zora.core'] || [];
 	const coreWrites = (((coreAcl || {})['zora-core'] || {}).write || {}).ubus?.['zora.core'] || [];
 	const themeWrites = (((themeAcl || {})['luci-theme-zora'] || {}).write || {}).ubus?.['zora.core'] || [];
-	assert.ok(coreWrites.includes('curfewsnooze'), 'zora-core.json write ubus zora.core ACL must include curfewsnooze');
-	assert.ok(themeWrites.includes('curfewsnooze'), 'luci-theme-zora.json write ubus zora.core ACL must include curfewsnooze');
+	assert.ok(coreReads.includes('policylist') && themeReads.includes('policylist'), 'ACLs must include policylist read');
+	for (const m of ['curfewsnooze', 'policyadd', 'policyset', 'policydel']) {
+		assert.ok(coreWrites.includes(m), `zora-core.json write ACL must include ${m}`);
+		assert.ok(themeWrites.includes(m), `luci-theme-zora.json write ACL must include ${m}`);
+	}
+});
+
+await checkAsync('P6.52 Declarative ui_schema v1 SDUI renderer, zero-hardcoding dynamic Bento widgets, and Module Store polish', async () => {
+	const sduiPath = path.join(RESOURCES_DIR, 'zora/module_sdui.js');
+	assert.ok(fs.existsSync(sduiPath), 'zora/module_sdui.js must exist');
+	const sduiSrc = fs.readFileSync(sduiPath, 'utf8');
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	const widgetsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/widgets.js'), 'utf8');
+	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
+	const bentoSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/overview/bento.js'), 'utf8');
+	const modulesSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/modules.js'), 'utf8');
+
+	// 1) Zero hardcoded game_radar across host UI
+	assert.ok(!rpcSrc.includes('game_radar'), 'rpc.js must not hardcode game_radar');
+	assert.ok(!widgetsSrc.includes('game_radar') && !widgetsSrc.includes('zora.game.radar'), 'widgets.js must not hardcode game_radar');
+	assert.ok(!i18nSrc.includes('card.game_radar'), 'i18n.js must not hardcode card.game_radar');
+	assert.ok(!modulesSrc.includes('game_radar') && !modulesSrc.includes('zora.game.radar'), 'settings/modules.js must not hardcode game_radar');
+	assert.ok(bentoSrc.includes('syncDynamicWidgets: function('), 'overview/bento.js must implement syncDynamicWidgets');
+	assert.ok(modulesSrc.includes('模块商店') && modulesSrc.includes('Module Store') && modulesSrc.includes('软件源管理') && modulesSrc.includes('Manage Sources'), 'settings/modules.js must use Module Store / Sources naming');
+	assert.ok(!modulesSrc.includes('模块目录') && !modulesSrc.includes('浏览目录') && !modulesSrc.includes('刷新目录') && !modulesSrc.includes('目录源管理'), 'settings/modules.js must not keep awkward 目录 store copy');
+
+	// 2) SDUI pure-JSON renderer XSS safety + all block types + status_pill + pickText
+	const sb = createLuciSandbox();
+	const sdui = sb.load('zora.module_sdui');
+	const rpcMod = sb.load('zora.rpc');
+	assert.equal(sdui.pickText('Plain'), 'Plain');
+	assert.equal(sdui.pickText({ zh: '游戏', en: 'Gaming' }), '游戏');
+
+	const sampleSchema = {
+		schema_version: 1,
+		module_id: 'zora.demo.sdui',
+		poll_sec: 5,
+		card: {
+			widget_id: 'demo_sdui',
+			title: { zh: '示例卡片', en: 'Demo Card' },
+			badge: 'L2 · SDUI',
+			desc: { zh: '纯 JSON 卡片', en: 'Pure JSON card' },
+			default_w: 4,
+			default_h: 2,
+			status_pill: { text: '<script>alert(1)</script>', tone: 'ok' },
+			blocks: [
+				{ type: 'kpi', items: [{ value: '3', label: { zh: '活跃', en: 'Active' }, sub: 'UDP', tone: 'accent' }] },
+				{ type: 'kv', rows: [{ key: 'Engine', value: '<b>v1</b>', mono: true }] },
+				{ type: 'list', title: 'Matches', empty: 'None', items: [{ title: '192.168.1.99', meta: '10ms', inspect_ip: '192.168.1.99', badges: [{ text: 'EF', tone: 'ok' }, { text: 'Tokyo <img onerror=1>', geo_cc: 'JP', tone: 'accent' }] }, { title: '192.168.1.100', meta: '12ms', geo_cc: 'SG', geo_label: 'Singapore' }] },
+				{ type: 'badge', items: [{ text: 'Safe', tone: 'warn', geo_cc: '<script>' }] },
+				{ type: 'empty', text: 'Idle' }
+			]
+		},
+		config: {
+			write_action: 'config_set',
+			fields: [
+				{ key: 'enabled', type: 'bool', label: 'Enable', value: true },
+				{ key: 'mode', type: 'select', label: 'Mode', value: 'auto', options: [{ value: 'auto', label: 'Auto' }] },
+				{ key: 'limit', type: 'number', label: 'Limit', value: 10, min: 1, max: 100 },
+				{ key: 'allow_ips', type: 'list_ip', label: 'IPs', value: ['192.168.1.10'] }
+			],
+			sections: [
+				{ title: 'Learned', empty: 'Empty', header_action: { label: 'Clear', action: 'clear_all', confirm: true, tone: 'danger' }, items: [{ title: '1.2.3.4', meta: '5 hits', actions: [{ label: 'Del', action: 'del_one', params: { ip: '1.2.3.4' }, tone: 'danger' }] }] }
+			]
+		}
+	};
+	const bodyEl = makeFakeElement('div'), pillEl = makeFakeElement('span');
+	sdui.renderCard(sampleSchema, bodyEl, pillEl, { openInspector: () => {} });
+	assert.equal(pillEl.className, 'badge-pill is-ok');
+	assert.equal(pillEl.textContent, '<script>alert(1)</script>');
+	assert.ok(!bodyEl.innerHTML.includes('<b>v1</b>') && bodyEl.innerHTML.includes('&lt;b&gt;v1&lt;/b&gt;'), 'SDUI renderer must strictly escape all HTML from JSON');
+	assert.ok(bodyEl.innerHTML.includes('data-sdui-inspect-ip="192.168.1.99"'), 'SDUI list block must expose clickable inspect_ip');
+	assert.ok(bodyEl.innerHTML.includes('zora-flag-svg') && bodyEl.innerHTML.includes('Tokyo &lt;img onerror=1&gt;') && !bodyEl.innerHTML.includes('<img onerror=1>'), 'SDUI geo_cc badge must render inline SVG flag and escape region text');
+	assert.ok(bodyEl.innerHTML.includes('Singapore') && !bodyEl.innerHTML.includes('<script>'), 'SDUI item.geo_cc must render flag safely and reject non-ISO geo_cc');
+
+	// 3) Dynamic widget registration in rpc.js is idempotent and preserves layout invariants
+	const baseLen = rpcMod.getWidgetCatalog().length;
+	const reg1 = rpcMod.registerDynamicWidget({ id: 'demo_sdui', title: { zh: '示例', en: 'Demo' }, badge: 'L2', desc: { zh: '说明', en: 'Desc' }, defW: 4, defH: 2, defVisible: true, extModId: 'zora.demo.sdui' });
+	assert.equal(reg1.id, 'demo_sdui');
+	assert.equal(reg1.title, '示例');
+	assert.equal(rpcMod.getWidgetCatalog().length, baseLen + 1);
+	rpcMod.registerDynamicWidget({ id: 'demo_sdui', title: { zh: '示例2', en: 'Demo2' }, badge: 'L2', desc: 'Updated', defW: 6, defH: 2, defVisible: true, extModId: 'zora.demo.sdui' });
+	assert.equal(rpcMod.getWidgetCatalog().length, baseLen + 1, 'registerDynamicWidget must be idempotent by id');
+	assert.equal(rpcMod.getWidgetMeta('demo_sdui').title, '示例2');
+	assert.equal(rpcMod.getWidgetMeta('demo_sdui').defW, 6);
+
+	// 4) settings/modules.js exposes Configure for pure ui_schema modules even when ui_module is null
+	const modTab = sb.load('zora.settings.modules', ['buildModuleCard']);
+	const sduiCardHtml = modTab.locals.buildModuleCard({ id: 'zora.demo.sdui', kind: 'l2', scope: 'local', source: 'installed', enabled: true, verified: false, ui_module: null, read_actions: ['status', 'ui_schema'], write_actions: ['config_set'] }, 0, {});
+	assert.ok(sduiCardHtml.includes('data-mod-config="zora.demo.sdui"'), 'pure ui_schema module without ui_module must show Configure button');
+});
+
+await checkAsync('P6.53 Module update/install refresh awareness: header.ut zora_build modules/*.js, ZoraShell.promptUiRefresh dedup, and SDUI hot-sync', async () => {
+	const headerSrc = fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/ucode/template/themes/zora/header.ut'), 'utf8');
+	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
+
+	// 1) header.ut scans all core Zora JS/CSS assets & directories into max_mt / zora_build
+	assert.ok(
+		headerSrc.includes("fs.lsdir(mod_dir)") &&
+		headerSrc.includes("'/www/luci-static/resources/view/zora/overview.js'") &&
+		headerSrc.includes("'/www/luci-static/resources/zora'") &&
+		headerSrc.includes("'/www/luci-static/resources/zora/overview'") &&
+		headerSrc.includes("'/www/luci-static/resources/zora/settings'") &&
+		headerSrc.includes("'/www/luci-static/resources/zora/modules'") &&
+		headerSrc.includes("match(f, /\\.js$/)") &&
+		headerSrc.includes("if (mmt > max_mt) max_mt = mmt;"),
+		'header.ut must include all core Zora JS/CSS files and directories in zora_build max_mt'
+	);
+
+	// 2) menu-zora.js exposes promptUiRefresh, deduplicates sticky ui-reload toast, watches data-zora-build + focus + core probes, and revalidates all loaded /luci-static/ modules in hardReload
+	assert.ok(
+		menuSrc.includes('promptUiRefresh: function(msg, opts)') &&
+		menuSrc.includes('data-toast-tag="ui-reload"') &&
+		menuSrc.includes("getAttribute('data-zora-build')") &&
+		menuSrc.includes('data-zora-build="([^"]+)"') &&
+		menuSrc.includes("'/luci-static/resources/zora/widgets.js'") &&
+		menuSrc.includes("'/luci-static/resources/view/zora/overview.js'") &&
+		menuSrc.includes("window.addEventListener('focus'") &&
+		menuSrc.includes("s.indexOf('/luci-static/') !== 0") &&
+		menuSrc.includes('setTimeout(finish, 2500)'),
+		'menu-zora.js must expose promptUiRefresh, probe core assets on focus/visibility, and revalidate all loaded /luci-static/ assets on hardReload'
+	);
+
+	// 3) Behavioral test on settings/modules.js
+	let modListState = [
+		{ id: 'zora.ui.mod', name: 'UI Mod', kind: 'l2', scope: 'remote', source: 'installed', version: '1.0.0', has_prev: true, enabled: true, verified: true, ui_module: 'zora.modules.demo_ui', read_actions: ['status'] },
+		{ id: 'zora.sdui.mod', name: 'SDUI Mod', kind: 'l2', scope: 'local', source: 'installed', version: '1.0.0', enabled: true, verified: true, ui_module: null, read_actions: ['status', 'ui_schema'] }
+	];
+	let discoverForceCalls = 0;
+	const refreshPrompts = [];
+	const toasts = [];
+	const sb = createLuciSandbox({
+		rpcHandlers: {
+			module_list: () => ({ success: true, modules: modListState.map((m) => Object.assign({}, m)) }),
+			module_status: () => ({ success: true, enabled: true, state: 'running' }),
+			module_manage: () => ({ success: true })
+		}
+	});
+	sb.ctx.window.ZoraShell = {
+		showToast: (msg, tone, opts) => { toasts.push({ msg: String(msg || ''), tone, opts }); },
+		confirm: () => Promise.resolve(true),
+		promptUiRefresh: (msg, opts) => { refreshPrompts.push({ msg: String(msg || ''), opts: opts || {} }); return true; }
+	};
+	const modProto = sb.load('zora.settings.modules');
+	const ctrl = Object.create(modProto);
+	ctrl.section = 'modules';
+	ctrl.bodyEl = makeFakeElement('div');
+	ctrl.ov = { zwidgets: { discoverExternalModules: (force) => { if (force === true) discoverForceCalls++; return Promise.resolve([]); } } };
+
+	// Initial snapshot should NOT trigger newly-added prompts or extra discover calls
+	await ctrl.renderModules(true);
+	assert.equal(discoverForceCalls, 0, 'initial renderModules snapshot must not fire newly-added sync');
+	assert.equal(refreshPrompts.length, 0, 'initial renderModules snapshot must not fire refresh prompt');
+
+	// Upgrade of a ui_module module triggers promptUiRefresh + discoverExternalModules(true)
+	ctrl.catalogData = {
+		status: 'idle',
+		verified: true,
+		modules: [{ id: 'zora.ui.mod', name: 'UI Mod', version: '1.1.0', verified: true, ui_module: 'zora.modules.demo_ui' }]
+	};
+	modListState[0].version = '1.1.0';
+	await ctrl.handleCatalogInstall('upgrade', 'zora.ui.mod');
+	assert.equal(discoverForceCalls, 1, 'upgrade must call discoverExternalModules(true)');
+	assert.equal(refreshPrompts.length, 1, 'upgrade of ui_module must call ZoraShell.promptUiRefresh');
+	assert.ok(refreshPrompts[0].msg.includes('UI Mod') && refreshPrompts[0].opts.uiModule === 'zora.modules.demo_ui', 'promptUiRefresh must carry module name and uiModule');
+
+	// Rollback of a ui_module module triggers promptUiRefresh + discoverExternalModules(true)
+	modListState[0].version = '1.0.0';
+	await ctrl.handleModuleAction('rollback', 'zora.ui.mod');
+	assert.equal(discoverForceCalls, 2, 'rollback must call discoverExternalModules(true)');
+	assert.equal(refreshPrompts.length, 2, 'rollback of ui_module must call ZoraShell.promptUiRefresh');
+
+	// Disable/reload/enable/uninstall on pure ui_schema module triggers discoverExternalModules(true) without refresh nag
+	await ctrl.handleModuleAction('reload', 'zora.sdui.mod');
+	await ctrl.handleModuleAction('disable', 'zora.sdui.mod');
+	await ctrl.handleModuleAction('enable', 'zora.sdui.mod');
+	assert.equal(discoverForceCalls, 5, 'reload/disable/enable must each call discoverExternalModules(true)');
+	assert.equal(refreshPrompts.length, 2, 'reload/disable/enable must not fire sticky refresh prompt');
+
+	// Out-of-band newly added pure ui_schema module detected on refresh -> discoverExternalModules(true) + clean toast (no sticky refresh)
+	const toastBefore = toasts.length;
+	modListState.push({ id: 'zora.ssh.sdui', name: 'SSH SDUI', kind: 'l2', scope: 'local', source: 'installed', version: '0.1.0', enabled: true, verified: true, ui_module: null, read_actions: ['ui_schema'] });
+	await ctrl.renderModules(true);
+	assert.equal(discoverForceCalls, 6, 'newly detected pure ui_schema module must trigger discoverExternalModules(true)');
+	assert.equal(refreshPrompts.length, 2, 'newly detected pure ui_schema module must not trigger sticky refresh prompt');
+	assert.ok(toasts.slice(toastBefore).some((t) => t.msg.includes('SSH SDUI')), 'newly detected pure ui_schema module must show clean hot-mount toast');
+
+	// Out-of-band newly added ui_module detected on refresh -> discoverExternalModules(true) + sticky refresh prompt
+	modListState.push({ id: 'zora.ssh.ui', name: 'SSH UI', kind: 'l2', scope: 'remote', source: 'installed', version: '0.2.0', enabled: true, verified: true, ui_module: 'zora.modules.ssh_ui', read_actions: ['status'] });
+	await ctrl.renderModules(true);
+	assert.equal(discoverForceCalls, 7, 'newly detected ui_module must trigger discoverExternalModules(true)');
+	assert.equal(refreshPrompts.length, 3, 'newly detected ui_module must trigger sticky refresh prompt');
+	assert.ok(refreshPrompts[2].msg.includes('SSH UI'), 'newly detected ui_module refresh prompt must include module name');
+});
+
+check('P6.54 Apps card bytes/mins dual-metric toggle, duration sorting, and backend/demo mins parity', () => {
+	const ovSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
+	const demoSrc = fs.readFileSync(path.join(REPO_ROOT, 'demo/mock-data.js'), 'utf8');
+	const appidRs = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/rpc_appid.rs'), 'utf8');
+
+	assert.ok(
+		i18nSrc.includes("'apps.metric_bytes'") &&
+		i18nSrc.includes("'apps.metric_mins'") &&
+		i18nSrc.includes("'apps.metric_mins_tip'"),
+		'i18n.js must define apps.metric_bytes, apps.metric_mins, and apps.metric_mins_tip'
+	);
+	assert.ok(
+		ovSrc.includes("appsMetric: savedAppsMetric") &&
+		ovSrc.includes("'data-app-metric': o.k") &&
+		ovSrc.includes("localStorage.setItem('zora_apps_metric', o.k)") &&
+		ovSrc.includes("self._inspAppsMetric = self.appsMetric || 'bytes'") &&
+		ovSrc.includes("(Number(b.mins || 0) - Number(a.mins || 0)) || (Number(b.bytes || 0) - Number(a.bytes || 0))"),
+		'overview.js Apps card must persist bytes/mins toggle, sort by mins desc, and sync _inspAppsMetric'
+	);
+	assert.ok(
+		appidRs.includes('out.insert("total_mins".to_string(), Value::from(total_m));') &&
+		appidRs.includes('obj.insert("mins".to_string(), Value::from(r.mins));') &&
+		appidRs.includes('dev_obj.insert("mins".to_string(), Value::from(rm));'),
+		'rpc_appid.rs rpc_appstats must emit conserved total_mins, apps[].mins, and dev[].mins'
+	);
+	assert.ok(
+		demoSrc.includes('total_mins: totalM') && demoSrc.includes('slot.mins += dm'),
+		'demo/mock-data.js appstats must populate total_mins and per-device mins'
+	);
+});
+
+check('P6.55 App Groups & Quota RPCs/ACLs: QoS App Groups card, Guard quota removal & backend hooks', () => {
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	const guardSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/guard.js'), 'utf8');
+	const qosSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/qos.js'), 'utf8');
+	const notifySrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/notify.js'), 'utf8');
+	const cssSrc = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	const mockSrc = fs.readFileSync(path.join(REPO_ROOT, 'demo/mock-data.js'), 'utf8');
+	const coreAcl = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'root/usr/share/rpcd/acl.d/zora-core.json'), 'utf8'));
+	const themeAcl = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/root/usr/share/rpcd/acl.d/luci-theme-zora.json'), 'utf8'));
+	const rustSrc = fs.readFileSync(path.join(REPO_ROOT, 'zorad/crates/zora-core/src/app_quotas.rs'), 'utf8');
+
+	for (const m of ['callAppQuotaList', 'callAppGroupSet', 'callAppGroupDel', 'callAppQuotaSet', 'callAppQuotaDel', 'callAppQuotaBonus']) {
+		assert.ok(rpcSrc.includes(m), `rpc.js missing ${m}`);
+		assert.equal(typeof zrpc[m], 'function', `zrpc.${m} must be exported`);
+	}
+	for (const acl of [coreAcl['zora-core'], themeAcl['luci-theme-zora']]) {
+		assert.ok(acl.read.ubus['zora.core'].includes('appquotalist'), 'ACL read missing appquotalist');
+		for (const w of ['appgroupset', 'appgroupdel', 'appquotaset', 'appquotadel', 'appquotabonus']) {
+			assert.ok(acl.write.ubus['zora.core'].includes(w), `ACL write missing ${w}`);
+		}
+	}
+	assert.ok(!guardSrc.includes('zora-guard-quota-card') && !guardSrc.includes('zora-g-aq-'), 'guard.js must remove complex #zora-guard-quota-card UI');
+	assert.ok(guardSrc.includes('callAppQuotaList'), 'guard.js must still fetch callAppQuotaList for Curfew App Blocking groups');
+	for (const token of [
+		'zora-qos-appgroups-card', 'zora-q-ag-presets', 'zora-q-ag-new-btn', 'zora-q-ag-editor',
+		'zora-q-ag-name', 'zora-q-ag-chips', 'zora-q-ag-search', 'zora-q-ag-pool',
+		'zora-q-ag-save', 'zora-q-ag-cancel', 'zora-q-ag-list',
+		'callAppQuotaList', 'callAppGroupSet', 'callAppGroupDel'
+	]) {
+		assert.ok(qosSrc.includes(token), `qos.js missing App Groups UI token: ${token}`);
+	}
+	assert.ok(notifySrc.includes('app_quota:'), 'notify.js must expose app_quota notification event');
+	assert.ok(cssSrc.includes('.zora-ag-split') && cssSrc.includes('.zora-app-combo-menu'), 'cascade.css missing .zora-ag-split / .zora-app-combo-menu styles');
+	assert.ok(mockSrc.includes("case 'appgroupset':") && mockSrc.includes("case 'appquotabonus':"), 'demo/mock-data.js missing app quota mocks');
+	assert.ok(rustSrc.includes('evaluate_app_quotas_on_tick') && rustSrc.includes('active_quota_enforcement') && rustSrc.includes('rpc_appgroupset'), 'app_quotas.rs missing core evaluator hooks');
+});
+
+check('P6.56 Slim sqlite_only Storage UI collapses secondary items into details while preserving every storageclean target', () => {
+	const sb = createLuciSandbox();
+	sb.load('zora.i18n').setLang('en', true);
+	const sysMod = sb.load('zora.settings.system');
+	const sampleItems = [
+		{ id: 'traffic', location: 'tmpfs', flash_bytes: 0, tmpfs_bytes: 4096, bytes: 4096, cleanable: true },
+		{ id: 'proxyledger', location: 'flash', flash_bytes: 512, tmpfs_bytes: 0, bytes: 512, cleanable: true },
+		{ id: 'appstats', location: 'flash+tmpfs', flash_bytes: 1024, tmpfs_bytes: 2048, bytes: 3072, cleanable: true },
+		{ id: 'presence', location: 'tmpfs', flash_bytes: 0, tmpfs_bytes: 1024, bytes: 1024, cleanable: true },
+		{ id: 'history_db', location: 'flash', flash_bytes: 3600000, tmpfs_bytes: 0, bytes: 3600000, cleanable: true },
+		{ id: 'loginlog', location: 'flash', flash_bytes: 2048, tmpfs_bytes: 0, bytes: 2048, cleanable: true },
+		{ id: 'evlog', location: 'tmpfs', flash_bytes: 0, tmpfs_bytes: 1024, bytes: 1024, cleanable: true },
+		{ id: 'dnshits', location: 'flash+tmpfs', flash_bytes: 1500, tmpfs_bytes: 500, bytes: 2000, cleanable: true },
+		{ id: 'dns_log', location: 'flash+tmpfs', flash_bytes: 1000, tmpfs_bytes: 1000, bytes: 2000, cleanable: true },
+		{ id: 'flow_log', location: 'flash+tmpfs', flash_bytes: 1000, tmpfs_bytes: 1000, bytes: 2000, cleanable: true },
+		{ id: 'wan_pulse', location: 'flash+tmpfs', flash_bytes: 3000, tmpfs_bytes: 1000, bytes: 4000, cleanable: true },
+		{ id: 'timeslice_archive', location: 'flash', flash_bytes: 0, tmpfs_bytes: 0, bytes: 0, days: 0, cleanable: true },
+		{ id: 'logs_db', location: 'flash', flash_bytes: 800000, tmpfs_bytes: 0, bytes: 800000, cleanable: true }
+	];
+
+	// 1) sqlite_only with timeslice_archive=0/off: only history_db & logs_db at top level, rest inside collapsed <details>
+	const slim = sysMod.buildStorageParts({
+		sqlite_only: true,
+		flash_total_bytes: 4410000,
+		tmpfs_total_bytes: 11000,
+		items: sampleItems
+	});
+	const detailsIdx = slim.listHtml.indexOf('<details class="zora-storage-details"');
+	assert.ok(detailsIdx > 0, 'sqlite_only must render collapsible .zora-storage-details');
+	const topHalf = slim.listHtml.slice(0, detailsIdx);
+	const drawerHalf = slim.listHtml.slice(detailsIdx);
+	assert.ok(topHalf.includes('data-st-clean="history_db"') && topHalf.includes('data-st-clean="logs_db"'), 'top view must show history_db and logs_db');
+	assert.ok(!topHalf.includes('data-st-clean="timeslice_archive"') && !topHalf.includes('data-st-clean="traffic"'), 'off/0B timeslice_archive and tmpfs items must live inside details');
+	for (const id of ['wan_pulse', 'dnshits', 'loginlog', 'traffic', 'proxyledger', 'appstats', 'presence', 'dns_log', 'flow_log', 'evlog', 'timeslice_archive']) {
+		assert.ok(drawerHalf.includes(`data-st-clean="${id}"`), `details drawer must keep ${id} cleanable`);
+	}
+
+	// 2) sqlite_only with timeslice_archive enabled (>0 days): promoted to top level
+	const withArch = sysMod.buildStorageParts({
+		sqlite_only: true,
+		items: sampleItems.map(it => it.id === 'timeslice_archive' ? { ...it, days: 7 } : it)
+	});
+	const archTop = withArch.listHtml.slice(0, withArch.listHtml.indexOf('<details class="zora-storage-details"'));
+	assert.ok(archTop.includes('data-st-clean="timeslice_archive"'), 'enabled timeslice_archive must appear at top level');
+
+	// 3) Legacy non-sqlite_only mode retains flat list without <details>
+	const flat = sysMod.buildStorageParts({ sqlite_only: false, items: sampleItems });
+	assert.ok(!flat.listHtml.includes('<details class="zora-storage-details"'), 'non-sqlite_only mode must keep flat storage list');
+});
+
+check('P6.57 Merged Custom DSCP Rules card: 5-tier selector, (ip,dscp) multi-tier dedup, note field, and preserved IDs', () => {
+	const qosSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/qos.js'), 'utf8');
+	const sysSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/system.js'), 'utf8');
+	const settingsSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
+
+	// 1) Merged full-width card directly below #zora-q-dep-banner with both subsections and preserved IDs
+	assert.ok(
+		qosSrc.includes("id: 'zora-q-custom-dscp-card'") &&
+		qosSrc.includes("L('自定义 DSCP 规则', 'Custom DSCP Rules')") &&
+		!qosSrc.includes("L('游戏优先', 'Game UDP')") &&
+		!qosSrc.includes("L('DSCP 规则', 'DSCP Rules')"),
+		'qos.js must merge Game UDP and DSCP Rules into one Custom DSCP Rules card'
+	);
+	for (const id of [
+		'zora-q-game-sw', 'zora-q-game-help-btn', 'zora-q-game-guide', 'zora-q-game-devs',
+		'zora-q-game-pick', 'zora-q-game-add', 'zora-q-game-iv', 'zora-q-game-save',
+		'zora-q-game-dry', 'zora-q-game-dry-box', 'zora-q-dev', 'zora-q-app', 'zora-q-dscp', 'zora-q-add'
+	]) {
+		assert.ok(qosSrc.includes(id), `qos.js must preserve element id ${id}`);
+	}
+
+	// 2) 5-tier DSCP selector (ef/cs4/af41/cs0/cs1), note input, and ip|dscp deduplication
+	assert.ok(
+		qosSrc.includes('data-f="dscp"') &&
+		qosSrc.includes('data-f="note"') &&
+		qosSrc.includes("var dedupKey = ip + '|' + dscp;") &&
+		qosSrc.includes("v: 'ef'") && qosSrc.includes("v: 'cs4'") &&
+		qosSrc.includes("v: 'af41'") && qosSrc.includes("v: 'cs0'") && qosSrc.includes("v: 'cs1'"),
+		'qos.js must expose 5-tier DSCP selector, note input, and (ip, dscp) dedup'
+	);
+
+	// 3) system.js feature toggle keeps key game_qos with updated Custom DSCP Rules label; settings.js skips dirty on subsection B selects
+	assert.ok(
+		sysSrc.includes("{ k: 'game_qos',  t: L('自定义 DSCP 规则', 'Custom DSCP Rules')"),
+		'system.js feature toggle must keep key game_qos with Custom DSCP Rules label'
+	);
+	assert.ok(
+		settingsSrc.includes("'zora-q-dev': 1") &&
+		settingsSrc.includes("'zora-q-app': 1") &&
+		settingsSrc.includes("'zora-q-dscp': 1"),
+		'settings.js SKIP_DIRTY must exclude subsection B selectors inside merged Custom DSCP Rules card'
+	);
+});
+
+await checkAsync('P6.58 Choreographed module drawer, QoS App Groups card, and Guard searchable grouped combobox', async () => {
+	const modulesSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/modules.js'), 'utf8');
+	const qosSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/qos.js'), 'utf8');
+	const guardSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/guard.js'), 'utf8');
+	const cssSrc = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+
+	// 1) Choreographed module settings jump & smooth right-drawer transition
+	for (const tok of [
+		'data-mod-card="', '_cancelPendingDrawer', '_pendingDrawerTimer', '_pendingDrawerRaf',
+		'is-mod-focus', 'prefers-reduced-motion: reduce', 'reduced ? 0 : 210',
+		'requestAnimationFrame', 'void drawer.offsetWidth'
+	]) {
+		assert.ok(modulesSrc.includes(tok), `modules.js missing choreographed drawer token: ${tok}`);
+	}
+	assert.ok(
+		cssSrc.includes('translateX(100%) scale(0.985)') &&
+		cssSrc.includes('translateX(0) scale(1)') &&
+		cssSrc.includes('transform 340ms cubic-bezier(0.22, 1, 0.36, 1)') &&
+		cssSrc.includes('.zora-mod-card.is-mod-focus') &&
+		cssSrc.includes('@keyframes zoraModFocusRing'),
+		'cascade.css must refine .zora-mod-drawer scale/340ms curve and .zora-mod-card.is-mod-focus ring'
+	);
+
+	// Runtime check: pending module jump clears flag, defers open via timer + double rAF, focuses card, and cancels cleanly
+	const timers = createFakeTimers();
+	const rafQueue = [];
+	let rafSeq = 0;
+	const sbMod = createLuciSandbox();
+	sbMod.ctx.setTimeout = timers.setTimeout;
+	sbMod.ctx.clearTimeout = timers.clearTimeout;
+	sbMod.ctx.requestAnimationFrame = (fn) => { const id = ++rafSeq; rafQueue.push({ id, fn }); return id; };
+	sbMod.ctx.cancelAnimationFrame = (id) => { const i = rafQueue.findIndex((x) => x.id === id); if (i >= 0) rafQueue.splice(i, 1); };
+	const modProto = sbMod.load('zora.settings.modules');
+	const ctrl = Object.create(modProto);
+	ctrl.section = 'modules';
+	ctrl.bodyEl = makeFakeElement('div');
+	const fakeCard = makeFakeElement('article');
+	let scrolled = false;
+	fakeCard.scrollIntoView = () => { scrolled = true; };
+	ctrl.bodyEl.querySelector = (sel) => sel.includes('data-mod-card="zora.autodirect"') ? fakeCard : null;
+	let openedAd = 0;
+	ctrl._openAutoDirectConfig = () => { openedAd++; };
+	ctrl.modulesData = { available: true, modules: [{ id: 'zora.autodirect', name: 'Auto-Direct', kind: 'l1', enabled: true, verified: true }], error: '' };
+	sbMod.ctx.window.__zoraPendingModuleConfig = 'zora.autodirect';
+	ctrl.paintModules();
+	assert.equal(sbMod.ctx.window.__zoraPendingModuleConfig, null, 'paintModules must consume __zoraPendingModuleConfig immediately');
+	assert.equal(openedAd, 0, 'paintModules must NOT synchronously open drawer before 210ms settle + double rAF');
+	assert.equal(scrolled, true, 'paintModules must scroll target [data-mod-card] into view');
+	assert.equal(fakeCard.classList.contains('is-mod-focus'), true, 'paintModules must add .is-mod-focus breadcrumb to target card');
+	timers.advance(210);
+	assert.equal(openedAd, 0, 'drawer must wait for double rAF after 210ms timer');
+	assert.equal(rafQueue.length, 1, 'first rAF must be queued after 210ms');
+	rafQueue.shift().fn();
+	assert.equal(openedAd, 0, 'drawer must wait for second rAF');
+	assert.equal(rafQueue.length, 1, 'second rAF must be queued');
+	rafQueue.shift().fn();
+	assert.equal(openedAd, 1, 'drawer must open after 210ms + double rAF');
+	timers.advance(900);
+	assert.equal(fakeCard.classList.contains('is-mod-focus'), false, '.is-mod-focus must clear after 900ms');
+
+	// Verify cancellation prevents stale open
+	sbMod.ctx.window.__zoraPendingModuleConfig = 'zora.autodirect';
+	ctrl.paintModules();
+	ctrl._closeConfigDrawer();
+	timers.advance(300);
+	while (rafQueue.length) rafQueue.shift().fn();
+	assert.equal(openedAd, 1, '_closeConfigDrawer must cancel any pending choreographed open');
+
+	// 2) QoS #zora-qos-appgroups-card right after #zora-sig-mgr-card with 9 canonical preset categories + custom groups
+	const sigIdx = qosSrc.indexOf("id: 'zora-sig-mgr-card'");
+	const agIdx = qosSrc.indexOf("id: 'zora-qos-appgroups-card'");
+	const dscpIdx = qosSrc.indexOf("id: 'zora-q-custom-dscp-card'");
+	assert.ok(sigIdx > 0 && agIdx > sigIdx && dscpIdx > agIdx, '#zora-qos-appgroups-card must sit between #zora-sig-mgr-card and #zora-q-custom-dscp-card');
+	for (const cat of ['game', 'video', 'social', 'music', 'shopping', 'work', 'ai', 'cloud', 'dev']) {
+		assert.ok(qosSrc.includes(`'preset:${cat}'`), `qos.js missing canonical preset category preset:${cat}`);
+		assert.ok(guardSrc.includes(`'preset:${cat}'`), `guard.js missing canonical preset category preset:${cat}`);
+	}
+	assert.ok(qosSrc.includes('data-qag-edit') && qosSrc.includes('data-qag-del') && qosSrc.includes('bound_policies'), 'qos.js App Groups must support edit, delete, and bound_policies badge');
+	assert.ok(!qosSrc.includes('callAppQuotaSet') && !qosSrc.includes('callAppQuotaBonus'), 'qos.js App Groups must stay clean with zero quota duration/bonus UI');
+
+	// 3) Guard Curfew App Blocking searchable grouped combobox & blocked_app_groups
+	assert.ok(!guardSrc.includes('zora-g-pol-app-pool'), 'guard.js must replace old flat #zora-g-pol-app-pool chip wall with floating combobox');
+	for (const tok of [
+		'zora-app-combo', 'id="zora-g-pol-app-search"', 'role="combobox"', 'aria-expanded="false"',
+		'aria-autocomplete="list"', 'id="zora-g-pol-app-toggle"', 'id="zora-g-pol-app-menu"',
+		'data-pol-grp', 'data-pol-gdel', 'data-pol-custom', 'data-pol-goto-ag',
+		'blocked_app_groups', 'polSelectedGroups', 'zora-cselect-menu', 'ArrowDown', 'ArrowUp'
+	]) {
+		assert.ok(guardSrc.includes(tok), `guard.js missing searchable grouped combobox token: ${tok}`);
+	}
 });
 
 // ============================================================================

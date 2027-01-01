@@ -1,0 +1,44 @@
+#!/bin/sh /etc/rc.common
+# AmneziaWG (userspace / amneziawg-go)
+START=95
+STOP=10
+
+start() {
+	[ -x /usr/bin/amneziawg-go ] || return 1
+	[ -x /usr/bin/awg ] || return 1
+	[ -x /usr/sbin/awg-run ] || return 1
+	rm -f /tmp/awg0.stopped
+	if ! ([ -f /var/run/awg-run.pid ] && kill -0 "$(cat /var/run/awg-run.pid)" 2>/dev/null); then
+		/usr/sbin/awg-run >/dev/null 2>&1 &
+	fi
+	n=0
+	while [ $n -lt 60 ]; do
+		if ip link show awg0 >/dev/null 2>&1 && /usr/bin/awg show awg0 >/dev/null 2>&1; then
+			return 0
+		fi
+		sleep 0.2
+		n=$((n + 1))
+	done
+	return 1
+}
+
+stop() {
+	touch /tmp/awg0.stopped
+	[ -f /var/run/awg-run.pid ] && kill "$(cat /var/run/awg-run.pid)" 2>/dev/null
+	for p in $(ps w | grep "amneziawg-go -f awg0" | grep -v grep | awk '{print $1}'); do
+		kill "$p" 2>/dev/null
+	done
+	sleep 2
+	for p in $(ps w | grep "amneziawg-go -f awg0" | grep -v grep | awk '{print $1}'); do
+		kill -9 "$p" 2>/dev/null
+	done
+	ip link del awg0 2>/dev/null
+	rm -f /var/run/awg-run.pid
+	return 0
+}
+
+restart() {
+	stop
+	sleep 1
+	start
+}

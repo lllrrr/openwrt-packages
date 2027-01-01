@@ -30,7 +30,7 @@ const BLOCKED_IPS_FILE: &str = "blocked_ips.json";
 const DEFAULT_BARK_ICON: &str =
     "https://raw.githubusercontent.com/homarr-labs/dashboard-icons/main/png/openwrt.png";
 
-const NOTIFY_EVENT_NAMES: [&str; 11] = [
+const NOTIFY_EVENT_NAMES: [&str; 12] = [
     "auto_block",
     "new_device",
     "expire",
@@ -42,6 +42,7 @@ const NOTIFY_EVENT_NAMES: [&str; 11] = [
     "qos_alert",
     "autodirect_change",
     "autodirect_patrol",
+    "app_quota",
 ];
 
 const REPORT_SECTION_KEYS: [&str; 8] = [
@@ -132,6 +133,7 @@ fn default_notify_events_map() -> Map<String, Value> {
     m.insert("qos_alert".to_string(), Value::Bool(true));
     m.insert("autodirect_change".to_string(), Value::Bool(true));
     m.insert("autodirect_patrol".to_string(), Value::Bool(false));
+    m.insert("app_quota".to_string(), Value::Bool(true));
     m
 }
 
@@ -978,6 +980,40 @@ impl ZoraDispatcher {
     // -------------------------------------------------------------------------
     // 6. notifytest
     // -------------------------------------------------------------------------
+    /// Send a structured notification event to all enabled channels when `events[event]` is true.
+    pub(crate) async fn dispatch_notify_event(&self, event: &str, title: &str, body: &str) -> usize {
+        if self.cfg.read_only || !self.cfg.run_nft_selfcheck {
+            return 0;
+        }
+        let doc = read_json_object_fresh(&self.state_path("notify.json"));
+        let ev_enabled = doc
+            .get("events")
+            .and_then(Value::as_object)
+            .and_then(|ev| ev.get(event))
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| {
+                default_notify_events_map()
+                    .get(event)
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            });
+        if !ev_enabled {
+            return 0;
+        }
+        let Some(channels) = doc.get("channels").and_then(Value::as_array) else {
+            return 0;
+        };
+        let mut sent = 0usize;
+        for ch in channels {
+            if let Some(obj) = ch.as_object() {
+                if send_notify_channel(obj, event, title, body).await {
+                    sent += 1;
+                }
+            }
+        }
+        sent
+    }
+
     pub(crate) async fn rpc_notifytest(&self, params: &Value) -> Value {
         if let Err(e) = self.ensure_writable("notifytest") {
             return json!({"success": false, "error": e});

@@ -66,7 +66,7 @@ const FEATURE_KEYS: [&str; 8] = [
     "wg",
 ];
 
-const NOTIFY_EVENT_NAMES: [&str; 11] = [
+const NOTIFY_EVENT_NAMES: [&str; 12] = [
     "auto_block",
     "new_device",
     "expire",
@@ -78,6 +78,7 @@ const NOTIFY_EVENT_NAMES: [&str; 11] = [
     "qos_alert",
     "autodirect_change",
     "autodirect_patrol",
+    "app_quota",
 ];
 
 const REPORT_SECTION_KEYS: [&str; 8] = [
@@ -93,7 +94,7 @@ const REPORT_SECTION_KEYS: [&str; 8] = [
 
 // User config & rule files included in `exportconfig`.
 // Derived runtime caches (e.g. `app_ips.json`) are intentionally excluded.
-const EXPORT_CONFIG_FILES: [(&str, &str); 33] = [
+const EXPORT_CONFIG_FILES: [(&str, &str); 34] = [
     ("blocked_ips", "blocked_ips.json"),
     ("blocked", "blocked.json"),
     ("names", "names.json"),
@@ -114,6 +115,7 @@ const EXPORT_CONFIG_FILES: [(&str, &str); 33] = [
     ("device_icons", "device_icons.json"),
     ("apps", "apps.json"),
     ("app_qos", "app_qos.json"),
+    ("app_quotas", "app_quotas.json"),
     ("gameqos", "gameqos.json"),
     ("domains", "domains.json"),
     ("known_devices", "known_devices.json"),
@@ -2189,6 +2191,7 @@ fn default_notify_events_map() -> Map<String, Value> {
     m.insert("qos_alert".to_string(), Value::Bool(true));
     m.insert("autodirect_change".to_string(), Value::Bool(true));
     m.insert("autodirect_patrol".to_string(), Value::Bool(false));
+    m.insert("app_quota".to_string(), Value::Bool(true));
     m
 }
 
@@ -2569,7 +2572,11 @@ impl ZoraDispatcher {
         let history_db_flash =
             crate::history_db::history_db_paths_at(&active_history_path);
 
-        let traffic_flash = vec![sd.join("traffic_history.json"), sd.join("traffic_mins.json")];
+        let traffic_flash = if sqlite_only {
+            Vec::new()
+        } else {
+            vec![sd.join("traffic_history.json"), sd.join("traffic_mins.json")]
+        };
         let traffic_tmpfs = vec![
             td.join("zora-traffic-live.json"),
             td.join("zora-traffic-hist.json"),
@@ -2581,7 +2588,11 @@ impl ZoraDispatcher {
             td.join("zora-ct-app.json"),
             td.join("zora-traffic-flush.ts"),
         ];
-        let presence_flash = vec![sd.join("presence.json")];
+        let presence_flash = if sqlite_only {
+            Vec::new()
+        } else {
+            vec![sd.join("presence.json")]
+        };
         let presence_tmpfs = vec![td.join("zora-presence.json")];
         let loginlog_flash = vec![sd.join("login.log"), sd.join("block-audit.log")];
         let evlog_tmpfs = vec![td.join("zora-events.log")];
@@ -2616,12 +2627,20 @@ impl ZoraDispatcher {
             td.join("zora-wan-pulse-mins.json"),
             td.join("zora-wan-pulse-mincur.json"),
         ];
-        let legacy_flash = vec![
+        let mut legacy_flash = vec![
             sd.join("fakeip.json"),
             sd.join("ct_seen.json"),
             sd.join("honk_pending.json"),
             sd.join("honk_seen.json"),
         ];
+        if sqlite_only {
+            legacy_flash.extend([
+                sd.join("traffic_history.json"),
+                sd.join("traffic_mins.json"),
+                sd.join("appstats.json"),
+                sd.join("presence.json"),
+            ]);
+        }
 
         let mut seen_flash: HashMap<PathBuf, u64> = HashMap::new();
         let mut seen_tmpfs: HashMap<PathBuf, u64> = HashMap::new();
@@ -2668,8 +2687,8 @@ impl ZoraDispatcher {
         push_item(
             &mut items,
             "traffic",
-            "flash+tmpfs",
-            Some(&traffic_flash),
+            if sqlite_only { "tmpfs" } else { "flash+tmpfs" },
+            if sqlite_only { None } else { Some(&traffic_flash) },
             Some(&traffic_tmpfs),
             format!(
                 "3m(1s) · {}d(1m) · {}d(1h) · {}d(1d)",
@@ -2704,8 +2723,7 @@ impl ZoraDispatcher {
         } else {
             0
         };
-        let appstat_exists = stat_file_size(&appstat).is_some();
-        let pl_files: Vec<String> = if appstat_exists {
+        let pl_files: Vec<String> = if !sqlite_only && stat_file_size(&appstat).is_some() {
             vec![appstat.to_string_lossy().into_owned()]
         } else {
             Vec::new()
@@ -2728,7 +2746,11 @@ impl ZoraDispatcher {
         }));
 
         // 3. appstats
-        let appstats_files = vec![appstat, appips];
+        let appstats_files = if sqlite_only {
+            vec![appips]
+        } else {
+            vec![appstat, appips]
+        };
         let appstats_tmpfs = vec![td.join("zora-appstats.json"), td.join("zora-app-dests.json")];
         push_item(
             &mut items,
@@ -2747,8 +2769,8 @@ impl ZoraDispatcher {
         push_item(
             &mut items,
             "presence",
-            "flash+tmpfs",
-            Some(&presence_flash),
+            if sqlite_only { "tmpfs" } else { "flash+tmpfs" },
+            if sqlite_only { None } else { Some(&presence_flash) },
             Some(&presence_tmpfs),
             format!("25h slots · 300 events · {}d offline", pol.presence_days),
             None,
@@ -5823,6 +5845,7 @@ mod tests {
         fs::write(state_dir.join("names.json"), r#"{"aa:bb:cc:dd:ee:01":"Router"}"#).unwrap();
         fs::write(state_dir.join("ui_prefs.json"), r#"{"lang":"zh"}"#).unwrap();
         fs::write(state_dir.join("storage_policy.json"), r#"{"tier":"balanced"}"#).unwrap();
+        fs::write(state_dir.join("app_quotas.json"), r#"{"seq":1,"app_groups":[],"rules":[]}"#).unwrap();
         fs::write(state_dir.join("app_ips.json"), r#"{"demo":["1.2.3.4"]}"#).unwrap();
         // Oversized domains.json (> 256 KiB) must be omitted without loading DOM!
         let big_domains = format!("{{\"names\":{{\"{}\":1}}}}", "a".repeat(270 * 1024));
@@ -5832,7 +5855,10 @@ mod tests {
 
         let ntf = d.rpc_notifyget();
         assert_eq!(ntf["success"], true);
-        assert_eq!(ntf["event_names"].as_array().unwrap().len(), 11);
+        let ev_names = ntf["event_names"].as_array().unwrap();
+        assert_eq!(ev_names.len(), 12);
+        assert!(ev_names.iter().any(|v| v == "app_quota"), "notifyget must expose app_quota");
+        assert!(ntf["events"].get("app_quota").is_some());
         assert_eq!(ntf["events"]["expire"], true);
         assert_eq!(ntf["events"]["auto_block"], true);
         assert_eq!(ntf["channels"][0]["token"], "***");
@@ -5850,6 +5876,7 @@ mod tests {
         assert_eq!(exp["omitted_large_keys"], json!(["domains"]));
         assert!(exp["data"].get("domains").is_none());
         assert!(exp["data"].get("app_ips").is_none(), "runtime app_ips cache must not bloat config backup");
+        assert_eq!(exp["data"]["app_quotas"]["seq"], 1);
         assert_eq!(exp["data"]["names"]["aa:bb:cc:dd:ee:01"], "Router");
         assert_eq!(exp["data"]["ui_prefs"]["lang"], "zh");
         assert_eq!(exp["data"]["storage_policy"]["tier"], "balanced");

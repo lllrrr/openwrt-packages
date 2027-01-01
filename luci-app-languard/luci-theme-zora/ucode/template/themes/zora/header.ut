@@ -50,20 +50,44 @@
 				srv_wp_url = `/luci-static/zora/custom-wallpaper.jpg?t=${cst.mtime ?? 1}`;
 		} catch (e) {}
 	}
-	let css_v = '4.5.3';
-	let zora_build = '4.5.3';
+	let css_v = '4.5.4';
+	let zora_build = '4.5.4';
 	try {
 		const cst_css = fs.stat('/www/luci-static/zora/cascade.css');
-		const cst_menu = fs.stat('/www/luci-static/resources/menu-zora.js');
-		const cst_rpc = fs.stat('/www/luci-static/resources/zora/rpc.js');
-		if (cst_css && cst_css.mtime) css_v = '4.5.3-' + cst_css.mtime;
-		const max_mt_css = cst_css?.mtime ?? 0;
-		const max_mt_menu = cst_menu?.mtime ?? 0;
-		const max_mt_rpc = cst_rpc?.mtime ?? 0;
-		let max_mt = max_mt_css;
-		if (max_mt_menu > max_mt) max_mt = max_mt_menu;
-		if (max_mt_rpc > max_mt) max_mt = max_mt_rpc;
-		if (max_mt > 0) zora_build = '4.5.3-' + max_mt;
+		if (cst_css && cst_css.mtime) css_v = '4.5.4-' + cst_css.mtime;
+		let max_mt = cst_css?.mtime ?? 0;
+		const single_assets = [
+			'/www/luci-static/resources/menu-zora.js',
+			'/www/luci-static/resources/view/zora/overview.js'
+		];
+		for (let sp in single_assets) {
+			try {
+				const sst = fs.stat(sp);
+				const smt = sst?.mtime ?? 0;
+				if (smt > max_mt) max_mt = smt;
+			} catch (e) {}
+		}
+		const asset_dirs = [
+			'/www/luci-static/resources/zora',
+			'/www/luci-static/resources/zora/overview',
+			'/www/luci-static/resources/zora/settings',
+			'/www/luci-static/resources/zora/modules'
+		];
+		for (let mod_dir in asset_dirs) {
+			try {
+				const mod_files = fs.lsdir(mod_dir);
+				if (type(mod_files) == 'array') {
+					for (let f in mod_files) {
+						if (type(f) == 'string' && (match(f, /\.js$/) || match(f, /\.css$/))) {
+							const mst = fs.stat(mod_dir + '/' + f);
+							const mmt = mst?.mtime ?? 0;
+							if (mmt > max_mt) max_mt = mmt;
+						}
+					}
+				}
+			} catch (e) {}
+		}
+		if (max_mt > 0) zora_build = '4.5.4-' + max_mt;
 	} catch (e) {}
 	try {
 		const br = fs.readfile('/etc/zora/bing.json');
@@ -196,7 +220,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=4.5.3"></script>
+		<script src="{{ resource }}/cbi.js?v=4.5.4"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">

@@ -105,7 +105,7 @@ const FORBIDDEN_SVG_SUBSTRINGS: [&str; 16] = [
 const VALID_DSCP: [&str; 8] = ["cs5", "ef", "cs4", "af41", "cs0", "af11", "cs2", "cs1"];
 
 /// Safe config keys allowed by `importconfig` mapped to `(filename, file_mode)`.
-const SAFE_IMPORT_FILES: [(&str, &str, u32); 35] = [
+const SAFE_IMPORT_FILES: [(&str, &str, u32); 36] = [
     ("aliases", "aliases.json", 0o644),
     ("known_devices", "known_devices.json", 0o644),
     ("blocked", "blocked.json", 0o644),
@@ -125,6 +125,7 @@ const SAFE_IMPORT_FILES: [(&str, &str, u32); 35] = [
     ("feeds", "feeds.json", 0o644),
     ("qos", "app_qos.json", 0o644),
     ("app_qos", "app_qos.json", 0o644),
+    ("app_quotas", "app_quotas.json", 0o644),
     ("gameqos", "gameqos.json", 0o644),
     ("storage_policy", "storage_policy.json", 0o644),
     ("geoip", "geoip.json", 0o644),
@@ -1836,12 +1837,23 @@ impl ZoraDispatcher {
                 sd.join("wan_pulse.json"),
                 sd.join("wan_pulse_mins.json"),
             ])),
-            "legacy" => Ok(self.remove_paths_counting(&[
-                sd.join("fakeip.json"),
-                sd.join("ct_seen.json"),
-                sd.join("honk_pending.json"),
-                sd.join("honk_seen.json"),
-            ])),
+            "legacy" => {
+                let mut paths = vec![
+                    sd.join("fakeip.json"),
+                    sd.join("ct_seen.json"),
+                    sd.join("honk_pending.json"),
+                    sd.join("honk_seen.json"),
+                ];
+                if self.sqlite_only_history() {
+                    paths.extend([
+                        sd.join("traffic_history.json"),
+                        sd.join("traffic_mins.json"),
+                        sd.join("appstats.json"),
+                        sd.join("presence.json"),
+                    ]);
+                }
+                Ok(self.remove_paths_counting(&paths))
+            }
             "proxyledger" => {
                 let appstat = sd.join("appstats.json");
                 let appstat_tmp = td.join("zora-appstats.json");

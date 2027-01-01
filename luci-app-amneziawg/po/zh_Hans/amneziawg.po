@@ -1,0 +1,1094 @@
+# AmneziaWG LuCI application - Simplified Chinese translation
+# Copyright (C) 2026 Arthur97172 <Arthur97172@users.noreply.github.com>
+# This file is distributed under the same license as the luci-app-amneziawg package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-amneziawg 1.6.1\n"
+"Report-Msgid-Bugs-To: https://github.com/Arthur97172/luci-app-amneziawg/issues\n"
+"POT-Creation-Date: 2026-12-31 00:00+0000\n"
+"PO-Revision-Date: 2026-12-31 00:00+0000\n"
+"Last-Translator: Arthur97172 <Arthur97172@users.noreply.github.com>\n"
+"Language-Team: Simplified Chinese\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Never"
+msgstr "从未"
+
+msgid "%d s ago"
+msgstr "%d 秒前"
+
+msgid "%d min ago"
+msgstr "%d 分钟前"
+
+msgid "%d h ago"
+msgstr "%d 小时前"
+
+msgid "%d d ago"
+msgstr "%d 天前"
+
+msgid "Operation failed: %s"
+msgstr "操作失败：%s"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Confirm"
+msgstr "确认"
+
+msgid "Missing [Interface] PrivateKey."
+msgstr "缺少 [Interface] PrivateKey。"
+
+msgid "Missing [Peer] section."
+msgstr "缺少 [Peer] 段。"
+
+msgid "Missing [Peer] PublicKey."
+msgstr "缺少 [Peer] PublicKey。"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Endpoint"
+msgstr "端点"
+
+msgid "Address"
+msgstr "地址"
+
+msgid "Active on"
+msgstr "使用该配置"
+
+msgid "Apply to tunnel"
+msgstr "应用到隧道"
+
+msgid "Apply"
+msgstr "应用"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "No configs yet. Click “Add config” to create one."
+msgstr "还没有配置，点击「添加配置」即可创建。"
+
+msgid "Stored configs"
+msgstr "已保存的配置"
+
+msgid "Plain AmneziaWG configs are kept in %s. Use the Tunnels page to run them."
+msgstr "纯 AmneziaWG 配置文件保存在 %s，可在「隧道」页面使用。"
+
+msgid "Add config"
+msgstr "添加配置"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Config not found."
+msgstr "找不到配置文件。"
+
+msgid "Apply config"
+msgstr "应用配置"
+
+msgid "Apply config “%s” to tunnel “%s”? Existing key, address and peer settings of the tunnel are replaced."
+msgstr "将配置「%s」应用到隧道「%s」？隧道现有的密钥、地址和节点设置会被替换。"
+
+msgid "Route Allowed IPs (a 0.0.0.0/0 config becomes the default route)"
+msgstr "路由 Allowed IPs（0.0.0.0/0 的配置会成为默认路由）"
+
+msgid "Applying…"
+msgstr "正在应用…"
+
+msgid "Edit config “%s”"
+msgstr "编辑配置「%s」"
+
+msgid "Load from file"
+msgstr "从文件载入"
+
+msgid "Re-apply to tunnel(s): %s"
+msgstr "同时重新应用到隧道：%s"
+
+msgid "Name: letters, digits, dot, dash, underscore (max 40)."
+msgstr "名称只能包含字母、数字、点、短横线、下划线（最多 40 个字符）。"
+
+msgid "A config named “%s” already exists."
+msgstr "名为「%s」的配置已存在。"
+
+msgid "Saving…"
+msgstr "正在保存…"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Delete config “%s”?"
+msgstr "删除配置「%s」？"
+
+msgid "It is active on %s; that tunnel keeps running with its current settings."
+msgstr "它正被 %s 使用；隧道会继续使用当前设置运行。"
+
+msgid "Delete config"
+msgstr "删除配置"
+
+msgid "Full"
+msgstr "全局"
+
+msgid "Split"
+msgstr "分流"
+
+msgid "Disabled"
+msgstr "已停用"
+
+msgid "IP address"
+msgstr "IP 地址"
+
+msgid "Mode"
+msgstr "模式"
+
+msgid "Last handshake"
+msgstr "最近握手"
+
+msgid "RX"
+msgstr "接收"
+
+msgid "TX"
+msgstr "发送"
+
+msgid "Config / QR"
+msgstr "配置 / 二维码"
+
+msgid "Disable"
+msgstr "停用"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "No devices yet. Add one below."
+msgstr "暂无设备，请在下方添加。"
+
+msgid "Full — all traffic goes through the router"
+msgstr "全局 —— 设备所有流量都经路由器"
+
+msgid "Split — only the router LAN and VPN subnet"
+msgstr "分流 —— 只访问路由器内网和 VPN 网段"
+
+msgid "Enter a device name first."
+msgstr "请先填写设备名称。"
+
+msgid "Device added: %s"
+msgstr "已添加设备：%s"
+
+msgid "Add device"
+msgstr "添加设备"
+
+msgid "Device name"
+msgstr "设备名称"
+
+msgid "Letters, digits, underscore and dash only. The IP address and keys are generated automatically."
+msgstr "仅支持字母、数字、下划线和短横线；IP 地址与密钥会自动生成。"
+
+msgid "Purpose"
+msgstr "用途"
+
+msgid "Full: all traffic from the device exits through this router. Split: only the router LAN and VPN subnet are reachable."
+msgstr "全局：设备所有流量都从这台路由器出去；分流：只能访问路由器内网和 VPN 网段。"
+
+msgid "Devices"
+msgstr "设备"
+
+msgid "The server is running."
+msgstr "服务正在运行。"
+
+msgid "The server is stopped."
+msgstr "服务已停止。"
+
+msgid "Device enabled."
+msgstr "已启用设备。"
+
+msgid "Device disabled."
+msgstr "已停用设备。"
+
+msgid "Delete device"
+msgstr "删除设备"
+
+msgid "Delete device “%s”? Its generated config will stop working."
+msgstr "确定删除设备「%s」？它生成的配置将无法继续使用。"
+
+msgid "Device deleted."
+msgstr "已删除设备。"
+
+msgid "QR code"
+msgstr "二维码"
+
+msgid "QR code is unavailable."
+msgstr "二维码不可用。"
+
+msgid "Configuration copied."
+msgstr "已复制配置。"
+
+msgid "Copy failed. Select the text and copy it manually."
+msgstr "复制失败，请手动选择文本复制。"
+
+msgid "Copy configuration"
+msgstr "复制配置"
+
+msgid "Device config — %s"
+msgstr "设备配置 — %s"
+
+msgid "Routing mode"
+msgstr "路由模式"
+
+msgid "Full: every packet from the device exits through this router. Split: only the router LAN and VPN subnet."
+msgstr "全局：设备发出的所有流量都从这台路由器出去；分流：只走路由器内网和 VPN 网段。"
+
+msgid "Import this profile in the AmneziaVPN app by scanning the QR code."
+msgstr "在 AmneziaVPN 应用中使用「从二维码导入」扫描。"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Collecting data..."
+msgstr "正在读取…"
+
+msgid "Server status"
+msgstr "服务端状态"
+
+msgid "Service status"
+msgstr "服务状态"
+
+msgid "Tools"
+msgstr "工具"
+
+msgid "Listen port"
+msgstr "监听端口"
+
+msgid "MTU"
+msgstr "最大传输单元"
+
+msgid "Server public key"
+msgstr "服务端公钥"
+
+msgid "Obfuscation"
+msgstr "混淆参数"
+
+msgid "Client tunnels"
+msgstr "客户端隧道"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Installed"
+msgstr "已安装"
+
+msgid "Not installed"
+msgstr "未安装"
+
+msgid "up"
+msgstr "运行"
+
+msgid "Service started."
+msgstr "服务已启动。"
+
+msgid "Start service"
+msgstr "启动服务"
+
+msgid "Service stopped."
+msgstr "服务已停止。"
+
+msgid "Stop service"
+msgstr "停止服务"
+
+msgid "Service restarted."
+msgstr "服务已重启。"
+
+msgid "Restart service"
+msgstr "重启服务"
+
+msgid "Quick links"
+msgstr "快捷入口"
+
+msgid "Add, disable, remove and show VPN configs and QR codes."
+msgstr "添加、启停、删除设备并查看 VPN 配置和二维码。"
+
+msgid "Configs"
+msgstr "配置"
+
+msgid "Store and edit plain AmneziaWG config files."
+msgstr "保存和编辑纯 AmneziaWG 配置文件。"
+
+msgid "Tunnels"
+msgstr "隧道"
+
+msgid "Create network interfaces and apply stored configs."
+msgstr "创建网络接口并应用已保存的配置。"
+
+msgid "Service control"
+msgstr "服务控制"
+
+msgid "— select config —"
+msgstr "— 选择配置 —"
+
+msgid "Tunnel"
+msgstr "隧道"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Up"
+msgstr "已启动"
+
+msgid "Down"
+msgstr "已停止"
+
+msgid "Config"
+msgstr "配置"
+
+msgid "Select a config first."
+msgstr "请先选择配置。"
+
+msgid "Custom / unmanaged settings"
+msgstr "自定义 / 未托管设置"
+
+msgid "Not configured"
+msgstr "未配置"
+
+msgid "RX / TX"
+msgstr "接收 / 发送"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Start"
+msgstr "启动"
+
+msgid "No AmneziaWG tunnels yet."
+msgstr "暂无 AmneziaWG 隧道。"
+
+msgid "Each tunnel is a network interface using the amneziawg protocol. Stored configs can be applied to any tunnel."
+msgstr "每个隧道都是一个使用 amneziawg 协议的网络接口，已保存的配置可以应用到任意隧道。"
+
+msgid "Add tunnel"
+msgstr "添加隧道"
+
+msgid "Add a config first, then create a tunnel for it."
+msgstr "请先添加配置，再为它创建隧道。"
+
+msgid "— none —"
+msgstr "— 无 —"
+
+msgid "Interface name"
+msgstr "接口名称"
+
+msgid "Firewall zone"
+msgstr "防火墙区域"
+
+msgid "Route Allowed IPs"
+msgstr "路由 Allowed IPs"
+
+msgid "Interface name: letters, digits, underscore; start with a letter; max 15 chars."
+msgstr "接口名称：字母、数字、下划线；以字母开头；最多 15 个字符。"
+
+msgid "An interface named “%s” already exists."
+msgstr "已存在名为「%s」的接口。"
+
+msgid "Creating tunnel…"
+msgstr "正在创建隧道…"
+
+msgid "Create"
+msgstr "创建"
+
+msgid "Delete tunnel"
+msgstr "删除隧道"
+
+msgid "Delete tunnel “%s”, its peers and its firewall zone membership? Stored configs are kept. Other rules (e.g. policy routing) that reference it are not changed."
+msgstr "删除隧道「%s」、它的节点和防火墙区域成员关系？已保存的配置会保留；引用它的其他规则（如策略路由）不会修改。"
+
+msgid "Deleting…"
+msgstr "正在删除…"
+
+msgid "AmneziaWG tools are not installed."
+msgstr "未安装 AmneziaWG 工具（awg / amneziawg-tools）。"
+
+msgid "Name may only contain letters, digits, underscore and dash."
+msgstr "名称只能包含字母、数字、下划线和短横线。"
+
+msgid "A device with this name already exists."
+msgstr "同名设备已存在。"
+
+msgid "The address pool is full."
+msgstr "地址池已满。"
+
+msgid "Device not found."
+msgstr "找不到设备。"
+
+msgid "Invalid routing mode."
+msgstr "路由模式无效。"
+
+msgid "Failed to generate keys."
+msgstr "密钥生成失败。"
+
+msgid "Failed to apply the server configuration."
+msgstr "应用服务端配置失败。"
+
+msgid "The server public key is not available yet."
+msgstr "服务端公钥尚不可用。"
+
+msgid "qrencode is not installed; the QR code cannot be generated."
+msgstr "未安装 qrencode，无法生成二维码。"
+
+msgid "The management backend could not be executed."
+msgstr "无法执行管理后端脚本。"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "AmneziaWG"
+msgstr "AmneziaWG"
+
+msgid "Core version"
+msgstr "核心版本"
+
+msgid "Core operations"
+msgstr "核心操作"
+
+msgid "Update core"
+msgstr "更新核心"
+
+msgid "Force update"
+msgstr "强制更新"
+
+msgid "Upload core"
+msgstr "上传核心"
+
+msgid "Core file"
+msgstr "核心文件"
+
+msgid "Upload and install"
+msgstr "上传并安装"
+
+msgid "Core update log"
+msgstr "核心更新日志"
+
+msgid "reverse"
+msgstr "倒序"
+
+msgid "Already up to date"
+msgstr "已是最新版本"
+
+msgid "Updated"
+msgstr "已更新"
+
+msgid "Update failed"
+msgstr "更新失败"
+
+msgid "Check..."
+msgstr "检查中…"
+
+msgid "Unable to start update"
+msgstr "无法启动更新"
+
+msgid "Uploading core..."
+msgstr "正在上传核心…"
+
+msgid "Unable to upload or install the core."
+msgstr "无法上传或安装核心。"
+
+msgid "Update status unavailable"
+msgstr "无法获取更新状态"
+
+msgid "Another core task is running. This operation did not start. Try again when it finishes."
+msgstr "另一个核心任务正在运行，本次操作未启动。请在任务完成后重试。"
+
+msgid "Choose a non-empty file of up to 32 MiB."
+msgstr "请选择不超过 32 MiB 的非空文件。"
+
+msgid "Enter 64 hexadecimal characters with or without the sha256: prefix."
+msgstr "请输入 64 位十六进制字符，可带或不带 sha256: 前缀。"
+
+msgid "Choose an awg binary or the amneziawg-tools .tar.gz package for this device (up to 32 MiB). Use a trusted source."
+msgstr "请选择适用于本设备的 awg 二进制文件或 amneziawg-tools .tar.gz 包（不超过 32 MiB）。请使用可信来源的文件。"
+
+msgid "File SHA-256 (optional)"
+msgstr "文件 SHA-256（可选）"
+
+msgid "amneziawg-go is not installed. Server mode requires it."
+msgstr "未安装 amneziawg-go，服务端模式需要它。"
+
+msgid "The service failed to start. Check the system log."
+msgstr "服务启动失败，请查看系统日志。"
+
+msgid "The service failed to stop."
+msgstr "服务停止失败。"
+
+msgid "The service still appears to be running."
+msgstr "服务似乎仍在运行。"
+
+msgid "The service status could not be verified."
+msgstr "无法确认服务状态。"
+
+msgid "%d cores"
+msgstr "%d 个核心"
+
+msgid "%d devices"
+msgstr "%d 个设备"
+
+msgid "AmneziaWG CPU"
+msgstr "AmneziaWG CPU"
+
+msgid "AmneziaWG memory"
+msgstr "AmneziaWG 内存"
+
+msgid "AmneziaWG traffic"
+msgstr "AmneziaWG 流量"
+
+msgid "AmneziaWG version"
+msgstr "AmneziaWG 版本"
+
+msgid "Check update"
+msgstr "检查更新"
+
+msgid "Checking for update…"
+msgstr "正在检查更新…"
+
+msgid "Checksum verification failed"
+msgstr "校验和验证失败"
+
+msgid "Choose an amneziawg-go binary or the amneziawg-go .tar.gz package for this device (up to 32 MiB). Use a trusted source."
+msgstr "请选择适用于本设备的 amneziawg-go 二进制文件或 amneziawg-go .tar.gz 包（不超过 32 MiB）。请使用可信来源的文件。"
+
+msgid "Click to install core"
+msgstr "点击安装核心"
+
+msgid "Core missing"
+msgstr "核心缺失"
+
+msgid "Current rates"
+msgstr "当前速率"
+
+msgid "Downgrade and reinstall"
+msgstr "降级并重装"
+
+msgid "Downgrade and reinstall?"
+msgstr "降级并重装？"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "Download failed"
+msgstr "下载失败"
+
+msgid "Error: %s"
+msgstr "错误：%s"
+
+msgid "Install & Deploy"
+msgstr "安装部署"
+
+msgid "Install amneziawg-go and amneziawg-tools first."
+msgstr "请先安装 amneziawg-go 和 amneziawg-tools。"
+
+msgid "Install and update amneziawg-tools, amneziawg-go and the LuCI plugin"
+msgstr "安装和更新 amneziawg-tools、amneziawg-go 及 LuCI 插件"
+
+msgid "Install and update amneziawg-tools, amneziawg-go and the LuCI plugin."
+msgstr "安装和更新 amneziawg-tools、amneziawg-go 及 LuCI 插件。"
+
+msgid "Install or update amneziawg-go, the userspace runtime used by the AmneziaWG server."
+msgstr "安装或更新 amneziawg-go（AmneziaWG 服务端使用的用户空间运行核心）。"
+
+msgid "Install or update amneziawg-tools (the awg command) on this device."
+msgstr "在本设备上安装或更新 amneziawg-tools（awg 命令）。"
+
+msgid "Install update"
+msgstr "安装更新"
+
+msgid "Installed version"
+msgstr "已安装版本"
+
+msgid "Installed version is newer than the latest release."
+msgstr "已安装版本高于最新发布版本。"
+
+msgid "Invalid SHA-256 digest"
+msgstr "无效的 SHA-256 摘要"
+
+msgid "Invalid release information"
+msgstr "发布信息无效"
+
+msgid "Invalid update action"
+msgstr "无效的更新操作"
+
+msgid "Invalid upload"
+msgstr "无效的上传"
+
+msgid "Invalid version"
+msgstr "无效的版本"
+
+msgid "Latest version"
+msgstr "最新版本"
+
+msgid "LuCI plugin"
+msgstr "LuCI 插件"
+
+msgid "LuCI update"
+msgstr "LuCI 更新"
+
+msgid "Manage installations"
+msgstr "管理安装"
+
+msgid "Missing: %s. Install them to start the service."
+msgstr "缺少：%s。请安装后启动服务。"
+
+msgid "No matching package found in latest release"
+msgstr "最新发布中未找到匹配的软件包"
+
+msgid "Not running"
+msgstr "未运行"
+
+msgid "Now"
+msgstr "现在"
+
+msgid "Package installation failed"
+msgstr "软件包安装失败"
+
+msgid "Project URL"
+msgstr "项目地址"
+
+msgid "Resource usage"
+msgstr "资源使用"
+
+msgid "Resident memory (RSS)"
+msgstr "常驻内存（RSS）"
+
+msgid "Resident memory (RSS) used by the amneziawg-go process"
+msgstr "amneziawg-go 进程占用的常驻内存（RSS）"
+
+msgid "Restarting service"
+msgstr "正在重启服务"
+
+msgid "Service details"
+msgstr "服务详情"
+
+msgid "Service running"
+msgstr "服务运行中"
+
+msgid "Server details"
+msgstr "服务端详情"
+
+msgid "Service is stopped"
+msgstr "服务已停止"
+
+msgid "Starting service"
+msgstr "正在启动服务"
+
+msgid "Stopping service"
+msgstr "正在停止服务"
+
+msgid "The installed version is newer than the latest release."
+msgstr "已安装版本高于最新发布版本。"
+
+msgid "The installed version is newer than the latest release. Downgrade and reinstall?"
+msgstr "已安装版本高于最新发布版本，是否降级并重装？"
+
+msgid "Tools file"
+msgstr "工具文件"
+
+msgid "Tools update log"
+msgstr "工具更新日志"
+
+msgid "Tools version"
+msgstr "工具版本"
+
+msgid "Total since this run"
+msgstr "本次运行总量"
+
+msgid "Unable to create temporary directory"
+msgstr "无法创建临时目录"
+
+msgid "Unable to reach GitHub"
+msgstr "无法连接到 GitHub"
+
+msgid "Unable to upload or install the tools."
+msgstr "无法上传或安装工具。"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Unsupported package manager"
+msgstr "不支持的包管理器"
+
+msgid "Update already in progress"
+msgstr "更新已在进行中"
+
+msgid "Update available"
+msgstr "有可用更新"
+
+msgid "Update command failed"
+msgstr "更新命令执行失败"
+
+msgid "Update installed — reloading…"
+msgstr "更新已安装，正在重新加载…"
+
+msgid "Update process ended unexpectedly"
+msgstr "更新进程意外结束"
+
+msgid "Update the LuCI plugin package from the latest GitHub release."
+msgstr "从 GitHub 最新发布更新 LuCI 插件软件包。"
+
+msgid "Update timed out"
+msgstr "更新超时"
+
+msgid "Update tools"
+msgstr "更新工具"
+
+msgid "Updating…"
+msgstr "正在更新…"
+
+msgid "Upload"
+msgstr "上传"
+
+msgid "Upload tools"
+msgstr "上传工具"
+
+msgid "Uploading tools..."
+msgstr "正在上传工具…"
+
+msgid "Uptime"
+msgstr "运行时间"
+
+msgid "WireGuard VPN server and tunnels"
+msgstr "WireGuard VPN 服务端与隧道"
+
+msgid "amneziawg-go or amneziawg-tools is missing"
+msgstr "缺少 amneziawg-go 或 amneziawg-tools"
+
+msgid "amneziawg-go process"
+msgstr "amneziawg-go 进程"
+
+msgid "amneziawg-go process current CPU usage: %s of one core"
+msgstr "amneziawg-go 进程当前 CPU 占用：单核 %s"
+
+msgid "Basic info"
+msgstr "基本信息"
+
+msgid "Node settings"
+msgstr "节点设置"
+
+msgid "Tunnel config"
+msgstr "隧道配置"
+
+msgid "Runtime log"
+msgstr "运行日志"
+
+msgid "System log, update logs and service status"
+msgstr "系统日志、更新日志和服务状态"
+
+msgid "Unable to load logs."
+msgstr "无法加载日志。"
+
+msgid "No AmneziaWG entries in the system log yet."
+msgstr "系统日志中还没有 AmneziaWG 相关记录。"
+
+msgid "No update logs yet."
+msgstr "还没有更新日志。"
+
+msgid "No status available."
+msgstr "暂无状态信息。"
+
+msgid "Update logs"
+msgstr "更新日志"
+
+msgid "Clear update logs"
+msgstr "清除更新日志"
+
+msgid "Export diag"
+msgstr "导出诊断"
+
+msgid "Refreshed"
+msgstr "已刷新"
+
+msgid "Refresh failed"
+msgstr "刷新失败"
+
+msgid "Update logs cleared."
+msgstr "已清除更新日志。"
+
+msgid "Clear logs failed."
+msgstr "清除日志失败。"
+
+msgid "Empty diagnostic output."
+msgstr "诊断输出为空。"
+
+msgid "Diagnostics exported."
+msgstr "已导出诊断信息。"
+
+msgid "Export failed."
+msgstr "导出失败。"
+
+msgid "Log center"
+msgstr "日志中心"
+
+msgid "Runtime and update logs, plus service status."
+msgstr "运行日志、更新日志和服务状态。"
+
+msgid "Plain AmneziaWG configs are kept in %s. Apply them to tunnels on this page."
+msgstr "纯 AmneziaWG 配置文件保存在 %s，可在本页将其应用到隧道。"
+
+msgid "Manage server devices and their client configurations"
+msgstr "管理服务端设备及其客户端配置"
+
+msgid "Manage AmneziaWG tunnels and stored configs"
+msgstr "管理 AmneziaWG 隧道与已保存的配置"
+
+msgid "15 seconds"
+msgstr "15 秒"
+
+msgid "25 seconds"
+msgstr "25 秒"
+
+msgid "30 seconds"
+msgstr "30 秒"
+
+msgid "60 seconds"
+msgstr "60 秒"
+
+msgid "Advanced AmneziaWG parameters"
+msgstr "高级 AmneziaWG 参数"
+
+msgid "All IPv4 and IPv6 traffic (0.0.0.0/0, ::/0)"
+msgstr "全部 IPv4 和 IPv6 流量（0.0.0.0/0, ::/0）"
+
+msgid "All IPv4 traffic (0.0.0.0/0)"
+msgstr "全部 IPv4 流量（0.0.0.0/0）"
+
+msgid "AllowedIPs"
+msgstr "允许的 IP（AllowedIPs）"
+
+msgid "Auto (random)"
+msgstr "自动（随机）"
+
+msgid "Auto lets the OS pick a port."
+msgstr "自动由系统选择端口。"
+
+msgid "Cloudflare (1.1.1.1, 1.0.0.1)"
+msgstr "Cloudflare（1.1.1.1, 1.0.0.1）"
+
+msgid "Configuration loaded from file."
+msgstr "已从文件载入配置。"
+
+msgid "Custom…"
+msgstr "自定义…"
+
+msgid "DNS"
+msgstr "DNS"
+
+msgid "Default"
+msgstr "默认"
+
+msgid "Default (no DNS override)"
+msgstr "默认（不覆盖 DNS）"
+
+msgid "Default is fine for most networks."
+msgstr "大多数网络使用默认值即可。"
+
+msgid "Endpoint host"
+msgstr "端点主机"
+
+msgid "Endpoint port"
+msgstr "端点端口"
+
+msgid "Google (8.8.8.8, 8.8.4.4)"
+msgstr "Google（8.8.8.8, 8.8.4.4）"
+
+msgid "Helps keep NAT mappings open."
+msgstr "有助于保持 NAT 映射不中断。"
+
+msgid "Interface"
+msgstr "接口"
+
+msgid "Leave empty to use defaults. Values loaded from a file are preserved automatically."
+msgstr "留空则使用默认值，从文件载入的参数会自动保留。"
+
+msgid "Letters, digits, dot, dash, underscore; max 40."
+msgstr "仅限字母、数字、点、横线和下划线，最多 40 个字符。"
+
+msgid "ListenPort"
+msgstr "监听端口"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "Optional"
+msgstr "可选"
+
+msgid "Optional extra shared secret."
+msgstr "可选的额外预共享密钥。"
+
+msgid "Peer"
+msgstr "对端"
+
+msgid "PersistentKeepalive"
+msgstr "持久保活"
+
+msgid "PresharedKey"
+msgstr "预共享密钥（PresharedKey）"
+
+msgid "Private networks only"
+msgstr "仅私有网络"
+
+msgid "PrivateKey"
+msgstr "私钥（PrivateKey）"
+
+msgid "PublicKey"
+msgstr "公钥（PublicKey）"
+
+msgid "Quad9 (9.9.9.9, 149.112.112.112)"
+msgstr "Quad9（9.9.9.9, 149.112.112.112）"
+
+msgid "Read all fields from a .conf file."
+msgstr "从 .conf 文件读取全部字段。"
+
+msgid "Which traffic is routed through the tunnel."
+msgstr "选择通过隧道转发的流量范围。"
+
+msgid "Tencent DNSPod (119.29.29.29, 119.28.28.28)"
+msgstr "腾讯 DNSPod（119.29.29.29, 119.28.28.28）"
+
+msgid "Alibaba DNS (223.5.5.5, 223.6.6.6)"
+msgstr "阿里 DNS（223.5.5.5, 223.6.6.6）"
+
+msgid "Random key"
+msgstr "随机生成"
+
+msgid "Generate a random key"
+msgstr "随机生成密钥"
+
+msgid "Click Random key to create a random key, or enter one manually."
+msgstr "点击「随机生成」创建随机密钥，也可以手动输入。"
+
+msgid "Unable to generate key."
+msgstr "无法生成密钥。"
+
+msgid "Device list"
+msgstr "设备列表"
+
+msgid "Tunnel list"
+msgstr "隧道列表"
+
+msgid "Config list"
+msgstr "配置列表"
+
+msgid "Basic settings"
+msgstr "基本设置"
+
+msgid "Server"
+msgstr "服务端"
+
+msgid "Save settings"
+msgstr "保存设置"
+
+msgid "Restore defaults"
+msgstr "恢复默认"
+
+msgid "Restore default settings?"
+msgstr "恢复默认设置？"
+
+msgid "Restore server and obfuscation settings to their default values? This will save and apply the changes immediately."
+msgstr "确定将服务器和混淆参数恢复为默认值吗？恢复后会立即保存并应用配置。"
+
+msgid "Default settings restored and saved."
+msgstr "已恢复默认设置并保存。"
+
+msgid "Settings saved."
+msgstr "设置已保存。"
+
+msgid "LAN subnet"
+msgstr "LAN 网段"
+
+msgid "UDP port the server listens on (1-65535)."
+msgstr "服务端监听的 UDP 端口（1-65535）。"
+
+msgid "Tunnel MTU (576-9000)."
+msgstr "隧道 MTU（576-9000）。"
+
+msgid "Public domain or IPv4 address clients use to connect."
+msgstr "客户端连接使用的公网域名或 IPv4 地址。"
+
+msgid "Comma-separated DNS servers pushed to clients."
+msgstr "推送给客户端的 DNS 服务器，多个用逗号分隔。"
+
+msgid "IPv4 CIDR reachable in split mode."
+msgstr "分流模式下可访问的 IPv4 CIDR 网段。"
+
+msgid "Listen port must be between 1 and 65535."
+msgstr "监听端口必须在 1 到 65535 之间。"
+
+msgid "MTU must be between 576 and 9000."
+msgstr "MTU 必须在 576 到 9000 之间。"
+
+msgid "Enter the public domain or IPv4 address clients use to connect."
+msgstr "请输入客户端连接使用的公网域名或 IPv4 地址。"
+
+msgid "Enter one or more valid DNS addresses."
+msgstr "请输入一个或多个有效的 DNS 地址。"
+
+msgid "Enter a valid IPv4 CIDR, for example 192.168.10.0/24."
+msgstr "请输入有效的 IPv4 CIDR，例如 192.168.10.0/24。"
+
+msgid "Obfuscation parameters must be unsigned integers."
+msgstr "混淆参数必须是非负整数。"
+
+msgid "Server tunnel IPv4 address."
+msgstr "服务端隧道的 IPv4 地址。"
+
+msgid "Enter a valid IPv4 address."
+msgstr "请输入有效的 IPv4 地址。"
+
+msgid "Generated from the server private key (read-only)."
+msgstr "由服务端私钥生成（只读）。"
+
+msgid "Regenerate server key?"
+msgstr "重新生成服务端密钥？"
+
+msgid "All clients must import a new configuration after the server key changes. Continue?"
+msgstr "服务端密钥变更后，所有客户端都需要重新导入新配置。是否继续？"
+
+msgid "Generate"
+msgstr "生成"
+
+msgid "Server key regenerated."
+msgstr "服务端密钥已重新生成。"
+
+msgid "Number of junk packets sent before each handshake (Jc)."
+msgstr "每次握手前发送的垃圾数据包数量（Jc）。"
+
+msgid "Minimum size in bytes of junk packets (Jmin)."
+msgstr "垃圾数据包的最小字节数（Jmin）。"
+
+msgid "Maximum size in bytes of junk packets (Jmax)."
+msgstr "垃圾数据包的最大字节数（Jmax）。"
+
+msgid "Extra bytes prepended to handshake initiation packets (S1)."
+msgstr "握手发起包前额外添加的字节数（S1）。"
+
+msgid "Extra bytes prepended to handshake response packets (S2)."
+msgstr "握手响应包前额外添加的字节数（S2）。"
+
+msgid "Magic header for handshake initiation packets (H1)."
+msgstr "握手发起包的魔数头标识（H1）。"
+
+msgid "Magic header for handshake response packets (H2)."
+msgstr "握手响应包的魔数头标识（H2）。"
+
+msgid "Magic header for transport data packets (H3)."
+msgstr "传输数据包的魔数头标识（H3）。"
+
+msgid "Magic header for cookie reply packets (H4)."
+msgstr "Cookie 回复包的魔数头标识（H4）。"
