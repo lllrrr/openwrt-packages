@@ -505,8 +505,14 @@ function initZoraSelects() {
 		}
 
 		var wrap = mkEl('span', 'zora-cselect-wrap' + (isBlock ? ' is-block' : '') + (isAutoInline ? ' is-auto-inline' : '') + (isCbi ? ' is-cbi' : ''));
-		if (isAutoInline && sel.style && sel.style.minWidth) wrap.style.minWidth = sel.style.minWidth;
 		var trigger = mkEl('button', isPill ? 'micro-pill zora-cselect-trigger is-pill' : 'zora-cselect-trigger is-form', { type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false' });
+		if (!isPill && !isBlock && sel.style && sel.style.minWidth) {
+			if (isAutoInline) wrap.style.minWidth = sel.style.minWidth;
+			trigger.style.minWidth = sel.style.minWidth;
+		}
+		if (sel.classList.contains('zora-log-select')) wrap.classList.add('is-log-select');
+		if (sel.classList.contains('zora-dp-group')) wrap.classList.add('is-dp-group');
+		if (sel.classList.contains('zora-sch-act-sel')) wrap.classList.add('is-sch-act-sel');
 		if (sel.id) {
 			try {
 				var assocLbl = document.querySelector('label[for="' + sel.id.replace(/"/g, '\"') + '"]');

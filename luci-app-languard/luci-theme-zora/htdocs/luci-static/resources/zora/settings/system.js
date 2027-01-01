@@ -976,7 +976,7 @@ return baseclass.extend({
 									'<option value="CN">CN</option>' +
 									'<option value="INTL">INTL</option>' +
 								'</select>' +
-								'<button type="button" class="btn-tactile is-primary is-sm" id="zora-ds-add" style="flex:0 0 auto;">' + esc(Tf('diag.stun_add', null, '添加 STUN', 'Add STUN')) + '</button>' +
+								'<button type="button" class="btn-tactile is-primary" id="zora-ds-add" style="flex:0 0 auto;">' + esc(Tf('diag.stun_add', null, '添加 STUN', 'Add STUN')) + '</button>' +
 							'</div>' +
 						'</div>' +
 						'<div class="zora-diag-probes" id="zora-diag-probes">' +
@@ -998,7 +998,7 @@ return baseclass.extend({
 									'<option value="intl">' + esc(Tf('diag.probes_group_intl', null, '海外代理', 'Intl Proxy')) + '</option>' +
 								'</select>' +
 								'<input type="url" class="zora-input mono zora-dp-url" id="zora-dp-url" maxlength="256" placeholder="' + esc(Tf('diag.probes_url_ph', null, 'https://example.com/favicon.ico', 'https://example.com/favicon.ico')) + '">' +
-								'<button type="button" class="btn-tactile is-primary is-sm" id="zora-dp-add">' + esc(Tf('diag.probes_add', null, '添加', 'Add')) + '</button>' +
+								'<button type="button" class="btn-tactile is-primary" id="zora-dp-add">' + esc(Tf('diag.probes_add', null, '添加', 'Add')) + '</button>' +
 							'</div>' +
 						'</div>' +
 					'</article>' +

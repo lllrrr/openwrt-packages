@@ -254,13 +254,13 @@ return baseclass.extend({
 				'<select class="zora-select" id="zora-g-ip-ttl" style="flex:0 0 auto;width:auto;min-width:104px;" title="' + esc(L('封禁时长', 'Block duration')) + '" aria-label="' + esc(L('封禁时长', 'Block duration')) + '">' + ttlOpts + '</select>' +
 				actBtn(L('封禁 IP', 'Block IP'), 'btn-tactile is-primary', { id: 'zora-g-ip-add' }) +
 			'</div>' +
-			'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><div class="zora-day-pills" id="zora-g-ip-cats" style="flex-shrink:0;">' +
+			'<div class="zora-ip-filter-bar"><div class="zora-day-pills" id="zora-g-ip-cats" style="flex-shrink:0;">' +
 				ipCats.map(function(c) {
 					var on = (self.guardIpCat || '') === c.k;
 					return '<button type="button" class="micro-pill' + (on ? ' is-on' : '') + '" data-ip-cat="' + c.k + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(c.l) + '</button>';
 				}).join('') +
 			'</div><input type="text" class="zora-input" id="zora-g-ip-filter" style="flex:1 1 160px;min-width:140px;" placeholder="' + esc(L('过滤 IP / 备注 / 来源…', 'Filter IP, note, or source...')) + '">' +
-				actBtn(L('管理规则订阅 →', 'Feeds →'), 'btn-ghost is-xs', { id: 'zora-g-ip-goto-feeds' }) + '</div>' +
+				actBtn(L('管理规则订阅 →', 'Feeds →'), 'btn-ghost', { id: 'zora-g-ip-goto-feeds' }) + '</div>' +
 			'<div class="zora-scroll-table" id="zora-g-ip-list">' + self.renderIpRowsHtml(ips, '') + '</div>';
 
 		/* Card 4: Curfew Rules = Reusable Policies (Pool A) + Scheduled Windows (Pool B) */
@@ -306,15 +306,17 @@ return baseclass.extend({
 				'<div class="zora-sch-act-box">' +
 					'<div class="zora-sch-act-row">' +
 						'<label class="zora-sch-act-chk"><input type="checkbox" id="zora-g-pol-block" checked><span>' + esc(zi18n.t('gc.act_block')) + '</span></label>' +
-						'<select class="zora-select zora-sch-act-sel" id="zora-g-pol-scope">' +
-							'<option value="wan_only">' + esc(zi18n.t('gc.scope_short_wan')) + '</option>' +
-							'<option value="infra_only">' + esc(zi18n.t('gc.scope_short_infra')) + '</option>' +
-							'<option value="full_isolate">' + esc(zi18n.t('gc.scope_short_full')) + '</option>' +
-						'</select>' +
-						'<select class="zora-select zora-sch-act-sel" id="zora-g-pol-action" style="min-width:108px;">' +
-							'<option value="reject">Reject</option>' +
-							'<option value="drop">Drop</option>' +
-						'</select>' +
+						'<div class="zora-sch-act-sub" id="zora-g-pol-block-wrap">' +
+							'<select class="zora-select zora-sch-act-sel" id="zora-g-pol-scope">' +
+								'<option value="wan_only">' + esc(zi18n.t('gc.scope_short_wan')) + '</option>' +
+								'<option value="infra_only">' + esc(zi18n.t('gc.scope_short_infra')) + '</option>' +
+								'<option value="full_isolate">' + esc(zi18n.t('gc.scope_short_full')) + '</option>' +
+							'</select>' +
+							'<select class="zora-select zora-sch-act-sel" id="zora-g-pol-action" style="min-width:108px;">' +
+								'<option value="reject">Reject</option>' +
+								'<option value="drop">Drop</option>' +
+							'</select>' +
+						'</div>' +
 					'</div>' +
 					'<details class="zora-ep-ref" id="zora-g-pol-adv">' +
 						'<summary class="zora-ep-ref-sum">' + esc(L('高级阻断选项（放行目标 / 基础协议 / 本机端口）', 'Advanced Block Options (allowlist / DHCP / DNS / local ports)')) + '</summary>' +
@@ -740,7 +742,7 @@ return baseclass.extend({
 		polCustomGroups.forEach(function(ag) { polGroupById[ag.id] = { id: ag.id, isPreset: false, name: ag.name, apps: ag.apps }; });
 		var polAppCatalog = buildAppCatalogItems(polQuotasRes.app_catalog, self.guardData && self.guardData.apps);
 
-		var polNameEl = gEl('zora-g-pol-name'), polBlkEl = gEl('zora-g-pol-block'), polScopeEl = gEl('zora-g-pol-scope'), polActEl = gEl('zora-g-pol-action');
+		var polNameEl = gEl('zora-g-pol-name'), polBlkEl = gEl('zora-g-pol-block'), polBlkWrap = gEl('zora-g-pol-block-wrap'), polScopeEl = gEl('zora-g-pol-scope'), polActEl = gEl('zora-g-pol-action');
 		var polDestsEl = gEl('zora-g-pol-dests'), polDhcpEl = gEl('zora-g-pol-dhcp'), polDnsEl = gEl('zora-g-pol-dns'), polPingEl = gEl('zora-g-pol-ping'), polLanFwdEl = gEl('zora-g-pol-lanfwd'), polLportsEl = gEl('zora-g-pol-lports');
 		var polLanIsoEl = gEl('zora-g-pol-laniso'), polLimEl = gEl('zora-g-pol-limit'), polLimWrap = gEl('zora-g-pol-limit-wrap');
 		var polDownEl = gEl('zora-g-pol-down'), polUpEl = gEl('zora-g-pol-up'), polCtEl = gEl('zora-g-pol-ct');
@@ -1024,6 +1026,7 @@ return baseclass.extend({
 		var polSaveBtn = gEl('zora-g-pol-save'), polCancelBtn = gEl('zora-g-pol-cancel'), polAdvEl = gEl('zora-g-pol-adv');
 		var syncPolVis = function() {
 			var bOn = !!(polBlkEl && polBlkEl.checked);
+			if (polBlkWrap) polBlkWrap.hidden = !bOn;
 			if (polScopeEl) polScopeEl.hidden = !bOn;
 			if (polActEl) polActEl.hidden = !bOn;
 			if (polAdvEl) polAdvEl.hidden = !bOn;

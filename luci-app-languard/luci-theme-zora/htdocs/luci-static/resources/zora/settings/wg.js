@@ -415,8 +415,8 @@ return baseclass.extend({
 				box.innerHTML =
 					'<div class="zora-inline-form" style="margin-top:8px;">' +
 						'<input type="text" class="zora-input" value="' + esc(zrpc.stripEmoji(peer.name) || '') + '" placeholder="' + esc(L('节点名称', 'Peer name')) + '">' +
-						'<button type="button" class="btn-tactile is-primary is-sm">' + esc(L('保存', 'Save')) + '</button>' +
-						'<button type="button" class="btn-ghost is-sm">' + esc(L('取消', 'Cancel')) + '</button>' +
+						'<button type="button" class="btn-tactile is-primary">' + esc(L('保存', 'Save')) + '</button>' +
+						'<button type="button" class="btn-ghost">' + esc(L('取消', 'Cancel')) + '</button>' +
 					'</div>';
 				var inp = box.querySelector('input');
 				box.querySelector('.btn-tactile').addEventListener('click', function() {
@@ -439,8 +439,8 @@ return baseclass.extend({
 				box.innerHTML =
 					'<div class="zora-inline-form" style="margin-top:8px;">' +
 						'<input type="text" class="zora-input mono" value="' + esc((peer.allowed_ips || []).join(', ')) + '" placeholder="' + esc(L('例如 10.66.66.2/32', 'e.g. 10.66.66.2/32')) + '">' +
-						'<button type="button" class="btn-tactile is-primary is-sm">' + esc(L('更新 AllowedIPs', 'Update AllowedIPs')) + '</button>' +
-						'<button type="button" class="btn-ghost is-sm">' + esc(L('取消', 'Cancel')) + '</button>' +
+						'<button type="button" class="btn-tactile is-primary">' + esc(L('更新 AllowedIPs', 'Update AllowedIPs')) + '</button>' +
+						'<button type="button" class="btn-ghost">' + esc(L('取消', 'Cancel')) + '</button>' +
 					'</div>';
 				var inp = box.querySelector('input');
 				box.querySelector('.btn-tactile').addEventListener('click', function() {

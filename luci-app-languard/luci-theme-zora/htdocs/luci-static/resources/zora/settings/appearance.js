@@ -182,9 +182,9 @@ return baseclass.extend({
 				segBtns([{ v: 'flat', l: zi18n.t('surface.flat') }, { v: 'liquid', l: zi18n.t('surface.liquid') }], 'data-set-surface', curSurface) +
 			'</div><div class="zora-field-hint">' + esc(zi18n.t('surface.hint')) + '</div></div>' +
 			'<div><div class="zora-field-label">' + esc(zi18n.t('wallpaper.label')) + '</div>' +
-				'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><div class="seg-control">' +
+				'<div class="zora-wp-mode-row"><div class="seg-control">' +
 					segBtns([{ v: 'solid', l: zi18n.t('wallpaper.solid') }, { v: 'bing', l: zi18n.t('wallpaper.bing') }, { v: 'custom', l: zi18n.t('wallpaper.custom') }], 'data-set-wallpaper', curWp) +
-				'</div><span id="zora-set-wp-bing-bar"' + (curWp === 'bing' ? '' : ' hidden') + '>' + actBtn(zi18n.t('wallpaper.refresh'), 'btn-ghost is-sm', { id: 'zora-set-wp-refresh' }) + '</span></div>' +
+				'</div><span id="zora-set-wp-bing-bar"' + (curWp === 'bing' ? '' : ' hidden') + '>' + actBtn(zi18n.t('wallpaper.refresh'), 'btn-ghost', { id: 'zora-set-wp-refresh' }) + '</span></div>' +
 				'<div class="zora-field-hint">' + esc(L('默认使用纯净柔和画布；切换必应每日或自定义图片将作为全局毛玻璃背景（含登录页与管理页）。', 'Defaults to a clean ambient canvas; Bing Daily or Custom applies globally behind Liquid Glass panels.')) + '</div>' +
 				'<div class="zora-field-hint" id="zora-set-wp-meta"' + (curWp === 'bing' && wpCaption ? '' : ' hidden') + '>' + esc(wpCaption) + '</div>' +
 				'<div class="zora-wp-custom-panel" id="zora-set-wp-custom-panel"' + (curWp === 'custom' ? '' : ' hidden') + '>' +
@@ -196,7 +196,7 @@ return baseclass.extend({
 					'</div>' +
 					'<div class="zora-wp-url-row">' +
 						'<input type="text" class="zora-input" id="zora-wp-url-inp" value="' + esc(customWpUrl) + '" placeholder="' + esc(zi18n.t('wallpaper.url_placeholder')) + '" autocomplete="off" spellcheck="false">' +
-						actBtn(zi18n.t('wallpaper.url_apply'), 'btn-ghost is-sm', { id: 'zora-wp-url-apply' }) +
+						actBtn(zi18n.t('wallpaper.url_apply'), 'btn-ghost', { id: 'zora-wp-url-apply' }) +
 					'</div>' +
 				'</div></div>' +
 			'<div><div class="zora-field-label">' + esc(L('界面语言', 'Language')) + '</div><div class="seg-control">' +

@@ -418,14 +418,14 @@ function renderCatalogSourcesInnerHtml(catState) {
 		'</div>' +
 		'<div class="zora-cat-src-add-row">' +
 			'<input type="text" class="zora-input mono" id="zora-cat-src-pubkey" maxlength="64" placeholder="' + esc(L('可选：64 位 Ed25519 公钥（hex）', 'Optional: 64-char Ed25519 pubkey (hex)')) + '" aria-label="' + esc(L('可选 Ed25519 公钥', 'Optional Ed25519 pubkey')) + '">' +
-			'<button type="button" class="btn-tactile is-sm" data-cat-add-src="1">' + esc(L('添加源', 'Add Source')) + '</button>' +
+			'<button type="button" class="btn-tactile" data-cat-add-src="1">' + esc(L('添加源', 'Add Source')) + '</button>' +
 		'</div>' +
 	'</div>' +
 	'<details class="zora-cat-legacy-details">' +
 		'<summary class="zora-cat-legacy-summary">' + esc(L('高级：单源快捷地址', 'Advanced: Primary URL')) + '</summary>' +
 		'<div class="zora-cat-legacy-row">' +
 			'<input type="url" class="zora-input mono" id="zora-cat-url" value="' + esc(urlVal) + '" placeholder="' + esc(DEFAULT_CATALOG_URL) + '" aria-label="' + esc(L('软件源 HTTPS 地址', 'Store source HTTPS URL')) + '">' +
-			'<button type="button" class="btn-ghost is-sm" data-cat-save-url="1">' + esc(L('保存源', 'Save Source')) + '</button>' +
+			'<button type="button" class="btn-ghost" data-cat-save-url="1">' + esc(L('保存源', 'Save Source')) + '</button>' +
 		'</div>' +
 	'</details>' +
 	'<div class="zora-cat-sec-note">' + esc(L('安全提示：仅官方 Ed25519 签名源可下发原生 LuCI 卡片；自定义源需配置受信任公钥，或安装时手动确认未签名风险。', 'Security note: only Official Ed25519-signed sources deliver native LuCI cards; custom sources require a trusted pubkey or explicit unsigned confirmation.')) + '</div>';
@@ -1884,7 +1884,7 @@ return baseclass.extend({
 					'</div>' +
 					'<div class="zora-ad-excl-add">' +
 						'<input type="text" class="zora-input mono" id="zora-ad-excl-input" placeholder="example.com" aria-label="' + esc(L('要排除的域名', 'Domain to exclude')) + '"' + adDisAttr + '>' +
-						'<button type="button" class="btn-tactile is-primary is-sm" id="zora-ad-excl-add-btn"' + adDisAttr + '>' + esc(L('添加', 'Add')) + '</button>' +
+						'<button type="button" class="btn-tactile is-primary" id="zora-ad-excl-add-btn"' + adDisAttr + '>' + esc(L('添加', 'Add')) + '</button>' +
 					'</div>' +
 					'<div class="zora-ad-excl-list" id="zora-ad-excl-list" role="list">' + adExclTableHtml() + '</div>' +
 					'<span class="zora-field-hint">' + esc(L('这些域名及其子域永远跳过自动直连探测', 'These domains and subdomains always skip auto-direct probing')) + '</span>' +
