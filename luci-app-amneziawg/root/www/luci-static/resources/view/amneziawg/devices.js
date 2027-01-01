@@ -112,7 +112,7 @@ return view.extend({
 		});
 		var fEndpoint = E('input', {
 			'type': 'text', 'class': 'cbi-input-text awg-form-input',
-			'placeholder': 'vpn.example.com / 203.0.113.10', 'maxlength': '253',
+			'placeholder': 'vpn.example.com / 203.0.113.10 / 2001:db8::1', 'maxlength': '253',
 			'value': settingValue('endpoint_host', '')
 		});
 		var fDns = E('input', {
@@ -250,7 +250,7 @@ return view.extend({
 							formField(_('Address'), fAddress, _('Server tunnel IPv4 address.')),
 							formField(_('Listen port'), fPort, _('UDP port the server listens on (1-65535).')),
 							formField(_('MTU'), fMtu, _('Tunnel MTU (576-9000).')),
-							formField(_('Endpoint'), fEndpoint, _('Public domain or IPv4 address clients use to connect.')),
+							formField(_('Endpoint'), fEndpoint, _('Public domain, IPv4 or IPv6 address clients use to connect.')),
 							formField(_('DNS'), fDns, _('Comma-separated DNS servers pushed to clients.')),
 							formField(_('LAN subnet'), fLan, _('IPv4 CIDR reachable in split mode.')),
 							pubkeyField
@@ -353,7 +353,7 @@ return view.extend({
 		var topbar = E('div', { 'class': 'awg-topbar awg-glass' }, [
 			E('div', { 'class': 'awg-logo' }, base.icon('logo')),
 			E('div', { 'class': 'awg-topbar-title-wrap' }, [
-				E('div', { 'class': 'awg-topbar-title' }, _('Node settings')),
+				E('div', { 'class': 'awg-topbar-title' }, _('Server management')),
 				E('div', { 'class': 'awg-topbar-sub' }, _('Manage server devices and their client configurations'))
 			]),
 			E('span', { 'class': 'awg-spacer' }),

@@ -4,10 +4,10 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-amneziawg 1.6.1\n"
+"Project-Id-Version: luci-app-amneziawg 1.6.6\n"
 "Report-Msgid-Bugs-To: https://github.com/Arthur97172/luci-app-amneziawg/issues\n"
-"POT-Creation-Date: 2026-12-31 00:00+0000\n"
-"PO-Revision-Date: 2026-12-31 00:00+0000\n"
+"POT-Creation-Date: 2027-01-01 00:00+0000\n"
+"PO-Revision-Date: 2027-01-01 00:00+0000\n"
 "Last-Translator: Arthur97172 <Arthur97172@users.noreply.github.com>\n"
 "Language-Team: Simplified Chinese\n"
 "Language: zh_Hans\n"
@@ -269,7 +269,7 @@ msgid "Listen port"
 msgstr "监听端口"
 
 msgid "MTU"
-msgstr "最大传输单元"
+msgstr "MTU"
 
 msgid "Server public key"
 msgstr "服务端公钥"
@@ -778,11 +778,11 @@ msgstr "amneziawg-go 进程当前 CPU 占用：单核 %s"
 msgid "Basic info"
 msgstr "基本信息"
 
-msgid "Node settings"
-msgstr "节点设置"
+msgid "Server management"
+msgstr "服务端管理"
 
-msgid "Tunnel config"
-msgstr "隧道配置"
+msgid "Client management"
+msgstr "客户端管理"
 
 msgid "Runtime log"
 msgstr "运行日志"
@@ -1018,8 +1018,8 @@ msgstr "服务端监听的 UDP 端口（1-65535）。"
 msgid "Tunnel MTU (576-9000)."
 msgstr "隧道 MTU（576-9000）。"
 
-msgid "Public domain or IPv4 address clients use to connect."
-msgstr "客户端连接使用的公网域名或 IPv4 地址。"
+msgid "Public domain, IPv4 or IPv6 address clients use to connect."
+msgstr "客户端连接使用的公网域名、IPv4 或 IPv6 地址。"
 
 msgid "Comma-separated DNS servers pushed to clients."
 msgstr "推送给客户端的 DNS 服务器，多个用逗号分隔。"
@@ -1033,8 +1033,8 @@ msgstr "监听端口必须在 1 到 65535 之间。"
 msgid "MTU must be between 576 and 9000."
 msgstr "MTU 必须在 576 到 9000 之间。"
 
-msgid "Enter the public domain or IPv4 address clients use to connect."
-msgstr "请输入客户端连接使用的公网域名或 IPv4 地址。"
+msgid "Enter the public domain, IPv4 or IPv6 address clients use to connect."
+msgstr "请输入客户端连接使用的公网域名、IPv4 或 IPv6 地址。"
 
 msgid "Enter one or more valid DNS addresses."
 msgstr "请输入一个或多个有效的 DNS 地址。"
@@ -1092,3 +1092,15 @@ msgstr "传输数据包的魔数头标识（H3）。"
 
 msgid "Magic header for cookie reply packets (H4)."
 msgstr "Cookie 回复包的魔数头标识（H4）。"
+
+msgid "Server devices"
+msgstr "服务端设备"
+
+msgid "Client configs"
+msgstr "客户端配置"
+
+msgid "Click to hide"
+msgstr "点击隐藏"
+
+msgid "Click to show"
+msgstr "点击显示"

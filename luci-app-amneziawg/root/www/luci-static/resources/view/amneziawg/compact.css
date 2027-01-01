@@ -1815,11 +1815,16 @@ body[data-page^="admin-services-amneziawg"] #tabmenu > ul.tabs::-webkit-scrollba
 }
 
 .awg-traffic-metric {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	column-gap: 0.45em;
+	row-gap: 2px;
 	min-width: 0;
 }
 
 .awg-traffic-metric-label {
-	display: flex;
+	display: inline-flex;
 	align-items: center;
 	gap: 0.4em;
 	font-size: 0.78rem;
@@ -1827,11 +1832,10 @@ body[data-page^="admin-services-amneziawg"] #tabmenu > ul.tabs::-webkit-scrollba
 }
 
 .awg-traffic-metric-value {
-	display: flex;
+	display: inline-flex;
 	align-items: baseline;
 	flex-wrap: wrap;
 	gap: 0.25em;
-	margin-top: 2px;
 	font-variant-numeric: tabular-nums;
 }
 
@@ -2068,6 +2072,37 @@ body[data-page^="admin-services-amneziawg"] #tabmenu > ul.tabs::-webkit-scrollba
 
 .awg-detail-value .awg-code {
 	font-size: 0.86em;
+}
+
+.awg-detail-label-btn {
+	display: block;
+	width: 100%;
+	margin: 0 0 4px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	font-family: inherit;
+	text-align: left;
+	cursor: pointer;
+	-webkit-appearance: none;
+	appearance: none;
+}
+
+.awg-detail-label-btn:hover,
+.awg-detail-label-btn:focus-visible,
+.awg-detail-label-btn.is-hidden {
+	color: var(--awg-accent);
+}
+
+.awg-detail-label-btn:focus-visible {
+	outline: 2px solid var(--awg-accent);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+
+.awg-detail-value.is-masked {
+	letter-spacing: 0.08em;
+	color: var(--awg-muted);
 }
 
 /* quick links card removed in 1.2.0 */

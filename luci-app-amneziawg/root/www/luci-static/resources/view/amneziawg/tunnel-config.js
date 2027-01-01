@@ -6,7 +6,7 @@
 'require view/amneziawg/base as base';
 
 /*
- * Tunnel config: network interfaces with proto "amneziawg" and the stored
+ * Client management: network interfaces with proto "amneziawg" and the stored
  * plain AmneziaWG .conf files that can be applied to them.
  */
 
@@ -289,7 +289,7 @@ return view.extend({
 				),
 				E('td', { 'class': 'td', 'data-label': _('Endpoint') },
 					st.endpoint || (peers[0] && peers[0].endpoint_host
-						? peers[0].endpoint_host + ':' + (peers[0].endpoint_port || '')
+						? base.formatEndpoint(peers[0].endpoint_host, peers[0].endpoint_port) || '—'
 						: '—')),
 				E('td', { 'class': 'td', 'data-label': _('Last handshake') }, hs),
 				E('td', { 'class': 'td', 'data-label': _('RX / TX') },
@@ -400,7 +400,7 @@ return view.extend({
 		var topbar = E('div', { 'class': 'awg-topbar awg-glass' }, [
 			E('div', { 'class': 'awg-logo' }, base.icon('logo')),
 			E('div', { 'class': 'awg-topbar-title-wrap' }, [
-				E('div', { 'class': 'awg-topbar-title' }, _('Tunnel config')),
+				E('div', { 'class': 'awg-topbar-title' }, _('Client management')),
 				E('div', { 'class': 'awg-topbar-sub' }, _('Manage AmneziaWG tunnels and stored configs'))
 			]),
 			E('span', { 'class': 'awg-spacer' }),
@@ -414,26 +414,6 @@ return view.extend({
 					E('main', { 'class': 'awg-main' }, [
 			E('section', { 'class': 'awg-card awg-glass awg-install-card' }, [
 				E('div', { 'class': 'awg-install-head' }, [
-					E('h3', {}, [ base.icon('link'), ' ', _('Tunnel list') ])
-				]),
-				E('div', { 'class': 'awg-card-block' }, [
-					E('p', { 'class': 'awg-card-desc' },
-						_('Each tunnel is a network interface using the amneziawg protocol. Stored configs can be applied to any tunnel.')),
-					E('div', { 'class': 'awg-table-wrap' }, [ tunnelTable ]),
-					E('div', { 'class': 'awg-toolbar awg-table-toolbar' }, [
-						E('button', {
-							'class': 'btn cbi-button cbi-button-add', 'type': 'button',
-							'click': function() { self.showNewTunnel(); }
-						}, _('Add tunnel')),
-						E('button', {
-							'class': 'btn cbi-button cbi-button-neutral', 'type': 'button',
-							'click': function() { self.refresh(); }
-						}, _('Refresh'))
-					])
-				])
-			]),
-			E('section', { 'class': 'awg-card awg-glass awg-install-card' }, [
-				E('div', { 'class': 'awg-install-head' }, [
 					E('h3', {}, [ base.icon('package'), ' ', _('Config list') ])
 				]),
 				E('div', { 'class': 'awg-card-block' }, [
@@ -445,6 +425,26 @@ return view.extend({
 							'class': 'btn cbi-button cbi-button-add', 'type': 'button',
 							'click': function() { self.showEditor(null); }
 						}, _('Add config')),
+						E('button', {
+							'class': 'btn cbi-button cbi-button-neutral', 'type': 'button',
+							'click': function() { self.refresh(); }
+						}, _('Refresh'))
+					])
+				])
+			]),
+			E('section', { 'class': 'awg-card awg-glass awg-install-card' }, [
+				E('div', { 'class': 'awg-install-head' }, [
+					E('h3', {}, [ base.icon('link'), ' ', _('Tunnel list') ])
+				]),
+				E('div', { 'class': 'awg-card-block' }, [
+					E('p', { 'class': 'awg-card-desc' },
+						_('Each tunnel is a network interface using the amneziawg protocol. Stored configs can be applied to any tunnel.')),
+					E('div', { 'class': 'awg-table-wrap' }, [ tunnelTable ]),
+					E('div', { 'class': 'awg-toolbar awg-table-toolbar' }, [
+						E('button', {
+							'class': 'btn cbi-button cbi-button-add', 'type': 'button',
+							'click': function() { self.showNewTunnel(); }
+						}, _('Add tunnel')),
 						E('button', {
 							'class': 'btn cbi-button cbi-button-neutral', 'type': 'button',
 							'click': function() { self.refresh(); }

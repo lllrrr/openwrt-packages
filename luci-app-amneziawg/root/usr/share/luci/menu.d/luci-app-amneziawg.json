@@ -21,7 +21,7 @@
 		}
 	},
 	"admin/services/amneziawg/devices": {
-		"title": "Node settings",
+		"title": "Server management",
 		"order": 1,
 		"action": {
 			"type": "template",
@@ -32,7 +32,7 @@
 		}
 	},
 	"admin/services/amneziawg/tunnel-config": {
-		"title": "Tunnel config",
+		"title": "Client management",
 		"order": 2,
 		"action": {
 			"type": "template",

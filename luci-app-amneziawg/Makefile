@@ -8,7 +8,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-amneziawg
-PKG_VERSION:=1.6.1
+PKG_VERSION:=1.6.6
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only

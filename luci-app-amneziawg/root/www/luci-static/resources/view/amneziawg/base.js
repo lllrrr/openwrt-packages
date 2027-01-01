@@ -11,7 +11,7 @@
  * dialogs, translation of backend result codes and plain-config parsing.
  */
 
-var pluginVersion = 'v1.6.1-1';
+var pluginVersion = 'v1.6.6-1';
 var repositoryURL = 'https://github.com/Arthur97172/luci-app-amneziawg';
 var CONF_DIR = '/etc/amneziawg/configs';
 
@@ -160,7 +160,7 @@ var ERROR_MESSAGES = {
 	bad_address: 'Enter a valid IPv4 address.',
 	bad_port: 'Listen port must be between 1 and 65535.',
 	bad_mtu: 'MTU must be between 576 and 9000.',
-	bad_endpoint: 'Enter the public domain or IPv4 address clients use to connect.',
+	bad_endpoint: 'Enter the public domain, IPv4 or IPv6 address clients use to connect.',
 	bad_dns: 'Enter one or more valid DNS addresses.',
 	bad_lan_cidr: 'Enter a valid IPv4 CIDR, for example 192.168.10.0/24.',
 	bad_obfuscation: 'Obfuscation parameters must be unsigned integers.',
@@ -366,6 +366,14 @@ function parseEndpoint(ep) {
 	return m ? { host: m[1], port: m[2] } : null;
 }
 
+function formatEndpoint(host, port) {
+	host = String(host || '').replace(/^\[|\]$/g, '');
+	if (!host)
+		return '';
+	var h = host.indexOf(':') >= 0 ? '[' + host + ']' : host;
+	return h + (port ? ':' + port : '');
+}
+
 function truthy(v) {
 	return /^(1|true|yes|on)$/i.test(String(v));
 }
@@ -558,6 +566,7 @@ return baseclass.extend({
 	validateConf: validateConf,
 	splitList: splitList,
 	parseEndpoint: parseEndpoint,
+	formatEndpoint: formatEndpoint,
 	truthy: truthy,
 	validName: validName,
 	validIfname: validIfname,

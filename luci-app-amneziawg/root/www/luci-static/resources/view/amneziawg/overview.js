@@ -14,13 +14,24 @@
 
 var TRAFFIC_POINTS = 31;
 
+function countConfigs() {
+	return L.resolveDefault(fs.list(base.CONF_DIR), null).then(function(list) {
+		if (!list)
+			return 0;
+		return list.filter(function(f) {
+			return f.type == 'file' && /\.conf$/.test(f.name);
+		}).length;
+	});
+}
+
 return view.extend({
 	load: function() {
 		uci.unload([ 'network', 'firewall' ]);
 		return Promise.all([
 			base.manage([ 'status' ]),
 			L.resolveDefault(uci.load('network'), null),
-			base.readStatus()
+			base.readStatus(),
+			countConfigs()
 		]);
 	},
 
@@ -180,10 +191,10 @@ return view.extend({
 
 		function trafficMetric(label, dir, numEl, unitEl) {
 			return E('div', { 'class': 'awg-traffic-metric' }, [
-				E('div', { 'class': 'awg-traffic-metric-label' }, [
+				E('span', { 'class': 'awg-traffic-metric-label' }, [
 					E('i', { 'class': 'awg-swd awg-traffic-' + dir + '-bg' }), label
 				]),
-				E('div', { 'class': 'awg-traffic-metric-value' }, unitEl ? [ numEl, unitEl ] : [ numEl ])
+				E('span', { 'class': 'awg-traffic-metric-value' }, unitEl ? [ numEl, unitEl ] : [ numEl ])
 			]);
 		}
 
@@ -260,21 +271,59 @@ return view.extend({
 		var tunnelsValue = E('span', {}, '—');
 		var endpointValue = E('span', { 'class': 'awg-break' }, '—');
 		var lanValue = E('code', { 'class': 'awg-code awg-break' }, '—');
+		var devicesValue = E('span', {}, '—');
+		var dnsValue = E('code', { 'class': 'awg-code awg-break' }, '—');
+		var mtuValue = E('span', {}, '—');
+		var savedConfigsValue = E('span', {}, '—');
 
-		function detailItem(label, valueEl) {
-			return E('div', { 'class': 'awg-detail-item' }, [
-				E('span', { 'class': 'awg-detail-label' }, label),
-				E('div', { 'class': 'awg-detail-value' }, [ valueEl ])
-			]);
+		var detailItems = {};
+
+		function renderDetail(item) {
+			item.el.textContent = item.hidden ? '********' : item.raw;
+			item.labelEl.classList.toggle('is-hidden', item.hidden);
+			item.labelEl.setAttribute('aria-pressed', item.hidden ? 'true' : 'false');
+			item.labelEl.title = item.hidden ? _('Click to show') : _('Click to hide');
+			item.valueWrap.classList.toggle('is-masked', item.hidden);
+		}
+
+		function setDetail(key, value) {
+			var item = detailItems[key];
+			if (!item)
+				return;
+			item.raw = value == null || value === '' ? '—' : String(value);
+			renderDetail(item);
+		}
+
+		function detailItem(key, label, valueEl) {
+			var item = { key: key, el: valueEl, raw: '—', hidden: false };
+			var labelEl = E('button', {
+				'type': 'button',
+				'class': 'awg-detail-label awg-detail-label-btn',
+				'aria-pressed': 'false',
+				'title': _('Click to hide')
+			}, label);
+			var valueWrap = E('div', { 'class': 'awg-detail-value' }, [ valueEl ]);
+			labelEl.addEventListener('click', function() {
+				item.hidden = !item.hidden;
+				renderDetail(item);
+			});
+			item.labelEl = labelEl;
+			item.valueWrap = valueWrap;
+			detailItems[key] = item;
+			return E('div', { 'class': 'awg-detail-item' }, [ labelEl, valueWrap ]);
 		}
 
 		var detailsCard = E('section', { 'class': 'awg-card awg-glass awg-details-card' }, [
 			E('h3', {}, [ base.icon('server'), ' ', _('Service details') ]),
 			E('div', { 'class': 'awg-detail-grid' }, [
-				detailItem(_('Address'), addrValue),
-				detailItem(_('Endpoint'), endpointValue),
-				detailItem(_('LAN subnet'), lanValue),
-				detailItem(_('Client tunnels'), tunnelsValue)
+				detailItem('addr', _('Address'), addrValue),
+				detailItem('dns', _('DNS'), dnsValue),
+				detailItem('lan', _('LAN subnet'), lanValue),
+				detailItem('devices', _('Server devices'), devicesValue),
+				detailItem('endpoint', _('Endpoint'), endpointValue),
+				detailItem('mtu', _('MTU'), mtuValue),
+				detailItem('saved', _('Client configs'), savedConfigsValue),
+				detailItem('tunnels', _('Client tunnels'), tunnelsValue)
 			])
 		]);
 
@@ -337,11 +386,18 @@ return view.extend({
 		}
 
 		function paintDetails(st) {
-			addrValue.textContent = st.addr || '—';
-			endpointValue.textContent = st.endpoint_host
-				? st.endpoint_host + (st.port ? ':' + st.port : '')
-				: '—';
-			lanValue.textContent = st.lan_cidr || '—';
+			setDetail('addr', st.addr || '—');
+			setDetail('endpoint', base.formatEndpoint(st.endpoint_host, st.port) || '—');
+			setDetail('lan', st.lan_cidr || '—');
+			var totalPeers = parseInt(st.peers, 10) || 0;
+			var upPeers = st.state === 'up' ? (parseInt(st.peers_up, 10) || 0) : 0;
+			setDetail('devices', '%d / %d %s'.format(upPeers, totalPeers, _('up')));
+			setDetail('dns', st.dns || '—');
+			setDetail('mtu', st.mtu ? String(st.mtu) : '—');
+		}
+
+		function paintSavedConfigs(n) {
+			setDetail('saved', String(parseInt(n, 10) || 0));
 		}
 
 		/* ---------------- resources ---------------- */
@@ -595,18 +651,26 @@ return view.extend({
 
 		function paintTunnels(status) {
 			var tunnels = base.getTunnels();
+			var now = Math.floor(Date.now() / 1000);
 			var upCount = tunnels.filter(function(t) {
-				return status[t['.name']] && status[t['.name']].up;
+				var st = status[t['.name']];
+				var hs = st ? parseInt(st.handshake, 10) || 0 : 0;
+				return hs > 0 && now - hs <= 180;
 			}).length;
-			tunnelsValue.textContent = '%d / %d %s'.format(upCount, tunnels.length, _('up'));
+			setDetail('tunnels', '%d / %d %s'.format(upCount, tunnels.length, _('up')));
 		}
 
 		function refreshSlow() {
-			return L.resolveDefault(uci.load('network'), null).then(function() {
-				return base.readStatus();
-			}).then(function(status) {
-				paintTunnels(status || {});
-			}).catch(function() {});
+			return Promise.all([
+				L.resolveDefault(uci.load('network'), null).then(function() {
+					return base.readStatus();
+				}).then(function(status) {
+					paintTunnels(status || {});
+				}).catch(function() {}),
+				countConfigs().then(function(n) {
+					paintSavedConfigs(n);
+				}).catch(function() {})
+			]);
 		}
 
 		/* ---------------- service actions ---------------- */
@@ -695,6 +759,7 @@ return view.extend({
 		/* ---------------- initial state and polling ---------------- */
 
 		paintStatus(base.kv(data[0] || ''));
+		paintSavedConfigs(data[3] || 0);
 		paintTunnels(data[2] || {});
 
 		poll.add(refreshStatus, 3);

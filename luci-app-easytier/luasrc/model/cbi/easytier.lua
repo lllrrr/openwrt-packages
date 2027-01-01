@@ -569,6 +569,7 @@ et_forward:value("etfwlan", translate("Allow traffic from EasyTier virtual netwo
 et_forward:value("etfwwan", translate("Allow traffic from EasyTier virtual network to WAN"))
 et_forward:value("lanfwet", translate("Allow traffic from LAN to EasyTier virtual network"))
 et_forward:value("wanfwet", translate("Allow traffic from WAN to EasyTier virtual network"))
+et_forward.default = "etfwlan etfwwan lanfwet"
 et_forward.rmempty = true
 et_forward.optional = true
 et_forward:depends("auto_config_firewall", "1")

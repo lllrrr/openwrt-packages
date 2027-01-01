@@ -4,9 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: luci-app-amneziawg 1.6.1\n"
+"Project-Id-Version: luci-app-amneziawg 1.6.6\n"
 "Report-Msgid-Bugs-To: https://github.com/Arthur97172/luci-app-amneziawg/issues\n"
-"POT-Creation-Date: 2026-12-30 00:00+0000\n"
+"POT-Creation-Date: 2027-01-01 00:00+0000\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -575,7 +575,7 @@ msgstr ""
 msgid "Tunnel MTU (576-9000)."
 msgstr ""
 
-msgid "Public domain or IPv4 address clients use to connect."
+msgid "Public domain, IPv4 or IPv6 address clients use to connect."
 msgstr ""
 
 msgid "Comma-separated DNS servers pushed to clients."
@@ -590,7 +590,7 @@ msgstr ""
 msgid "MTU must be between 576 and 9000."
 msgstr ""
 
-msgid "Enter the public domain or IPv4 address clients use to connect."
+msgid "Enter the public domain, IPv4 or IPv6 address clients use to connect."
 msgstr ""
 
 msgid "Enter one or more valid DNS addresses."
@@ -648,4 +648,22 @@ msgid "Magic header for transport data packets (H3)."
 msgstr ""
 
 msgid "Magic header for cookie reply packets (H4)."
+msgstr ""
+
+msgid "Server devices"
+msgstr ""
+
+msgid "Client configs"
+msgstr ""
+
+msgid "Click to hide"
+msgstr ""
+
+msgid "Click to show"
+msgstr ""
+
+msgid "Server management"
+msgstr ""
+
+msgid "Client management"
 msgstr ""
