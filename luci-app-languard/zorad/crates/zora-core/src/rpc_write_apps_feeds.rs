@@ -15,19 +15,20 @@ use std::fs;
 use std::io::Read;
 use std::net::{Ipv4Addr, Ipv6Addr};
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
 use crate::params::{param_bool, param_i64, param_str, param_usize};
 use crate::rpc::{json_id_opt, val_u64, ZoraDispatcher};
-use crate::state::{format_local_day, now_unix_secs, read_string_bounded, read_uci_option};
+use crate::state::{format_local_day, now_unix_secs};
 use crate::write_util::{
     append_evlog, http_download_to_file, is_trusted_proxy_target, load_trusted_proxy_cidrs,
-    read_json_object_fresh, resolve_safe_child_path, resolve_safe_existing_child_path,
-    run_cmd_bounded, try_read_json_object_fresh, validate_external_url, write_json_atomic,
-    write_text_atomic, MAX_DOMAINS_JSON_RW_BYTES,
+    next_tmp_seq, read_json_object_fresh, resolve_safe_child_path,
+    resolve_safe_existing_child_path, run_cmd_bounded, state_file_lock,
+    try_read_json_object_fresh, validate_external_url, write_json_atomic, write_text_atomic,
+    MAX_DOMAINS_JSON_RW_BYTES,
 };
 
 const MAX_FEED_BYTES: u64 = 32 * 1024 * 1024;
@@ -1205,24 +1206,6 @@ fn is_domain_token(tok: &str) -> bool {
         || tok.ends_with(".local")
         || tok.ends_with(".arpa")
         || tok.ends_with(".localhost"))
-}
-
-fn match_suffix<'a>(map: &'a Map<String, Value>, domain: &str) -> Option<&'a str> {
-    if map.is_empty() || domain.is_empty() {
-        return None;
-    }
-    let lc = domain.to_ascii_lowercase();
-    let mut cur = lc.as_str();
-    while !cur.is_empty() {
-        if let Some((k, _)) = map.get_key_value(cur) {
-            return Some(k.as_str());
-        }
-        match cur.find('.') {
-            Some(dot) => cur = &cur[dot + 1..],
-            None => break,
-        }
-    }
-    None
 }
 
 // ---------- App Signature Validation & Normalization ----------
@@ -2510,233 +2493,66 @@ fn domain_entry_feed(v: &Value) -> String {
     }
 }
 
-fn is_domain_doc_active(d: &Map<String, Value>, now: u64) -> bool {
-    let enabled = d.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
-    if !enabled {
-        return false;
+fn domains_doc_from_map(doc: &Map<String, Value>) -> crate::rpc_write_qos_domains::DomainsDoc {
+    crate::rpc_write_qos_domains::DomainsDoc {
+        enabled: doc.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+        paused_until: val_u64(doc.get("paused_until")),
+        names: doc
+            .get("names")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default(),
+        allow: doc
+            .get("allow")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default(),
     }
-    let pu = val_u64(d.get("paused_until"));
-    !(pu > 0 && now < pu)
-}
-
-fn compute_skipped_parents(
-    names: &Map<String, Value>,
-    allow: &Map<String, Value>,
-    upstream: &str,
-) -> HashSet<String> {
-    let mut skipped = HashSet::new();
-    if !upstream.is_empty() || allow.is_empty() {
-        return skipped;
-    }
-    let mut ancestors: HashSet<String> = HashSet::new();
-    for al in allow.keys() {
-        let mut cur = al.as_str();
-        while let Some(dot) = cur.find('.') {
-            cur = &cur[dot + 1..];
-            if !cur.is_empty() {
-                ancestors.insert(cur.to_string());
-            }
-        }
-    }
-    for parent in ancestors {
-        if names.contains_key(&parent) && match_suffix(allow, &parent).is_none() {
-            skipped.insert(parent);
-        }
-    }
-    skipped
 }
 
 // ---------- ZoraDispatcher Internal Persistence Helpers ----------
 
 impl ZoraDispatcher {
-    fn feeds_detect_dnsmasq_upstream(&self) -> String {
-        if let Some(raw) = read_uci_option(&self.cfg.uci_dir.join("dhcp"), "@dnsmasq[0]", "server")
-        {
-            for tok in raw.split_whitespace() {
-                if !tok.is_empty() && !tok.contains('/') {
-                    return tok.to_string();
-                }
-            }
-        }
-        for rf in [
-            "/tmp/resolv.conf.d/resolv.conf.auto",
-            "/tmp/resolv.conf.auto",
-        ] {
-            if let Some(content) = read_string_bounded(Path::new(rf), 32 * 1024) {
-                for line in content.lines() {
-                    let mut parts = line.split_whitespace();
-                    if parts.next() == Some("nameserver") {
-                        if let Some(ns) = parts.next() {
-                            if !ns.is_empty() {
-                                return ns.to_string();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        String::new()
-    }
-
-    fn save_domains_and_render(&self, doc: &Map<String, Value>, now: u64) -> Result<(), String> {
+    async fn save_domains_and_reconcile(&self, doc: &Map<String, Value>) -> Result<Value, String> {
         let dom_path = self.state_path("domains.json");
         write_json_atomic(&dom_path, &Value::Object(doc.clone()), 0o644)?;
         self.invalidate_path(&dom_path);
-        self.render_domain_files_from_doc(doc, now)
+        let typed = domains_doc_from_map(doc);
+        self.reconcile_dnsmasq_domains_with_doc(&typed).await
     }
 
-    fn render_domain_files_from_doc(
+    fn persist_feed_fail(
         &self,
-        doc: &Map<String, Value>,
+        feeds_path: &Path,
+        sid: &str,
+        fd_kind: &str,
+        fid_str: &str,
         now: u64,
-    ) -> Result<(), String> {
-        let feat = self.load_features();
-        let adblock_on = self.feature_enabled(&feat, "adblock");
-        let active = adblock_on && is_domain_doc_active(doc, now);
-
-        let empty = Map::new();
-        let names = doc
-            .get("names")
-            .and_then(|v| v.as_object())
-            .unwrap_or(&empty);
-        let allow = doc
-            .get("allow")
-            .and_then(|v| v.as_object())
-            .unwrap_or(&empty);
-        let upstream = self.feeds_detect_dnsmasq_upstream();
-        let skipped_no_ups = compute_skipped_parents(names, allow, "");
-        let empty_skipped: HashSet<String> = HashSet::new();
-        let skipped_map = if upstream.is_empty() {
-            &skipped_no_ups
-        } else {
-            // When upstream is configured, allowlisted subdomains get explicit upstream forwarding
-            // in domainblock.servers, so parent rules need not be skipped.
-            &empty_skipped
-        };
-
-        let mut sorted_names: Vec<&str> = names.keys().map(String::as_str).collect();
-        sorted_names.sort_unstable();
-        let mut sorted_allow: Vec<&str> = allow.keys().map(String::as_str).collect();
-        sorted_allow.sort_unstable();
-
-        let mut servers_buf = String::new();
-        let mut skipped_parent_rendered = 0u64;
-
-        if !active {
-            servers_buf.push_str("# generated by zora - disabled or paused\n");
-        } else {
-            servers_buf.push_str("# generated by zora - edits are lost on the next refresh\n");
-            for name in &sorted_names {
-                if match_suffix(allow, name).is_some() {
-                    continue;
-                }
-                if skipped_map.contains(*name) {
-                    skipped_parent_rendered += 1;
-                    continue;
-                }
-                servers_buf.push_str("server=/");
-                servers_buf.push_str(name);
-                servers_buf.push_str("/\n");
-            }
-            if !upstream.is_empty() {
-                for al in &sorted_allow {
-                    if match_suffix(names, al).is_some() {
-                        servers_buf.push_str("server=/");
-                        servers_buf.push_str(al);
-                        servers_buf.push('/');
-                        servers_buf.push_str(&upstream);
-                        servers_buf.push('\n');
-                    }
-                }
-            }
+        msg: &str,
+    ) -> Value {
+        let mut fdoc = read_json_object_fresh(feeds_path);
+        let mut feeds = fdoc
+            .remove("feeds")
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        if let Some(obj) = feeds
+            .iter_mut()
+            .find(|fd| json_id_opt(fd.get("id")).as_deref() == Some(sid))
+            .and_then(Value::as_object_mut)
+        {
+            obj.insert("last_error".to_string(), Value::String(msg.to_string()));
+            obj.insert("last_err_ts".to_string(), Value::from(now));
         }
-
-        // Single-file Option A: domainblock.servers only (cuts dnsmasq RSS & file size).
-        let servers_path = self.state_path("domainblock.servers");
-        write_text_atomic(&servers_path, &servers_buf, 0o644)?;
-        self.invalidate_path(&servers_path);
-
-        // Remove stale legacy domainblock.hosts and /tmp/hosts mirror if present.
-        let hosts_path = self.state_path("domainblock.hosts");
-        if fs::remove_file(&hosts_path).is_ok() {
-            self.invalidate_path(&hosts_path);
-        }
-        let live_hosts = self.tmp_path("hosts").join("zora-domainblock.hosts");
-        if fs::remove_file(&live_hosts).is_ok() {
-            self.invalidate_path(&live_hosts);
-        }
-
-        // Write compact sidecar `domains.meta.json` (`0644`).
-        let mut manual_cnt = 0u64;
-        let mut feed_cnt = 0u64;
-        let mut feed_counts: Map<String, Value> = Map::new();
-        for raw in names.values() {
-            match raw {
-                Value::String(fid) => {
-                    feed_cnt += 1;
-                    if !fid.is_empty() {
-                        let c = val_u64(feed_counts.get(fid)) + 1;
-                        feed_counts.insert(fid.clone(), Value::from(c));
-                    }
-                }
-                Value::Number(n) => {
-                    feed_cnt += 1;
-                    let fid = n.to_string();
-                    let c = val_u64(feed_counts.get(&fid)) + 1;
-                    feed_counts.insert(fid, Value::from(c));
-                }
-                Value::Object(m) => {
-                    if m.get("source").and_then(|v| v.as_str()) == Some("feed") {
-                        feed_cnt += 1;
-                    } else {
-                        manual_cnt += 1;
-                    }
-                    let fid = feed_id_str(m.get("feed"));
-                    if !fid.is_empty() {
-                        let c = val_u64(feed_counts.get(&fid)) + 1;
-                        feed_counts.insert(fid, Value::from(c));
-                    }
-                }
-                _ => manual_cnt += 1,
-            }
-        }
-
-        let dom_path = self.state_path("domains.json");
-        let (src_mtime, src_size, src_ino) = fs::metadata(&dom_path)
-            .map(|m| (m.mtime().max(0) as u64, m.size(), m.ino()))
-            .unwrap_or((0, 0, 0));
-        let meta = json!({
-            "enabled": doc.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
-            "paused_until": val_u64(doc.get("paused_until")),
-            "count": names.len(),
-            "manual_count": manual_cnt,
-            "feed_count": feed_cnt,
-            "allow_count": allow.len(),
-            "feed_counts": Value::Object(feed_counts),
-            "skipped_parent": if active { skipped_parent_rendered } else { 0 },
-            "skipped_parent_no_ups": skipped_no_ups.len(),
-            "src_mtime": src_mtime,
-            "src_size": src_size,
-            "src_ino": src_ino,
-            "src_file": dom_path.to_string_lossy(),
-            "updated": now,
-        });
-        let meta_path = self.state_path("domains.meta.json");
-        write_json_atomic(&meta_path, &meta, 0o644)?;
-        self.invalidate_path(&meta_path);
-        Ok(())
-    }
-
-    async fn feeds_sighup_dnsmasq(&self) -> bool {
-        let _ = fs::remove_file(self.tmp_path("zora-dnshits-cache.json"));
-        if !self.cfg.run_nft_selfcheck {
-            return true;
-        }
-        // NEVER run `dnsmasq restart`: SIGHUP reloads servers-file without dropping LAN DNS.
-        match run_cmd_bounded("killall", &["-HUP", "dnsmasq"], 5).await {
-            Ok((code, _, _)) => code == 0,
-            Err(_) => false,
-        }
+        fdoc.insert("feeds".to_string(), Value::Array(feeds));
+        let _ = write_json_atomic(feeds_path, &Value::Object(fdoc), 0o644);
+        self.invalidate_path(feeds_path);
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "error",
+            "feeds",
+            &format!("feedrefresh failed kind={fd_kind} id={fid_str}: {msg}"),
+        );
+        err_resp(msg)
     }
 
     fn learn_app_ip_persist(&self, app: &str, ip: &str) {
@@ -3417,6 +3233,8 @@ impl ZoraDispatcher {
         let sid = sid.trim();
 
         let feeds_path = self.state_path("feeds.json");
+        let feeds_lock = state_file_lock(&feeds_path);
+        let _feeds_guard = feeds_lock.lock().await;
         let mut fdoc = read_json_object_fresh(&feeds_path);
         let feeds = fdoc
             .remove("feeds")
@@ -3437,9 +3255,10 @@ impl ZoraDispatcher {
         };
 
         // Prune feed-owned domains before removing the feed record.
-        let now = now_unix_secs();
         let dom_path = self.state_path("domains.json");
         if dom_path.exists() {
+            let dom_lock = state_file_lock(&dom_path);
+            let _dom_guard = dom_lock.lock().await;
             let mut ddoc = match try_read_json_object_fresh(&dom_path, MAX_DOMAINS_JSON_RW_BYTES) {
                 Ok(doc) => doc,
                 Err(e) => return err_resp(e),
@@ -3472,14 +3291,8 @@ impl ZoraDispatcher {
                 }
             }
             if dch > 0 {
-                if let Err(e) = self.save_domains_and_render(&ddoc, now) {
+                if let Err(e) = self.save_domains_and_reconcile(&ddoc).await {
                     return err_resp(e);
-                }
-                let _ = fs::remove_file(self.tmp_path("zora-dnshits-cache.json"));
-                if self.cfg.run_nft_selfcheck {
-                    let _ = std::process::Command::new("killall")
-                        .args(["-HUP", "dnsmasq"])
-                        .status();
                 }
             }
         }
@@ -3500,8 +3313,11 @@ impl ZoraDispatcher {
         self.invalidate_path(&feeds_path);
 
         // Prune feed-owned blocked IPs.
+        let mut need_reconcile_block = false;
         let ip_path = self.state_path("blocked_ips.json");
         if ip_path.exists() {
+            let ip_lock = state_file_lock(&ip_path);
+            let _ip_guard = ip_lock.lock().await;
             let mut ips = read_json_object_fresh(&ip_path);
             let before = ips.len();
             ips.retain(|_, v| {
@@ -3513,14 +3329,15 @@ impl ZoraDispatcher {
                 if write_json_atomic(&ip_path, &Value::Object(ips), 0o644).is_ok() {
                     self.invalidate_path(&ip_path);
                 }
-                // Atomically reconcile standalone `inet zora_block` (NEVER `fw4 reload`!).
-                let _ = self.reconcile_zora_block().await;
+                need_reconcile_block = true;
             }
         }
 
         // Prune feed-owned apps.
         let apps_path = self.state_path("apps.json");
         if apps_path.exists() {
+            let apps_lock = state_file_lock(&apps_path);
+            let _apps_guard = apps_lock.lock().await;
             let mut adoc = read_json_object_fresh(&apps_path);
             let mut ach = false;
             if let Some(apps) = adoc.get_mut("apps").and_then(|v| v.as_array_mut()) {
@@ -3531,6 +3348,12 @@ impl ZoraDispatcher {
             if ach && write_json_atomic(&apps_path, &Value::Object(adoc), 0o644).is_ok() {
                 self.invalidate_path(&apps_path);
             }
+        }
+        drop(_feeds_guard);
+
+        if need_reconcile_block {
+            // Atomically reconcile standalone `inet zora_block` (NEVER `fw4 reload`!).
+            let _ = self.reconcile_zora_block().await;
         }
 
         append_evlog(
@@ -3640,31 +3463,107 @@ impl ZoraDispatcher {
 
         let now = now_unix_secs();
         let feeds_path = self.state_path("feeds.json");
+        let feeds_lock = state_file_lock(&feeds_path);
+        let (fd_name, fd_url, fd_kind, fd_cls, fid_str) = {
+            let _feeds_guard = feeds_lock.lock().await;
+            let mut fdoc = read_json_object_fresh(&feeds_path);
+            let feeds = fdoc
+                .remove("feeds")
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default();
+
+            let Some(fd_idx) = feeds
+                .iter()
+                .position(|fd| json_id_opt(fd.get("id")).as_deref() == Some(sid))
+            else {
+                return err_resp("no such feed");
+            };
+
+            let fd_name = val_str(feeds[fd_idx].get("name"));
+            let fd_url = val_str(feeds[fd_idx].get("url"));
+            let fd_kind = {
+                let k = val_str(feeds[fd_idx].get("kind"));
+                if k.is_empty() {
+                    "ip".to_string()
+                } else {
+                    k
+                }
+            };
+            let fd_cls = val_str(feeds[fd_idx].get("cls"));
+            let fid_str = json_id_opt(feeds[fd_idx].get("id")).unwrap_or_else(|| sid.to_string());
+            (fd_name, fd_url, fd_kind, fd_cls, fid_str)
+        };
+
+        // Fetch raw bytes with SSRF guard / upload traversal guard and 32 MiB cap (outside file locks).
+        let timeout_s = match fd_kind.as_str() {
+            "geosite" => 120,
+            "urlpack" => 90,
+            _ => 60,
+        };
+        let fetch_res: Result<Vec<u8>, String> =
+            match validate_feed_url(&self.state_path("uploads"), &fd_url, true) {
+                Err(why) => Err(why),
+                Ok(FeedSource::Local(path)) => {
+                    let mut opts = fs::OpenOptions::new();
+                    opts.read(true);
+                    #[cfg(unix)]
+                    opts.custom_flags(libc::O_NOFOLLOW);
+                    match opts.open(&path) {
+                        Err(_) => Err("cannot read upload file".to_string()),
+                        Ok(mut f) => match f.metadata() {
+                            Err(_) => Err("upload file not found".to_string()),
+                            Ok(m) if !m.is_file() => Err("cannot read upload file".to_string()),
+                            Ok(m) if m.len() > MAX_FEED_BYTES => {
+                                Err("feed exceeds 32MB limit".to_string())
+                            }
+                            Ok(_) => {
+                                let mut b = Vec::new();
+                                f.read_to_end(&mut b)
+                                    .map(|_| b)
+                                    .map_err(|_| "cannot read upload file".to_string())
+                            }
+                        },
+                    }
+                }
+                Ok(FeedSource::Remote(safe_url)) => {
+                    let tmp_file = self.tmp_path(&format!(
+                        "zora-feed.{}.{}.{}.tmp",
+                        std::process::id(),
+                        now,
+                        next_tmp_seq(),
+                    ));
+                    let dl =
+                        http_download_to_file(&safe_url, &tmp_file, MAX_FEED_BYTES, timeout_s)
+                            .await;
+                    let res = match dl {
+                        Ok(_) => fs::read(&tmp_file).map_err(|_| "download failed".to_string()),
+                        Err(e) => Err(e),
+                    };
+                    let _ = fs::remove_file(&tmp_file);
+                    res
+                }
+            };
+
+        // Serialize all state RMW updates across feeds.json / apps.json / blocked_ips.json / domains.json.
+        let _feeds_guard = feeds_lock.lock().await;
+        let raw_bytes = match fetch_res {
+            Ok(b) => b,
+            Err(e) => {
+                return self.persist_feed_fail(&feeds_path, sid, &fd_kind, &fid_str, now, &e);
+            }
+        };
+
         let mut fdoc = read_json_object_fresh(&feeds_path);
         let mut feeds = fdoc
             .remove("feeds")
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
-
         let Some(fd_idx) = feeds
             .iter()
             .position(|fd| json_id_opt(fd.get("id")).as_deref() == Some(sid))
         else {
             return err_resp("no such feed");
         };
-
-        let fd_name = val_str(feeds[fd_idx].get("name"));
-        let fd_url = val_str(feeds[fd_idx].get("url"));
-        let fd_kind = {
-            let k = val_str(feeds[fd_idx].get("kind"));
-            if k.is_empty() {
-                "ip".to_string()
-            } else {
-                k
-            }
-        };
-        let fd_cls = val_str(feeds[fd_idx].get("cls"));
-        let fid_str = json_id_opt(feeds[fd_idx].get("id")).unwrap_or_else(|| sid.to_string());
 
         let record_fail = |fdoc: &mut Map<String, Value>,
                            feeds: &mut Vec<Value>,
@@ -3684,61 +3583,6 @@ impl ZoraDispatcher {
                 &format!("feedrefresh failed kind={fd_kind} id={fid_str}: {msg}"),
             );
             err_resp(msg)
-        };
-
-        // Fetch raw bytes with SSRF guard / upload traversal guard and 32 MiB cap.
-        let timeout_s = match fd_kind.as_str() {
-            "geosite" => 120,
-            "urlpack" => 90,
-            _ => 60,
-        };
-        let raw_bytes = match validate_feed_url(&self.state_path("uploads"), &fd_url, true) {
-            Err(why) => return record_fail(&mut fdoc, &mut feeds, &why),
-            Ok(FeedSource::Local(path)) => {
-                let mut opts = fs::OpenOptions::new();
-                opts.read(true);
-                #[cfg(unix)]
-                opts.custom_flags(libc::O_NOFOLLOW);
-                let mut f = match opts.open(&path) {
-                    Ok(f) => f,
-                    Err(_) => return record_fail(&mut fdoc, &mut feeds, "cannot read upload file"),
-                };
-                match f.metadata() {
-                    Err(_) => return record_fail(&mut fdoc, &mut feeds, "upload file not found"),
-                    Ok(m) if !m.is_file() => {
-                        return record_fail(&mut fdoc, &mut feeds, "cannot read upload file")
-                    }
-                    Ok(m) if m.len() > MAX_FEED_BYTES => {
-                        return record_fail(&mut fdoc, &mut feeds, "feed exceeds 32MB limit")
-                    }
-                    Ok(_) => {
-                        let mut b = Vec::new();
-                        match f.read_to_end(&mut b) {
-                            Ok(_) => b,
-                            Err(_) => {
-                                return record_fail(&mut fdoc, &mut feeds, "cannot read upload file")
-                            }
-                        }
-                    }
-                }
-            }
-            Ok(FeedSource::Remote(safe_url)) => {
-                let tmp_file = self.tmp_path(&format!(
-                    "zora-feed.{}.{}.tmp",
-                    std::process::id(),
-                    now
-                ));
-                let dl = http_download_to_file(&safe_url, &tmp_file, MAX_FEED_BYTES, timeout_s).await;
-                let res = match dl {
-                    Ok(_) => fs::read(&tmp_file).map_err(|_| "download failed".to_string()),
-                    Err(e) => Err(e),
-                };
-                let _ = fs::remove_file(&tmp_file);
-                match res {
-                    Ok(b) => b,
-                    Err(e) => return record_fail(&mut fdoc, &mut feeds, &e),
-                }
-            }
         };
 
         // --- AppID feed kinds: geosite / urlpack / app ---
@@ -3990,6 +3834,8 @@ impl ZoraDispatcher {
 
         // Anti-truncation / shrink guard (>100 prior items shrinking below 50%).
         let ip_path = self.state_path("blocked_ips.json");
+        let ip_lock = state_file_lock(&ip_path);
+        let _ip_guard = ip_lock.lock().await;
         let mut ips = read_json_object_fresh(&ip_path);
         if !is_dom_kind {
             let prev_ip = ips
@@ -4010,6 +3856,8 @@ impl ZoraDispatcher {
         }
 
         let dom_path = self.state_path("domains.json");
+        let dom_lock = state_file_lock(&dom_path);
+        let _dom_guard = dom_lock.lock().await;
         let mut ddoc = if is_dom_kind || !wanted_doms.is_empty() || !wanted_allow.is_empty() {
             match try_read_json_object_fresh(&dom_path, MAX_DOMAINS_JSON_RW_BYTES) {
                 Ok(doc) => doc,
@@ -4147,11 +3995,12 @@ impl ZoraDispatcher {
             ddoc.insert("names".to_string(), Value::Object(names));
             ddoc.insert("allow".to_string(), Value::Object(allow));
             if dch > 0 || compacted {
-                if let Err(e) = self.save_domains_and_render(&ddoc, now) {
+                if let Err(e) = self.save_domains_and_reconcile(&ddoc).await {
                     return record_fail(&mut fdoc, &mut feeds, &e);
                 }
             }
         }
+        drop(_dom_guard);
 
         let last_total = if is_dom_kind { raw_total } else { wanted_ips.len() };
         if let Some(obj) = feeds[fd_idx].as_object_mut() {
@@ -4183,18 +4032,20 @@ impl ZoraDispatcher {
         }
         self.invalidate_path(&feeds_path);
 
-        if !added_ips.is_empty() || !removed_ips.is_empty() {
+        let ips_changed = !added_ips.is_empty() || !removed_ips.is_empty();
+        if ips_changed {
             if let Err(e) = write_json_atomic(&ip_path, &Value::Object(ips), 0o644) {
                 return err_resp(e);
             }
             self.invalidate_path(&ip_path);
+        }
+        drop(_ip_guard);
+        drop(_feeds_guard);
+
+        if ips_changed {
             // Atomically reconcile standalone `inet zora_block` with coalesced disjoint intervals
             // (validates in tmpfs via `nft -c -f` and reloads standalone table; NEVER `fw4 reload`!).
             let _ = self.reconcile_zora_block().await;
-        }
-
-        if dch > 0 {
-            let _ = self.feeds_sighup_dnsmasq().await;
         }
 
         append_evlog(
@@ -4271,12 +4122,18 @@ impl ZoraDispatcher {
                 if !ddoc.contains_key("allow") {
                     ddoc.insert("allow".to_string(), Value::Object(Map::new()));
                 }
-                let now = now_unix_secs();
-                if let Err(e) = self.render_domain_files_from_doc(&ddoc, now) {
-                    return err_resp(e);
-                }
-                // Safe reload: chmod 0644 + SIGHUP only (NEVER `dnsmasq restart`).
-                let sighup_ok = self.feeds_sighup_dnsmasq().await;
+                // Hardened single-path reconcile: chmod 0644 + async SIGHUP (NEVER `dnsmasq restart`).
+                let rec = match self
+                    .reconcile_dnsmasq_domains_with_doc(&domains_doc_from_map(&ddoc))
+                    .await
+                {
+                    Ok(v) => v,
+                    Err(e) => return err_resp(e),
+                };
+                let sighup_ok = rec
+                    .get("sighup_sent")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 append_evlog(
                     &self.cfg.tmp_dir,
                     "info",

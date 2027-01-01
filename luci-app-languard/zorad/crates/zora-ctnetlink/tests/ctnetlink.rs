@@ -1,5 +1,3 @@
-use std::time::{Duration, Instant};
-
 // Hardcoded Linux UAPI include/uapi/linux/netfilter/nfnetlink_conntrack.h
 // numeric IDs. Fixtures use these local constants (never proto::CTA_*); a
 // dedicated test asserts the crate constants match these exact values.
@@ -37,10 +35,10 @@ const CTA_PROTOINFO_TCP: u16 = 1;
 const CTA_PROTOINFO_TCP_STATE: u16 = 1;
 const NEW_FLAGS: u16 = 0x600; // NLM_F_CREATE | NLM_F_EXCL
 use zora_ctnetlink::{
-    detect_flow_offload, parse_netlink_messages, CtCounters, CtEntry, CtEventKind, CtMessageKind,
-    CtTuple, FlowKey, IpAddr, Tracker, AF_INET, AF_INET6, FLOW_OFFLOAD_ACCOUNTING_NOTE,
-    NLA_F_NESTED, NLMSG_DONE, NLMSG_ERROR, NLM_F_DUMP, NLM_F_MULTI, NLM_F_REPLACE, NLM_F_REQUEST,
-    NFCT_MSG_DESTROY, NFCT_MSG_NEW, NFNL_SUBSYS_CTNETLINK,
+    detect_flow_offload, parse_netlink_messages, CtCounters, CtEntry, CtMessageKind, IpAddr,
+    AF_INET, AF_INET6, FLOW_OFFLOAD_ACCOUNTING_NOTE, NFCT_MSG_DESTROY, NFCT_MSG_NEW,
+    NFNL_SUBSYS_CTNETLINK, NLA_F_NESTED, NLMSG_DONE, NLMSG_ERROR, NLM_F_DUMP, NLM_F_MULTI,
+    NLM_F_REPLACE, NLM_F_REQUEST,
 };
 
 fn nla(typ: u16, payload: &[u8]) -> Vec<u8> {
@@ -180,43 +178,6 @@ fn parsed_entry(msg: &[u8]) -> CtEntry {
     let msgs = parse_netlink_messages(msg).unwrap();
     assert_eq!(msgs.len(), 1);
     msgs[0].entry.clone().unwrap()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn sample_entry(
-    id: u32,
-    src_last: u8,
-    l4proto: u8,
-    sport: u16,
-    dport: u16,
-    packets: u64,
-    bytes: u64,
-    mark: u32,
-) -> CtEntry {
-    CtEntry {
-        id,
-        family: AF_INET,
-        tuple_orig: CtTuple {
-            l3proto: AF_INET,
-            l4proto,
-            src: IpAddr::V4([192, 168, 1, src_last]),
-            dst: IpAddr::V4([1, 1, 1, 1]),
-            src_port: sport,
-            dst_port: dport,
-            icmp_id: None,
-            icmp_type: None,
-            icmp_code: None,
-            zone: 0,
-        },
-        tuple_reply: None,
-        counters_orig: Some(CtCounters::new(packets, bytes)),
-        counters_reply: Some(CtCounters::default()),
-        mark,
-        status: 0,
-        timeout: 120,
-        tcp_state: None,
-        zone: 0,
-    }
 }
 
 #[test]
@@ -521,114 +482,7 @@ fn parser_rejects_malformed_truncated_len_zero_and_len_three_without_panics() {
 }
 
 #[test]
-fn multi_tick_dump_update_and_destroy_conserve_bytes_exactly() {
-    let t0 = Instant::now();
-    let mut tracker = Tracker::new();
-    let mut a = sample_entry(100, 10, 6, 40000, 443, 2, 100, 0);
-    let b = sample_entry(200, 11, 17, 50000, 53, 1, 50, 0);
-
-    let batch = tracker.apply_dump(&[a.clone(), b.clone()], t0);
-    assert_eq!(batch.deltas.len(), 2);
-    assert_eq!(batch.delta_bytes_sum(), 150);
-    assert_eq!(batch.delta_packets_sum(), 3);
-    assert_eq!(batch.active_entries, 2);
-    let mut total_bytes: u64 = batch.delta_bytes_sum();
-
-    // Next tick: A update +80, B unchanged -> only A delta emitted.
-    let t1 = t0 + Duration::from_secs(2);
-    a.counters_orig = Some(CtCounters::new(4, 180));
-    let batch = tracker.apply_dump(&[a.clone(), b.clone()], t1);
-    assert_eq!(batch.deltas.len(), 1);
-    assert_eq!(batch.deltas[0].event, CtEventKind::Update);
-    assert_eq!(batch.deltas[0].delta_bytes, 80);
-    total_bytes += batch.delta_bytes_sum();
-
-    // Same dump again -> zero deltas, no double counting.
-    let batch = tracker.apply_dump(&[a.clone(), b.clone()], t1);
-    assert!(batch.deltas.is_empty());
-    assert_eq!(batch.delta_bytes_sum(), 0);
-
-    // Explicit UPDATE with unchanged counters -> zero delta; DESTROY with final
-    // counters already observed -> zero extra bytes and entry removed exactly once.
-    let t2 = t1 + Duration::from_secs(2);
-    let batch = tracker
-        .apply_event(CtEventKind::Update, Some(&a), t2)
-        .unwrap();
-    assert!(batch.deltas.is_empty());
-    let batch = tracker
-        .apply_event(CtEventKind::Destroy, Some(&a), t2)
-        .unwrap();
-    assert_eq!(batch.deltas.len(), 1);
-    assert_eq!(batch.deltas[0].event, CtEventKind::Destroy);
-    assert_eq!(batch.deltas[0].delta_bytes, 0);
-    assert_eq!(batch.delta_bytes_sum(), 0);
-    assert_eq!(batch.removed, &[FlowKey::from_entry(&a)]);
-    assert_eq!(batch.active_entries, 1);
-    total_bytes += batch.delta_bytes_sum();
-
-    // Full dump missing A prunes it without any extra delta (B remains).
-    let batch = tracker.apply_dump(std::slice::from_ref(&b), t2);
-    assert!(batch.removed.is_empty());
-    assert!(batch.deltas.is_empty());
-    assert_eq!(batch.active_entries, 1);
-    // B disappears -> pruned, still no phantom delta.
-    let batch = tracker.apply_dump(&[], t2);
-    assert_eq!(batch.removed, &[FlowKey::from_entry(&b)]);
-    assert_eq!(batch.active_entries, 0);
-    total_bytes += batch.delta_bytes_sum();
-
-    assert_eq!(total_bytes, 180 + 50, "exact byte sum == total transferred");
-}
-
-#[test]
-fn counter_reset_and_ct_id_reuse_are_handled_without_mixing() {
-    let t0 = Instant::now();
-    let mut tracker = Tracker::new();
-    let mut a = sample_entry(7, 20, 6, 40000, 80, 10, 1000, 0);
-    let batch = tracker.apply_dump(&[a.clone()], t0);
-    assert_eq!(batch.delta_bytes_sum(), 1000);
-
-    // Counter decrease = reset; delta is taken from zero (not silently dropped).
-    a.counters_orig = Some(CtCounters::new(2, 120));
-    let batch = tracker.apply_dump(&[a.clone()], t0 + Duration::from_secs(1));
-    assert_eq!(batch.deltas.len(), 1);
-    assert!(batch.deltas[0].counter_reset);
-    assert_eq!(batch.deltas[0].delta_bytes, 120);
-    assert_eq!(batch.deltas[0].delta_packets, 2);
-
-    a.counters_orig = Some(CtCounters::new(3, 150));
-    let batch = tracker.apply_dump(&[a.clone()], t0 + Duration::from_secs(2));
-    assert!(!batch.deltas[0].counter_reset);
-    assert_eq!(batch.deltas[0].delta_bytes, 30);
-
-    // Same CT ID with a different tuple key is a distinct flow (ID reuse).
-    let reused = sample_entry(7, 21, 6, 40000, 80, 1, 40, 0);
-    let batch = tracker.apply_dump(&[a.clone(), reused.clone()], t0 + Duration::from_secs(3));
-    assert_eq!(batch.deltas.len(), 1);
-    assert_eq!(batch.deltas[0].event, CtEventKind::New);
-    assert_eq!(batch.deltas[0].delta_bytes, 40);
-    assert_eq!(batch.active_entries, 2);
-    assert_ne!(FlowKey::from_entry(&a), FlowKey::from_entry(&reused));
-}
-
-#[test]
-fn monotonic_instant_staleness_and_flow_offload_helpers() {
-    let t0 = Instant::now();
-    let entry = sample_entry(1, 30, 6, 1000, 443, 1, 100, 0);
-    let key = FlowKey::from_entry(&entry);
-    let mut tracker = Tracker::new();
-    tracker.apply_dump(&[entry], t0);
-    let later = t0.checked_add(Duration::from_secs(7200)).unwrap();
-    assert_eq!(
-        tracker.entry_age(&key, later),
-        Some(Duration::from_secs(7200))
-    );
-    assert_eq!(tracker.entry_first_seen(&key), Some(t0));
-    assert_eq!(tracker.entry_last_seen(&key), Some(t0));
-    let batch = tracker.prune_stale(later, Duration::from_secs(60));
-    assert_eq!(batch.removed, &[key]);
-    assert_eq!(batch.active_entries, 0);
-
+fn flow_offload_helpers() {
     let sw = detect_flow_offload("chain forward { flow add @ft }");
     assert!(sw.software_offload && sw.offload_active && !sw.hardware_offload);
     let hw = detect_flow_offload(
@@ -691,67 +545,6 @@ fn monotonic_instant_staleness_and_flow_offload_helpers() {
     }
     assert!(FLOW_OFFLOAD_ACCOUNTING_NOTE.contains("honk"));
     assert!(FLOW_OFFLOAD_ACCOUNTING_NOTE.contains("double-counting"));
-}
-
-#[test]
-fn optional_filter_separates_flows_and_prunes_out_of_scope_entries() {
-    let t0 = Instant::now();
-    let direct = sample_entry(1, 40, 6, 1000, 443, 1, 100, 0);
-    let marked = sample_entry(2, 41, 6, 1001, 443, 1, 250, 7);
-    let mut tracker = Tracker::new();
-    let batch = tracker.apply_dump(&[direct.clone(), marked.clone()], t0);
-    assert_eq!(batch.delta_bytes_sum(), 350);
-
-    let t1 = t0 + Duration::from_secs(1);
-    let mut direct2 = direct.clone();
-    direct2.counters_orig = Some(CtCounters::new(2, 160));
-    let batch = tracker.apply_dump_with_filter(
-        &[direct2.clone(), marked.clone()],
-        t1,
-        |entry| entry.mark == 0,
-    );
-    assert_eq!(batch.delta_bytes_sum(), 60);
-    assert_eq!(batch.removed, &[FlowKey::from_entry(&marked)]);
-    assert_eq!(batch.active_entries, 1);
-}
-
-#[test]
-fn tracker_reuses_hashmap_and_vec_buffers_across_ticks() {
-    let t0 = Instant::now();
-    let mut tracker = Tracker::new();
-    let entries: Vec<CtEntry> = (0..16)
-        .map(|i| sample_entry(i, (i + 1) as u8, 6, 1000 + i as u16, 443, 1, 100, 0))
-        .collect();
-    tracker.apply_dump(&entries, t0);
-    let stats1 = tracker.buffer_stats();
-    assert!(stats1.deltas_capacity >= 16);
-    assert!(stats1.entries_capacity >= 16);
-
-    for tick in 1..=3u64 {
-        let updated: Vec<CtEntry> = entries
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                let mut x = e.clone();
-                x.counters_orig = Some(CtCounters::new(1 + tick, 100 + tick * (i as u64 + 1)));
-                x
-            })
-            .collect();
-        tracker.apply_dump(&updated, t0 + Duration::from_secs(tick));
-        let stats = tracker.buffer_stats();
-        assert_eq!(stats.deltas_capacity, stats1.deltas_capacity);
-        assert_eq!(stats.entries_capacity, stats1.entries_capacity);
-        assert_eq!(stats.active_entries, 16);
-    }
-
-    // Removal buffer capacity remains allocated after prune and is reused.
-    tracker.apply_dump(&[], t0 + Duration::from_secs(10));
-    let stats_removed = tracker.buffer_stats();
-    assert!(stats_removed.removed_capacity >= 16);
-    assert_eq!(stats_removed.active_entries, 0);
-    tracker.apply_dump(&entries, t0 + Duration::from_secs(11));
-    let stats_again = tracker.buffer_stats();
-    assert_eq!(stats_again.removed_capacity, stats_removed.removed_capacity);
 }
 
 #[test]
@@ -878,52 +671,6 @@ fn raw_linux_6_12_wire_fixture_with_counters_pad_and_top_zone() {
     assert_eq!(e.status, 0x18e);
     assert_eq!(e.timeout, 600);
     assert_eq!(e.tcp_state, Some(3));
-}
-
-#[test]
-fn partial_counter_events_preserve_previous_counters_without_false_reset() {
-    let t0 = Instant::now();
-    let mut tracker = Tracker::new();
-    let mut full = sample_entry(500, 60, 6, 40000, 443, 10, 1000, 0);
-    let batch = tracker.apply_dump(&[full.clone()], t0);
-    assert_eq!(batch.delta_bytes_sum(), 1000);
-
-    // Partial UPDATE event without CTA_COUNTERS_* must not reset or double count.
-    let mut partial = full.clone();
-    partial.counters_orig = None;
-    partial.counters_reply = None;
-    partial.mark = 9;
-    let batch = tracker
-        .apply_event(CtEventKind::Update, Some(&partial), t0 + Duration::from_secs(1))
-        .unwrap();
-    assert!(batch.deltas.is_empty());
-    let key = FlowKey::from_entry(&full);
-    assert_eq!(tracker.entry_counters(&key), Some(CtCounters::new(10, 1000)));
-
-    // Later full counters continue from previous baseline (delta 50, not reset).
-    full.counters_orig = Some(CtCounters::new(12, 1050));
-    let batch = tracker
-        .apply_event(CtEventKind::Update, Some(&full), t0 + Duration::from_secs(2))
-        .unwrap();
-    assert_eq!(batch.delta_bytes_sum(), 50);
-    assert!(!batch.deltas[0].counter_reset);
-
-    // DESTROY without counters emits zero delta and no false reset.
-    let batch = tracker
-        .apply_event(CtEventKind::Destroy, Some(&partial), t0 + Duration::from_secs(3))
-        .unwrap();
-    assert_eq!(batch.deltas.len(), 1);
-    assert_eq!(batch.delta_bytes_sum(), 0);
-    assert!(!batch.deltas[0].counter_reset);
-    assert_eq!(batch.active_entries, 0);
-
-    // New entry without counters defaults to (0,0).
-    let mut zero = sample_entry(501, 61, 6, 40001, 443, 0, 0, 0);
-    zero.counters_orig = None;
-    zero.counters_reply = None;
-    let batch = tracker.apply_dump(&[zero], t0 + Duration::from_secs(4));
-    assert_eq!(batch.deltas.len(), 1);
-    assert_eq!(batch.delta_bytes_sum(), 0);
 }
 
 #[test]

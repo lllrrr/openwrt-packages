@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Zora v4 External Panel API
-  version: 4.5.4
+  version: 4.6.0
   summary: Authenticated HTTP and WebSocket contract for zorad panels and integrations.
   description: >-
     External Panel API served by zorad on the loopback address 127.0.0.1:9530 by default
@@ -879,7 +879,7 @@ components:
           const: zorad
         version:
           type: string
-          example: 4.5.4
+          example: 4.6.0
       required:
         - ok
         - service

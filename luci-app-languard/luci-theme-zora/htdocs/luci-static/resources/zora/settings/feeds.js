@@ -104,7 +104,7 @@ return baseclass.extend({
 				return '<div class="zora-compact-row"><div class="zora-compact-main"><strong>' + esc(p.name) + '</strong><span class="zora-muted-note">' + esc(L(p.desc_zh || '', p.desc_en || '')) + '</span></div>' +
 					'<div class="zora-compact-actions" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + (inst
 						? (dom.badge(L('已订阅', 'Added'), 'is-ok') + actBtn(L('删除', 'Delete'), 'btn-ghost is-xs is-danger-txt', { 'data-del-preset-feed': inst.id }))
-						: actBtn('+ ' + L('一键添加', 'Add'), 'micro-pill is-live', { 'data-add-preset': p.id })) + '</div></div>';
+						: actBtn(L('一键添加', 'Add'), 'btn-tactile is-primary is-sm', { 'data-add-preset': p.id })) + '</div></div>';
 			}).join('') + '</div>', adPresetsOpts
 		) : '';
 
@@ -119,7 +119,7 @@ return baseclass.extend({
 				return '<div class="zora-compact-row"><div class="zora-compact-main"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><strong>' + esc(p.name) + '</strong>' + metaTag + '</div><span class="zora-muted-note">' + esc(L(p.desc_zh || '', p.desc_en || '')) + '</span></div>' +
 					'<div class="zora-compact-actions" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + (inst
 						? (dom.badge(L('已安装', 'Installed'), 'is-ok') + actBtn(L('删除', 'Delete'), 'btn-ghost is-xs is-danger-txt', { 'data-del-preset-feed': inst.id }))
-						: actBtn('+ ' + L('下载启用', 'Download & Enable'), 'micro-pill is-live', { 'data-add-preset': p.id })) + '</div></div>';
+						: actBtn(L('下载启用', 'Download & Enable'), 'btn-tactile is-primary is-sm', { 'data-add-preset': p.id })) + '</div></div>';
 			}).join('') + '</div>', appidPresetsOpts
 		) : '';
 
@@ -129,13 +129,13 @@ return baseclass.extend({
 				fieldRow(L('规则类型', 'Type'), '<select class="zora-select" id="zora-fd-kind"><option value="ip">' + esc(L('IP 列表 (nftables)', 'IP List (nftables)')) + '</option><option value="domain">' + esc(L('DNS 广告拦截 (AdBlock / Hosts)', 'DNS AdBlock (AdBlock / Hosts)')) + '</option><option value="app">' + esc(L('应用特征列表', 'App Signatures')) + '</option><option value="geosite">' + esc(L('Geosite 域名包', 'Geosite Pack')) + '</option><option value="urlpack">' + esc(L('应用扩展包 (URL Pack)', 'App Extension Pack (URL Pack)')) + '</option></select>') +
 				'<div class="zora-feed-url-row">' +
 					fieldRow(L('订阅 URL', 'Feed URL'), '<input type="text" class="zora-input mono" id="zora-fd-url" placeholder="' + esc(initGuide.placeholder) + '">', 'zora-feed-url-col') +
-					'<div class="zora-field zora-feed-act-col">' + actBtn('+ ' + L('添加订阅', 'Add Feed'), 'btn-tactile is-primary', { id: 'zora-fd-add' }) + '</div>' +
+					'<div class="zora-field zora-feed-act-col">' + actBtn(L('添加订阅', 'Add Feed'), 'btn-tactile is-primary', { id: 'zora-fd-add' }) + '</div>' +
 				'</div>' +
 			'</div>' +
 			'<div class="zora-feed-dest-hint">' + esc(L('IP 黑名单 → 防火墙拦截 · DNS 广告拦截 → dnsmasq 前置屏蔽 · Geosite / 扩展包 → 应用识别特征库', 'IP Blacklist → Firewall Drop · DNS AdBlock → dnsmasq Pre-Block · Geosite / URL Pack → AppID Signature Library')) + '</div>' +
 			'<div class="zora-divider" style="margin:12px 0;"></div>' +
 			'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
-				'<label class="btn-tactile zora-file-label" id="zora-fd-file-label" title="' + esc(initFileTip) + '">' + UPLOAD_SVG + '<span>' + esc(L('选择本地文件…', 'Choose local file...')) + '</span><input type="file" id="zora-fd-file" title="' + esc(initFileTip) + '" hidden></label>' +
+				'<label class="btn-tactile zora-file-label" id="zora-fd-file-label" title="' + esc(initFileTip) + '">' + UPLOAD_SVG + '<span>' + esc(L('选择本地文件…', 'Choose local file…')) + '</span><input type="file" id="zora-fd-file" title="' + esc(initFileTip) + '" hidden></label>' +
 				'<span class="zora-file-chip mono" id="zora-fd-file-chip">' + esc(getFeedEmptyChipText(initKind)) + '</span>' +
 				actBtn(L('上传并导入', 'Upload & Import'), 'btn-tactile', { id: 'zora-fd-upload', disabled: true, style: 'flex-shrink:0;' }) +
 			'</div><div class="zora-fd-guide" id="zora-fd-guide">' + renderFeedGuideHtml(initKind) + '</div>';
@@ -150,7 +150,7 @@ return baseclass.extend({
 				(f.last_error ? dom.badge(L('拉取失败', 'Fetch error'), 'is-danger', { title: f.last_error }) : '') +
 				(f.truncated ? dom.badge(L('已截断', 'Truncated') + ' ' + (f.imported || 0) + '/' + (f.total || 0), 'is-warn') : '') +
 				'</div><div class="zora-feed-sub mono" title="' + esc(f.url || '') + '">' + esc(f.url || '') + ' · ' + esc(L('上次刷新', 'Last refresh')) + ': ' + (f.last ? fmtTime(f.last) : esc(L('从未', 'Never'))) + '</div>' +
-				(f.last_error ? '<div class="zora-feed-error" role="alert">' + esc(String(f.last_error)) + '</div>' : '') + '</div>' +
+				(f.last_error ? '<div class="z-banner is-danger is-compact" role="alert" style="margin-top:4px;"><span class="z-banner-dot" aria-hidden="true"></span><div class="z-banner-body"><span class="mono" style="color:var(--danger);white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;">' + esc(String(f.last_error)) + '</span></div></div>' : '') + '</div>' +
 				'<div class="zora-feed-controls"><select class="zora-select" data-feed-iv="' + esc(f.id) + '">' +
 					intervals.map(function(o) { return '<option value="' + o.v + '" ' + (curIv === o.v ? 'selected' : '') + '>' + esc(o.l) + '</option>'; }).join('') +
 				'</select>' + actBtn(L('立即刷新', 'Refresh'), 'btn-tactile', { 'data-feed-refresh': f.id }) + actBtn(L('删除', 'Delete'), 'btn-ghost is-danger-txt', { 'data-feed-del': f.id }) + '</div></div>';
@@ -197,10 +197,10 @@ return baseclass.extend({
 				var kind = (kindSel && kindSel.value) || 'ip', name = gTrim('zora-fd-name') || f.name;
 				var ext = (f.name.match(/\.[A-Za-z0-9]{1,8}$/) || ['.txt'])[0];
 				var stem = f.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]/g, '_').replace(/^_+/, '').slice(0, 44) || ('feed_' + Date.now());
-				uploadBtn.disabled = true; uploadBtn.textContent = L('上传中…', 'Uploading...');
+				uploadBtn.disabled = true; uploadBtn.textContent = L('上传中…', 'Uploading…');
 				zrpc.uploadFile('feed', stem + ext, f)
 					.then(function(res) { if (!res || !res.path) throw new Error((res && res.error) || L('文件上传失败', 'Upload failed')); return zrpc.callFeedAdd(name, 'file://' + res.path, '', kind, ''); })
-					.then(function(res) { uploadBtn.textContent = L('导入中…', 'Importing...'); return zrpc.callFeedRefresh(String(res.id)); })
+					.then(function(res) { uploadBtn.textContent = L('导入中…', 'Importing…'); return zrpc.callFeedRefresh(String(res.id)); })
 					.then(function(refRes) { fileInp.value = ''; toast(L('本地文件已导入 ' + (refRes.added || 0) + ' 条规则', 'Imported ' + (refRes.added || 0) + ' entries from file'), 'ok'); self.renderFeeds(true); })
 					.catch(function(e) { resetUpload(); toast(e.message || L('上传失败', 'Upload failed'), 'danger'); });
 			});
@@ -210,11 +210,11 @@ return baseclass.extend({
 				var p = (self.feedPresets || []).find(function(x) { return x.id === btn.getAttribute('data-add-preset'); });
 				if (!p) return;
 				var origTxt = btn.textContent;
-				btn.disabled = true; btn.textContent = L('下载中…', 'Adding...');
+				btn.disabled = true; btn.textContent = L('下载中…', 'Adding…');
 				var iv = p.interval != null ? String(p.interval) : '';
 				zrpc.callFeedAdd(p.name, p.url, iv, p.kind || 'domain', '').then(function(res) {
 					if (res && res.success === false) throw new Error(res.error || L('添加失败', 'Add failed'));
-					toast(L('已添加「' + p.name + '」，正在后台拉取…', 'Added "' + p.name + '", refreshing...'), 'ok');
+					toast(L('已添加「' + p.name + '」，正在后台拉取…', 'Added "' + p.name + '", refreshing…'), 'ok');
 					return zrpc.callFeedRefresh(String(res.id)).catch(function() {});
 				}).then(function() { self.renderFeeds(true); }).catch(function(e) { btn.disabled = false; btn.textContent = origTxt; toast((e && e.message) || L('添加失败', 'Add failed'), 'danger'); });
 			});
@@ -238,7 +238,7 @@ return baseclass.extend({
 		});
 		this.bodyEl.querySelectorAll('[data-feed-refresh]').forEach(function(btn) {
 			btn.addEventListener('click', function() {
-				var id = btn.getAttribute('data-feed-refresh'); btn.disabled = true; btn.textContent = L('拉取中…', 'Syncing...');
+				var id = btn.getAttribute('data-feed-refresh'); btn.disabled = true; btn.textContent = L('拉取中…', 'Syncing…');
 				zrpc.callFeedRefresh(id).then(function(res) {
 					if (res && res.success === false) throw new Error(res.error || L('刷新失败', 'Refresh failed'));
 					toast(L('同步完成: 新增 ' + (res.added || 0) + '，移除 ' + (res.removed || 0), 'Sync done: +' + (res.added || 0) + ' / -' + (res.removed || 0)), 'ok');
@@ -290,13 +290,15 @@ return baseclass.extend({
 			if (dl.progress != null && isFinite(Number(dl.progress))) dlExtra.push(Math.round(Number(dl.progress)) + '%');
 			if (Number(dl.bytes) > 0) dlExtra.push(fmtBytes(Number(dl.bytes)));
 			if (dl.message) dlExtra.push(String(dl.message));
-			dlBannerHtml = '<div id="zora-geoip-dl-banner" style="padding:8px 11px;border-radius:10px;background:var(--accent-soft);color:var(--accent-bright);font-size:12.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-				'<span class="spinning" style="display:inline-block;"></span>' +
+			dlBannerHtml = '<div id="zora-geoip-dl-banner" class="z-banner is-info">' +
+				'<span class="z-banner-dot" aria-hidden="true"></span>' +
+				'<span class="spinning" aria-hidden="true"></span>' +
 				'<span>' + esc(L('正在下载 ', 'Downloading ') + dlLabel + (dlExtra.length ? (' · ' + dlExtra.join(' · ')) : '…')) + '</span>' +
 			'</div>';
 		} else if (dlState === 'error' && (dl.error || dl.message)) {
-			dlBannerHtml = '<div id="zora-geoip-dl-banner" style="padding:8px 11px;border-radius:10px;background:var(--danger-soft);color:var(--danger);font-size:12.5px;">' +
-				esc(L('上次下载失败：', 'Last download failed: ') + String(dl.error || dl.message)) +
+			dlBannerHtml = '<div id="zora-geoip-dl-banner" class="z-banner is-danger" role="alert">' +
+				'<span class="z-banner-dot" aria-hidden="true"></span>' +
+				'<span>' + esc(L('上次下载失败：', 'Last download failed: ') + String(dl.error || dl.message)) + '</span>' +
 			'</div>';
 		}
 
@@ -354,7 +356,7 @@ return baseclass.extend({
 							'<div class="zora-compact-actions" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
 								(pInst
 									? (dom.badge(L('已下载', 'Downloaded'), 'is-ok') + actBtn(L('删除', 'Delete'), 'btn-ghost is-xs is-danger-txt', { 'data-geoip-del': pTarget, 'data-geoip-del-lbl': pName || pTarget }))
-									: actBtn('+ ' + L('下载', 'Download'), 'micro-pill is-live', { 'data-geoip-dl': p.id, disabled: isDownloading })) +
+									: actBtn(L('下载', 'Download'), 'btn-tactile is-primary is-sm', { 'data-geoip-dl': p.id, disabled: isDownloading })) +
 							'</div>' +
 						'</div>';
 					}).join('') +
@@ -494,14 +496,14 @@ return baseclass.extend({
 		var triggerDownload = function(btn, id, url) {
 			var origTxt = btn.textContent;
 			btn.disabled = true;
-			btn.textContent = L('启动中…', 'Starting...');
+			btn.textContent = L('启动中…', 'Starting…');
 			zrpc.callGeoipDownload(id || '', url || '').then(function(res) {
 				if (res && res.success === false) throw new Error(res.error || L('启动下载失败', 'Failed to start download'));
 				return safeCall(zrpc.callGeoipStatus()).then(function(st) {
 					var dl = (st && st.download && typeof st.download === 'object') ? st.download : {};
 					var state = String(dl.state || (res && res.state) || '').toLowerCase();
 					if (state === 'downloading') {
-						toast(L('已开始后台下载 GeoIP 离线库…', 'Started GeoIP download...'), 'info');
+						toast(L('已开始后台下载 GeoIP 离线库…', 'Started GeoIP download…'), 'info');
 						self.updateGeoipCardDom(st);
 						self.startGeoipPoll();
 					} else if (state === 'error') {

@@ -1,14 +1,15 @@
 [package]
 name = "zora-api"
-version = "4.5.4"
+version = "4.6.0"
 edition = "2021"
 license = "MIT"
 description = "Authenticated HTTP/WebSocket RPC server for zorad"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
-tower-http = { version = "0.6", features = ["cors", "fs"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+tower-http = { version = "0.6", features = ["fs"] }
+tokio = { version = "1", features = ["fs", "rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

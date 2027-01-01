@@ -4,6 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 use tracing::debug;
@@ -81,24 +82,26 @@ impl ZoraDispatcher {
                 }
             }
         }
-        {
-            let guard = self
-                .history_db
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+        let min_hour = format_local_hour(now as i64 - 24 * 3600);
+        let db_arc = Arc::clone(&self.history_db);
+        let (db_hours, db_events) = crate::history_db::run_blocking_db(move || {
+            let guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(db) = guard.as_ref() {
-                let min_hour = format_local_hour(now as i64 - 24 * 3600);
-                for row in db.load_traffic_hours_since(&min_hour) {
-                    if !candidate_hours.contains(&row.key)
-                        || json_hour_keys.contains(&row.key)
-                    {
-                        continue;
-                    }
-                    for (ip, arr) in &row.dev {
-                        let s: u64 = arr.iter().copied().sum();
-                        *bytes_by_ip.entry(ip.clone()).or_insert(0) += s;
-                    }
-                }
+                (
+                    db.load_traffic_hours_since(&min_hour),
+                    db.load_presence_events(None, 300),
+                )
+            } else {
+                (Vec::new(), Vec::new())
+            }
+        });
+        for row in db_hours {
+            if !candidate_hours.contains(&row.key) || json_hour_keys.contains(&row.key) {
+                continue;
+            }
+            for (ip, arr) in &row.dev {
+                let s: u64 = arr.iter().copied().sum();
+                *bytes_by_ip.entry(ip.clone()).or_insert(0) += s;
             }
         }
 
@@ -126,47 +129,41 @@ impl ZoraDispatcher {
                     )
                 })
                 .collect();
-            let guard = self
-                .history_db
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if let Some(db) = guard.as_ref() {
-                for ev in db.load_presence_events(None, 300) {
-                    let key = format!(
-                        "{}|{}|{}|{}|{}|{}|{}|{}",
-                        ev.ts,
-                        ev.kind,
-                        ev.mac,
-                        ev.ip,
-                        ev.name,
-                        ev.vendor,
-                        ev.duration_s,
-                        ev.inferred
-                    );
-                    if let Some(&idx) = seen_ev.get(&key) {
-                        if merged_events[idx].ingress.is_empty() && !ev.ingress.is_empty() {
-                            merged_events[idx].ingress = ev.ingress;
-                        }
-                        if merged_events[idx].ingress_tag.is_empty() && !ev.ingress_tag.is_empty() {
-                            merged_events[idx].ingress_tag = ev.ingress_tag;
-                        }
-                    } else {
-                        let idx = merged_events.len();
-                        seen_ev.insert(key, idx);
-                        merged_events.push(PresenceEventSlim {
-                            ts: ev.ts,
-                            kind: Some(ev.kind),
-                            mac: ev.mac,
-                            ip: ev.ip,
-                            name: ev.name,
-                            vendor: ev.vendor,
-                            ingress: ev.ingress,
-                            ingress_tag: ev.ingress_tag,
-                            device_id: String::new(),
-                            duration_s: ev.duration_s,
-                            inferred: ev.inferred,
-                        });
+            for ev in db_events {
+                let key = format!(
+                    "{}|{}|{}|{}|{}|{}|{}|{}",
+                    ev.ts,
+                    ev.kind,
+                    ev.mac,
+                    ev.ip,
+                    ev.name,
+                    ev.vendor,
+                    ev.duration_s,
+                    ev.inferred
+                );
+                if let Some(&idx) = seen_ev.get(&key) {
+                    if merged_events[idx].ingress.is_empty() && !ev.ingress.is_empty() {
+                        merged_events[idx].ingress = ev.ingress;
                     }
+                    if merged_events[idx].ingress_tag.is_empty() && !ev.ingress_tag.is_empty() {
+                        merged_events[idx].ingress_tag = ev.ingress_tag;
+                    }
+                } else {
+                    let idx = merged_events.len();
+                    seen_ev.insert(key, idx);
+                    merged_events.push(PresenceEventSlim {
+                        ts: ev.ts,
+                        kind: Some(ev.kind),
+                        mac: ev.mac,
+                        ip: ev.ip,
+                        name: ev.name,
+                        vendor: ev.vendor,
+                        ingress: ev.ingress,
+                        ingress_tag: ev.ingress_tag,
+                        device_id: String::new(),
+                        duration_s: ev.duration_s,
+                        inferred: ev.inferred,
+                    });
                 }
             }
         }
@@ -751,11 +748,11 @@ impl ZoraDispatcher {
     }
 
     fn presence_state_from_db(&self) -> Option<Value> {
-        let guard = self
-            .history_db
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        guard.as_ref().and_then(|db| db.load_presence_state())
+        let db_arc = Arc::clone(&self.history_db);
+        crate::history_db::run_blocking_db(move || {
+            let guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().and_then(|db| db.load_presence_state())
+        })
     }
 
     pub(crate) fn load_presence_lite(&self) -> Option<PresenceLiteSlim> {

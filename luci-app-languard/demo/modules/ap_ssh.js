@@ -693,19 +693,24 @@ return baseclass.extend({
 				b.classList.toggle('is-active', b.getAttribute('data-aps-mode') === viewMode);
 			});
 		}
+		var setApsPill = function(tone, txt, extraCls) {
+			if (!pill) return;
+			pill.className = 'z-status ' + (tone || 'is-muted') + (extraCls ? (' ' + extraCls) : '');
+			pill.innerHTML = '<span class="z-status-dot" aria-hidden="true"></span><span>' + esc(txt) + '</span>';
+		};
 		if (!d) {
-			if (pill) { pill.className = 'badge-pill mono tabular'; pill.textContent = en ? 'Connecting…' : '连接中…'; }
+			setApsPill('is-muted', en ? 'Connecting…' : '连接中…', 'mono tabular');
 			box.innerHTML = connectingBox(en ? 'Connecting to APs…' : '正在连接 AP…');
 			return;
 		}
 		if (!d.available) {
-			if (pill) { pill.className = 'badge-pill'; pill.textContent = en ? 'Offline' : '未启用'; }
+			setApsPill('is-muted', en ? 'Offline' : '未启用');
 			box.innerHTML = host.renderInactiveCard(WIDGET_ID, en ? 'AP SSH Module Inactive' : 'AP 模块未运行', en ? 'Enable zora.ap.ssh in Settings → Modules' : '请在「设置 → 模块」中启用 zora.ap.ssh');
 			host.bindHideButtons(box);
 			return;
 		}
 		if (d.connecting) {
-			if (pill) { pill.className = 'badge-pill is-warn mono tabular'; pill.textContent = en ? 'Connecting…' : '连接中…'; }
+			setApsPill('is-warn', en ? 'Connecting…' : '连接中…', 'mono tabular');
 			box.innerHTML = connectingBox(en ? 'Connecting to APs via SSH…' : '正在通过 SSH 连接 AP…');
 			return;
 		}
@@ -717,15 +722,14 @@ return baseclass.extend({
 			if (isFinite(t) && t > maxTemp) maxTemp = t;
 		});
 		if (pill) {
-			var pillCls = onlineCnt === 0 ? '' : (maxTemp >= 80 ? 'is-danger' : (maxTemp >= 65 || onlineCnt < aps.length ? 'is-warn' : 'is-ok'));
-			pill.className = 'badge-pill mono tabular' + (pillCls ? ' ' + pillCls : '');
+			var pillTone = onlineCnt === 0 ? 'is-muted' : (maxTemp >= 80 ? 'is-danger' : (maxTemp >= 65 || onlineCnt < aps.length ? 'is-warn' : 'is-ok'));
 			var bits = [];
 			if (onlineCnt === 0) bits.push(en ? 'Offline' : '离线');
 			else if (aps.length === 1) bits.push(en ? 'Online' : '在线');
 			else bits.push(onlineCnt + '/' + aps.length + (en ? ' online' : ' 在线'));
 			if (maxTemp >= 65) bits.push(Math.round(maxTemp) + '°C');
 			if (d.fixtureMode) bits.push(en ? 'Demo' : '演示');
-			pill.textContent = bits.join(' · ');
+			setApsPill(pillTone, bits.join(' · '), 'mono tabular');
 		}
 		if (!aps.length) {
 			box.innerHTML = emptyBox(en ? 'No AP configured yet. Click gear to add one.' : '暂未配置 AP，请点击右上角齿轮添加。');

@@ -29,8 +29,9 @@ use crate::state::{
     MemoryCredibility, TelemetryTruncation,
 };
 use crate::write_util::{
-    append_evlog, is_trusted_proxy_target, load_trusted_proxy_cidrs, read_json_object_fresh,
-    run_cmd_bounded, validate_external_url, write_json_atomic, write_text_atomic,
+    append_evlog, is_trusted_proxy_target, load_trusted_proxy_cidrs, lock_state_file_sync,
+    read_json_object_fresh, run_cmd_bounded, state_file_lock, try_read_json_object_fresh,
+    validate_external_url, write_json_atomic, write_text_atomic, MAX_DOMAINS_JSON_RW_BYTES,
 };
 
 use super::parsers::ParsedLogEvent;
@@ -54,6 +55,16 @@ struct AutoBanCfg {
     ssh_password: Option<bool>,
     ssh_user: Option<bool>,
     web_auth: Option<bool>,
+}
+
+struct BruteforceBan<'a> {
+    now: u64,
+    mono_now: u64,
+    ip: &'a str,
+    kind: &'a str,
+    detail: &'a str,
+    count: usize,
+    ttl: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -279,25 +290,57 @@ impl ZoraDispatcher {
                 if pause_mono_until > 0 && mono_now < pause_mono_until {
                     let rem = pause_mono_until - mono_now;
                     let dom_path = self.state_path("domains.json");
-                    let mut dom = read_json_object_fresh(&dom_path);
-                    if val_u64(dom.get("paused_until")) > 0 {
-                        dom.insert("paused_until".to_string(), json!(now.saturating_add(rem)));
-                        if write_json_atomic(&dom_path, &Value::Object(dom), 0o644).is_ok() {
-                            self.invalidate_path(&dom_path);
+                    let lock = state_file_lock(&dom_path);
+                    let _guard = lock.lock().await;
+                    match try_read_json_object_fresh(&dom_path, MAX_DOMAINS_JSON_RW_BYTES) {
+                        Ok(mut dom) => {
+                            if val_u64(dom.get("paused_until")) > 0 {
+                                dom.insert(
+                                    "paused_until".to_string(),
+                                    json!(now.saturating_add(rem)),
+                                );
+                                if write_json_atomic(&dom_path, &Value::Object(dom), 0o644).is_ok()
+                                {
+                                    self.invalidate_path(&dom_path);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            warn!(error = %e, "skipping adblock pause re-anchor: failed to read domains.json");
                         }
                     }
                 } else {
                     let dom_path = self.state_path("domains.json");
-                    let mut dom = read_json_object_fresh(&dom_path);
-                    let live_pu = val_u64(dom.get("paused_until"));
-                    if live_pu > 0 && now >= live_pu {
-                        dom.insert("paused_until".to_string(), json!(0));
-                        self.adblock_pause_mono_until.store(0, Ordering::Release);
-                        if write_json_atomic(&dom_path, &Value::Object(dom), 0o644).is_ok() {
-                            self.invalidate_path(&dom_path);
-                            let _ = self.reconcile_dnsmasq_domains().await;
-                            adblock_resumed = true;
+                    let resumed = {
+                        let lock = state_file_lock(&dom_path);
+                        let _guard = lock.lock().await;
+                        match try_read_json_object_fresh(&dom_path, MAX_DOMAINS_JSON_RW_BYTES) {
+                            Ok(mut dom) => {
+                                let live_pu = val_u64(dom.get("paused_until"));
+                                if live_pu > 0 && now >= live_pu {
+                                    dom.insert("paused_until".to_string(), json!(0));
+                                    self.adblock_pause_mono_until.store(0, Ordering::Release);
+                                    if write_json_atomic(&dom_path, &Value::Object(dom), 0o644)
+                                        .is_ok()
+                                    {
+                                        self.invalidate_path(&dom_path);
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                } else {
+                                    false
+                                }
+                            }
+                            Err(e) => {
+                                warn!(error = %e, "skipping adblock auto-resume: failed to read domains.json");
+                                false
+                            }
                         }
+                    };
+                    if resumed {
+                        let _ = self.reconcile_dnsmasq_domains().await;
+                        adblock_resumed = true;
                     }
                 }
             } else if pu == 0 && pause_mono_until > 0 {
@@ -376,7 +419,7 @@ impl ZoraDispatcher {
         let evicted = self.enforce_adaptive_memory_watermark_for(rss_kb, total_mb, now_sec);
         let (soft_limit_kb, hard_limit_kb) = adaptive_memory_limits_for_mem_mb(total_mb);
         let stats = self.ebpf.stats();
-        let wal_st = self.wal.status();
+        let wal_st = self.wal_status_snapshot();
         let cred = MemoryCredibility {
             rss_kb,
             hwm_kb,
@@ -573,6 +616,8 @@ impl ZoraDispatcher {
                 continue;
             }
             let tmp_p = self.tmp_path(tmp_name);
+            let lock = state_file_lock(&tmp_p);
+            let _guard = lock.lock().await;
             let mut doc = read_json_object_fresh(&tmp_p);
             if doc.is_empty() {
                 continue;
@@ -1020,23 +1065,95 @@ impl ZoraDispatcher {
     }
 
     pub(crate) async fn handle_logread_event(&self, ev: &ParsedLogEvent) -> Value {
-        let res = self.logevent_inner(
-            &json!({
-                "epoch": now_unix_secs(),
-                "kind": ev.kind,
-                "result": ev.result,
-                "ip": ev.ip,
-                "user": ev.user,
-                "detail": ev.detail,
-            }),
-            false,
-        );
+        let res = self
+            .logevent_inner_async(
+                &json!({
+                    "epoch": now_unix_secs(),
+                    "kind": ev.kind,
+                    "result": ev.result,
+                    "ip": ev.ip,
+                    "user": ev.user,
+                    "detail": ev.detail,
+                }),
+                false,
+            )
+            .await;
         if res.get("auto_banned").and_then(Value::as_bool) == Some(true) {
             if let Err(err) = self.reconcile_zora_block().await {
                 warn!(ip = %ev.ip, error = %err, "auto-ban nftables sync failed");
             }
         }
         res
+    }
+
+    async fn logevent_inner_async(&self, params: &Value, allow_private_ban: bool) -> Value {
+        if let Err(msg) = self.ensure_writable("logevent") {
+            return json!({ "success": false, "running": true, "error": msg });
+        }
+
+        let now = now_unix_secs();
+        let epoch = param_i64(params, "epoch")
+            .filter(|&v| v > 0)
+            .map(|v| v as u64)
+            .unwrap_or(now);
+        let kind = sanitize_pipe_field(&param_str(params, "kind", ""));
+        let result = sanitize_pipe_field(&param_str(params, "result", ""));
+        let ip_raw = param_str(params, "ip", "");
+        let ip_trimmed = ip_raw.trim();
+        let user = sanitize_pipe_field(&param_str(params, "user", ""));
+        let detail = sanitize_pipe_field(&param_str(params, "detail", ""));
+
+        if ip_trimmed.is_empty() {
+            return json!({ "success": false, "running": true, "error": "ip required" });
+        }
+        let Some(parsed_ip) = parse_canonical_ip(ip_trimmed) else {
+            return json!({ "success": false, "running": true, "error": "invalid ip" });
+        };
+        let ip = parsed_ip.to_string();
+
+        if let Err(e) = self.sched_append_login_log(epoch, &kind, &result, &ip, &user, &detail) {
+            return json!({ "success": false, "running": true, "error": e });
+        }
+
+        let level = if result == "failure" { "warn" } else { "info" };
+        let msg = if detail.is_empty() {
+            format!("{kind} {result} user={user} ip={ip}")
+        } else {
+            format!("{kind} {result} user={user} ip={ip} ({detail})")
+        };
+        append_evlog(&self.cfg.tmp_dir, level, "auth", &msg);
+
+        let mut auto_banned = false;
+        let mut trusted_proxy_exempt = false;
+        let mut failure_count = 0usize;
+
+        if result == "failure" {
+            if self.sched_is_trusted_proxy(&ip) {
+                trusted_proxy_exempt = true;
+            } else if !is_loopback_ip(&ip)
+                && (allow_private_ban || !is_private_or_special_ip(&ip))
+            {
+                let (banned, cnt) = self
+                    .sched_track_bruteforce_with_mono_async(
+                        now,
+                        self.mono_secs(),
+                        &ip,
+                        &kind,
+                        &detail,
+                    )
+                    .await;
+                auto_banned = banned;
+                failure_count = cnt;
+            }
+        }
+
+        json!({
+            "success": true,
+            "running": true,
+            "auto_banned": auto_banned,
+            "trusted_proxy_exempt": trusted_proxy_exempt,
+            "failure_count": failure_count,
+        })
     }
 
     /// Inspect `autodirect.json` and spawn `/usr/sbin/zora-autodirect run` non-blocking once
@@ -1332,18 +1449,16 @@ impl ZoraDispatcher {
         true
     }
 
-    pub(super) fn sched_track_bruteforce_with_mono(
+    fn record_bruteforce_hit_and_check(
         &self,
-        now: u64,
         mono_now: u64,
         ip: &str,
         kind: &str,
-        detail: &str,
-    ) -> (bool, usize) {
+    ) -> Option<(usize, Option<u64>)> {
         let cfg: AutoBanCfg =
             read_json_typed(&self.state_path("auto.json")).unwrap_or_default();
         if cfg.enabled == Some(false) {
-            return (false, 0);
+            return None;
         }
         let kind_enabled = match kind {
             "ssh_password" => cfg.ssh_password.unwrap_or(true),
@@ -1352,7 +1467,7 @@ impl ZoraDispatcher {
             _ => true,
         };
         if !kind_enabled {
-            return (false, 0);
+            return None;
         }
 
         let threshold = cfg.threshold.unwrap_or(5).max(1) as usize;
@@ -1375,16 +1490,22 @@ impl ZoraDispatcher {
             hits.iter().filter(|(_, h_ip)| same_ip(h_ip, ip)).count()
         };
         if count < threshold {
-            return (false, count);
+            return Some((count, None));
         }
+        Some((count, Some(ttl)))
+    }
 
-        // Re-verify trusted proxy right before committing ban (defense in depth).
-        if self.sched_is_trusted_proxy(ip) {
-            return (false, 0);
-        }
-
-        let ipstate_path = self.state_path("blocked_ips.json");
-        let mut ipstate = read_json_object_fresh(&ipstate_path);
+    fn commit_bruteforce_ban_locked(&self, ipstate_path: &Path, ban: BruteforceBan<'_>) {
+        let BruteforceBan {
+            now,
+            mono_now,
+            ip,
+            kind,
+            detail,
+            count,
+            ttl,
+        } = ban;
+        let mut ipstate = read_json_object_fresh(ipstate_path);
         let already_manual = ipstate
             .get(ip)
             .and_then(|v| v.get("source"))
@@ -1416,8 +1537,8 @@ impl ZoraDispatcher {
                 meta.insert("evidence".to_string(), json!(ev));
             }
             ipstate.insert(ip.to_string(), Value::Object(meta));
-            if write_json_atomic(&ipstate_path, &Value::Object(ipstate), 0o644).is_ok() {
-                self.invalidate_path(&ipstate_path);
+            if write_json_atomic(ipstate_path, &Value::Object(ipstate), 0o644).is_ok() {
+                self.invalidate_path(ipstate_path);
             }
             append_evlog(
                 &self.cfg.tmp_dir,
@@ -1436,6 +1557,79 @@ impl ZoraDispatcher {
                 .unwrap_or_else(|e| e.into_inner());
             hits.retain(|(_, h_ip)| !same_ip(h_ip, ip));
         }
+    }
+
+    async fn sched_track_bruteforce_with_mono_async(
+        &self,
+        now: u64,
+        mono_now: u64,
+        ip: &str,
+        kind: &str,
+        detail: &str,
+    ) -> (bool, usize) {
+        let Some((count, ttl_opt)) = self.record_bruteforce_hit_and_check(mono_now, ip, kind)
+        else {
+            return (false, 0);
+        };
+        let Some(ttl) = ttl_opt else {
+            return (false, count);
+        };
+        if self.sched_is_trusted_proxy(ip) {
+            return (false, 0);
+        }
+        let ipstate_path = self.state_path("blocked_ips.json");
+        let lock = state_file_lock(&ipstate_path);
+        let _guard = lock.lock().await;
+        self.commit_bruteforce_ban_locked(
+            &ipstate_path,
+            BruteforceBan {
+                now,
+                mono_now,
+                ip,
+                kind,
+                detail,
+                count,
+                ttl,
+            },
+        );
+        (true, count)
+    }
+
+    pub(super) fn sched_track_bruteforce_with_mono(
+        &self,
+        now: u64,
+        mono_now: u64,
+        ip: &str,
+        kind: &str,
+        detail: &str,
+    ) -> (bool, usize) {
+        let Some((count, ttl_opt)) = self.record_bruteforce_hit_and_check(mono_now, ip, kind)
+        else {
+            return (false, 0);
+        };
+        let Some(ttl) = ttl_opt else {
+            return (false, count);
+        };
+        // Re-verify trusted proxy right before committing ban (defense in depth).
+        if self.sched_is_trusted_proxy(ip) {
+            return (false, 0);
+        }
+
+        let ipstate_path = self.state_path("blocked_ips.json");
+        let lock = state_file_lock(&ipstate_path);
+        let _guard = lock_state_file_sync(&lock);
+        self.commit_bruteforce_ban_locked(
+            &ipstate_path,
+            BruteforceBan {
+                now,
+                mono_now,
+                ip,
+                kind,
+                detail,
+                count,
+                ttl,
+            },
+        );
         (true, count)
     }
 

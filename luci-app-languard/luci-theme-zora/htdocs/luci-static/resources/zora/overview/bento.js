@@ -18,8 +18,8 @@ return baseclass.extend({
 		this.editToolbarEl.innerHTML =
 			hRow('bento-edit-tb-left', ['<span class="bento-edit-spark">' + SVG_BENTO_GRID + '</span>', '<div><div class="bento-edit-tb-title">' + esc(T('studio.editing_title')) + '</div><div class="bento-edit-tb-sub">' + esc(T('studio.editing_sub')) + '</div></div>']) +
 			hRow('bento-edit-tb-actions', [
-				hBtn('btn-tactile', '+ ' + esc(Ltxt('添加模块', 'Add Widget')), { id: 'zora-bento-add-btn' }),
-				hBtn('btn-ghost', esc(T('studio.reset_layout')), { id: 'zora-bento-reset-btn' }),
+				hBtn('btn-tactile is-primary', esc(Ltxt('添加模块', 'Add Widget')), { id: 'zora-bento-add-btn' }),
+				hBtn('btn-ghost is-danger-txt', esc(T('studio.reset_layout')), { id: 'zora-bento-reset-btn' }),
 				hBtn('btn-tactile is-primary', esc(T('studio.done_editing')), { id: 'zora-bento-done-btn' })
 			]);
 		this.editToolbarEl.querySelector('#zora-bento-add-btn').addEventListener('click', function() { self.openWidgetDrawer(); });
@@ -426,12 +426,16 @@ return baseclass.extend({
 				}
 			}
 			var disableEnable = (!capOk && !on);
-			var metaChildren = [E('span', { 'class': 'badge-pill mono' }, Ltxt(cfg.w + '列×' + cfg.h + '行', cfg.w + 'c×' + cfg.h + 'r'))];
+			var metaChildren = [E('span', { 'class': 'z-tag is-mono' }, Ltxt(cfg.w + '列×' + cfg.h + '行', cfg.w + 'c×' + cfg.h + 'r'))];
 			if (!capOk) {
-				var badgeTxt = (depInfo && depInfo.state === 'stopped')
+				var isStopped = !!(depInfo && depInfo.state === 'stopped');
+				var badgeTxt = isStopped
 					? Tf('dep.status_stopped', null, '已安装 · 未运行', 'Installed · Stopped')
 					: Tf('dep.status_missing', null, '未安装插件', 'Plugin Not Installed');
-				metaChildren.push(E('span', { 'class': 'badge-pill is-warn', 'title': capReason }, badgeTxt));
+				metaChildren.push(E('span', { 'class': 'z-status ' + (isStopped ? 'is-warn' : 'is-muted'), 'title': capReason }, [
+					E('span', { 'class': 'z-status-dot', 'aria-hidden': 'true' }),
+					E('span', {}, badgeTxt)
+				]));
 			}
 			var swAttrs = {
 				'type': 'button', 'class': 'zora-switch', 'role': 'switch', 'aria-checked': String(on), 'title': disableEnable ? capReason : '',
@@ -444,7 +448,7 @@ return baseclass.extend({
 			};
 			if (disableEnable) swAttrs.disabled = 'disabled';
 			var infoChildren = [
-				E('div', { 'class': 'widget-drawer-title-line' }, [E('span', { 'class': 'switch-title' }, meta.title), E('span', { 'class': 'badge-pill is-accent' }, meta.badge)]),
+				E('div', { 'class': 'widget-drawer-title-line' }, [E('span', { 'class': 'switch-title' }, meta.title), E('span', { 'class': 'z-tag' }, meta.badge)]),
 				E('div', { 'class': 'widget-drawer-meta-line' }, metaChildren),
 				E('span', { 'class': 'switch-desc' }, !capOk ? (meta.desc + '（' + capReason + '）') : meta.desc)
 			];

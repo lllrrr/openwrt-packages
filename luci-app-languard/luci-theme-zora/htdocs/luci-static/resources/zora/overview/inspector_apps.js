@@ -9,7 +9,7 @@
 
 var esc = dom.esc, asArr = dom.asArr, pad2 = dom.pad2, hRow = dom.row, hBadge = dom.badge;
 var safeCall = zrpc.safeCall, fmtBytes = zrpc.fmtBytes, toast = zrpc.toast;
-var T = F.T, Ltxt = F.Ltxt, Tf = F.Tf, hBtn = F.hBtn, hEmpty = F.hEmpty, hSkel = F.hSkel;
+var T = F.T, Ltxt = F.Ltxt, Tf = F.Tf, hBtn = F.hBtn, hStatus = F.hStatus, hEmpty = F.hEmpty, hSkel = F.hSkel;
 var bindActivate = F.bindActivate, formatAppName = F.formatAppName, fmtBytesCompact = F.fmtBytesCompact;
 var readAppQuad = F.readAppQuad, fmtDirTip = F.fmtDirTip, fmtDirCompact = F.fmtDirCompact;
 var DA_PALETTE = F.DA_PALETTE, fmtMins = F.fmtMins, fmtHHMM = F.fmtHHMM, dscpPillCls = F.dscpPillCls;
@@ -115,7 +115,7 @@ return baseclass.extend({
 		var activeHtml = activeNow.length ? hRow('zora-da-active-strip', [
 			'<span class="zora-da-active-lbl"><span class="zora-da-live-dot"></span>' + esc(T('da.now_active')) + '</span>',
 			hRow('zora-da-active-pills', activeNow.slice(0, 6).map(function(n) {
-				return hBtn('zora-da-live-pill is-clickable', zicons.appBadgeHTML(n, '', 14, 'is-micro') + '<span>' + esc(formatAppName(n) || n) + '</span>', { 'data-da-drill': n, 'data-da-drill-cls': '' });
+				return hBtn('btn-ghost is-xs zora-da-live-pill is-clickable', zicons.appBadgeHTML(n, '', 14, 'is-micro') + '<span>' + esc(formatAppName(n) || n) + '</span>', { 'data-da-drill': n, 'data-da-drill-cls': '' });
 			}))
 		]) : '';
 
@@ -267,8 +267,8 @@ return baseclass.extend({
 				var schedBtnCls = 'zora-da-sched-btn' + (isSched ? (blkActive ? ' is-active' : ' is-waiting') : '') + (isEditorOpen ? ' is-open' : '');
 				var schedBtnTitle = !canAct ? T('da.no_ip_block') : (isSched ? (T('da.sched_title') + ' · ' + fmtScheduleRange(schedObj) + ' (' + fmtScheduleDays(schedObj.days) + ')') : T('da.sched_title'));
 				var statusBadge = isBlk ? (isSched
-					? hBadge((blkActive ? T('da.sched_blocking') : T('da.sched_waiting')) + ' ' + fmtScheduleRange(schedObj), (blkActive ? 'is-danger' : 'is-warn') + ' tabular', { title: fmtScheduleDays(schedObj.days) })
-					: hBadge(T('da.blocked'), 'is-danger')) : '';
+					? hStatus((blkActive ? T('da.sched_blocking') : T('da.sched_waiting')) + ' ' + fmtScheduleRange(schedObj), (blkActive ? 'is-danger' : 'is-warn') + ' tabular', { title: fmtScheduleDays(schedObj.days) })
+					: hStatus(T('da.blocked'), blkActive ? 'is-danger' : 'is-muted')) : '';
 				var editorHtml = isEditorOpen ? buildSchedEditorHtml({ isBlk: isBlk, isSched: isSched, schedObj: schedObj, panelApp: a.name, saveApp: a.name }) : '';
 				var aQ = readAppQuad(a);
 				var aUp = Number(a.up_bytes || 0) || (aQ ? (aQ.du + aQ.pu) : 0), aDn = Number(a.dn_bytes || 0) || (aQ ? (aQ.dd + aQ.pd) : 0);
@@ -288,16 +288,16 @@ return baseclass.extend({
 						hRow('zora-da-row-mid', [
 							hRow('zora-da-row-top', [
 								'<span class="zora-da-row-name">' + esc(disp) + '</span>',
-								a.active ? hBadge(T('da.active_badge'), 'is-ok') : '',
+								a.active ? hStatus(T('da.active_badge'), 'is-ok') : '',
 								statusBadge,
-								(!isBlk && a.global_blocked) ? hBadge(T('da.global_blocked'), 'is-danger') : '',
+								(!isBlk && a.global_blocked) ? hStatus(T('da.global_blocked'), 'is-danger') : '',
 								(!isBlk && a.dscp) ? hBadge(String(a.dscp).toUpperCase(), dscpPillCls(a.dscp) + ' mono') : ''
 							]),
 							'<div class="zora-da-row-meta mono tabular"><span>' + fmtBytes(a.bytes || 0) + '</span>' + (aDirHtml ? ('<span>·</span><span class="zora-app-dir"' + (aDirTip ? (' title="' + esc(aDirTip) + '"') : '') + '>' + aDirHtml + '</span>') : '') + '<span>·</span><span>' + esc(fmtMins(a.mins || 0)) + '</span>' + tailMeta + '</div>'
 						]),
 						hRow('zora-da-row-acts', [
 							hBtn(schedBtnCls, SVG_CLOCK, { disabled: !canAct, title: schedBtnTitle, 'aria-label': T('da.sched_title'), 'aria-expanded': isEditorOpen ? 'true' : 'false', 'data-da-sched-toggle': a.name }),
-							hBtn('zora-da-act-btn' + (isBlk ? ' is-blocked' : ''), esc(btnLbl), { disabled: !canAct, title: !canAct ? T('da.no_ip_block') : btnLbl, 'data-da-act': isBlk ? 'unblock' : 'block', 'data-da-app': a.name, 'data-da-rid': isBlk ? String(a.rule_id) : null })
+							hBtn('btn-ghost is-xs' + (isBlk ? ' is-danger-txt' : ''), esc(btnLbl), { disabled: !canAct, title: !canAct ? T('da.no_ip_block') : btnLbl, 'data-da-act': isBlk ? 'unblock' : 'block', 'data-da-app': a.name, 'data-da-rid': isBlk ? String(a.rule_id) : null })
 						]),
 						'<span class="zora-da-chev">' + SVG_CHEVRON_RIGHT + '</span>'
 					], { role: 'button', tabindex: '0', 'data-da-drill': a.name, 'data-da-drill-cls': a.class || '' }),

@@ -4,6 +4,7 @@
 //! zero blocking SQLite I/O; periodic checkpoints and graceful shutdown drain the queues
 //! in batched `spawn_blocking` transactions (zero per-row fsync).
 
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -63,9 +64,9 @@ pub(crate) struct LogsBridge {
     path: RwLock<PathBuf>,
     tier_code: AtomicU8,
     read_only: bool,
-    pending_dns: Mutex<Vec<DnsLogRow>>,
-    pending_flow: Mutex<Vec<FlowLogRow>>,
-    pending_evlog: Mutex<Vec<EvlogRow>>,
+    pending_dns: Mutex<VecDeque<DnsLogRow>>,
+    pending_flow: Mutex<VecDeque<FlowLogRow>>,
+    pending_evlog: Mutex<VecDeque<EvlogRow>>,
 }
 
 impl LogsBridge {
@@ -84,7 +85,12 @@ impl LogsBridge {
 
         let opened_db = if read_only {
             if db_path.is_file() {
-                match LogsDb::open_read_only_snapshot(&db_path) {
+                // Use mode=ro (never immutable=1) on live DB paths so active -wal frames
+                // are read consistently without stale/Corrupt page errors.
+                let mut cfg = LogsDbConfig::new(&db_path);
+                cfg.cache_size = default_cache_size_for_tier(logs_tier);
+                cfg.read_only = true;
+                match LogsDb::open(cfg) {
                     Ok(db) => Some(db),
                     Err(e) => {
                         debug!(path = %db_path.display(), error = %e, "read-only logs.db open skipped");
@@ -108,12 +114,7 @@ impl LogsBridge {
 
         let opened_blobs = if read_only {
             if blob_path.is_file() {
-                BlobStore::open_with_config(
-                    BlobStoreConfig::new(&blob_path)
-                        .read_only(true)
-                        .immutable_snapshot(true),
-                )
-                .ok()
+                BlobStore::open_with_config(BlobStoreConfig::new(&blob_path).read_only(true)).ok()
             } else {
                 None
             }
@@ -127,9 +128,9 @@ impl LogsBridge {
             path: RwLock::new(db_path),
             tier_code: AtomicU8::new(logs_tier_code(logs_tier)),
             read_only,
-            pending_dns: Mutex::new(Vec::new()),
-            pending_flow: Mutex::new(Vec::new()),
-            pending_evlog: Mutex::new(Vec::new()),
+            pending_dns: Mutex::new(VecDeque::new()),
+            pending_flow: Mutex::new(VecDeque::new()),
+            pending_evlog: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -166,11 +167,10 @@ impl LogsBridge {
             latency_ms: 0,
         };
         let mut q = self.pending_dns.lock().unwrap_or_else(|e| e.into_inner());
-        if q.len() >= MAX_PENDING_DNS {
-            let drop_n = q.len() + 1 - MAX_PENDING_DNS;
-            q.drain(..drop_n);
+        while q.len() >= MAX_PENDING_DNS {
+            q.pop_front();
         }
-        q.push(row);
+        q.push_back(row);
     }
 
     pub(crate) fn enqueue_flows(&self, entries: &[FlowLogEntry]) {
@@ -194,10 +194,10 @@ impl LogsBridge {
                 dn_bytes: e.dn.min(i64::MAX as u64) as i64,
                 duration_s: dur,
             };
-            if q.len() >= MAX_PENDING_FLOW {
-                q.remove(0);
+            while q.len() >= MAX_PENDING_FLOW {
+                q.pop_front();
             }
-            q.push(row);
+            q.push_back(row);
         }
     }
 
@@ -222,30 +222,30 @@ impl LogsBridge {
             detail_json: detail_json.to_string(),
         };
         let mut q = self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner());
-        if q.len() >= MAX_PENDING_EVLOG {
-            let drop_n = q.len() + 1 - MAX_PENDING_EVLOG;
-            q.drain(..drop_n);
+        while q.len() >= MAX_PENDING_EVLOG {
+            q.pop_front();
         }
-        q.push(row);
+        q.push_back(row);
     }
 
     /// Drain pending queues and write batched transactions via `spawn_blocking`
-    /// (zero per-row fsync).
+    /// (zero per-row fsync). On open or insert failure, failed batches are
+    /// re-queued into the bounded `VecDeque`s so rows are not silently lost.
     pub(crate) async fn flush_pending_async(&self) -> (usize, usize, usize) {
         if self.read_only {
             return (0, 0, 0);
         }
-        let dns = {
+        let dns: Vec<DnsLogRow> = {
             let mut q = self.pending_dns.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *q)
+            q.drain(..).collect()
         };
-        let flow = {
+        let flow: Vec<FlowLogRow> = {
             let mut q = self.pending_flow.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *q)
+            q.drain(..).collect()
         };
-        let ev = {
+        let ev: Vec<EvlogRow> = {
             let mut q = self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *q)
+            q.drain(..).collect()
         };
         if dns.is_empty() && flow.is_empty() && ev.is_empty() {
             return (0, 0, 0);
@@ -253,46 +253,75 @@ impl LogsBridge {
         let db_arc = Arc::clone(&self.db);
         let path = self.path();
         let tier = self.current_logs_tier();
-        tokio::task::spawn_blocking(move || {
+        let res = tokio::task::spawn_blocking(move || {
             let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
             if guard.is_none() {
                 let mut cfg = LogsDbConfig::new(&path);
                 cfg.cache_size = default_cache_size_for_tier(tier);
-                if let Ok(reopened) = LogsDb::open(cfg) {
-                    *guard = Some(reopened);
+                match LogsDb::open(cfg) {
+                    Ok(reopened) => *guard = Some(reopened),
+                    Err(e) => {
+                        warn!(
+                            path = %path.display(),
+                            error = %e,
+                            "logs.db reopen failed; re-queuing pending batches"
+                        );
+                        return (0, 0, 0, dns, flow, ev);
+                    }
                 }
             }
             let Some(db) = guard.as_mut() else {
-                return (0, 0, 0);
+                return (0, 0, 0, dns, flow, ev);
             };
-            let d = if dns.is_empty() {
-                0
+            let (d, failed_dns) = if dns.is_empty() {
+                (0, Vec::new())
             } else {
-                db.insert_dns_batch(&dns).unwrap_or_else(|e| {
-                    warn!(error = %e, "logs.db insert_dns_batch failed");
-                    0
-                })
+                match db.insert_dns_batch(&dns) {
+                    Ok(n) => (n, Vec::new()),
+                    Err(e) => {
+                        warn!(error = %e, rows = dns.len(), "logs.db insert_dns_batch failed; re-queuing");
+                        (0, dns)
+                    }
+                }
             };
-            let f = if flow.is_empty() {
-                0
+            let (f, failed_flow) = if flow.is_empty() {
+                (0, Vec::new())
             } else {
-                db.insert_flow_batch(&flow).unwrap_or_else(|e| {
-                    warn!(error = %e, "logs.db insert_flow_batch failed");
-                    0
-                })
+                match db.insert_flow_batch(&flow) {
+                    Ok(n) => (n, Vec::new()),
+                    Err(e) => {
+                        warn!(error = %e, rows = flow.len(), "logs.db insert_flow_batch failed; re-queuing");
+                        (0, flow)
+                    }
+                }
             };
-            let ev_n = if ev.is_empty() {
-                0
+            let (ev_n, failed_ev) = if ev.is_empty() {
+                (0, Vec::new())
             } else {
-                db.insert_evlog_batch(&ev).unwrap_or_else(|e| {
-                    warn!(error = %e, "logs.db insert_evlog_batch failed");
-                    0
-                })
+                match db.insert_evlog_batch(&ev) {
+                    Ok(n) => (n, Vec::new()),
+                    Err(e) => {
+                        warn!(error = %e, rows = ev.len(), "logs.db insert_evlog_batch failed; re-queuing");
+                        (0, ev)
+                    }
+                }
             };
-            (d, f, ev_n)
+            (d, f, ev_n, failed_dns, failed_flow, failed_ev)
         })
-        .await
-        .unwrap_or((0, 0, 0))
+        .await;
+
+        match res {
+            Ok((d, f, ev_n, failed_dns, failed_flow, failed_ev)) => {
+                requeue_failed_batch(&self.pending_dns, failed_dns, MAX_PENDING_DNS);
+                requeue_failed_batch(&self.pending_flow, failed_flow, MAX_PENDING_FLOW);
+                requeue_failed_batch(&self.pending_evlog, failed_ev, MAX_PENDING_EVLOG);
+                (d, f, ev_n)
+            }
+            Err(e) => {
+                warn!(error = %e, "logs.db flush blocking task failed");
+                (0, 0, 0)
+            }
+        }
     }
 
     pub(crate) async fn prune_and_vacuum_async(&self, now_ts: i64) -> Option<PruneStats> {
@@ -427,15 +456,24 @@ impl LogsBridge {
         total
     }
 
+    #[allow(dead_code)]
     pub(crate) fn counts(&self) -> (u64, u64, u64) {
+        self.counts_and_active().1
+    }
+
+    /// Return `(is_active, (dns_rows, flow_rows, evlog_rows))` under one lock acquisition.
+    pub(crate) fn counts_and_active(&self) -> (bool, (u64, u64, u64)) {
         let guard = self.db.lock().unwrap_or_else(|e| e.into_inner());
         let Some(db) = guard.as_ref() else {
-            return (0, 0, 0);
+            return (false, (0, 0, 0));
         };
         (
-            db.count_dns().unwrap_or(0),
-            db.count_flow().unwrap_or(0),
-            db.count_evlog().unwrap_or(0),
+            true,
+            (
+                db.count_dns().unwrap_or(0),
+                db.count_flow().unwrap_or(0),
+                db.count_evlog().unwrap_or(0),
+            ),
         )
     }
 
@@ -483,15 +521,15 @@ impl LogsBridge {
         drop(blobs_guard.take());
         if self.read_only {
             if path.is_file() {
-                *db_guard = LogsDb::open_read_only_snapshot(&path).ok();
+                let mut cfg = LogsDbConfig::new(&path);
+                cfg.cache_size = default_cache_size_for_tier(tier);
+                cfg.read_only = true;
+                *db_guard = LogsDb::open(cfg).ok();
             }
             if blob_path.is_file() {
-                *blobs_guard = BlobStore::open_with_config(
-                    BlobStoreConfig::new(&blob_path)
-                        .read_only(true)
-                        .immutable_snapshot(true),
-                )
-                .ok();
+                *blobs_guard =
+                    BlobStore::open_with_config(BlobStoreConfig::new(&blob_path).read_only(true))
+                        .ok();
             }
             return Ok(());
         }
@@ -566,30 +604,38 @@ impl LogsBridge {
         before.saturating_sub(after)
     }
 
-    /// Clear rows from `logs.db` cleanly by setting temporary `max_rows = 0` or pruning.
+    /// Clear rows from `logs.db`: full wipe only for `"all"` / `"logs"` / `"logs_db"`,
+    /// and isolated single-table `DELETE` for `"dns_log"`, `"flow_log"`, or `"evlog"`.
     pub(crate) async fn clear_target_async(&self, target: &str) -> u64 {
         if self.read_only {
             return 0;
         }
-        if matches!(target, "all" | "logs_db" | "logs-db" | "logsdb") {
+        if matches!(target, "all" | "logs" | "logs_db" | "logs-db" | "logsdb") {
             return self.clear_all().await;
         }
-        if matches!(target, "dns_log" | "dnslog" | "dns-log") {
-            self.pending_dns.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        }
-        if matches!(target, "flow_log" | "flowlog" | "flow-log") {
-            self.pending_flow.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        }
-        if matches!(target, "evlog" | "events") {
-            self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        }
+        let table = match target {
+            "dns_log" | "dnslog" | "dns-log" => {
+                self.pending_dns.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                "dns_log"
+            }
+            "flow_log" | "flowlog" | "flow-log" => {
+                self.pending_flow.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                "flow_log"
+            }
+            "evlog" | "events" => {
+                self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                "evlog"
+            }
+            _ => return 0,
+        };
         let before = self.disk_bytes();
         let db_arc = Arc::clone(&self.db);
         let _ = tokio::task::spawn_blocking(move || {
             let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(db) = guard.as_mut() {
-                let _ = db.prune_and_vacuum_at(i64::MAX / 2);
-                let _ = db.checkpoint_truncate();
+                if let Err(e) = db.clear_table(table) {
+                    warn!(table, error = %e, "logs.db clear_table failed");
+                }
             }
         })
         .await;
@@ -629,6 +675,22 @@ impl LogsBridge {
         })
         .await
         .unwrap_or((0, 0))
+    }
+}
+
+fn requeue_failed_batch<T>(queue: &Mutex<VecDeque<T>>, failed: Vec<T>, max_cap: usize) {
+    if failed.is_empty() || max_cap == 0 {
+        return;
+    }
+    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+    let current_len = q.len();
+    if current_len >= max_cap {
+        return;
+    }
+    let available = max_cap - current_len;
+    let skip = failed.len().saturating_sub(available);
+    for item in failed.into_iter().skip(skip).rev() {
+        q.push_front(item);
     }
 }
 
@@ -759,6 +821,145 @@ mod tests {
         let (_, _, ev_after) = bridge.flush_pending_async().await;
         assert_eq!(ev_after, 1);
         assert_eq!(bridge.counts(), (0, 0, 1));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn test_logs_bridge_clear_target_single_table_preserves_other_tables() {
+        let root = temp_dir("clear-single");
+        let hist = root.join("state");
+        let tmp = root.join("tmp");
+        fs::create_dir_all(&hist).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+
+        let bridge = LogsBridge::open(StorageTier::Balanced, &hist, &tmp, false);
+        bridge.enqueue_dns(&DnsLogEntry {
+            ts: 1_767_000_001,
+            client_ip: "192.168.1.10".to_string(),
+            client_name: "Phone".to_string(),
+            domain: "keep.example".to_string(),
+            qtype: "A".to_string(),
+            status: "ok".to_string(),
+            rcode: 0,
+            answers: vec![],
+            source: "dnsmasq".to_string(),
+        });
+        bridge.enqueue_flows(&[FlowLogEntry {
+            ts: 1_767_000_002,
+            start_ts: 1_767_000_000,
+            client_ip: "192.168.1.10".to_string(),
+            client_name: "Phone".to_string(),
+            domain: "keep.example".to_string(),
+            dst_ip: "93.184.216.34".to_string(),
+            dst_port: 443,
+            proto: "tcp".to_string(),
+            app: "Web".to_string(),
+            outbound: "direct".to_string(),
+            node: String::new(),
+            mode: "direct".to_string(),
+            up: 100,
+            dn: 200,
+            bytes: 300,
+        }]);
+        bridge.enqueue_evlog(1_767_000_003, "info", "system", "", "drop me", "{}");
+        assert_eq!(bridge.flush_pending_async().await, (1, 1, 1));
+
+        // Enqueue one pending row in each queue before clearing only evlog.
+        bridge.enqueue_dns(&DnsLogEntry {
+            ts: 1_767_000_004,
+            client_ip: "192.168.1.10".to_string(),
+            client_name: "Phone".to_string(),
+            domain: "pending.example".to_string(),
+            qtype: "A".to_string(),
+            status: "ok".to_string(),
+            rcode: 0,
+            answers: vec![],
+            source: "dnsmasq".to_string(),
+        });
+        bridge.enqueue_evlog(1_767_000_005, "info", "system", "", "drop pending", "{}");
+
+        let _ = bridge.clear_target_async("evlog").await;
+        assert_eq!(bridge.counts(), (1, 1, 0), "clearing evlog must preserve dns_log and flow_log");
+        assert_eq!(bridge.pending_dns.lock().unwrap().len(), 1);
+        assert!(bridge.pending_evlog.lock().unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn test_logs_bridge_requeues_failed_batches_on_open_and_write_error() {
+        let root = temp_dir("requeue");
+        let hist = root.join("state");
+        let tmp = root.join("tmp");
+        fs::create_dir_all(&hist).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+
+        let bridge = LogsBridge::open(StorageTier::Balanced, &hist, &tmp, false);
+        let valid_path = bridge.path();
+
+        // 1. Force LogsDb::open failure by pointing path under a regular file.
+        bridge.close_handles();
+        let blocker = root.join("not-a-dir");
+        fs::write(&blocker, b"block").unwrap();
+        *bridge.path.write().unwrap() = blocker.join("logs.db");
+
+        bridge.enqueue_dns(&DnsLogEntry {
+            ts: 1_767_001_001,
+            client_ip: "192.168.1.20".to_string(),
+            client_name: "Laptop".to_string(),
+            domain: "retry.example".to_string(),
+            qtype: "A".to_string(),
+            status: "ok".to_string(),
+            rcode: 0,
+            answers: vec![],
+            source: "dnsmasq".to_string(),
+        });
+        bridge.enqueue_flows(&[FlowLogEntry {
+            ts: 1_767_001_002,
+            start_ts: 1_767_001_000,
+            client_ip: "192.168.1.20".to_string(),
+            client_name: "Laptop".to_string(),
+            domain: "retry.example".to_string(),
+            dst_ip: "1.1.1.1".to_string(),
+            dst_port: 443,
+            proto: "tcp".to_string(),
+            app: "Web".to_string(),
+            outbound: "direct".to_string(),
+            node: String::new(),
+            mode: "direct".to_string(),
+            up: 10,
+            dn: 20,
+            bytes: 30,
+        }]);
+        bridge.enqueue_evlog(1_767_001_003, "warn", "system", "", "ev-open-retry", "{}");
+
+        assert_eq!(bridge.flush_pending_async().await, (0, 0, 0));
+        assert_eq!(bridge.pending_dns.lock().unwrap().len(), 1);
+        assert_eq!(bridge.pending_flow.lock().unwrap().len(), 1);
+        assert_eq!(bridge.pending_evlog.lock().unwrap().len(), 1);
+
+        // Restore valid path and confirm queued rows flush cleanly.
+        *bridge.path.write().unwrap() = valid_path.clone();
+        bridge.enqueue_evlog(1_767_001_004, "info", "system", "", "ev-after-open", "{}");
+        assert_eq!(bridge.flush_pending_async().await, (1, 1, 2));
+        assert_eq!(bridge.counts(), (1, 1, 2));
+
+        // 2. Force insert_*_batch failure by swapping in a read-only LogsDb handle.
+        let ro_db = LogsDb::open_read_only(&valid_path).unwrap();
+        *bridge.db.lock().unwrap() = Some(ro_db);
+        bridge.enqueue_evlog(1_767_001_005, "error", "system", "", "ev-write-retry", "{}");
+        assert_eq!(bridge.flush_pending_async().await, (0, 0, 0));
+        assert_eq!(
+            bridge.pending_evlog.lock().unwrap().len(),
+            1,
+            "failed insert batch must be re-queued"
+        );
+
+        // Restore writable handle and verify the re-queued row persists.
+        *bridge.db.lock().unwrap() = Some(LogsDb::open_default(&valid_path).unwrap());
+        assert_eq!(bridge.flush_pending_async().await, (0, 0, 1));
+        assert_eq!(bridge.counts(), (1, 1, 3));
 
         let _ = fs::remove_dir_all(&root);
     }

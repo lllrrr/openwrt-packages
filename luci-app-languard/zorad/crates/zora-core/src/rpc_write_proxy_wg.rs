@@ -1034,6 +1034,8 @@ impl ZoraDispatcher {
         }
 
         let mut name = sanitize_peer_name(&param_str(params, "name", ""));
+        let wg_lock = crate::write_util::state_file_lock(&self.cfg.wg_conf_path);
+        let _wg_guard = wg_lock.lock().await;
         let mut backend = match self.load_wg_backend() {
             Ok(b) => b,
             Err(e) => return err_running(e),
@@ -1090,11 +1092,33 @@ impl ZoraDispatcher {
 
         let listen_port = backend.listen_port().unwrap_or(443);
         let mtu = backend.mtu();
+        drop(_wg_guard);
+
+        let lan = self.read_lan_info();
+        let lan_dns = if !lan.primary_ip.trim().is_empty() {
+            lan.primary_ip.trim().to_string()
+        } else {
+            "192.168.1.1".to_string()
+        };
+        let lan_cidr = lan
+            .subnets
+            .iter()
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                if let Ok(v4) = lan_dns.parse::<std::net::Ipv4Addr>() {
+                    let [a, b, c, _] = v4.octets();
+                    format!("{a}.{b}.{c}.0/24")
+                } else {
+                    "192.168.1.0/24".to_string()
+                }
+            });
         let mut conf_lines = vec![
             "[Interface]".to_string(),
             format!("PrivateKey = {priv_key}"),
             format!("Address = {ip}/32"),
-            "DNS = 192.168.1.1".to_string(),
+            format!("DNS = {lan_dns}"),
         ];
         if let Some(m) = mtu {
             conf_lines.push(format!("MTU = {m}"));
@@ -1103,7 +1127,7 @@ impl ZoraDispatcher {
         conf_lines.push("[Peer]".to_string());
         conf_lines.push(format!("PublicKey = {server_pub}"));
         conf_lines.push(format!("Endpoint = :{listen_port}"));
-        conf_lines.push(format!("AllowedIPs = 192.168.1.0/24, {subnet}"));
+        conf_lines.push(format!("AllowedIPs = {lan_cidr}, {subnet}"));
         conf_lines.push("PersistentKeepalive = 25".to_string());
         conf_lines.push(String::new());
         let client_config = conf_lines.join("\n");
@@ -1142,6 +1166,8 @@ impl ZoraDispatcher {
             return err_running("bad public key");
         }
 
+        let wg_lock = crate::write_util::state_file_lock(&self.cfg.wg_conf_path);
+        let _wg_guard = wg_lock.lock().await;
         let mut backend = match self.load_wg_backend() {
             Ok(b) => b,
             Err(e) => return err_running(e),
@@ -1214,6 +1240,8 @@ impl ZoraDispatcher {
             }
         }
 
+        let wg_lock = crate::write_util::state_file_lock(&self.cfg.wg_conf_path);
+        let _wg_guard = wg_lock.lock().await;
         let mut backend = match self.load_wg_backend() {
             Ok(b) => b,
             Err(e) => return err_running(e),
@@ -1311,6 +1339,8 @@ impl ZoraDispatcher {
             return resp;
         }
 
+        let wg_lock = crate::write_util::state_file_lock(&self.cfg.wg_conf_path);
+        let _wg_guard = wg_lock.lock().await;
         let mut backend = match self.load_wg_backend() {
             Ok(b) => b,
             Err(e) => return err_running(e),

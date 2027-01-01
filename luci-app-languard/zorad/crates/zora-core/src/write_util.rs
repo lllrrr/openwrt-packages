@@ -1,6 +1,7 @@
 //! Shared atomic persistence, unified trusted-proxy CIDR engine, SSRF/path-traversal guards,
 //! bounded tmpfs audit log, and bounded HTTP/subprocess helpers for write RPCs.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, BufWriter, Write};
@@ -10,6 +11,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use serde_json::{json, Map, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -19,6 +21,44 @@ use tokio::time::{timeout, Duration, Instant};
 use crate::state::{now_unix_secs, read_string_bounded};
 
 static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+static STATE_FILE_LOCKS: OnceLock<std::sync::Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+    OnceLock::new();
+
+/// Return the shared per-file async mutex for serializing JSON read-modify-write mutations.
+pub(crate) fn state_file_lock(path: &std::path::Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    let map = STATE_FILE_LOCKS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(
+        guard
+            .entry(path.to_path_buf())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+    )
+}
+
+/// Acquire a per-file `tokio::sync::Mutex` from synchronous code without panicking when
+/// invoked inside a Tokio runtime thread.
+pub(crate) fn lock_state_file_sync(
+    lock: &Arc<tokio::sync::Mutex<()>>,
+) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    if let Ok(g) = Arc::clone(lock).try_lock_owned() {
+        return Some(g);
+    }
+    if tokio::runtime::Handle::try_current().is_err() {
+        return Some(Arc::clone(lock).blocking_lock_owned());
+    }
+    for _ in 0..500 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        if let Ok(g) = Arc::clone(lock).try_lock_owned() {
+            return Some(g);
+        }
+    }
+    None
+}
+
+/// Monotonic collision-free sequence number for temporary atomic-write paths.
+pub(crate) fn next_tmp_seq() -> u64 {
+    ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+}
 
 const EVLOG_MAX_BYTES: u64 = 512 * 1024;
 const MAX_JSON_RW_BYTES: usize = 8 * 1024 * 1024;
@@ -216,7 +256,7 @@ pub fn write_bytes_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<(), St
     fs::create_dir_all(parent)
         .map_err(|e| format!("failed to create dir '{}': {e}", parent.display()))?;
 
-    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let seq = next_tmp_seq();
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -242,6 +282,9 @@ pub fn write_bytes_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<(), St
             .map_err(|e| format!("fsync temp '{}' failed: {e}", tmp_path.display()))?;
         fs::rename(&tmp_path, path)
             .map_err(|e| format!("rename '{}' -> '{}' failed: {e}", tmp_path.display(), path.display()))?;
+        if let Ok(d) = File::open(parent) {
+            let _ = d.sync_all();
+        }
         Ok(())
     })();
 
@@ -265,7 +308,7 @@ where
     fs::create_dir_all(parent)
         .map_err(|e| format!("failed to create dir '{}': {e}", parent.display()))?;
 
-    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let seq = next_tmp_seq();
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -294,6 +337,9 @@ where
             .map_err(|e| format!("fsync temp '{}' failed: {e}", tmp_path.display()))?;
         fs::rename(&tmp_path, path)
             .map_err(|e| format!("rename '{}' -> '{}' failed: {e}", tmp_path.display(), path.display()))?;
+        if let Ok(d) = File::open(parent) {
+            let _ = d.sync_all();
+        }
         Ok(())
     })();
 
@@ -362,6 +408,7 @@ fn is_forbidden_ssrf_v4(ip: Ipv4Addr) -> bool {
         || (a == 172 && (16..=31).contains(&b))
         || (a == 192 && b == 168)
         || (a == 100 && (64..=127).contains(&b))
+        || (a == 198 && (18..=19).contains(&b))
 }
 
 fn is_forbidden_ssrf_v6(ip: Ipv6Addr) -> bool {
@@ -882,7 +929,7 @@ pub async fn http_download_to_file(
             .ok_or_else(|| format!("download timed out after {timeout_secs}s"))?;
         let max_time_s = remaining.as_secs().max(1).to_string();
 
-        let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let seq = next_tmp_seq();
         let pid = std::process::id();
         let hdr_tmp = parent.join(format!(".zora-dl-hdr.{pid}.{seq}"));
         let body_tmp = parent.join(format!(".zora-dl-body.{pid}.{seq}"));
@@ -1655,6 +1702,49 @@ mod tests {
             err_big.contains("exceeds") && err_big.contains("refusing to truncate"),
             "unexpected: {err_big}"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_state_file_lock_serializes_concurrent_rmw_and_ssrf_blocks_fake_ip() {
+        // RFC 2544 198.18.0.0/15 Fake-IP range must be rejected by SSRF guard.
+        assert!(validate_external_url("http://198.18.0.1/feed.txt").is_err());
+        assert!(validate_external_url("https://198.19.255.254/list").is_err());
+        assert!(validate_external_url("https://198.20.0.1/list").is_ok());
+
+        let s1 = next_tmp_seq();
+        let s2 = next_tmp_seq();
+        assert!(s2 > s1);
+
+        let dir = std::env::temp_dir().join(format!(
+            "zora-write-util-lock-{}-{}",
+            std::process::id(),
+            next_tmp_seq()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("state.json");
+        let p_other = dir.join("other.json");
+        assert!(Arc::ptr_eq(&state_file_lock(&p), &state_file_lock(&p)));
+        assert!(!Arc::ptr_eq(&state_file_lock(&p), &state_file_lock(&p_other)));
+
+        let mut handles = Vec::new();
+        for i in 0..16usize {
+            let path = p.clone();
+            handles.push(tokio::spawn(async move {
+                let lock = state_file_lock(&path);
+                let _guard = lock.lock().await;
+                let mut doc = read_json_object_fresh(&path);
+                doc.insert(format!("k{i}"), json!(i));
+                write_json_atomic(&path, &Value::Object(doc), 0o644).unwrap();
+            }));
+        }
+        for h in handles {
+            h.await.unwrap();
+        }
+        let final_doc = read_json_object_fresh(&p);
+        assert_eq!(final_doc.len(), 16, "concurrent locked RMW must lose zero keys");
 
         let _ = fs::remove_dir_all(&dir);
     }

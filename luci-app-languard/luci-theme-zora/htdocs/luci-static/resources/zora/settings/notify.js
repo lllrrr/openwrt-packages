@@ -114,10 +114,10 @@ return baseclass.extend({
 							'</div>' +
 							'<div id="zora-nt-url-wrap"><label class="zora-field"><span>' + esc(L('推送 URL', 'Push URL')) + '</span><input type="text" class="zora-input mono" id="zora-nt-url" placeholder="https://api.day.app/YOUR_KEY/"></label></div>' +
 							'<div id="zora-nt-tg-wrap" hidden class="zora-form-grid-2">' +
-								'<label class="zora-field"><span>Bot Token</span><input type="text" class="zora-input mono" id="zora-nt-token" placeholder="123456:ABC-DEF..."></label>' +
+								'<label class="zora-field"><span>Bot Token</span><input type="text" class="zora-input mono" id="zora-nt-token" placeholder="123456:ABC-DEF…"></label>' +
 								'<label class="zora-field"><span>Chat ID</span><input type="text" class="zora-input mono" id="zora-nt-chat" placeholder="987654321"></label>' +
 							'</div>' +
-							'<div class="zora-btn-row"><button type="button" class="btn-tactile" id="zora-nt-add">+ ' + esc(L('添加渠道', 'Add Channel')) + '</button></div>' +
+							'<div class="zora-btn-row"><button type="button" class="btn-tactile is-primary" id="zora-nt-add">' + esc(L('添加渠道', 'Add Channel')) + '</button></div>' +
 							'<div class="zora-list-stack">' +
 								(channels.length ? channels.map(function(c) {
 									var tgt = c.type === 'telegram' ? ('chat ' + (c.chat || '?')) : (c.url || '');
@@ -155,7 +155,7 @@ return baseclass.extend({
 														presetBtn('digest', L('仅日报/摘要', 'Digest only')) +
 													'</div>' +
 													'<div class="zora-day-pills zora-toggle-group">' + evChecks + '</div>' +
-													'<div class="zora-muted-note">' + esc(L('未选择则接收全部已开启事件；预设会立即保存到该渠道。', 'No selection receives all enabled events; presets save immediately for this channel.')) + '</div>' +
+													'<div class="zora-muted-note">' + esc(L('未选择则接收全部已开启事件；预设会立即保存到该渠道', 'No selection receives all enabled events; presets save immediately for this channel')) + '</div>' +
 												'</div>' +
 											'</div>' +
 										'</div>' +
@@ -165,7 +165,7 @@ return baseclass.extend({
 							'<div class="zora-divider"></div>' +
 							'<div>' +
 								'<div class="zora-field-label" style="margin:0;">' + esc(L('全局推送事件', 'Global Alert Events')) + '</div>' +
-								'<p class="zora-muted-note" style="margin:2px 0 8px;">' + esc(L('全局开关决定哪些事件允许推送；每个渠道可再用「分流」缩小范围。', 'Global switches gate events; use Route on each channel to narrow further.')) + '</p>' +
+								'<p class="zora-muted-note" style="margin:2px 0 8px;">' + esc(L('全局开关决定哪些事件允许推送；每个渠道可再用「分流」缩小范围', 'Global switches gate events; use Route on each channel to narrow further')) + '</p>' +
 								'<div class="zora-day-pills zora-toggle-group" id="zora-nt-events">' +
 									evNames.map(function(ev) {
 										var on = evMap[ev] !== false;
@@ -192,8 +192,8 @@ return baseclass.extend({
 								'<p class="zora-card-desc">' + esc(L('每天在设定整点推送昨日 24 小时汇总；零流量自动跳过', 'Sends yesterday\u2019s 24h digest at the configured hour; zero-traffic days are skipped')) + '</p>' +
 							'</div>' +
 							'<div class="zora-btn-row">' +
-								'<button type="button" class="btn-tactile" id="zora-dg-preview">' + esc(L('预览', 'Preview')) + '</button>' +
-								'<button type="button" class="btn-tactile" id="zora-ac-test-report">' + esc(L('试发', 'Send Test')) + '</button>' +
+								'<button type="button" class="btn-ghost" id="zora-dg-preview">' + esc(L('预览', 'Preview')) + '</button>' +
+								'<button type="button" class="btn-ghost" id="zora-ac-test-report">' + esc(L('试发', 'Send Test')) + '</button>' +
 							'</div>' +
 						'</div>' +
 						'<div class="zora-set-stack">' +
@@ -683,7 +683,7 @@ return baseclass.extend({
 			var bodyEl = document.getElementById('zora-dg-preview-body');
 			var metaEl = document.getElementById('zora-dg-preview-meta');
 			setCollapseOpen(box, true);
-			if (titleEl) titleEl.textContent = L('正在生成预览…', 'Building preview...');
+			if (titleEl) titleEl.textContent = L('正在生成预览…', 'Building preview…');
 			if (bodyEl) bodyEl.textContent = '';
 			if (metaEl) metaEl.textContent = '';
 			if (btn) btn.disabled = true;

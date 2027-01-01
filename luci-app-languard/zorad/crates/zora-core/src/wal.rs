@@ -402,6 +402,7 @@ pub fn decode_frame(buf: &[u8]) -> Result<(FrameHeader, &[u8], usize), FrameDeco
 struct WalInner {
     cfg: WalConfig,
     enabled: bool,
+    read_only: bool,
     /// Durable accumulated totals across restarts and all flushed deltas.
     accumulated_ip_totals: HashMap<String, IpDeltaRecord>,
     /// Last flushed kernel counter snapshot (starts empty on fresh boot).
@@ -427,21 +428,39 @@ impl WalStore {
     /// Opens or initializes the WAL directory, replays `snapshot.bin` and `delta.wal`,
     /// and safely truncates any torn or corrupt tail bytes from `delta.wal`.
     pub fn open(cfg: WalConfig) -> (Self, WalReplayResult) {
+        Self::open_with_mode(cfg, false)
+    }
+
+    /// Passively opens an existing WAL directory in `--read-only` mode: never creates
+    /// directories, never truncates torn tails, and makes all `flush_if_dirty` calls no-ops.
+    pub fn open_read_only(cfg: WalConfig) -> (Self, WalReplayResult) {
+        Self::open_with_mode(cfg, true)
+    }
+
+    fn open_with_mode(cfg: WalConfig, read_only: bool) -> (Self, WalReplayResult) {
         let mut ip_totals: HashMap<String, IpDeltaRecord> = HashMap::new();
         let mut dns_map: HashMap<String, DnsWalRecord> = HashMap::new();
         let mut recovered_records: u64 = 0;
         let mut truncated_tail_bytes: u64 = 0;
         let mut wal_bytes: u64 = 0;
         let mut last_error: Option<String> = None;
-        let mut enabled = true;
+        let mut enabled = !read_only;
 
-        if let Err(err) = fs::create_dir_all(&cfg.dir) {
-            warn!(dir = %cfg.dir.display(), error = %err, "failed to create WAL directory");
-            last_error = Some(format!("create_dir_all failed: {err}"));
-            enabled = false;
-        }
+        let can_replay = if read_only {
+            cfg.dir.is_dir()
+        } else {
+            match fs::create_dir_all(&cfg.dir) {
+                Ok(()) => true,
+                Err(err) => {
+                    warn!(dir = %cfg.dir.display(), error = %err, "failed to create WAL directory");
+                    last_error = Some(format!("create_dir_all failed: {err}"));
+                    enabled = false;
+                    false
+                }
+            }
+        };
 
-        if enabled {
+        if can_replay {
             let snap_path = cfg.dir.join(SNAPSHOT_FILE);
             if let Err(err) =
                 replay_snapshot(&snap_path, &mut ip_totals, &mut dns_map, &mut recovered_records)
@@ -457,6 +476,7 @@ impl WalStore {
                 &mut ip_totals,
                 &mut dns_map,
                 &mut recovered_records,
+                !read_only,
             ) {
                 Ok(stats) => {
                     wal_bytes = stats.valid_bytes;
@@ -491,6 +511,7 @@ impl WalStore {
         let inner = WalInner {
             cfg,
             enabled,
+            read_only,
             accumulated_ip_totals: ip_totals,
             // Kernel eBPF maps start at zero on fresh boot, so baseline starts empty.
             last_flushed_kernel_ip: HashMap::new(),
@@ -540,6 +561,9 @@ impl WalStore {
         reason: &str,
     ) -> io::Result<usize> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.read_only {
+            return Ok(0);
+        }
 
         let dirty_ips = collect_dirty_ips(&inner.last_flushed_kernel_ip, kernel_ips);
         let dirty_dns = collect_dirty_dns(&inner.last_flushed_dns, dns_samples);
@@ -868,8 +892,14 @@ fn replay_delta_wal(
     ip_totals: &mut HashMap<String, IpDeltaRecord>,
     dns_map: &mut HashMap<String, DnsWalRecord>,
     recovered_records: &mut u64,
+    truncate_on_torn: bool,
 ) -> io::Result<WalReplayStats> {
-    let mut file = match OpenOptions::new().read(true).write(true).open(path) {
+    let mut open_opts = OpenOptions::new();
+    open_opts.read(true);
+    if truncate_on_torn {
+        open_opts.write(true);
+    }
+    let mut file = match open_opts.open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Ok(WalReplayStats {
@@ -1000,17 +1030,27 @@ fn replay_delta_wal(
 
     let mut truncated_tail_bytes = 0;
     if let Some(reason) = torn_reason {
-        truncated_tail_bytes = file_len.saturating_sub(offset);
-        file.set_len(offset)?;
-        file.sync_data()?;
-        warn!(
-            path = %path.display(),
-            valid_offset = offset,
-            original_len = file_len,
-            truncated_tail_bytes,
-            reason = %reason,
-            "truncated torn or corrupt WAL tail"
-        );
+        if truncate_on_torn {
+            truncated_tail_bytes = file_len.saturating_sub(offset);
+            file.set_len(offset)?;
+            file.sync_data()?;
+            warn!(
+                path = %path.display(),
+                valid_offset = offset,
+                original_len = file_len,
+                truncated_tail_bytes,
+                reason = %reason,
+                "truncated torn or corrupt WAL tail"
+            );
+        } else {
+            debug!(
+                path = %path.display(),
+                valid_offset = offset,
+                original_len = file_len,
+                reason = %reason,
+                "skipping WAL tail truncation in read-only mode"
+            );
+        }
     }
 
     Ok(WalReplayStats {
@@ -1020,6 +1060,9 @@ fn replay_delta_wal(
 }
 
 fn compact_locked(inner: &mut WalInner, now: u64) -> io::Result<()> {
+    if inner.read_only {
+        return Ok(());
+    }
     let mut ip_totals: Vec<IpDeltaRecord> = inner.accumulated_ip_totals.values().cloned().collect();
     ip_totals.sort_by(|a, b| a.ip.cmp(&b.ip));
 
@@ -1508,5 +1551,55 @@ mod tests {
         let max_ts = replay.dns_entries.iter().map(|r| r.ts).max().unwrap();
         assert_eq!(min_ts, 10_105);
         assert_eq!(max_ts, 10_000 + total as u64);
+    }
+
+    #[test]
+    fn open_read_only_never_creates_dir_truncates_tail_or_writes() {
+        // 1. Missing directory must not be created.
+        let tmp = TempWalDir::new("ro-wal");
+        let missing_dir = tmp.path().join("does-not-exist");
+        let cfg_missing = WalConfig {
+            dir: missing_dir.clone(),
+            flush_secs: 120,
+            compact_bytes: WAL_COMPACT_BYTES,
+        };
+        let (ro_empty, replay_empty) = WalStore::open_read_only(cfg_missing);
+        assert!(!missing_dir.exists(), "open_read_only must never create wal dir");
+        assert!(!ro_empty.status().enabled);
+        assert_eq!(replay_empty.recovered_records, 0);
+        let ips = [sample_ip("10.0.0.9", 500, 250, 5, 2)];
+        assert_eq!(ro_empty.flush_if_dirty(&ips, &[], "ro-noop").unwrap(), 0);
+        assert!(!missing_dir.exists());
+
+        // 2. Existing WAL with torn tail is replayed without truncating or mutating bytes.
+        let cfg = WalConfig {
+            dir: tmp.path(),
+            flush_secs: 120,
+            compact_bytes: WAL_COMPACT_BYTES,
+        };
+        {
+            let (rw, _) = WalStore::open(cfg.clone());
+            assert_eq!(rw.flush_if_dirty(&ips, &[], "seed").unwrap(), 1);
+        }
+        let wal_path = tmp.path().join(DELTA_WAL_FILE);
+        let garbage = b"\x4c\x41\x57\x5a\x01\x01\x00\x00";
+        {
+            let mut f = OpenOptions::new().append(true).open(&wal_path).unwrap();
+            f.write_all(garbage).unwrap();
+        }
+        let raw_before = fs::read(&wal_path).unwrap();
+        let (ro, replay) = WalStore::open_read_only(cfg);
+        assert!(!ro.status().enabled);
+        assert_eq!(replay.recovered_records, 1);
+        assert_eq!(replay.truncated_tail_bytes, 0);
+        assert_eq!(replay.ip_totals["10.0.0.9"].rx_bytes, 500);
+        assert_eq!(
+            fs::read(&wal_path).unwrap(),
+            raw_before,
+            "open_read_only must never truncate or modify delta.wal"
+        );
+        let ips2 = [sample_ip("10.0.0.10", 999, 888, 9, 8)];
+        assert_eq!(ro.flush_if_dirty(&ips2, &[], "ro-noop-2").unwrap(), 0);
+        assert_eq!(fs::read(&wal_path).unwrap(), raw_before);
     }
 }

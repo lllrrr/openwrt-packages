@@ -1379,7 +1379,7 @@
 				return { success: true };
 			case 'featuresget': return { success: true, features: Object.assign({}, FEATURES) };
 			case 'selfcheck': return { success: true, ok: true, running: true, checks: [{ id: 'nftset', ok: true, detail: 'synced' }, { id: 'demo', ok: true, msg: 'Demo mode active' }] };
-			case 'updatecheck': return { success: true, current: '4.5.4', latest: '4.5.4', has_update: false };
+			case 'updatecheck': return { success: true, current: '4.6.0', latest: '4.6.0', has_update: false };
 			case 'updatestatus': return { success: true, state: 'idle' };
 			case 'wgget': return { success: true, running: true, enabled: true, listen_port: 51820, address: '10.66.0.1/24', peers: [{ name: 'Demo-Laptop', pubkey: 'DEMO_PUBKEY_PLACEHOLDER', allowed_ips: '10.66.0.2/32', online: true }, { name: 'Demo-Phone', pubkey: 'DEMO_PUBKEY_PLACEHOLDER_2', allowed_ips: '10.66.0.3/32', online: false }] };
 			case 'tunnelsget': return { success: true, running: true, tunnels: [{ id: 'wg-home', name: 'wg-home', kind: 'wireguard', online: true, peers: 2 }] };
@@ -1445,7 +1445,7 @@
 				return {
 					success: true,
 					modules: [
-						{ id: 'zora.autodirect', name: 'AutoDirect', kind: 'l1', scope: 'local', source: 'builtin', version: '4.5.4', enabled: true, state: 'running', verified: true, description: 'Built-in L1 passive direct-routing engine (Demo)', read_actions: ['autodirect_status', 'autodirect_view'], write_actions: ['autodirect_set', 'autodirect_run'], limits: { max_rss_mb: 32, rpc_timeout_ms: 2000, task_timeout_ms: 10000 } },
+						{ id: 'zora.autodirect', name: 'AutoDirect', kind: 'l1', scope: 'local', source: 'builtin', version: '4.6.0', enabled: true, state: 'running', verified: true, description: 'Built-in L1 passive direct-routing engine (Demo)', read_actions: ['autodirect_status', 'autodirect_view'], write_actions: ['autodirect_set', 'autodirect_run'], limits: { max_rss_mb: 32, rpc_timeout_ms: 2000, task_timeout_ms: 10000 } },
 						{ id: 'zora.ap.ssh', name: 'AP SSH', kind: 'l2', scope: 'remote', source: 'installed', version: '0.1.2', enabled: true, state: 'running', verified: true, ui_module: 'zora.modules.ap_ssh', ui_entry: 'ui/index.html', description: 'Read-only AP health, radio, MLO and client telemetry over SSH (Demo)', read_actions: ['ap_list', 'ap_health', 'ap_radios', 'ap_stations'], write_actions: ['ap_upsert', 'ap_remove', 'sta_kick', 'led_set'], limits: { max_rss_mb: 32, rpc_timeout_ms: 5000, task_timeout_ms: 15000 } }
 					]
 				};

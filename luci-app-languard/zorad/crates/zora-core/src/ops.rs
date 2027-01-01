@@ -3,11 +3,16 @@
 //! Zero new external crate dependencies: uses `sha2`, `flate2`, `rusqlite`, `zora-logs-db`,
 //! and our hardened POSIX `ustar` codec. Never reloads `fw4` or `dnsmasq`.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufReader, BufWriter, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use zora_logs_db::LogsDb;
@@ -25,10 +30,11 @@ fn tier_for_path(path: &Path) -> StorageTier {
     let mem_mb = read_meminfo().total_kb / 1024;
     classify_storage_tier(mem_mb, free_mb_for_path(path))
 }
-use crate::ustar::{read_tar_gz, write_tar_gz, TarEntry};
-use crate::write_util::{write_bytes_atomic, write_json_atomic, write_text_atomic};
+use crate::ustar::{read_tar_gz, validate_tar_path, write_tar_gz, TarEntry};
+use crate::write_util::{next_tmp_seq, write_bytes_atomic, write_json_atomic, write_text_atomic};
 
 pub const BACKUP_SCHEMA_VERSION: u32 = 1;
+const USTAR_BLOCK_SIZE: usize = 512;
 
 /// Compute lowercase hex SHA-256 of bytes.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -39,6 +45,185 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
         let _ = write!(&mut out, "{b:02x}");
     }
     out
+}
+
+/// Stream a file in 16 KiB chunks to compute its lowercase hex SHA-256 and byte length
+/// without holding the full file in RAM.
+fn sha256_file_streaming(path: &Path) -> Result<(String, u64), String> {
+    let mut f = File::open(path).map_err(|e| format!("open {} failed: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 16 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| format!("read {} failed: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total = total.saturating_add(n as u64);
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok((out, total))
+}
+
+fn write_ustar_octal(slot: &mut [u8], val: u64, digits: usize) {
+    let s = format!("{val:0width$o}", width = digits);
+    let bytes = s.as_bytes();
+    let n = bytes.len().min(slot.len().saturating_sub(1));
+    slot[..n].copy_from_slice(&bytes[bytes.len() - n..]);
+    if n < slot.len() {
+        slot[n] = 0;
+    }
+}
+
+fn split_ustar_stream_path(path: &str) -> Result<(&str, &str), String> {
+    if path.len() <= 100 {
+        return Ok(("", path));
+    }
+    for (idx, ch) in path.char_indices() {
+        if ch == '/' {
+            let prefix = &path[..idx];
+            let name = &path[idx + 1..];
+            if prefix.len() <= 155 && !name.is_empty() && name.len() <= 100 {
+                return Ok((prefix, name));
+            }
+        }
+    }
+    Err(format!("path too long for POSIX ustar header: '{path}'"))
+}
+
+fn write_ustar_header_stream<W: Write>(
+    w: &mut W,
+    path: &str,
+    mode: u32,
+    size: u64,
+    mtime: u64,
+) -> Result<(), String> {
+    let rel = validate_tar_path(path)?;
+    let (prefix, name) = split_ustar_stream_path(&rel)?;
+    let mut hdr = [0u8; USTAR_BLOCK_SIZE];
+    hdr[0..name.len()].copy_from_slice(name.as_bytes());
+    write_ustar_octal(&mut hdr[100..108], u64::from(mode & 0o777), 7);
+    write_ustar_octal(&mut hdr[108..116], 0, 7);
+    write_ustar_octal(&mut hdr[116..124], 0, 7);
+    write_ustar_octal(&mut hdr[124..136], size, 11);
+    write_ustar_octal(&mut hdr[136..148], mtime, 11);
+    hdr[148..156].fill(b' ');
+    hdr[156] = b'0';
+    hdr[257..263].copy_from_slice(b"ustar\0");
+    hdr[263..265].copy_from_slice(b"00");
+    hdr[265..269].copy_from_slice(b"root");
+    hdr[297..301].copy_from_slice(b"root");
+    if !prefix.is_empty() {
+        hdr[345..345 + prefix.len()].copy_from_slice(prefix.as_bytes());
+    }
+    let cksum: u64 = hdr.iter().map(|&b| u64::from(b)).sum();
+    let s = format!("{cksum:06o}\0 ");
+    hdr[148..156].copy_from_slice(s.as_bytes());
+    w.write_all(&hdr)
+        .map_err(|e| format!("tar write header failed: {e}"))
+}
+
+fn stream_ustar_bytes<W: Write>(
+    w: &mut W,
+    archive_path: &str,
+    mode: u32,
+    mtime: u64,
+    data: &[u8],
+) -> Result<(), String> {
+    write_ustar_header_stream(w, archive_path, mode, data.len() as u64, mtime)?;
+    w.write_all(data)
+        .map_err(|e| format!("tar write data failed: {e}"))?;
+    let rem = data.len() % USTAR_BLOCK_SIZE;
+    if rem != 0 {
+        let pad = [0u8; USTAR_BLOCK_SIZE];
+        w.write_all(&pad[..USTAR_BLOCK_SIZE - rem])
+            .map_err(|e| format!("tar write pad failed: {e}"))?;
+    }
+    Ok(())
+}
+
+fn stream_ustar_file<W: Write>(
+    w: &mut W,
+    archive_path: &str,
+    mode: u32,
+    mtime: u64,
+    src_path: &Path,
+    expected_size: u64,
+) -> Result<(), String> {
+    write_ustar_header_stream(w, archive_path, mode, expected_size, mtime)?;
+    let mut f = File::open(src_path)
+        .map_err(|e| format!("open {} for archive failed: {e}", src_path.display()))?;
+    let mut buf = [0u8; 16 * 1024];
+    let mut remaining = expected_size;
+    while remaining > 0 {
+        let to_read = (buf.len() as u64).min(remaining) as usize;
+        let n = f
+            .read(&mut buf[..to_read])
+            .map_err(|e| format!("read {} for archive failed: {e}", src_path.display()))?;
+        if n == 0 {
+            return Err(format!(
+                "source file '{}' shrank during backup streaming",
+                src_path.display()
+            ));
+        }
+        w.write_all(&buf[..n])
+            .map_err(|e| format!("tar write data failed: {e}"))?;
+        remaining -= n as u64;
+    }
+    let rem = (expected_size as usize) % USTAR_BLOCK_SIZE;
+    if rem != 0 {
+        let pad = [0u8; USTAR_BLOCK_SIZE];
+        w.write_all(&pad[..USTAR_BLOCK_SIZE - rem])
+            .map_err(|e| format!("tar write pad failed: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Verify sufficient free space on the filesystem containing `path` (climbing to first existing ancestor).
+pub(crate) fn check_free_space_bytes(path: &Path, required_bytes: u64) -> Result<(), String> {
+    if required_bytes == 0 {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        let mut probe = path;
+        while !probe.exists() {
+            match probe.parent() {
+                Some(p) if p != probe => probe = p,
+                _ => return Ok(()),
+            }
+        }
+        let c_path = std::ffi::CString::new(probe.to_string_lossy().as_bytes())
+            .map_err(|_| "invalid path for statvfs".to_string())?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+        if rc != 0 {
+            return Ok(());
+        }
+        #[allow(clippy::unnecessary_cast)]
+        let avail = (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64);
+        if avail < required_bytes {
+            return Err(format!(
+                "insufficient free space at {}: need {} bytes, have {} bytes",
+                probe.display(),
+                required_bytes,
+                avail
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, required_bytes);
+    }
+    Ok(())
 }
 
 /// Pure-Rust `doctor` diagnostics (used by both `zorad doctor` CLI and read RPC `doctor`).
@@ -177,197 +362,357 @@ pub fn run_doctor(
 }
 
 /// Consistent online backup of state JSONs + `history.db` (via `VACUUM INTO`) +
-/// `logs.db` (via `LogsDb::backup_into`) with SHA-256 `manifest.json`.
+/// `logs.db` (via `LogsDb::backup_into`) with SHA-256 `manifest.json`, streamed
+/// directly to a temporary `.tar.gz` file (constant RAM).
 /// Never uses raw `cp` on active WAL databases.
 pub fn run_backup(state_dir: &Path, tmp_dir: &Path, out_path: &Path) -> Result<Value, String> {
     if !state_dir.is_dir() {
         return Err(format!("state_dir does not exist: {}", state_dir.display()));
     }
-    let now = now_unix_secs();
-    let stage = tmp_dir.join(format!("zora-backup-stage-{}-{now}", std::process::id()));
+    let stage = tmp_dir.join(format!(
+        "zora-backup-stage-{}-{}",
+        std::process::id(),
+        next_tmp_seq()
+    ));
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(|e| format!("create backup staging dir failed: {e}"))?;
 
     let result = (|| -> Result<Value, String> {
-        let mut entries: Vec<TarEntry> = Vec::new();
-        let mut manifest_files: Vec<Value> = Vec::new();
-
-        // 1. Online consistent snapshot of history.db via VACUUM INTO
         let pol = read_storage_policy(state_dir);
         let hist_path = resolve_history_db_path(state_dir, &pol);
-        if hist_path.is_file() {
+        let hist_snap = if hist_path.is_file() {
             let snap = stage.join(HISTORY_DB_FILE);
             let mut db = HistoryDb::open_writable(&hist_path)?;
             db.vacuum_into(&snap)?;
-            let data = fs::read(&snap).map_err(|e| format!("read history snapshot failed: {e}"))?;
-            let digest = sha256_hex(&data);
-            manifest_files.push(json!({
-                "path": format!("db/{HISTORY_DB_FILE}"),
-                "sha256": digest,
-                "size": data.len(),
-                "mode": 0o644u32,
-            }));
-            entries.push(TarEntry {
-                path: format!("db/{HISTORY_DB_FILE}"),
-                mode: 0o644,
-                mtime: now,
-                data,
-            });
-        }
+            Some(snap)
+        } else {
+            None
+        };
 
-        // 2. Online consistent snapshot of logs.db via LogsDb::backup_into
         let tier = tier_for_path(&hist_path);
         let hist_dir = hist_path.parent().unwrap_or(state_dir);
         let logs_path = resolve_logs_db_path(tier, hist_dir, tmp_dir);
-        if logs_path.is_file() {
+        let logs_snap = if logs_path.is_file() {
             let snap = stage.join("logs.db");
             let db = LogsDb::open(zora_logs_db::LogsDbConfig::new(&logs_path))
                 .map_err(|e| format!("open logs.db for backup failed: {e}"))?;
             db.backup_into(&snap)
                 .map_err(|e| format!("logs.db backup_into failed: {e}"))?;
-            let data = fs::read(&snap).map_err(|e| format!("read logs snapshot failed: {e}"))?;
-            let digest = sha256_hex(&data);
-            manifest_files.push(json!({
-                "path": "db/logs.db",
-                "sha256": digest,
-                "size": data.len(),
-                "mode": 0o644u32,
-            }));
-            entries.push(TarEntry {
-                path: "db/logs.db".to_string(),
-                mode: 0o644,
-                mtime: now,
-                data,
-            });
-        }
+            Some(snap)
+        } else {
+            None
+        };
 
-        // 3. State config files under state_dir
-        let mut names: Vec<PathBuf> = fs::read_dir(state_dir)
-            .map_err(|e| format!("read state_dir failed: {e}"))?
-            .flatten()
-            .map(|e| e.path())
-            .collect();
-        names.sort();
-        for p in names {
-            let Ok(meta) = fs::symlink_metadata(&p) else {
-                continue;
-            };
-            if !meta.file_type().is_file() {
-                continue;
-            }
-            let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let include = fname.ends_with(".json")
-                || matches!(fname, "version" | "autodirect-priority.txt" | "zorad.conf");
-            if !include {
-                continue;
-            }
-            let data = fs::read(&p).map_err(|e| format!("read {} failed: {e}", p.display()))?;
-            let rel = format!("state/{fname}");
-            let mode = if fname == "api_tokens.json" || fname == "notify.json" {
-                0o600
-            } else {
-                0o644
-            };
-            let digest = sha256_hex(&data);
-            manifest_files.push(json!({
-                "path": rel,
-                "sha256": digest,
-                "size": data.len(),
-                "mode": mode,
-            }));
-            entries.push(TarEntry {
-                path: rel,
-                mode,
-                mtime: now,
-                data,
-            });
-        }
-
-        // 4. Optional modules.d/*.json manifests
-        let mdir = state_dir.join("modules.d");
-        if mdir.is_dir() {
-            let mut mfiles: Vec<PathBuf> = fs::read_dir(&mdir)
-                .map(|rd| rd.flatten().map(|e| e.path()).collect())
-                .unwrap_or_default();
-            mfiles.sort();
-            for p in mfiles {
-                if p.extension().and_then(|s| s.to_str()) != Some("json") {
-                    continue;
-                }
-                if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
-                    let data = fs::read(&p).map_err(|e| format!("read module manifest failed: {e}"))?;
-                    let rel = format!("modules.d/{fname}");
-                    let digest = sha256_hex(&data);
-                    manifest_files.push(json!({
-                        "path": rel,
-                        "sha256": digest,
-                        "size": data.len(),
-                        "mode": 0o644u32,
-                    }));
-                    entries.push(TarEntry {
-                        path: rel,
-                        mode: 0o644,
-                        mtime: now,
-                        data,
-                    });
-                }
-            }
-        }
-
-        let manifest = json!({
-            "schema_version": BACKUP_SCHEMA_VERSION,
-            "zora_version": env!("CARGO_PKG_VERSION"),
-            "created_ts": now,
-            "files": manifest_files,
-        });
-        let manifest_bytes = serde_json::to_vec_pretty(&manifest)
-            .map_err(|e| format!("serialize backup manifest failed: {e}"))?;
-        entries.insert(
-            0,
-            TarEntry {
-                path: "manifest.json".to_string(),
-                mode: 0o644,
-                mtime: now,
-                data: manifest_bytes,
-            },
-        );
-
-        let mut archive_buf = Vec::new();
-        write_tar_gz(&mut archive_buf, &entries)?;
-        write_bytes_atomic(out_path, &archive_buf, 0o600)?;
-        Ok(json!({
-            "success": true,
-            "out": out_path.display().to_string(),
-            "schema_version": BACKUP_SCHEMA_VERSION,
-            "files": manifest_files.len(),
-            "bytes": archive_buf.len(),
-        }))
+        run_backup_with_snapshots(
+            state_dir,
+            tmp_dir,
+            out_path,
+            hist_snap.as_deref(),
+            logs_snap.as_deref(),
+        )
     })();
 
     let _ = fs::remove_dir_all(&stage);
     result
 }
 
-/// Verified atomic restore from a `zorad backup` `.tar.gz` archive.
-/// Verifies `manifest.json` (`schema_version`), SHA-256 of EVERY archived file,
-/// and `PRAGMA integrity_check` on `history.db` and `logs.db` BEFORE writing live state.
-pub fn run_restore(
+/// Stream a backup `.tar.gz` directly to a temp file beside `out_path` using pre-created
+/// consistent snapshots of `history.db` and `logs.db` (so RPC callers serialize under their
+/// live DB mutexes without opening competing handles).
+pub(crate) fn run_backup_with_snapshots(
     state_dir: &Path,
+    _tmp_dir: &Path,
+    out_path: &Path,
+    history_snap: Option<&Path>,
+    logs_snap: Option<&Path>,
+) -> Result<Value, String> {
+    if !state_dir.is_dir() {
+        return Err(format!("state_dir does not exist: {}", state_dir.display()));
+    }
+    let now = now_unix_secs();
+
+    struct PendingEntry {
+        archive_path: String,
+        src_path: PathBuf,
+        mode: u32,
+        size: u64,
+    }
+
+    let mut pending: Vec<PendingEntry> = Vec::new();
+    let mut manifest_files: Vec<Value> = Vec::new();
+
+    if let Some(snap) = history_snap.filter(|p| p.is_file()) {
+        let (digest, size) = sha256_file_streaming(snap)?;
+        let rel = format!("db/{HISTORY_DB_FILE}");
+        manifest_files.push(json!({
+            "path": rel,
+            "sha256": digest,
+            "size": size,
+            "mode": 0o644u32,
+        }));
+        pending.push(PendingEntry {
+            archive_path: rel,
+            src_path: snap.to_path_buf(),
+            mode: 0o644,
+            size,
+        });
+    }
+
+    if let Some(snap) = logs_snap.filter(|p| p.is_file()) {
+        let (digest, size) = sha256_file_streaming(snap)?;
+        manifest_files.push(json!({
+            "path": "db/logs.db",
+            "sha256": digest,
+            "size": size,
+            "mode": 0o644u32,
+        }));
+        pending.push(PendingEntry {
+            archive_path: "db/logs.db".to_string(),
+            src_path: snap.to_path_buf(),
+            mode: 0o644,
+            size,
+        });
+    }
+
+    // State config files under state_dir
+    let mut names: Vec<PathBuf> = fs::read_dir(state_dir)
+        .map_err(|e| format!("read state_dir failed: {e}"))?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    names.sort();
+    for p in names {
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let include = fname.ends_with(".json")
+            || matches!(fname, "version" | "autodirect-priority.txt" | "zorad.conf");
+        if !include {
+            continue;
+        }
+        let (digest, size) = sha256_file_streaming(&p)?;
+        let rel = format!("state/{fname}");
+        let mode = if fname == "api_tokens.json" || fname == "notify.json" {
+            0o600
+        } else {
+            0o644
+        };
+        manifest_files.push(json!({
+            "path": rel,
+            "sha256": digest,
+            "size": size,
+            "mode": mode,
+        }));
+        pending.push(PendingEntry {
+            archive_path: rel,
+            src_path: p,
+            mode,
+            size,
+        });
+    }
+
+    // Optional modules.d/*.json manifests
+    let mdir = state_dir.join("modules.d");
+    if mdir.is_dir() {
+        let mut mfiles: Vec<PathBuf> = fs::read_dir(&mdir)
+            .map(|rd| rd.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        mfiles.sort();
+        for p in mfiles {
+            if p.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                let (digest, size) = sha256_file_streaming(&p)?;
+                let rel = format!("modules.d/{fname}");
+                manifest_files.push(json!({
+                    "path": rel,
+                    "sha256": digest,
+                    "size": size,
+                    "mode": 0o644u32,
+                }));
+                pending.push(PendingEntry {
+                    archive_path: rel,
+                    src_path: p,
+                    mode: 0o644,
+                    size,
+                });
+            }
+        }
+    }
+
+    let manifest = json!({
+        "schema_version": BACKUP_SCHEMA_VERSION,
+        "zora_version": env!("CARGO_PKG_VERSION"),
+        "created_ts": now,
+        "files": manifest_files,
+    });
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|e| format!("serialize backup manifest failed: {e}"))?;
+
+    let parent = out_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("create dir '{}' failed: {e}", parent.display()))?;
+    let fname = out_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("zora-backup.tar.gz");
+    let tmp_out = parent.join(format!(
+        ".{fname}.tmp.{}.{}",
+        std::process::id(),
+        next_tmp_seq()
+    ));
+
+    let write_res = (|| -> Result<u64, String> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let file = opts
+            .open(&tmp_out)
+            .map_err(|e| format!("create backup temp '{}' failed: {e}", tmp_out.display()))?;
+        #[cfg(unix)]
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("chmod backup temp '{}' failed: {e}", tmp_out.display()))?;
+
+        let bw = BufWriter::with_capacity(16 * 1024, file);
+        let mut gz = GzEncoder::new(bw, Compression::default());
+        stream_ustar_bytes(&mut gz, "manifest.json", 0o644, now, &manifest_bytes)?;
+        for entry in &pending {
+            stream_ustar_file(
+                &mut gz,
+                &entry.archive_path,
+                entry.mode,
+                now,
+                &entry.src_path,
+                entry.size,
+            )?;
+        }
+        gz.write_all(&[0u8; USTAR_BLOCK_SIZE * 2])
+            .map_err(|e| format!("tar write eof blocks failed: {e}"))?;
+        let mut bw = gz.finish().map_err(|e| format!("gzip finish failed: {e}"))?;
+        bw.flush()
+            .map_err(|e| format!("flush backup temp failed: {e}"))?;
+        let file = bw
+            .into_inner()
+            .map_err(|e| format!("flush backup temp failed: {}", e.error()))?;
+        file.sync_all()
+            .map_err(|e| format!("fsync backup temp failed: {e}"))?;
+        let archive_bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+        drop(file);
+        fs::rename(&tmp_out, out_path)
+            .map_err(|e| format!("rename backup '{}' -> '{}' failed: {e}", tmp_out.display(), out_path.display()))?;
+        if let Ok(d) = File::open(parent) {
+            let _ = d.sync_all();
+        }
+        Ok(archive_bytes)
+    })();
+
+    let archive_bytes = match write_res {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_out);
+            return Err(e);
+        }
+    };
+
+    Ok(json!({
+        "success": true,
+        "out": out_path.display().to_string(),
+        "schema_version": BACKUP_SCHEMA_VERSION,
+        "files": manifest_files.len(),
+        "bytes": archive_bytes,
+    }))
+}
+
+/// Verified backup archive ready for atomic installation (decompressed & checked once;
+/// cleans up its staging directory automatically on drop).
+pub(crate) struct VerifiedRestore {
+    stage: PathBuf,
+    schema_version: u64,
+    verified_paths: Vec<(String, u32)>,
+    entries_by_path: BTreeMap<String, Vec<u8>>,
+    staged_dbs: BTreeMap<String, (PathBuf, u64)>,
+}
+
+impl Drop for VerifiedRestore {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.stage);
+    }
+}
+
+impl VerifiedRestore {
+    /// Verify sufficient free space on `state_dir` (and external `history.db` / `logs.db` mounts)
+    /// before closing live DB handles or overwriting live files.
+    pub(crate) fn check_target_space(&self, state_dir: &Path, tmp_dir: &Path) -> Result<(), String> {
+        let pol = read_storage_policy(state_dir);
+        let hist_target = resolve_history_db_path(state_dir, &pol);
+        let tier = tier_for_path(&hist_target);
+        let logs_target =
+            resolve_logs_db_path(tier, hist_target.parent().unwrap_or(state_dir), tmp_dir);
+
+        let mut state_bytes = 0u64;
+        let mut hist_bytes = 0u64;
+        let mut logs_bytes = 0u64;
+        for (rel, _) in &self.verified_paths {
+            if rel.starts_with("state/") || rel.starts_with("modules.d/") {
+                if let Some(data) = self.entries_by_path.get(rel) {
+                    state_bytes = state_bytes.saturating_add(data.len() as u64);
+                }
+            } else if rel == &format!("db/{HISTORY_DB_FILE}") {
+                if let Some((_, sz)) = self.staged_dbs.get(rel) {
+                    hist_bytes = hist_bytes.saturating_add(*sz);
+                }
+            } else if rel == "db/logs.db" {
+                if let Some((_, sz)) = self.staged_dbs.get(rel) {
+                    logs_bytes = logs_bytes.saturating_add(*sz);
+                }
+            }
+        }
+
+        let hist_parent = hist_target.parent().unwrap_or(state_dir);
+        let logs_parent = logs_target.parent().unwrap_or(state_dir);
+        if hist_parent == state_dir {
+            state_bytes = state_bytes.saturating_add(hist_bytes);
+        } else if hist_bytes > 0 {
+            check_free_space_bytes(hist_parent, hist_bytes)?;
+        }
+        if logs_parent == state_dir {
+            state_bytes = state_bytes.saturating_add(logs_bytes);
+        } else if logs_bytes > 0 {
+            check_free_space_bytes(logs_parent, logs_bytes)?;
+        }
+        check_free_space_bytes(state_dir, state_bytes)
+    }
+}
+
+/// Decompress and verify a backup archive ONCE (manifest schema, SHA-256 of every file,
+/// JSON syntax, and SQLite `PRAGMA integrity_check` in a private staging dir).
+pub(crate) fn prepare_restore(
+    _state_dir: &Path,
     tmp_dir: &Path,
     in_path: &Path,
-    dry_run: bool,
-) -> Result<Value, String> {
-    let raw = fs::read(in_path).map_err(|e| format!("read backup archive failed: {e}"))?;
-    let entries = read_tar_gz(&raw[..])?;
-    let by_path: std::collections::BTreeMap<&str, &TarEntry> =
-        entries.iter().map(|e| (e.path.as_str(), e)).collect();
+) -> Result<VerifiedRestore, String> {
+    let f = File::open(in_path).map_err(|e| format!("read backup archive failed: {e}"))?;
+    let entries = read_tar_gz(BufReader::new(f))?;
+    let mut entries_by_path: BTreeMap<String, Vec<u8>> = entries
+        .into_iter()
+        .map(|e| (e.path, e.data))
+        .collect();
 
-    let manifest_entry = by_path
+    let manifest_bytes = entries_by_path
         .get("manifest.json")
         .ok_or_else(|| "backup archive missing manifest.json".to_string())?;
-    let manifest: Value = serde_json::from_slice(&manifest_entry.data)
+    let manifest: Value = serde_json::from_slice(manifest_bytes)
         .map_err(|e| format!("invalid backup manifest.json: {e}"))?;
     let schema_ver = manifest
         .get("schema_version")
@@ -384,14 +729,16 @@ pub fn run_restore(
     let stage = tmp_dir.join(format!(
         "zora-restore-stage-{}-{}",
         std::process::id(),
-        now_unix_secs()
+        next_tmp_seq()
     ));
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(|e| format!("create restore staging dir failed: {e}"))?;
 
-    let result = (|| -> Result<Value, String> {
-        // 1. Verify EVERY listed file's SHA-256 and validate JSON / SQLite integrity in staging.
-        let mut verified_paths: Vec<(String, u32)> = Vec::new();
+    let mut verified_paths: Vec<(String, u32)> = Vec::new();
+    let mut staged_dbs: BTreeMap<String, (PathBuf, u64)> = BTreeMap::new();
+    let hist_rel = format!("db/{HISTORY_DB_FILE}");
+
+    let verify_res = (|| -> Result<(), String> {
         for f in files {
             let rel = f
                 .get("path")
@@ -402,10 +749,10 @@ pub fn run_restore(
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("manifest entry '{rel}' missing sha256"))?;
             let mode = f.get("mode").and_then(Value::as_u64).unwrap_or(0o644) as u32 & 0o777;
-            let entry = by_path
+            let data = entries_by_path
                 .get(rel)
                 .ok_or_else(|| format!("manifest file '{rel}' missing from archive"))?;
-            let actual_sha = sha256_hex(&entry.data);
+            let actual_sha = sha256_hex(data);
             if !actual_sha.eq_ignore_ascii_case(expected_sha) {
                 return Err(format!(
                     "SHA-256 mismatch for '{rel}': expected {expected_sha}, got {actual_sha}"
@@ -413,62 +760,105 @@ pub fn run_restore(
             }
 
             if rel.starts_with("state/") && rel.ends_with(".json") {
-                let _: Value = serde_json::from_slice(&entry.data)
+                let _: Value = serde_json::from_slice(data)
                     .map_err(|e| format!("corrupt JSON in '{rel}': {e}"))?;
             }
-            if rel == format!("db/{HISTORY_DB_FILE}") || rel == "db/logs.db" {
+            if rel == hist_rel || rel == "db/logs.db" {
                 let staged_db = stage.join(rel.trim_start_matches("db/"));
-                write_bytes_atomic(&staged_db, &entry.data, 0o600)?;
+                let sz = data.len() as u64;
+                write_bytes_atomic(&staged_db, data, 0o600)?;
                 verify_sqlite_integrity(&staged_db)?;
+                // Release DB bytes from RAM now that the verified copy sits in `stage`.
+                entries_by_path.remove(rel);
+                staged_dbs.insert(rel.to_string(), (staged_db, sz));
             }
             verified_paths.push((rel.to_string(), mode));
         }
+        Ok(())
+    })();
 
-        if dry_run {
-            return Ok(json!({
-                "success": true,
-                "dry_run": true,
-                "verified_files": verified_paths.len(),
-                "schema_version": schema_ver,
-            }));
-        }
+    if let Err(e) = verify_res {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(e);
+    }
 
-        // 2. Atomically install verified files (cleaning stale -wal/-shm before swapping DBs).
-        fs::create_dir_all(state_dir).map_err(|e| format!("create state_dir failed: {e}"))?;
-        let pol = read_storage_policy(state_dir);
-        let hist_target = resolve_history_db_path(state_dir, &pol);
-        let tier = tier_for_path(&hist_target);
-        let logs_target =
-            resolve_logs_db_path(tier, hist_target.parent().unwrap_or(state_dir), tmp_dir);
+    Ok(VerifiedRestore {
+        stage,
+        schema_version: schema_ver,
+        verified_paths,
+        entries_by_path,
+        staged_dbs,
+    })
+}
 
-        for (rel, mode) in &verified_paths {
-            let entry = by_path[rel.as_str()];
-            if let Some(fname) = rel.strip_prefix("state/") {
-                write_bytes_atomic(&state_dir.join(fname), &entry.data, *mode)?;
-            } else if let Some(fname) = rel.strip_prefix("modules.d/") {
+/// Atomically install a previously verified [`VerifiedRestore`] after checking free space.
+pub(crate) fn apply_verified_restore(
+    verified: VerifiedRestore,
+    state_dir: &Path,
+    tmp_dir: &Path,
+) -> Result<Value, String> {
+    fs::create_dir_all(state_dir).map_err(|e| format!("create state_dir failed: {e}"))?;
+    verified.check_target_space(state_dir, tmp_dir)?;
+
+    let pol = read_storage_policy(state_dir);
+    let hist_target = resolve_history_db_path(state_dir, &pol);
+    let tier = tier_for_path(&hist_target);
+    let logs_target =
+        resolve_logs_db_path(tier, hist_target.parent().unwrap_or(state_dir), tmp_dir);
+    let hist_rel = format!("db/{HISTORY_DB_FILE}");
+
+    for (rel, mode) in &verified.verified_paths {
+        if let Some(fname) = rel.strip_prefix("state/") {
+            if let Some(data) = verified.entries_by_path.get(rel) {
+                write_bytes_atomic(&state_dir.join(fname), data, *mode)?;
+            }
+        } else if let Some(fname) = rel.strip_prefix("modules.d/") {
+            if let Some(data) = verified.entries_by_path.get(rel) {
                 let mdir = state_dir.join("modules.d");
                 fs::create_dir_all(&mdir)
                     .map_err(|e| format!("create modules.d failed: {e}"))?;
-                write_bytes_atomic(&mdir.join(fname), &entry.data, *mode)?;
-            } else if rel == &format!("db/{HISTORY_DB_FILE}") {
+                write_bytes_atomic(&mdir.join(fname), data, *mode)?;
+            }
+        } else if rel == &hist_rel {
+            if let Some((staged, _)) = verified.staged_dbs.get(rel) {
                 remove_sqlite_sidecars(&hist_target);
-                write_bytes_atomic(&hist_target, &entry.data, 0o644)?;
-            } else if rel == "db/logs.db" {
+                copy_file_atomic(staged, &hist_target, 0o644)?;
+            }
+        } else if rel == "db/logs.db" {
+            if let Some((staged, _)) = verified.staged_dbs.get(rel) {
                 remove_sqlite_sidecars(&logs_target);
-                write_bytes_atomic(&logs_target, &entry.data, 0o644)?;
+                copy_file_atomic(staged, &logs_target, 0o644)?;
             }
         }
+    }
 
-        Ok(json!({
+    Ok(json!({
+        "success": true,
+        "dry_run": false,
+        "restored_files": verified.verified_paths.len(),
+        "schema_version": verified.schema_version,
+    }))
+}
+
+/// Verified atomic restore from a `zorad backup` `.tar.gz` archive.
+/// Verifies `manifest.json` (`schema_version`), SHA-256 of EVERY archived file,
+/// and `PRAGMA integrity_check` on `history.db` and `logs.db` BEFORE writing live state.
+pub fn run_restore(
+    state_dir: &Path,
+    tmp_dir: &Path,
+    in_path: &Path,
+    dry_run: bool,
+) -> Result<Value, String> {
+    let verified = prepare_restore(state_dir, tmp_dir, in_path)?;
+    if dry_run {
+        return Ok(json!({
             "success": true,
-            "dry_run": false,
-            "restored_files": verified_paths.len(),
-            "schema_version": schema_ver,
-        }))
-    })();
-
-    let _ = fs::remove_dir_all(&stage);
-    result
+            "dry_run": true,
+            "verified_files": verified.verified_paths.len(),
+            "schema_version": verified.schema_version,
+        }));
+    }
+    apply_verified_restore(verified, state_dir, tmp_dir)
 }
 
 pub(crate) fn verify_sqlite_integrity(path: &Path) -> Result<(), String> {
@@ -518,7 +908,7 @@ pub(crate) fn copy_file_atomic(src: &Path, dst: &Path, mode: u32) -> Result<u64,
     let tmp = parent.join(format!(
         ".{fname}.restore.tmp.{}.{}",
         std::process::id(),
-        now_unix_secs()
+        next_tmp_seq()
     ));
     let mut reader =
         fs::File::open(src).map_err(|e| format!("open source {} failed: {e}", src.display()))?;
@@ -929,8 +1319,9 @@ pub fn run_update(
 }
 
 /// Map a release tarball entry path (with optional `zora-<ver>/` prefix) to its
-/// target root-relative destination and file mode. Preserves `/etc/zora/*.json`.
-fn map_release_asset(entry_path: &str) -> Option<(String, u32)> {
+/// target root-relative destination and file mode. Preserves `/etc/zora/*.json`
+/// and existing `/etc/zora/autodirect-priority.txt` (`conffiles`).
+fn map_release_asset(entry_path: &str, root: &Path) -> Option<(String, u32)> {
     let trimmed = entry_path.trim_start_matches("./");
     let rel = if let Some((_, rest)) = trimmed.split_once('/') {
         if trimmed.starts_with("root/") || trimmed.starts_with("luci-theme-zora/") {
@@ -964,6 +1355,7 @@ fn map_release_asset(entry_path: &str) -> Option<(String, u32)> {
             || sub == "usr/sbin/zorad"
             || sub == "etc/zora/version"
             || (sub.starts_with("etc/zora/") && sub.ends_with(".json"))
+            || (sub == "etc/zora/autodirect-priority.txt" && root.join(sub).exists())
         {
             return None;
         }
@@ -985,7 +1377,6 @@ fn ensure_dir_0755(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("mkdir {} failed: {e}", dir.display()))?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
     }
     Ok(())
@@ -994,7 +1385,7 @@ fn ensure_dir_0755(dir: &Path) -> Result<(), String> {
 fn install_release_assets(entries: &[TarEntry], root: &Path) -> Result<usize, String> {
     let mut count = 0usize;
     for entry in entries {
-        let Some((dest_rel, mode)) = map_release_asset(&entry.path) else {
+        let Some((dest_rel, mode)) = map_release_asset(&entry.path, root) else {
             continue;
         };
         let dest = root.join(&dest_rel);
@@ -1030,12 +1421,19 @@ fn fetch_url_or_local(url: &str, dest: &Path) -> Result<(), String> {
     let out = Command::new("curl")
         .args([
             "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-filesize",
+            "67108864",
             "--connect-timeout",
             "10",
             "--max-time",
             "120",
             "-o",
             &dest.display().to_string(),
+            "--",
             url,
         ])
         .output()
@@ -1252,6 +1650,50 @@ mod tests {
         assert_eq!(
             fs::read_to_string(install_root.join("etc/zora/ui_prefs.json")).unwrap(),
             "{\"lang\":\"zh\"}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_map_release_asset_preserves_existing_autodirect_priority_conffile() {
+        let root = std::env::temp_dir().join(format!(
+            "zora-ops-conffile-{}-{}",
+            std::process::id(),
+            next_tmp_seq()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("etc/zora")).unwrap();
+
+        let entry_path = "zora-4.5.4/root/etc/zora/autodirect-priority.txt";
+        // Missing on disk -> installed cleanly on first deploy.
+        assert_eq!(
+            map_release_asset(entry_path, &root),
+            Some(("etc/zora/autodirect-priority.txt".to_string(), 0o644))
+        );
+        let default_entries = [TarEntry {
+            path: entry_path.to_string(),
+            mode: 0o644,
+            mtime: 1,
+            data: b"default-domain.com\n".to_vec(),
+        }];
+        assert_eq!(install_release_assets(&default_entries, &root).unwrap(), 1);
+        assert_eq!(
+            fs::read_to_string(root.join("etc/zora/autodirect-priority.txt")).unwrap(),
+            "default-domain.com\n"
+        );
+
+        // User edits conffile -> subsequent release asset install must preserve it.
+        fs::write(
+            root.join("etc/zora/autodirect-priority.txt"),
+            "custom-user-domain.org\n",
+        )
+        .unwrap();
+        assert_eq!(map_release_asset(entry_path, &root), None);
+        assert_eq!(install_release_assets(&default_entries, &root).unwrap(), 0);
+        assert_eq!(
+            fs::read_to_string(root.join("etc/zora/autodirect-priority.txt")).unwrap(),
+            "custom-user-domain.org\n"
         );
 
         let _ = fs::remove_dir_all(&root);

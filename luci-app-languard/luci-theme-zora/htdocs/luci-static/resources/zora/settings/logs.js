@@ -686,8 +686,8 @@ return baseclass.extend({
 			if (s === 'blocked') return { cls: 'is-danger', lbl: zi18n.t('logs.dns_status_blocked') };
 			if (s === 'allowed') return { cls: 'is-ok', lbl: zi18n.t('logs.dns_status_allowed') };
 			if (s === 'nxdomain') return { cls: 'is-warn', lbl: zi18n.t('logs.dns_status_nxdomain') };
-			if (s === 'error') return { cls: 'is-err', lbl: zi18n.t('logs.dns_status_error') };
-			return { cls: '', lbl: raw || '-' };
+			if (s === 'error') return { cls: 'is-danger', lbl: zi18n.t('logs.dns_status_error') };
+			return { cls: 'is-muted', lbl: raw || '-' };
 		};
 
 		var tbody = this.byId('zora-dnslog-tbody');
@@ -722,8 +722,8 @@ return baseclass.extend({
 								? '<button type="button" class="zora-log-copy mono" data-copy-text="' + esc(domain) + '" title="' + esc(domain + ' · ' + zi18n.t('logs.copy_hint')) + '"><span>' + highlightLogText(domain, q) + '</span>' + COPY_SVG + '</button>'
 								: '<span class="zora-muted-note">—</span>') +
 						'</td>' +
-						'<td class="col-type"><span class="zora-log-type mono">' + esc(qtype) + '</span></td>' +
-						'<td class="col-status"><span class="zora-log-pill ' + sm.cls + '"' + (stTip ? (' title="' + esc(stTip) + '"') : '') + '>' + esc(sm.lbl) + '</span></td>' +
+						'<td class="col-type"><span class="z-tag is-mono mono">' + esc(qtype) + '</span></td>' +
+						'<td class="col-status"><span class="z-status ' + sm.cls + '"' + (stTip ? (' title="' + esc(stTip) + '"') : '') + '><span class="z-status-dot" aria-hidden="true"></span><span>' + esc(sm.lbl) + '</span></span></td>' +
 						'<td class="col-answers mono">' +
 							(ansStr
 								? '<span class="zora-log-answers" title="' + esc(ansStr) + '">' + highlightLogText(ansStr, q) + '</span>'
@@ -1012,7 +1012,7 @@ return baseclass.extend({
 						'<td class="col-time mono tabular" title="' + esc(fullTs + (row.start_ts ? (' (start: ' + fmtLogTimeFull(row.start_ts) + ')') : '')) + '">' +
 							'<div class="zora-log-time-col">' +
 								'<span>' + esc(hms) + '</span>' +
-								(dur ? '<span class="zora-log-dur">' + esc(dur) + '</span>' : '') +
+								(dur ? '<span class="z-tag is-mono mono tabular">' + esc(dur) + '</span>' : '') +
 							'</div>' +
 						'</td>' +
 						'<td class="col-client">' +
@@ -1038,7 +1038,7 @@ return baseclass.extend({
 							(app ? '<span class="zora-log-app" title="' + esc(app) + '">' + highlightLogText(app, q) + '</span>' : '<span class="zora-muted-note">—</span>') +
 						'</td>' +
 						'<td class="col-route">' +
-							'<span class="zora-log-pill ' + (isProxy ? 'is-proxy' : 'is-direct') + '" title="' + esc(routeLabel) + '">' + highlightLogText(routeLabel, q) + '</span>' +
+							'<span class="z-status ' + (isProxy ? 'is-accent' : 'is-ok') + '" title="' + esc(routeLabel) + '" style="max-width:210px;"><span class="z-status-dot" aria-hidden="true"></span><span>' + highlightLogText(routeLabel, q) + '</span></span>' +
 						'</td>' +
 						'<td class="col-traffic mono tabular">' +
 							'<div class="zora-log-traffic">' +

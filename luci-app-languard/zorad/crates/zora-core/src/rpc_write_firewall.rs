@@ -13,7 +13,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::net::IpAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -31,13 +30,13 @@ use crate::schedule::{
     parse_schedule_params, rule_days, rule_mode, sched_rule_active, CurfewPolicy, GroupRule,
 };
 use crate::state::{
-    normalize_mac, now_unix_secs, read_arp_entries, read_dhcp_leases, read_string_bounded,
-    read_uci_static_hosts,
+    normalize_ip_or_cidr, normalize_ip_or_cidr_family, normalize_mac, now_unix_secs,
+    read_arp_entries, read_dhcp_leases, read_string_bounded, read_uci_static_hosts,
 };
 use crate::write_util::{
     append_evlog, coalesce_v4_ranges, coalesce_v6_ranges, is_trusted_proxy_target,
     load_trusted_proxy_cidrs, parse_v4_cidr_range, parse_v6_cidr_range, read_json_object_fresh,
-    write_json_atomic, write_text_atomic, ParsedCidr,
+    state_file_lock, write_json_atomic, write_text_atomic, ParsedCidr,
 };
 
 const MAX_POLICY_PORTS: usize = 16;
@@ -366,36 +365,8 @@ fn merge_policy(a: &BlockPolicy, b: &BlockPolicy) -> BlockPolicy {
 }
 
 // =============================================================================
-// Strict Validators: IP/CIDR, HH:MM, Ports, Confirm
+// Strict Validators: HH:MM, Ports, Confirm
 // =============================================================================
-
-/// Validate and normalize an IPv4/IPv6 address or CIDR, returning `(normalized, is_ipv6)`.
-fn normalize_ip_or_cidr_family(raw: &str) -> Option<(String, bool)> {
-    let s = raw.trim();
-    if s.is_empty() || s.len() > 43 || s.bytes().any(|b| b <= 0x20 || b == 0x7f) {
-        return None;
-    }
-    if let Some((addr_s, plen_s)) = s.split_once('/') {
-        if plen_s.is_empty() || !plen_s.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let plen: u8 = plen_s.parse().ok()?;
-        match addr_s.parse::<IpAddr>().ok()? {
-            IpAddr::V4(v4) if plen <= 32 => Some((format!("{v4}/{plen}"), false)),
-            IpAddr::V6(v6) if plen <= 128 => Some((format!("{v6}/{plen}"), true)),
-            _ => None,
-        }
-    } else {
-        match s.parse::<IpAddr>().ok()? {
-            IpAddr::V4(v4) => Some((v4.to_string(), false)),
-            IpAddr::V6(v6) => Some((v6.to_string(), true)),
-        }
-    }
-}
-
-fn normalize_ip_or_cidr(raw: &str) -> Option<String> {
-    normalize_ip_or_cidr_family(raw).map(|(norm, _)| norm)
-}
 
 /// Aggregated per-MAC IP/host inventory across DHCP leases, UCI static hosts, ARP/neighbor,
 /// discovered devices (`dev.ip` / `dev.ipv6` / aliases), and persisted `blocked.json` (`prev_ip`).
@@ -2484,7 +2455,12 @@ impl ZoraDispatcher {
             }
         }
 
-        // Collect & validate active port rules — defense-in-depth skips any trusted proxy MAC.
+        // Collect & validate active port rules — defense-in-depth skips whitelisted & trusted proxy MACs.
+        let wl_macs: HashSet<String> = if !port_rules.is_empty() || !pol_map.is_empty() {
+            self.load_whitelist_macs_fresh().into_iter().collect()
+        } else {
+            HashSet::new()
+        };
         let mut active_ports: Vec<(u64, String, &'static str, PortSpec, &'static str)> = Vec::new();
         for r in &port_rules {
             let Some(obj) = r.as_object() else {
@@ -2496,6 +2472,9 @@ impl ZoraDispatcher {
             let Some(mac) = obj.get("mac").and_then(Value::as_str).and_then(normalize_mac) else {
                 continue;
             };
+            if wl_macs.contains(&mac) {
+                continue;
+            }
             if let Some(ref inv) = inventory {
                 if inv.is_trusted_proxy_mac(&mac, &[], &proxies) {
                     continue;
@@ -2514,7 +2493,6 @@ impl ZoraDispatcher {
 
         // Also compile port rules attached to active group/schedule curfew policies (`curfew_policies.json`).
         if !pol_map.is_empty() {
-            let pol_wl: HashSet<String> = self.load_whitelist_macs_fresh().into_iter().collect();
             let mut seen_pol_port: HashSet<(String, &'static str, &'static str, String)> =
                 HashSet::new();
             for grp in &groups {
@@ -2538,7 +2516,7 @@ impl ZoraDispatcher {
                             let Some(mac) = normalize_mac(raw_m) else {
                                 continue;
                             };
-                            if pol_wl.contains(&mac) {
+                            if wl_macs.contains(&mac) {
                                 continue;
                             }
                             if let Some(ref inv) = inventory {
@@ -2948,6 +2926,8 @@ impl ZoraDispatcher {
     }
 
     pub(crate) async fn reconcile_zora_block_at(&self, now_ts: i64) -> Result<Value, String> {
+        let nft_lock = state_file_lock(&self.cfg.rule_file);
+        let _nft_guard = nft_lock.lock().await;
         let rendered = self.render_zora_block_nft_at(now_ts);
         let rule_file_str = self.cfg.rule_file.to_string_lossy().into_owned();
 
@@ -3044,120 +3024,125 @@ impl ZoraDispatcher {
         let arg_source = non_empty_str(&source_raw).map(str::to_string);
 
         let blocked_path = self.state_path("blocked.json");
-        let mut state = read_json_object_fresh(&blocked_path);
-        let prev = state.get(&mac).cloned();
+        let blocked_lock = state_file_lock(&blocked_path);
+        let (entry_val, resolved_ip, final_exp, source) = {
+            let _blocked_guard = blocked_lock.lock().await;
+            let mut state = read_json_object_fresh(&blocked_path);
+            let prev = state.get(&mac).cloned();
 
-        let proxies = self.load_trusted_proxies_fresh();
-        let inv = self.load_mac_ip_inventory(Some(&state));
-        let lease = inv.leases.get(&mac);
-        let stat = inv.statics.get(&mac);
-        let neigh_ip = inv.arp.get(&mac);
+            let proxies = self.load_trusted_proxies_fresh();
+            let inv = self.load_mac_ip_inventory(Some(&state));
+            let lease = inv.leases.get(&mac);
+            let stat = inv.statics.get(&mac);
+            let neigh_ip = inv.arp.get(&mac);
 
-        let prev_ip = prev
-            .as_ref()
-            .and_then(|p| p.get("ip"))
-            .and_then(Value::as_str)
-            .and_then(non_empty_str)
-            .map(str::to_string);
+            let prev_ip = prev
+                .as_ref()
+                .and_then(|p| p.get("ip"))
+                .and_then(Value::as_str)
+                .and_then(non_empty_str)
+                .map(str::to_string);
 
-        if inv.is_trusted_proxy_mac(&mac, &[arg_ip.as_deref(), prev_ip.as_deref()], &proxies) {
-            return err_msg("trusted proxy cannot be blocked");
-        }
-
-        let now = now_unix_secs();
-        let new_exp = param_f64_opt(params, "minutes")
-            .filter(|&m| m > 0.0)
-            .map(|m| now + (m.ceil().max(1.0) as u64) * 60);
-
-        let resolved_ip = arg_ip
-            .or_else(|| lease.and_then(|(ip, _)| non_empty_str(ip)).map(str::to_string))
-            .or_else(|| stat.and_then(|(ip, _)| non_empty_str(ip)).map(str::to_string))
-            .or(prev_ip)
-            .or_else(|| neigh_ip.cloned());
-
-        if resolved_ip
-            .as_deref()
-            .is_some_and(|ip| is_trusted_proxy_target(ip, &proxies))
-        {
-            return err_msg("trusted proxy cannot be blocked");
-        }
-
-        let final_exp = if let Some(ref p) = prev {
-            let prev_exp = val_u64_opt(p.get("expires"));
-            match (prev_exp, new_exp) {
-                (None, _) => None,
-                (Some(pe), Some(ne)) => Some(pe.max(ne)),
-                (Some(_), None) => None,
+            if inv.is_trusted_proxy_mac(&mac, &[arg_ip.as_deref(), prev_ip.as_deref()], &proxies) {
+                return err_msg("trusted proxy cannot be blocked");
             }
-        } else {
-            new_exp
-        };
 
-        let source = arg_source
-            .or_else(|| {
-                prev.as_ref()
-                    .and_then(|p| p.get("source"))
-                    .and_then(Value::as_str)
-                    .and_then(non_empty_str)
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| "manual".to_string());
-        let since = prev
-            .as_ref()
-            .and_then(|p| val_u64_opt(p.get("since")))
-            .unwrap_or(now);
-        let host = arg_host
-            .or_else(|| {
-                prev.as_ref()
-                    .and_then(|p| p.get("host"))
-                    .and_then(Value::as_str)
-                    .and_then(non_empty_str)
-                    .map(str::to_string)
-            })
-            .or_else(|| stat.and_then(|(_, h)| non_empty_str(h)).map(str::to_string))
-            .or_else(|| lease.and_then(|(_, h)| non_empty_str(h)).map(str::to_string));
+            let now = now_unix_secs();
+            let new_exp = param_f64_opt(params, "minutes")
+                .filter(|&m| m > 0.0)
+                .map(|m| now + (m.ceil().max(1.0) as u64) * 60);
 
-        let mut entry = Map::new();
-        entry.insert("source".to_string(), Value::String(source.clone()));
-        entry.insert("since".to_string(), json!(since));
-        if let Some(exp) = final_exp {
-            entry.insert("expires".to_string(), json!(exp));
-        }
-        if let Some(ref h) = host {
-            entry.insert("host".to_string(), Value::String(h.clone()));
-        }
-        if let Some(ref ip) = resolved_ip {
-            entry.insert("ip".to_string(), Value::String(ip.clone()));
-        }
-        if let Some(pol_raw) = params
-            .get("policy")
-            .filter(|v| !v.is_null() && v.as_str() != Some(""))
-            .or_else(|| prev.as_ref().and_then(|p| p.get("policy")))
-        {
-            let def_sc = if source == "curfew" || source == "schedule" {
-                "wan_only"
+            let resolved_ip = arg_ip
+                .or_else(|| lease.and_then(|(ip, _)| non_empty_str(ip)).map(str::to_string))
+                .or_else(|| stat.and_then(|(ip, _)| non_empty_str(ip)).map(str::to_string))
+                .or(prev_ip)
+                .or_else(|| neigh_ip.cloned());
+
+            if resolved_ip
+                .as_deref()
+                .is_some_and(|ip| is_trusted_proxy_target(ip, &proxies))
+            {
+                return err_msg("trusted proxy cannot be blocked");
+            }
+
+            let final_exp = if let Some(ref p) = prev {
+                let prev_exp = val_u64_opt(p.get("expires"));
+                match (prev_exp, new_exp) {
+                    (None, _) => None,
+                    (Some(pe), Some(ne)) => Some(pe.max(ne)),
+                    (Some(_), None) => None,
+                }
             } else {
-                "full_isolate"
+                new_exp
             };
-            entry.insert(
-                "policy".to_string(),
-                normalize_policy(Some(pol_raw), def_sc).to_json(),
-            );
-        }
 
-        let entry_val = Value::Object(entry);
-        state.insert(mac.clone(), entry_val.clone());
+            let source = arg_source
+                .or_else(|| {
+                    prev.as_ref()
+                        .and_then(|p| p.get("source"))
+                        .and_then(Value::as_str)
+                        .and_then(non_empty_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| "manual".to_string());
+            let since = prev
+                .as_ref()
+                .and_then(|p| val_u64_opt(p.get("since")))
+                .unwrap_or(now);
+            let host = arg_host
+                .or_else(|| {
+                    prev.as_ref()
+                        .and_then(|p| p.get("host"))
+                        .and_then(Value::as_str)
+                        .and_then(non_empty_str)
+                        .map(str::to_string)
+                })
+                .or_else(|| stat.and_then(|(_, h)| non_empty_str(h)).map(str::to_string))
+                .or_else(|| lease.and_then(|(_, h)| non_empty_str(h)).map(str::to_string));
 
-        if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
-            return err_msg(&format!("cannot write state: {e}"));
-        }
-        if let Some(fe) = final_exp.filter(|&fe| fe > now) {
-            self.temp_ban_mono_until
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(format!("mac:{mac}"), self.mono_secs().saturating_add(fe - now));
-        }
-        self.invalidate_path(&blocked_path);
+            let mut entry = Map::new();
+            entry.insert("source".to_string(), Value::String(source.clone()));
+            entry.insert("since".to_string(), json!(since));
+            if let Some(exp) = final_exp {
+                entry.insert("expires".to_string(), json!(exp));
+            }
+            if let Some(ref h) = host {
+                entry.insert("host".to_string(), Value::String(h.clone()));
+            }
+            if let Some(ref ip) = resolved_ip {
+                entry.insert("ip".to_string(), Value::String(ip.clone()));
+            }
+            if let Some(pol_raw) = params
+                .get("policy")
+                .filter(|v| !v.is_null() && v.as_str() != Some(""))
+                .or_else(|| prev.as_ref().and_then(|p| p.get("policy")))
+            {
+                let def_sc = if source == "curfew" || source == "schedule" {
+                    "wan_only"
+                } else {
+                    "full_isolate"
+                };
+                entry.insert(
+                    "policy".to_string(),
+                    normalize_policy(Some(pol_raw), def_sc).to_json(),
+                );
+            }
+
+            let entry_val = Value::Object(entry);
+            state.insert(mac.clone(), entry_val.clone());
+
+            if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
+                return err_msg(&format!("cannot write state: {e}"));
+            }
+            if let Some(fe) = final_exp.filter(|&fe| fe > now) {
+                self.temp_ban_mono_until
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(format!("mac:{mac}"), self.mono_secs().saturating_add(fe - now));
+            }
+            self.invalidate_path(&blocked_path);
+            (entry_val, resolved_ip, final_exp, source)
+        };
 
         let audit_note = if final_exp.is_some() {
             format!("{source} (temporary)")
@@ -3214,20 +3199,25 @@ impl ZoraDispatcher {
         };
 
         let blocked_path = self.state_path("blocked.json");
-        let mut state = read_json_object_fresh(&blocked_path);
-        let Some(old) = state.remove(&mac) else {
-            return err_msg("not blocked");
-        };
-        let old_ip = old.get("ip").and_then(Value::as_str).map(str::to_string);
+        let blocked_lock = state_file_lock(&blocked_path);
+        let old_ip = {
+            let _blocked_guard = blocked_lock.lock().await;
+            let mut state = read_json_object_fresh(&blocked_path);
+            let Some(old) = state.remove(&mac) else {
+                return err_msg("not blocked");
+            };
+            let old_ip = old.get("ip").and_then(Value::as_str).map(str::to_string);
 
-        if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
-            return err_msg(&format!("cannot write state: {e}"));
-        }
-        self.temp_ban_mono_until
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&format!("mac:{mac}"));
-        self.invalidate_path(&blocked_path);
+            if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
+                return err_msg(&format!("cannot write state: {e}"));
+            }
+            self.temp_ban_mono_until
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&format!("mac:{mac}"));
+            self.invalidate_path(&blocked_path);
+            old_ip
+        };
 
         self.audit_block("unblock", &mac, old_ip.as_deref(), "manual");
         append_evlog(
@@ -3259,14 +3249,18 @@ impl ZoraDispatcher {
             ));
         }
 
-        if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(Map::new()), 0o600) {
-            return err_msg(&format!("cannot write state: {e}"));
+        {
+            let blocked_lock = state_file_lock(&blocked_path);
+            let _blocked_guard = blocked_lock.lock().await;
+            if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(Map::new()), 0o600) {
+                return err_msg(&format!("cannot write state: {e}"));
+            }
+            self.temp_ban_mono_until
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|k, _| !k.starts_with("mac:"));
+            self.invalidate_path(&blocked_path);
         }
-        self.temp_ban_mono_until
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|k, _| !k.starts_with("mac:"));
-        self.invalidate_path(&blocked_path);
 
         self.audit_block("unblock_all", "-", None, "confirmed");
         append_evlog(
@@ -3300,93 +3294,103 @@ impl ZoraDispatcher {
 
     pub(crate) async fn expire_at_with_mono(&self, now: u64, mono_now: u64) -> Value {
         let blocked_path = self.state_path("blocked.json");
-        let mut state = read_json_object_fresh(&blocked_path);
-        let mut removed_macs: Vec<String> = Vec::new();
-        let mut reanchored_macs = false;
-        for (mac, meta) in state.iter_mut() {
-            if val_u64_opt(meta.get("expires")).is_some_and(|exp| exp <= now) {
-                let key = format!("mac:{mac}");
-                let mono_until = self
-                    .temp_ban_mono_until
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&key)
-                    .copied()
-                    .unwrap_or(0);
-                if mono_until > 0 && mono_now < mono_until {
-                    // Wall clock jumped forward (e.g. NTP +56y); re-anchor `expires`
-                    // to remaining monotonic duration instead of expiring prematurely.
-                    let rem = mono_until - mono_now;
-                    if let Some(obj) = meta.as_object_mut() {
-                        obj.insert("expires".to_string(), json!(now.saturating_add(rem)));
-                        reanchored_macs = true;
+        let removed_macs = {
+            let blocked_lock = state_file_lock(&blocked_path);
+            let _blocked_guard = blocked_lock.lock().await;
+            let mut state = read_json_object_fresh(&blocked_path);
+            let mut removed_macs: Vec<String> = Vec::new();
+            let mut reanchored_macs = false;
+            for (mac, meta) in state.iter_mut() {
+                if val_u64_opt(meta.get("expires")).is_some_and(|exp| exp <= now) {
+                    let key = format!("mac:{mac}");
+                    let mono_until = self
+                        .temp_ban_mono_until
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(0);
+                    if mono_until > 0 && mono_now < mono_until {
+                        // Wall clock jumped forward (e.g. NTP +56y); re-anchor `expires`
+                        // to remaining monotonic duration instead of expiring prematurely.
+                        let rem = mono_until - mono_now;
+                        if let Some(obj) = meta.as_object_mut() {
+                            obj.insert("expires".to_string(), json!(now.saturating_add(rem)));
+                            reanchored_macs = true;
+                        }
+                    } else {
+                        removed_macs.push(mac.clone());
                     }
-                } else {
-                    removed_macs.push(mac.clone());
                 }
             }
-        }
-        removed_macs.sort();
-        for mac in &removed_macs {
-            let ip = state
-                .get(mac)
-                .and_then(|m| m.get("ip"))
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            state.remove(mac);
-            self.temp_ban_mono_until
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&format!("mac:{mac}"));
-            self.audit_block("unblock", mac, ip.as_deref(), "expired");
-        }
-        if !removed_macs.is_empty() || reanchored_macs {
-            if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
-                return err_msg(&format!("cannot write state: {e}"));
+            removed_macs.sort();
+            for mac in &removed_macs {
+                let ip = state
+                    .get(mac)
+                    .and_then(|m| m.get("ip"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                state.remove(mac);
+                self.temp_ban_mono_until
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&format!("mac:{mac}"));
+                self.audit_block("unblock", mac, ip.as_deref(), "expired");
             }
-            self.invalidate_path(&blocked_path);
-        }
+            if !removed_macs.is_empty() || reanchored_macs {
+                if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
+                    return err_msg(&format!("cannot write state: {e}"));
+                }
+                self.invalidate_path(&blocked_path);
+            }
+            removed_macs
+        };
 
         let ip_path = self.state_path("blocked_ips.json");
-        let mut ips = read_json_object_fresh(&ip_path);
-        let mut removed_ips: Vec<String> = Vec::new();
-        let mut reanchored_ips = false;
-        for (ip, meta) in ips.iter_mut() {
-            if val_u64_opt(meta.get("expires")).is_some_and(|exp| exp <= now) {
-                let key = format!("ip:{ip}");
-                let mono_until = self
-                    .temp_ban_mono_until
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&key)
-                    .copied()
-                    .unwrap_or(0);
-                if mono_until > 0 && mono_now < mono_until {
-                    let rem = mono_until - mono_now;
-                    if let Some(obj) = meta.as_object_mut() {
-                        obj.insert("expires".to_string(), json!(now.saturating_add(rem)));
-                        reanchored_ips = true;
+        let removed_ips = {
+            let ip_lock = state_file_lock(&ip_path);
+            let _ip_guard = ip_lock.lock().await;
+            let mut ips = read_json_object_fresh(&ip_path);
+            let mut removed_ips: Vec<String> = Vec::new();
+            let mut reanchored_ips = false;
+            for (ip, meta) in ips.iter_mut() {
+                if val_u64_opt(meta.get("expires")).is_some_and(|exp| exp <= now) {
+                    let key = format!("ip:{ip}");
+                    let mono_until = self
+                        .temp_ban_mono_until
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(0);
+                    if mono_until > 0 && mono_now < mono_until {
+                        let rem = mono_until - mono_now;
+                        if let Some(obj) = meta.as_object_mut() {
+                            obj.insert("expires".to_string(), json!(now.saturating_add(rem)));
+                            reanchored_ips = true;
+                        }
+                    } else {
+                        removed_ips.push(ip.clone());
                     }
-                } else {
-                    removed_ips.push(ip.clone());
                 }
             }
-        }
-        removed_ips.sort();
-        for ip in &removed_ips {
-            ips.remove(ip);
-            self.temp_ban_mono_until
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&format!("ip:{ip}"));
-            self.audit_block("unblock", "-", Some(ip), "ip expired");
-        }
-        if !removed_ips.is_empty() || reanchored_ips {
-            if let Err(e) = write_json_atomic(&ip_path, &Value::Object(ips), 0o600) {
-                return err_msg(&format!("cannot write ip state: {e}"));
+            removed_ips.sort();
+            for ip in &removed_ips {
+                ips.remove(ip);
+                self.temp_ban_mono_until
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&format!("ip:{ip}"));
+                self.audit_block("unblock", "-", Some(ip), "ip expired");
             }
-            self.invalidate_path(&ip_path);
-        }
+            if !removed_ips.is_empty() || reanchored_ips {
+                if let Err(e) = write_json_atomic(&ip_path, &Value::Object(ips), 0o600) {
+                    return err_msg(&format!("cannot write ip state: {e}"));
+                }
+                self.invalidate_path(&ip_path);
+            }
+            removed_ips
+        };
 
         if !removed_macs.is_empty() || !removed_ips.is_empty() {
             append_evlog(
@@ -3837,24 +3841,33 @@ impl ZoraDispatcher {
             return err_msg("no such group");
         };
 
-        let (seq, mut groups) = self.load_seq_doc_fresh("groups.json", "groups");
-        let Some(pos) = groups
-            .iter()
-            .position(|g| id_key_from_value(g.get("id")).as_deref() == Some(target_id.as_str()))
-        else {
-            return err_msg("no such group");
+        let groups_path = self.state_path("groups.json");
+        let had_sched = {
+            let groups_lock = state_file_lock(&groups_path);
+            let _groups_guard = groups_lock.lock().await;
+            let (seq, mut groups) = self.load_seq_doc_fresh("groups.json", "groups");
+            let Some(pos) = groups
+                .iter()
+                .position(|g| id_key_from_value(g.get("id")).as_deref() == Some(target_id.as_str()))
+            else {
+                return err_msg("no such group");
+            };
+
+            let removed = groups.remove(pos);
+            let had_sched = removed
+                .get("schedules")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty())
+                || !parse_group_rules_lenient(removed.get("rules")).is_empty()
+                || !parse_id_list_opt(removed.get("policy_ids"))
+                    .unwrap_or_default()
+                    .is_empty();
+
+            if let Err(e) = self.save_seq_doc("groups.json", "groups", seq, groups) {
+                return err_msg(&format!("cannot write groups: {e}"));
+            }
+            had_sched
         };
-
-        let removed = groups.remove(pos);
-        let had_sched = removed
-            .get("schedules")
-            .and_then(Value::as_array)
-            .map(|a| !a.is_empty())
-            .unwrap_or(false);
-
-        if let Err(e) = self.save_seq_doc("groups.json", "groups", seq, groups) {
-            return err_msg(&format!("cannot write groups: {e}"));
-        }
         if had_sched {
             let _ = self.schedeval_at(now_unix_secs() as i64).await;
         }
@@ -3881,126 +3894,137 @@ impl ZoraDispatcher {
             Err(e) => return err_msg(&e),
         };
 
-        let (seq, mut groups) = self.load_seq_doc_fresh("groups.json", "groups");
-        let Some(pos) = groups
-            .iter()
-            .position(|g| id_key_from_value(g.get("id")).as_deref() == Some(target_id.as_str()))
-        else {
-            return err_msg("no such group");
-        };
-
-        let prev_auto_enroll = groups[pos]
-            .get("auto_enroll_unknown")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let enabling_auto_enroll =
-            !prev_auto_enroll && extra_patch.auto_enroll_unknown == Some(true);
-
+        let groups_path = self.state_path("groups.json");
         let (
             final_macs,
             macs_changed,
             final_sched,
             sched_changed,
             pol_changed,
+            has_rules,
             final_pol_json,
             grp_id,
             grp_name,
         ) = {
-            let Some(grp) = groups[pos].as_object_mut() else {
+            let groups_lock = state_file_lock(&groups_path);
+            let _groups_guard = groups_lock.lock().await;
+            let (seq, mut groups) = self.load_seq_doc_fresh("groups.json", "groups");
+            let Some(pos) = groups
+                .iter()
+                .position(|g| id_key_from_value(g.get("id")).as_deref() == Some(target_id.as_str()))
+            else {
                 return err_msg("no such group");
             };
 
-            if let Some(name_v) = params.get("name").filter(|v| !v.is_null()) {
-                let nm = match name_v {
-                    Value::String(s) => s.trim().to_string(),
-                    other => other.to_string().trim().to_string(),
+            let prev_auto_enroll = groups[pos]
+                .get("auto_enroll_unknown")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let enabling_auto_enroll =
+                !prev_auto_enroll && extra_patch.auto_enroll_unknown == Some(true);
+
+            let res = {
+                let Some(grp) = groups[pos].as_object_mut() else {
+                    return err_msg("no such group");
                 };
-                if !nm.is_empty() {
-                    grp.insert("name".to_string(), Value::String(nm));
+
+                if let Some(name_v) = params.get("name").filter(|v| !v.is_null()) {
+                    let nm = match name_v {
+                        Value::String(s) => s.trim().to_string(),
+                        other => other.to_string().trim().to_string(),
+                    };
+                    if !nm.is_empty() {
+                        grp.insert("name".to_string(), Value::String(nm));
+                    }
                 }
-            }
 
-            let old_macs = split_macs_value(grp.get("macs"));
-            let (final_macs, macs_changed) =
-                if let Some(m_raw) = params.get("macs").filter(|v| !v.is_null()) {
-                    let nm = split_macs_value(Some(m_raw));
-                    let ch = old_macs != nm;
-                    (nm, ch)
-                } else {
-                    (old_macs, false)
-                };
-            grp.insert("macs".to_string(), json!(final_macs));
+                let old_macs = split_macs_value(grp.get("macs"));
+                let (final_macs, macs_changed) =
+                    if let Some(m_raw) = params.get("macs").filter(|v| !v.is_null()) {
+                        let nm = split_macs_value(Some(m_raw));
+                        let ch = old_macs != nm;
+                        (nm, ch)
+                    } else {
+                        (old_macs, false)
+                    };
+                grp.insert("macs".to_string(), json!(final_macs));
 
-            // Prune auto_enrolled_macs if any MAC was removed from `macs`.
-            let mac_set: HashSet<&str> = final_macs.iter().map(String::as_str).collect();
-            let pruned_auto: Vec<String> = split_macs_value(grp.get("auto_enrolled_macs"))
-                .into_iter()
-                .filter(|m| mac_set.contains(m.as_str()))
-                .collect();
-            if grp.contains_key("auto_enrolled_macs") || !pruned_auto.is_empty() {
-                grp.insert("auto_enrolled_macs".to_string(), json!(pruned_auto));
-            }
-
-            let old_sched = norm_sched_ids(grp.get("schedules"));
-            let (final_sched, sched_changed) =
-                if let Some(s_raw) = params.get("schedules").filter(|v| !v.is_null()) {
-                    let ns = norm_sched_ids(Some(s_raw));
-                    let ch = old_sched != ns;
-                    (ns, ch)
-                } else {
-                    (old_sched, false)
-                };
-            grp.insert("schedules".to_string(), json!(final_sched));
-
-            let old_pol = normalize_policy(grp.get("policy"), "wan_only");
-            let (final_pol, pol_changed) = match params.get("policy") {
-                Some(v) if !v.is_null() && v.as_str() != Some("") => {
-                    let np = normalize_policy(Some(v), "wan_only");
-                    let ch = old_pol != np;
-                    (np, ch)
+                // Prune auto_enrolled_macs if any MAC was removed from `macs`.
+                let mac_set: HashSet<&str> = final_macs.iter().map(String::as_str).collect();
+                let pruned_auto: Vec<String> = split_macs_value(grp.get("auto_enrolled_macs"))
+                    .into_iter()
+                    .filter(|m| mac_set.contains(m.as_str()))
+                    .collect();
+                if grp.contains_key("auto_enrolled_macs") || !pruned_auto.is_empty() {
+                    grp.insert("auto_enrolled_macs".to_string(), json!(pruned_auto));
                 }
-                _ => (old_pol, false),
+
+                let old_sched = norm_sched_ids(grp.get("schedules"));
+                let (final_sched, sched_changed) =
+                    if let Some(s_raw) = params.get("schedules").filter(|v| !v.is_null()) {
+                        let ns = norm_sched_ids(Some(s_raw));
+                        let ch = old_sched != ns;
+                        (ns, ch)
+                    } else {
+                        (old_sched, false)
+                    };
+                grp.insert("schedules".to_string(), json!(final_sched));
+
+                let old_pol = normalize_policy(grp.get("policy"), "wan_only");
+                let (final_pol, pol_changed) = match params.get("policy") {
+                    Some(v) if !v.is_null() && v.as_str() != Some("") => {
+                        let np = normalize_policy(Some(v), "wan_only");
+                        let ch = np != old_pol;
+                        (np, ch)
+                    }
+                    _ => (old_pol, false),
+                };
+                let final_pol_json = final_pol.to_json();
+                grp.insert("policy".to_string(), final_pol_json.clone());
+
+                // Apply only keys explicitly provided in `extra`; preserve all other extended fields!
+                apply_group_extra_patch(grp, &extra_patch);
+
+                let has_rules = !parse_group_rules_lenient(grp.get("rules")).is_empty();
+                let grp_id = grp.get("id").cloned().unwrap_or_else(|| json!(target_id));
+                let grp_name = grp
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                (
+                    final_macs,
+                    macs_changed,
+                    final_sched,
+                    sched_changed,
+                    pol_changed,
+                    has_rules,
+                    final_pol_json,
+                    grp_id,
+                    grp_name,
+                )
             };
-            let final_pol_json = final_pol.to_json();
-            grp.insert("policy".to_string(), final_pol_json.clone());
 
-            // Apply only keys explicitly provided in `extra`; preserve all other extended fields!
-            apply_group_extra_patch(grp, &extra_patch);
-
-            let grp_id = grp.get("id").cloned().unwrap_or_else(|| json!(target_id));
-            let grp_name = grp
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            (
-                final_macs,
-                macs_changed,
-                final_sched,
-                sched_changed,
-                pol_changed,
-                final_pol_json,
-                grp_id,
-                grp_name,
-            )
-        };
-
-        // Baseline safeguard: transitioning auto_enroll_unknown from false -> true snapshots
-        // all currently known MACs so existing devices are never retroactively enrolled.
-        if enabling_auto_enroll {
-            let baseline = self.snapshot_known_macs_for_baseline(&groups);
-            if let Some(grp) = groups[pos].as_object_mut() {
-                grp.insert("auto_enroll_baseline".to_string(), json!(baseline));
+            // Baseline safeguard: transitioning auto_enroll_unknown from false -> true snapshots
+            // all currently known MACs so existing devices are never retroactively enrolled.
+            if enabling_auto_enroll {
+                let baseline = self.snapshot_known_macs_for_baseline(&groups);
+                if let Some(grp) = groups[pos].as_object_mut() {
+                    grp.insert("auto_enroll_baseline".to_string(), json!(baseline));
+                }
             }
-        }
 
-        if let Err(e) = self.save_seq_doc("groups.json", "groups", seq, groups) {
-            return err_msg(&format!("cannot write groups: {e}"));
-        }
+            if let Err(e) = self.save_seq_doc("groups.json", "groups", seq, groups) {
+                return err_msg(&format!("cannot write groups: {e}"));
+            }
+            res
+        };
 
         // Propagate policy updates to active curfew blocks for members of this group.
         if pol_changed && !final_macs.is_empty() {
             let blocked_path = self.state_path("blocked.json");
+            let blocked_lock = state_file_lock(&blocked_path);
+            let _blocked_guard = blocked_lock.lock().await;
             let mut state = read_json_object_fresh(&blocked_path);
             let mut curfew_sync = false;
             for mac in &final_macs {
@@ -4019,7 +4043,11 @@ impl ZoraDispatcher {
             }
         }
 
-        if sched_changed || extra_patch.policy_ids.is_some() || ((macs_changed || pol_changed) && !final_sched.is_empty()) {
+        if sched_changed
+            || extra_patch.policy_ids.is_some()
+            || has_rules
+            || ((macs_changed || pol_changed) && !final_sched.is_empty())
+        {
             let _ = self.schedeval_at(now_unix_secs() as i64).await;
         }
         if let Err(e) = self.reconcile_zora_block().await {
@@ -4222,107 +4250,116 @@ impl ZoraDispatcher {
         let trusted: HashSet<String> = self.load_whitelist_macs_fresh().into_iter().collect();
         let proxies = self.load_trusted_proxies_fresh();
         let blocked_path = self.state_path("blocked.json");
-        let mut state = read_json_object_fresh(&blocked_path);
-        let inv = self.load_mac_ip_inventory(Some(&state));
+        let (audited, kept_perm) = {
+            let blocked_lock = state_file_lock(&blocked_path);
+            let _blocked_guard = blocked_lock.lock().await;
+            let mut state = read_json_object_fresh(&blocked_path);
+            let inv = self.load_mac_ip_inventory(Some(&state));
 
-        let grp_macs = split_macs_value(grp.get("macs"));
-        let mut targets: Vec<(String, Option<String>, Option<String>)> = Vec::new();
-        let mut skipped_proxy = 0usize;
-        for mac in grp_macs {
-            if trusted.contains(&mac) {
-                continue;
+            let grp_macs = split_macs_value(grp.get("macs"));
+            let mut targets: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+            let mut skipped_proxy = 0usize;
+            for mac in grp_macs {
+                if trusted.contains(&mac) {
+                    continue;
+                }
+                if inv.is_trusted_proxy_mac(&mac, &[], &proxies) {
+                    skipped_proxy += 1;
+                    continue;
+                }
+                let lease = inv.leases.get(&mac);
+                let stat = inv.statics.get(&mac);
+                let dev = inv.dev_by_mac.get(&mac);
+                let arp_ip = inv.arp.get(&mac);
+                let ip = lease
+                    .and_then(|(ip, _)| non_empty_str(ip))
+                    .or_else(|| stat.and_then(|(ip, _)| non_empty_str(ip)))
+                    .or_else(|| dev.and_then(|d| non_empty_str(&d.ip)))
+                    .or_else(|| arp_ip.and_then(|ip| non_empty_str(ip)))
+                    .map(str::to_string);
+                let host = stat
+                    .and_then(|(_, h)| non_empty_str(h))
+                    .or_else(|| lease.and_then(|(_, h)| non_empty_str(h)))
+                    .or_else(|| dev.and_then(|d| non_empty_str(&d.host)))
+                    .map(str::to_string);
+                targets.push((mac, ip, host));
             }
-            if inv.is_trusted_proxy_mac(&mac, &[], &proxies) {
-                skipped_proxy += 1;
-                continue;
-            }
-            let lease = inv.leases.get(&mac);
-            let stat = inv.statics.get(&mac);
-            let dev = inv.dev_by_mac.get(&mac);
-            let arp_ip = inv.arp.get(&mac);
-            let ip = lease
-                .and_then(|(ip, _)| non_empty_str(ip))
-                .or_else(|| stat.and_then(|(ip, _)| non_empty_str(ip)))
-                .or_else(|| dev.and_then(|d| non_empty_str(&d.ip)))
-                .or_else(|| arp_ip.and_then(|ip| non_empty_str(ip)))
-                .map(str::to_string);
-            let host = stat
-                .and_then(|(_, h)| non_empty_str(h))
-                .or_else(|| lease.and_then(|(_, h)| non_empty_str(h)))
-                .or_else(|| dev.and_then(|d| non_empty_str(&d.host)))
-                .map(str::to_string);
-            targets.push((mac, ip, host));
-        }
 
-        if targets.is_empty() {
-            if skipped_proxy > 0 {
-                return err_msg("trusted proxy cannot be blocked");
+            if targets.is_empty() {
+                if skipped_proxy > 0 {
+                    return err_msg("trusted proxy cannot be blocked");
+                }
+                let mut resp = Map::new();
+                resp.insert("blocked".to_string(), json!(0));
+                resp.insert("minutes".to_string(), json!(mins as u64));
+                resp.insert("permanent".to_string(), Value::Bool(permanent));
+                return ok_obj(resp);
             }
-            let mut resp = Map::new();
-            resp.insert("blocked".to_string(), json!(0));
-            resp.insert("minutes".to_string(), json!(mins as u64));
-            resp.insert("permanent".to_string(), Value::Bool(permanent));
-            return ok_obj(resp);
-        }
 
-        let grp_pol = normalize_policy(grp.get("policy"), "wan_only").to_json();
-        let mut audited: Vec<(String, Option<String>, bool)> = Vec::new();
-        let mut kept_perm = 0usize;
+            let grp_pol = normalize_policy(grp.get("policy"), "wan_only").to_json();
+            let mut audited: Vec<(String, Option<String>, bool)> = Vec::new();
+            let mut kept_perm = 0usize;
 
-        for (mac, cand_ip, cand_host) in targets {
-            let prev = state.get(&mac).cloned();
-            let prev_ip = prev
-                .as_ref()
-                .and_then(|p| p.get("ip"))
-                .and_then(Value::as_str)
-                .and_then(non_empty_str)
-                .map(str::to_string);
-            if inv.is_trusted_proxy_mac(&mac, &[cand_ip.as_deref(), prev_ip.as_deref()], &proxies) {
-                continue;
-            }
-            let ip = cand_ip.or(prev_ip);
-            let prev_is_perm_manual = prev.as_ref().is_some_and(|p| {
-                p.get("source").and_then(Value::as_str) == Some("manual")
-                    && val_u64_opt(p.get("expires")).is_none()
-            });
-            if prev_is_perm_manual && exp.is_some() {
-                kept_perm += 1;
-                continue;
-            }
-            let host = prev
-                .as_ref()
-                .and_then(|p| p.get("host"))
-                .and_then(Value::as_str)
-                .and_then(non_empty_str)
-                .map(str::to_string)
-                .or(cand_host);
-            let since = prev
-                .as_ref()
-                .and_then(|p| val_u64_opt(p.get("since")))
-                .unwrap_or(now);
+            for (mac, cand_ip, cand_host) in targets {
+                let prev = state.get(&mac).cloned();
+                let prev_ip = prev
+                    .as_ref()
+                    .and_then(|p| p.get("ip"))
+                    .and_then(Value::as_str)
+                    .and_then(non_empty_str)
+                    .map(str::to_string);
+                if inv.is_trusted_proxy_mac(&mac, &[cand_ip.as_deref(), prev_ip.as_deref()], &proxies) {
+                    continue;
+                }
+                let ip = cand_ip.or(prev_ip);
+                let prev_is_perm_manual = prev.as_ref().is_some_and(|p| {
+                    p.get("source").and_then(Value::as_str) == Some("manual")
+                        && val_u64_opt(p.get("expires")).is_none()
+                });
+                // Never overwrite an existing permanent manual ban regardless of curfew duration.
+                if prev_is_perm_manual {
+                    kept_perm += 1;
+                    continue;
+                }
+                let host = prev
+                    .as_ref()
+                    .and_then(|p| p.get("host"))
+                    .and_then(Value::as_str)
+                    .and_then(non_empty_str)
+                    .map(str::to_string)
+                    .or(cand_host);
+                let since = prev
+                    .as_ref()
+                    .and_then(|p| val_u64_opt(p.get("since")))
+                    .unwrap_or(now);
 
-            let mut entry = Map::new();
-            entry.insert("source".to_string(), Value::String("curfew".to_string()));
-            entry.insert("since".to_string(), json!(since));
-            if let Some(e) = exp {
-                entry.insert("expires".to_string(), json!(e));
+                let mut entry = Map::new();
+                entry.insert("source".to_string(), Value::String("curfew".to_string()));
+                entry.insert("since".to_string(), json!(since));
+                if let Some(e) = exp {
+                    entry.insert("expires".to_string(), json!(e));
+                }
+                if let Some(h) = host {
+                    entry.insert("host".to_string(), Value::String(h));
+                }
+                if let Some(ref addr) = ip {
+                    entry.insert("ip".to_string(), Value::String(addr.clone()));
+                }
+                entry.insert("policy".to_string(), grp_pol.clone());
+                state.insert(mac.clone(), Value::Object(entry));
+                audited.push((mac, ip, exp.is_some()));
             }
-            if let Some(h) = host {
-                entry.insert("host".to_string(), Value::String(h));
+
+            if !audited.is_empty() {
+                if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
+                    return err_msg(&format!("cannot write state: {e}"));
+                }
+                self.invalidate_path(&blocked_path);
             }
-            if let Some(ref addr) = ip {
-                entry.insert("ip".to_string(), Value::String(addr.clone()));
-            }
-            entry.insert("policy".to_string(), grp_pol.clone());
-            state.insert(mac.clone(), Value::Object(entry));
-            audited.push((mac, ip, exp.is_some()));
-        }
+            (audited, kept_perm)
+        };
 
         if !audited.is_empty() {
-            if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
-                return err_msg(&format!("cannot write state: {e}"));
-            }
-            self.invalidate_path(&blocked_path);
             for (mac, ip, temp) in &audited {
                 let note = if *temp {
                     "curfew (temporary)"
@@ -4371,27 +4408,30 @@ impl ZoraDispatcher {
         }
         let mins = mins_i64 as u64;
 
-        let (seq, mut groups) = self.load_seq_doc_fresh("groups.json", "groups");
-        let Some(pos) = groups
-            .iter()
-            .position(|g| id_key_from_value(g.get("id")).as_deref() == Some(target_id.as_str()))
-        else {
-            return err_msg("no such group");
-        };
-
-        let grp_id = groups[pos]
-            .get("id")
-            .cloned()
-            .unwrap_or_else(|| json!(target_id));
-        let grp_macs = split_macs_value(groups[pos].get("macs"));
-
+        let groups_path = self.state_path("groups.json");
         if mins == 0 {
-            if let Some(obj) = groups[pos].as_object_mut() {
-                obj.insert("curfew_snooze_until".to_string(), json!(0));
-            }
-            if let Err(e) = self.save_seq_doc("groups.json", "groups", seq, groups) {
-                return err_msg(&format!("cannot write groups: {e}"));
-            }
+            let grp_id = {
+                let groups_lock = state_file_lock(&groups_path);
+                let _groups_guard = groups_lock.lock().await;
+                let (seq, mut groups) = self.load_seq_doc_fresh("groups.json", "groups");
+                let Some(pos) = groups
+                    .iter()
+                    .position(|g| id_key_from_value(g.get("id")).as_deref() == Some(target_id.as_str()))
+                else {
+                    return err_msg("no such group");
+                };
+                let grp_id = groups[pos]
+                    .get("id")
+                    .cloned()
+                    .unwrap_or_else(|| json!(target_id));
+                if let Some(obj) = groups[pos].as_object_mut() {
+                    obj.insert("curfew_snooze_until".to_string(), json!(0));
+                }
+                if let Err(e) = self.save_seq_doc("groups.json", "groups", seq, groups) {
+                    return err_msg(&format!("cannot write groups: {e}"));
+                }
+                grp_id
+            };
             let _ = self.schedeval_at(now as i64).await;
             if let Err(e) = self.reconcile_zora_block_at(now as i64).await {
                 return err_msg(&format!("cannot reconcile rules: {e}"));
@@ -4414,69 +4454,113 @@ impl ZoraDispatcher {
         }
 
         let until = now.saturating_add(mins.saturating_mul(60));
-        if let Some(obj) = groups[pos].as_object_mut() {
-            obj.insert("curfew_snooze_until".to_string(), json!(until));
-        }
+        let (grp_id, grp_macs, held_by_other) = {
+            let groups_lock = state_file_lock(&groups_path);
+            let _groups_guard = groups_lock.lock().await;
+            let (seq, mut groups) = self.load_seq_doc_fresh("groups.json", "groups");
+            let Some(pos) = groups
+                .iter()
+                .position(|g| id_key_from_value(g.get("id")).as_deref() == Some(target_id.as_str()))
+            else {
+                return err_msg("no such group");
+            };
 
-        // Identify MACs still held by another non-snoozed active group or direct MAC schedule
-        // so snoozing this group NEVER lifts a block required by another active rule.
-        let (_, sched_rules) = self.load_seq_doc_fresh("schedule.json", "rules");
-        let mut held_by_other: HashSet<String> = HashSet::new();
-        for (idx, other_grp) in groups.iter().enumerate() {
-            if idx == pos {
-                continue;
+            let grp_id = groups[pos]
+                .get("id")
+                .cloned()
+                .unwrap_or_else(|| json!(target_id));
+            let grp_macs = split_macs_value(groups[pos].get("macs"));
+
+            if let Some(obj) = groups[pos].as_object_mut() {
+                obj.insert("curfew_snooze_until".to_string(), json!(until));
             }
-            if self.group_schedule_active_now(other_grp, &sched_rules, now as i64) {
-                for m in split_macs_value(other_grp.get("macs")) {
-                    held_by_other.insert(m);
+
+            // Identify MACs still held by another non-snoozed group with an active blocking rule
+            // (when: "always", active "timed", active "schedule", or policy_ids with block == true)
+            // or a direct active blocking MAC schedule so snoozing NEVER lifts another group's block.
+            let (_, sched_rules) = self.load_seq_doc_fresh("schedule.json", "rules");
+            let pol_map = self.load_curfew_policies_map();
+            let mut held_by_other: HashSet<String> = HashSet::new();
+            for (idx, other_grp) in groups.iter().enumerate() {
+                if idx == pos {
+                    continue;
+                }
+                let (pols, acts) = self.group_active_policies_and_actions(
+                    other_grp,
+                    &sched_rules,
+                    &pol_map,
+                    now as i64,
+                );
+                if pols.iter().any(|p| p.block) || acts.iter().any(|a| a.block) {
+                    for m in split_macs_value(other_grp.get("macs")) {
+                        held_by_other.insert(m);
+                    }
                 }
             }
-        }
-        for r in &sched_rules {
-            if sched_rule_active(r, now as i64) {
-                if let Some(mac) = r.get("mac").and_then(Value::as_str).and_then(normalize_mac) {
-                    held_by_other.insert(mac);
+            for r in &sched_rules {
+                if !sched_rule_active(r, now as i64) {
+                    continue;
+                }
+                let rpids = parse_id_list_opt(r.get("policy_ids")).unwrap_or_default();
+                let blocks = if !rpids.is_empty() {
+                    rpids
+                        .iter()
+                        .any(|pid| pol_map.get(pid).is_some_and(|p| p.block))
+                } else {
+                    parse_schedule_actions_lenient(r.get("actions")).block
+                };
+                if blocks {
+                    if let Some(mac) = r.get("mac").and_then(Value::as_str).and_then(normalize_mac)
+                    {
+                        held_by_other.insert(mac);
+                    }
                 }
             }
-        }
 
-        if let Err(e) = self.save_seq_doc("groups.json", "groups", seq, groups) {
-            return err_msg(&format!("cannot write groups: {e}"));
-        }
+            if let Err(e) = self.save_seq_doc("groups.json", "groups", seq, groups) {
+                return err_msg(&format!("cannot write groups: {e}"));
+            }
+            (grp_id, grp_macs, held_by_other)
+        };
 
         let blocked_path = self.state_path("blocked.json");
-        let mut state = read_json_object_fresh(&blocked_path);
-        let mut released = 0usize;
-        for mac in &grp_macs {
-            if held_by_other.contains(mac) {
-                continue;
-            }
-            let src = state
-                .get(mac)
-                .and_then(|e| e.get("source"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if src == "curfew" || src == "schedule" {
-                let old_ip = state
+        let released = {
+            let blocked_lock = state_file_lock(&blocked_path);
+            let _blocked_guard = blocked_lock.lock().await;
+            let mut state = read_json_object_fresh(&blocked_path);
+            let mut released = 0usize;
+            for mac in &grp_macs {
+                if held_by_other.contains(mac) {
+                    continue;
+                }
+                let src = state
                     .get(mac)
-                    .and_then(|e| e.get("ip"))
+                    .and_then(|e| e.get("source"))
                     .and_then(Value::as_str)
-                    .map(str::to_string);
-                state.remove(mac);
-                self.temp_ban_mono_until
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&format!("mac:{mac}"));
-                self.audit_block("unblock", mac, old_ip.as_deref(), "curfew snooze");
-                released += 1;
+                    .unwrap_or("");
+                if src == "curfew" || src == "schedule" {
+                    let old_ip = state
+                        .get(mac)
+                        .and_then(|e| e.get("ip"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    state.remove(mac);
+                    self.temp_ban_mono_until
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&format!("mac:{mac}"));
+                    self.audit_block("unblock", mac, old_ip.as_deref(), "curfew snooze");
+                    released += 1;
+                }
             }
-        }
-        if released > 0 {
-            if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
-                return err_msg(&format!("cannot write state: {e}"));
+            if released > 0 {
+                if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
+                    return err_msg(&format!("cannot write state: {e}"));
+                }
+                self.invalidate_path(&blocked_path);
             }
-            self.invalidate_path(&blocked_path);
-        }
+            released
+        };
 
         if let Err(e) = self.reconcile_zora_block_at(now as i64).await {
             return err_msg(&format!("cannot reconcile rules: {e}"));
@@ -4531,36 +4615,87 @@ impl ZoraDispatcher {
         let evidence = non_empty_str(&ev_raw).map(str::to_string);
 
         let ip_path = self.state_path("blocked_ips.json");
-        let mut ips = read_json_object_fresh(&ip_path);
+        let updated_existing: Option<Option<u64>> = {
+            let ip_lock = state_file_lock(&ip_path);
+            let _ip_guard = ip_lock.lock().await;
+            let mut ips = read_json_object_fresh(&ip_path);
 
-        if let Some(prev) = ips.get_mut(&norm) {
-            let prev_exp = val_u64_opt(prev.get("expires"));
-            if prev_exp.is_none() {
-                let mut resp = Map::new();
-                resp.insert("ip".to_string(), Value::String(norm));
-                resp.insert("expires".to_string(), Value::Null);
-                resp.insert("duplicate".to_string(), Value::Bool(true));
-                return ok_obj(resp);
-            }
-            let final_exp = match (prev_exp, exp) {
-                (Some(pe), Some(ne)) => Some(pe.max(ne)),
-                (_, None) => None,
-                (None, _) => None,
-            };
-            if let Some(obj) = prev.as_object_mut() {
-                match final_exp {
-                    Some(fe) => {
-                        obj.insert("expires".to_string(), json!(fe));
-                    }
-                    None => {
-                        obj.remove("expires");
+            if let Some(prev) = ips.get_mut(&norm) {
+                let prev_exp = val_u64_opt(prev.get("expires"));
+                if prev_exp.is_none() {
+                    let mut resp = Map::new();
+                    resp.insert("ip".to_string(), Value::String(norm));
+                    resp.insert("expires".to_string(), Value::Null);
+                    resp.insert("duplicate".to_string(), Value::Bool(true));
+                    return ok_obj(resp);
+                }
+                let final_exp = match (prev_exp, exp) {
+                    (Some(pe), Some(ne)) => Some(pe.max(ne)),
+                    (_, None) => None,
+                    (None, _) => None,
+                };
+                if let Some(obj) = prev.as_object_mut() {
+                    match final_exp {
+                        Some(fe) => {
+                            obj.insert("expires".to_string(), json!(fe));
+                        }
+                        None => {
+                            obj.remove("expires");
+                        }
                     }
                 }
+                if let Err(e) = write_json_atomic(&ip_path, &Value::Object(ips), 0o600) {
+                    return err_msg(&format!("cannot write state: {e}"));
+                }
+                {
+                    let mut mono = self
+                        .temp_ban_mono_until
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    match final_exp.filter(|&fe| fe > now) {
+                        Some(fe) => {
+                            mono.insert(format!("ip:{norm}"), self.mono_secs().saturating_add(fe - now));
+                        }
+                        None => {
+                            mono.remove(&format!("ip:{norm}"));
+                        }
+                    }
+                }
+                self.invalidate_path(&ip_path);
+                Some(final_exp)
+            } else {
+                let mut entry = Map::new();
+                entry.insert("since".to_string(), json!(now));
+                entry.insert("source".to_string(), Value::String(source.clone()));
+                if let Some(n) = note {
+                    entry.insert("note".to_string(), Value::String(n));
+                }
+                if let Some(ev) = evidence {
+                    entry.insert("evidence".to_string(), Value::String(ev));
+                }
+                if let Some(e) = exp {
+                    entry.insert("expires".to_string(), json!(e));
+                }
+                ips.insert(norm.clone(), Value::Object(entry));
+
+                if let Some(e) = exp.filter(|&e| e > now) {
+                    self.temp_ban_mono_until
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(format!("ip:{norm}"), self.mono_secs().saturating_add(e - now));
+                }
+                if let Err(e) = write_json_atomic(&ip_path, &Value::Object(ips), 0o600) {
+                    return err_msg(&format!("cannot write state: {e}"));
+                }
+                self.invalidate_path(&ip_path);
+                None
             }
-            if let Err(e) = write_json_atomic(&ip_path, &Value::Object(ips), 0o600) {
-                return err_msg(&format!("cannot write state: {e}"));
+        };
+
+        if let Some(final_exp) = updated_existing {
+            if let Err(e) = self.reconcile_zora_block().await {
+                return err_msg(&format!("cannot reconcile rules: {e}"));
             }
-            self.invalidate_path(&ip_path);
             let mut resp = Map::new();
             resp.insert("ip".to_string(), Value::String(norm));
             resp.insert(
@@ -4570,31 +4705,6 @@ impl ZoraDispatcher {
             resp.insert("updated".to_string(), Value::Bool(true));
             return ok_obj(resp);
         }
-
-        let mut entry = Map::new();
-        entry.insert("since".to_string(), json!(now));
-        entry.insert("source".to_string(), Value::String(source.clone()));
-        if let Some(n) = note {
-            entry.insert("note".to_string(), Value::String(n));
-        }
-        if let Some(ev) = evidence {
-            entry.insert("evidence".to_string(), Value::String(ev));
-        }
-        if let Some(e) = exp {
-            entry.insert("expires".to_string(), json!(e));
-        }
-        ips.insert(norm.clone(), Value::Object(entry));
-
-        if let Some(e) = exp.filter(|&e| e > now) {
-            self.temp_ban_mono_until
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(format!("ip:{norm}"), self.mono_secs().saturating_add(e - now));
-        }
-        if let Err(e) = write_json_atomic(&ip_path, &Value::Object(ips), 0o600) {
-            return err_msg(&format!("cannot write state: {e}"));
-        }
-        self.invalidate_path(&ip_path);
 
         self.audit_block("ipadd", "-", Some(&norm), &source);
         append_evlog(
@@ -4629,19 +4739,23 @@ impl ZoraDispatcher {
         };
 
         let ip_path = self.state_path("blocked_ips.json");
-        let mut ips = read_json_object_fresh(&ip_path);
-        if ips.remove(&norm).is_none() {
-            return err_msg("not blocked");
-        }
+        {
+            let ip_lock = state_file_lock(&ip_path);
+            let _ip_guard = ip_lock.lock().await;
+            let mut ips = read_json_object_fresh(&ip_path);
+            if ips.remove(&norm).is_none() {
+                return err_msg("not blocked");
+            }
 
-        if let Err(e) = write_json_atomic(&ip_path, &Value::Object(ips), 0o600) {
-            return err_msg(&format!("cannot write state: {e}"));
+            if let Err(e) = write_json_atomic(&ip_path, &Value::Object(ips), 0o600) {
+                return err_msg(&format!("cannot write state: {e}"));
+            }
+            self.temp_ban_mono_until
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&format!("ip:{norm}"));
+            self.invalidate_path(&ip_path);
         }
-        self.temp_ban_mono_until
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&format!("ip:{norm}"));
-        self.invalidate_path(&ip_path);
 
         // Clear matching auto-ban scan history for this IP (1:1 v3 parity).
         let scan_path = self.state_path("scan.json");
@@ -5146,175 +5260,227 @@ impl ZoraDispatcher {
 
     async fn schedeval_at(&self, now_ts: i64) -> Value {
         let (_, rules) = self.load_seq_doc_fresh("schedule.json", "rules");
-        let (gseq, mut groups) = self.load_seq_doc_fresh("groups.json", "groups");
         let pol_map = self.load_curfew_policies_map();
 
         let mut active_actions_by_id: HashMap<String, crate::schedule::ScheduleActions> =
             HashMap::new();
+        let mut active_pol_by_id: HashMap<String, BlockPolicy> = HashMap::new();
+        let mut sched_has_block_effects: HashSet<String> = HashSet::new();
         for r in &rules {
             let Some(obj) = r.as_object() else {
                 continue;
             };
+            let Some(id_k) = id_key_from_value(obj.get("id")) else {
+                continue;
+            };
+            let rpids = parse_id_list_opt(r.get("policy_ids")).unwrap_or_default();
+            if !rpids.is_empty() {
+                if rpids
+                    .iter()
+                    .any(|pid| pol_map.get(pid).is_some_and(|p| p.lan_isolate || !p.ports.is_empty()))
+                {
+                    sched_has_block_effects.insert(id_k.clone());
+                }
+            } else if parse_schedule_actions_lenient(r.get("actions")).lan_isolate {
+                sched_has_block_effects.insert(id_k.clone());
+            }
+
             if sched_rule_active(r, now_ts) {
-                if let Some(id_k) = id_key_from_value(obj.get("id")) {
-                    let rpids = parse_id_list_opt(r.get("policy_ids")).unwrap_or_default();
-                    let act = if !rpids.is_empty() {
-                        let mut merged = crate::schedule::ScheduleActions {
-                            block: false,
-                            block_scope: None,
-                            soft_limit_down: 0.0,
-                            soft_limit_up: 0.0,
-                            soft_limit_ct: 0,
-                            blocked_apps: Vec::new(),
-                            blocked_app_groups: Vec::new(),
-                            lan_isolate: false,
-                        };
-                        let rank = |s: &str| match s {
-                            "full_isolate" => 3u8,
-                            "infra_only" => 2u8,
-                            _ => 1u8,
-                        };
-                        for pid in rpids {
-                            if let Some(p) = pol_map.get(&pid) {
-                                if p.block {
-                                    merged.block = true;
-                                    if merged
-                                        .block_scope
-                                        .is_none_or(|cur| rank(p.block_scope) > rank(cur))
-                                    {
-                                        merged.block_scope = Some(p.block_scope);
-                                    }
-                                }
+                let act = if !rpids.is_empty() {
+                    let mut merged = crate::schedule::ScheduleActions {
+                        block: false,
+                        block_scope: None,
+                        soft_limit_down: 0.0,
+                        soft_limit_up: 0.0,
+                        soft_limit_ct: 0,
+                        blocked_apps: Vec::new(),
+                        blocked_app_groups: Vec::new(),
+                        lan_isolate: false,
+                    };
+                    let mut merged_pol: Option<BlockPolicy> = None;
+                    for pid in rpids {
+                        if let Some(p) = pol_map.get(&pid) {
+                            if p.lan_isolate {
+                                merged.lan_isolate = true;
+                            }
+                            if p.block {
+                                merged.block = true;
+                                let bp = BlockPolicy {
+                                    scope: p.block_scope,
+                                    action: p.block_action,
+                                    allow_dhcp: p.allow_dhcp,
+                                    allow_dns: p.allow_dns,
+                                    allow_ping: p.allow_ping,
+                                    allow_lan_fwd: p.allow_lan_fwd,
+                                    allow_local_ports: p.allow_local_ports.clone(),
+                                };
+                                merged_pol = Some(match merged_pol {
+                                    Some(cur) => merge_policy(&cur, &bp),
+                                    None => bp,
+                                });
                             }
                         }
-                        merged
-                    } else {
-                        parse_schedule_actions_lenient(r.get("actions"))
-                    };
-                    active_actions_by_id.insert(id_k, act);
-                }
+                    }
+                    if let Some(bp) = merged_pol {
+                        merged.block_scope = Some(bp.scope);
+                        active_pol_by_id.insert(id_k.clone(), bp);
+                    }
+                    merged
+                } else {
+                    parse_schedule_actions_lenient(r.get("actions"))
+                };
+                active_actions_by_id.insert(id_k, act);
             }
         }
 
         let mut want: BTreeMap<String, String> = BTreeMap::new();
         let mut want_pol: HashMap<String, BlockPolicy> = HashMap::new();
         let mut groups_dirty = false;
-        let mut has_sched_lan_iso = false;
+        let mut has_sched_block_effects = false;
 
         // 1) Group baseline policies (`policy_ids`) + active group-bound schedules with `block == true`
         //    (honoring & auto-clearing curfew_snooze_until)
-        for grp in &mut groups {
-            let Some(obj) = grp.as_object_mut() else {
-                continue;
-            };
-            if parse_group_lan_isolate_mode_lenient(obj.get("lan_isolate_mode")) == "scheduled" {
-                has_sched_lan_iso = true;
-            }
-            let snooze_until = val_u64_opt(obj.get("curfew_snooze_until")).unwrap_or(0);
-            if snooze_until > 0 {
-                if now_ts >= 0 && (now_ts as u64) < snooze_until {
-                    continue;
-                }
-                obj.insert("curfew_snooze_until".to_string(), json!(0));
-                groups_dirty = true;
-            }
-            let base_pol = normalize_policy(obj.get("policy"), "wan_only");
-            let mut grp_block_pol: Option<BlockPolicy> = None;
-            // Prune expired timed rules and evaluate unified Policy × Time `rules[]`
-            let mut grules = parse_group_rules_lenient(obj.get("rules"));
-            let rbefore = grules.len();
-            grules.retain(|r| !r.is_expired_at(now_ts));
-            if grules.len() != rbefore {
-                obj.insert(
-                    "rules".to_string(),
-                    Value::Array(grules.iter().map(GroupRule::to_json).collect()),
-                );
-                groups_dirty = true;
-            }
-            for rule in &grules {
-                if !rule.is_active_at(&rules, now_ts) {
-                    continue;
-                }
-                let Some(pol) = pol_map.get(&rule.policy_id) else {
+        let groups_path = self.state_path("groups.json");
+        {
+            let groups_lock = state_file_lock(&groups_path);
+            let _groups_guard = groups_lock.lock().await;
+            let (gseq, mut groups) = self.load_seq_doc_fresh("groups.json", "groups");
+            for grp in &mut groups {
+                let Some(obj) = grp.as_object_mut() else {
                     continue;
                 };
-                if !pol.block {
-                    continue;
+                if parse_group_lan_isolate_mode_lenient(obj.get("lan_isolate_mode")) == "scheduled" {
+                    has_sched_block_effects = true;
                 }
-                let p = BlockPolicy {
-                    scope: pol.block_scope,
-                    action: pol.block_action,
-                    allow_dhcp: pol.allow_dhcp,
-                    allow_dns: pol.allow_dns,
-                    allow_ping: pol.allow_ping,
-                    allow_lan_fwd: pol.allow_lan_fwd,
-                    allow_local_ports: pol.allow_local_ports.clone(),
-                };
-                grp_block_pol = Some(match grp_block_pol {
-                    Some(cur) => merge_policy(&cur, &p),
-                    None => p,
-                });
-            }
-            for pid in parse_id_list_opt(obj.get("policy_ids")).unwrap_or_default() {
-                let Some(pol) = pol_map.get(&pid) else {
-                    continue;
-                };
-                if !pol.block {
-                    continue;
+                if let Some(arr) = obj.get("schedules").and_then(Value::as_array) {
+                    if arr.iter().any(|sid| {
+                        id_key_from_value(Some(sid))
+                            .is_some_and(|k| sched_has_block_effects.contains(&k))
+                    }) {
+                        has_sched_block_effects = true;
+                    }
                 }
-                let p = BlockPolicy {
-                    scope: pol.block_scope,
-                    action: pol.block_action,
-                    allow_dhcp: pol.allow_dhcp,
-                    allow_dns: pol.allow_dns,
-                    allow_ping: pol.allow_ping,
-                    allow_lan_fwd: pol.allow_lan_fwd,
-                    allow_local_ports: pol.allow_local_ports.clone(),
-                };
-                grp_block_pol = Some(match grp_block_pol {
-                    Some(cur) => merge_policy(&cur, &p),
-                    None => p,
-                });
-            }
-            if let Some(arr) = obj.get("schedules").and_then(Value::as_array) {
-                for sid in arr {
-                    let Some(k) = id_key_from_value(Some(sid)) else {
-                        continue;
-                    };
-                    let Some(act) = active_actions_by_id.get(&k) else {
-                        continue;
-                    };
-                    if !act.block {
+                let mut grules = parse_group_rules_lenient(obj.get("rules"));
+                if grules.iter().any(|r| {
+                    matches!(r.when, "schedule" | "timed")
+                        && pol_map
+                            .get(&r.policy_id)
+                            .is_some_and(|p| p.lan_isolate || !p.ports.is_empty())
+                }) {
+                    has_sched_block_effects = true;
+                }
+                let snooze_until = val_u64_opt(obj.get("curfew_snooze_until")).unwrap_or(0);
+                if snooze_until > 0 {
+                    if now_ts >= 0 && (now_ts as u64) < snooze_until {
                         continue;
                     }
-                    let mut p = base_pol.clone();
-                    if let Some(ov) = act.block_scope {
-                        p.scope = ov;
+                    obj.insert("curfew_snooze_until".to_string(), json!(0));
+                    groups_dirty = true;
+                }
+                let base_pol = normalize_policy(obj.get("policy"), "wan_only");
+                let mut grp_block_pol: Option<BlockPolicy> = None;
+                // Prune expired timed rules and evaluate unified Policy × Time `rules[]`
+                let rbefore = grules.len();
+                grules.retain(|r| !r.is_expired_at(now_ts));
+                if grules.len() != rbefore {
+                    obj.insert(
+                        "rules".to_string(),
+                        Value::Array(grules.iter().map(GroupRule::to_json).collect()),
+                    );
+                    groups_dirty = true;
+                }
+                for rule in &grules {
+                    if !rule.is_active_at(&rules, now_ts) {
+                        continue;
                     }
+                    let Some(pol) = pol_map.get(&rule.policy_id) else {
+                        continue;
+                    };
+                    if !pol.block {
+                        continue;
+                    }
+                    let p = BlockPolicy {
+                        scope: pol.block_scope,
+                        action: pol.block_action,
+                        allow_dhcp: pol.allow_dhcp,
+                        allow_dns: pol.allow_dns,
+                        allow_ping: pol.allow_ping,
+                        allow_lan_fwd: pol.allow_lan_fwd,
+                        allow_local_ports: pol.allow_local_ports.clone(),
+                    };
                     grp_block_pol = Some(match grp_block_pol {
                         Some(cur) => merge_policy(&cur, &p),
                         None => p,
                     });
                 }
+                for pid in parse_id_list_opt(obj.get("policy_ids")).unwrap_or_default() {
+                    let Some(pol) = pol_map.get(&pid) else {
+                        continue;
+                    };
+                    if !pol.block {
+                        continue;
+                    }
+                    let p = BlockPolicy {
+                        scope: pol.block_scope,
+                        action: pol.block_action,
+                        allow_dhcp: pol.allow_dhcp,
+                        allow_dns: pol.allow_dns,
+                        allow_ping: pol.allow_ping,
+                        allow_lan_fwd: pol.allow_lan_fwd,
+                        allow_local_ports: pol.allow_local_ports.clone(),
+                    };
+                    grp_block_pol = Some(match grp_block_pol {
+                        Some(cur) => merge_policy(&cur, &p),
+                        None => p,
+                    });
+                }
+                if let Some(arr) = obj.get("schedules").and_then(Value::as_array) {
+                    for sid in arr {
+                        let Some(k) = id_key_from_value(Some(sid)) else {
+                            continue;
+                        };
+                        if let Some(full_pol) = active_pol_by_id.get(&k) {
+                            grp_block_pol = Some(match grp_block_pol {
+                                Some(cur) => merge_policy(&cur, full_pol),
+                                None => full_pol.clone(),
+                            });
+                            continue;
+                        }
+                        let Some(act) = active_actions_by_id.get(&k) else {
+                            continue;
+                        };
+                        if !act.block {
+                            continue;
+                        }
+                        let mut p = base_pol.clone();
+                        if let Some(ov) = act.block_scope {
+                            p.scope = ov;
+                        }
+                        grp_block_pol = Some(match grp_block_pol {
+                            Some(cur) => merge_policy(&cur, &p),
+                            None => p,
+                        });
+                    }
+                }
+                let Some(gpol) = grp_block_pol else {
+                    continue;
+                };
+                let glabel = obj
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                for mac in split_macs_value(obj.get("macs")) {
+                    want.entry(mac.clone()).or_insert_with(|| glabel.clone());
+                    want_pol
+                        .entry(mac)
+                        .and_modify(|cur| *cur = merge_policy(cur, &gpol))
+                        .or_insert_with(|| gpol.clone());
+                }
             }
-            let Some(gpol) = grp_block_pol else {
-                continue;
-            };
-            let glabel = obj
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            for mac in split_macs_value(obj.get("macs")) {
-                want.entry(mac.clone()).or_insert_with(|| glabel.clone());
-                want_pol
-                    .entry(mac)
-                    .and_modify(|cur| *cur = merge_policy(cur, &gpol))
-                    .or_insert_with(|| gpol.clone());
+            if groups_dirty {
+                let _ = self.save_seq_doc("groups.json", "groups", gseq, groups);
             }
-        }
-        if groups_dirty {
-            let _ = self.save_seq_doc("groups.json", "groups", gseq, groups);
         }
 
         // 2) Active direct per-MAC schedules
@@ -5339,10 +5505,15 @@ impl ZoraDispatcher {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            let mut rpol = normalize_policy(obj.get("policy"), "wan_only");
-            if let Some(ov) = act.block_scope {
-                rpol.scope = ov;
-            }
+            let rpol = if let Some(full_pol) = active_pol_by_id.get(&id_k) {
+                full_pol.clone()
+            } else {
+                let mut p = normalize_policy(obj.get("policy"), "wan_only");
+                if let Some(ov) = act.block_scope {
+                    p.scope = ov;
+                }
+                p
+            };
             want.entry(mac.clone()).or_insert(rlabel);
             want_pol
                 .entry(mac)
@@ -5353,105 +5524,110 @@ impl ZoraDispatcher {
         let trusted: HashSet<String> = self.load_whitelist_macs_fresh().into_iter().collect();
         let proxies = self.load_trusted_proxies_fresh();
         let blocked_path = self.state_path("blocked.json");
-        let mut state = read_json_object_fresh(&blocked_path);
-        let mut changed = false;
+        let (changed, blocked_n) = {
+            let blocked_lock = state_file_lock(&blocked_path);
+            let _blocked_guard = blocked_lock.lock().await;
+            let mut state = read_json_object_fresh(&blocked_path);
+            let mut changed = false;
 
-        let inv = if !want.is_empty() {
-            Some(self.load_mac_ip_inventory(Some(&state)))
-        } else {
-            None
-        };
+            let inv = if !want.is_empty() {
+                Some(self.load_mac_ip_inventory(Some(&state)))
+            } else {
+                None
+            };
 
-        for (mac, label) in &want {
-            if let Some(ref inventory) = inv {
-                if inventory.is_trusted_proxy_mac(mac, &[], &proxies) {
-                    if state
-                        .get(mac)
-                        .and_then(|e| e.get("source"))
-                        .and_then(Value::as_str)
-                        == Some("schedule")
-                    {
-                        state.remove(mac);
-                        changed = true;
+            for (mac, label) in &want {
+                if let Some(ref inventory) = inv {
+                    if inventory.is_trusted_proxy_mac(mac, &[], &proxies) {
+                        if state
+                            .get(mac)
+                            .and_then(|e| e.get("source"))
+                            .and_then(Value::as_str)
+                            == Some("schedule")
+                        {
+                            state.remove(mac);
+                            changed = true;
+                        }
+                        continue;
                     }
-                    continue;
                 }
-            }
-            if let Some(existing) = state.get_mut(mac) {
-                if existing.get("source").and_then(Value::as_str) == Some("schedule") {
-                    if let Some(target_pol) = want_pol.get(mac) {
-                        let cur_pol = normalize_policy(existing.get("policy"), "wan_only");
-                        if cur_pol != *target_pol {
-                            if let Some(obj) = existing.as_object_mut() {
-                                obj.insert("policy".to_string(), target_pol.to_json());
-                                changed = true;
+                if let Some(existing) = state.get_mut(mac) {
+                    if existing.get("source").and_then(Value::as_str) == Some("schedule") {
+                        if let Some(target_pol) = want_pol.get(mac) {
+                            let cur_pol = normalize_policy(existing.get("policy"), "wan_only");
+                            if cur_pol != *target_pol {
+                                if let Some(obj) = existing.as_object_mut() {
+                                    obj.insert("policy".to_string(), target_pol.to_json());
+                                    changed = true;
+                                }
                             }
                         }
                     }
+                    continue;
                 }
-                continue;
-            }
-            if trusted.contains(mac) {
-                continue;
+                if trusted.contains(mac) {
+                    continue;
+                }
+
+                let inventory = inv.as_ref().expect("inventory loaded when want non-empty");
+                let lease = inventory.leases.get(mac);
+                let stat = inventory.statics.get(mac);
+                let dev = inventory.dev_by_mac.get(mac);
+                let arp_ip = inventory.arp.get(mac);
+                let ip = lease
+                    .and_then(|(ip, _)| non_empty_str(ip))
+                    .or_else(|| stat.and_then(|(ip, _)| non_empty_str(ip)))
+                    .or_else(|| dev.and_then(|d| non_empty_str(&d.ip)))
+                    .or_else(|| arp_ip.and_then(|ip| non_empty_str(ip)))
+                    .map(str::to_string);
+                let dev_host = dev.and_then(|d| non_empty_str(&d.host)).map(str::to_string);
+                let host = stat
+                    .and_then(|(_, h)| non_empty_str(h))
+                    .or_else(|| lease.and_then(|(_, h)| non_empty_str(h)))
+                    .map(str::to_string)
+                    .or(dev_host)
+                    .or_else(|| non_empty_str(label).map(str::to_string));
+
+                let mut entry = Map::new();
+                entry.insert("since".to_string(), json!(now_ts.max(0) as u64));
+                entry.insert("source".to_string(), Value::String("schedule".to_string()));
+                if let Some(h) = host {
+                    entry.insert("host".to_string(), Value::String(h));
+                }
+                if let Some(addr) = ip {
+                    entry.insert("ip".to_string(), Value::String(addr));
+                }
+                if let Some(pol) = want_pol.get(mac) {
+                    entry.insert("policy".to_string(), pol.to_json());
+                }
+                state.insert(mac.clone(), Value::Object(entry));
+                changed = true;
             }
 
-            let inventory = inv.as_ref().expect("inventory loaded when want non-empty");
-            let lease = inventory.leases.get(mac);
-            let stat = inventory.statics.get(mac);
-            let dev = inventory.dev_by_mac.get(mac);
-            let arp_ip = inventory.arp.get(mac);
-            let ip = lease
-                .and_then(|(ip, _)| non_empty_str(ip))
-                .or_else(|| stat.and_then(|(ip, _)| non_empty_str(ip)))
-                .or_else(|| dev.and_then(|d| non_empty_str(&d.ip)))
-                .or_else(|| arp_ip.and_then(|ip| non_empty_str(ip)))
-                .map(str::to_string);
-            let dev_host = dev.and_then(|d| non_empty_str(&d.host)).map(str::to_string);
-            let host = stat
-                .and_then(|(_, h)| non_empty_str(h))
-                .or_else(|| lease.and_then(|(_, h)| non_empty_str(h)))
-                .map(str::to_string)
-                .or(dev_host)
-                .or_else(|| non_empty_str(label).map(str::to_string));
+            // Remove expired schedule blocks that are no longer wanted
+            let stale_sched_macs: Vec<String> = state
+                .iter()
+                .filter(|(mac, meta)| {
+                    meta.get("source").and_then(Value::as_str) == Some("schedule")
+                        && !want.contains_key(*mac)
+                })
+                .map(|(m, _)| m.clone())
+                .collect();
+            for mac in stale_sched_macs {
+                state.remove(&mac);
+                changed = true;
+            }
 
-            let mut entry = Map::new();
-            entry.insert("since".to_string(), json!(now_ts.max(0) as u64));
-            entry.insert("source".to_string(), Value::String("schedule".to_string()));
-            if let Some(h) = host {
-                entry.insert("host".to_string(), Value::String(h));
+            let blocked_n = state.len();
+            if changed {
+                if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
+                    return err_msg(&format!("cannot write state: {e}"));
+                }
+                self.invalidate_path(&blocked_path);
             }
-            if let Some(addr) = ip {
-                entry.insert("ip".to_string(), Value::String(addr));
-            }
-            if let Some(pol) = want_pol.get(mac) {
-                entry.insert("policy".to_string(), pol.to_json());
-            }
-            state.insert(mac.clone(), Value::Object(entry));
-            changed = true;
-        }
-
-        // Remove expired schedule blocks that are no longer wanted
-        let stale_sched_macs: Vec<String> = state
-            .iter()
-            .filter(|(mac, meta)| {
-                meta.get("source").and_then(Value::as_str) == Some("schedule")
-                    && !want.contains_key(*mac)
-            })
-            .map(|(m, _)| m.clone())
-            .collect();
-        for mac in stale_sched_macs {
-            state.remove(&mac);
-            changed = true;
-        }
-
-        let blocked_n = state.len();
-        if changed {
-            if let Err(e) = write_json_atomic(&blocked_path, &Value::Object(state), 0o600) {
-                return err_msg(&format!("cannot write state: {e}"));
-            }
-            self.invalidate_path(&blocked_path);
-        }
-        if changed || has_sched_lan_iso || groups_dirty {
+            (changed, blocked_n)
+        };
+        if changed || has_sched_block_effects || groups_dirty {
             if let Err(e) = self.reconcile_zora_block_at(now_ts).await {
                 return err_msg(&format!("cannot reconcile rules: {e}"));
             }
@@ -8642,5 +8818,151 @@ mod tests {
             .as_array()
             .unwrap();
         assert_eq!(eff_big.len(), 60, "preset group expansion must not truncate at 32");
+    }
+
+    #[tokio::test]
+    async fn test_rpc_curfew_preserves_permanent_manual_ban() {
+        let td = TestDir::new("curfew-preserves-perm-manual");
+        let state = td.path().join("state");
+        let tmp = td.path().join("tmp");
+        let disp = build_fw_dispatcher(&state, &tmp, false).await;
+
+        let mac = "aa:bb:cc:dd:ee:71";
+        let blk = disp.rpc_block(&json!({ "mac": mac })).await;
+        assert_eq!(blk["success"], true);
+
+        let grp = disp
+            .rpc_groupadd(&json!({ "name": "Kids", "macs": mac }))
+            .await;
+        assert_eq!(grp["success"], true);
+        let gid = grp["id"].as_u64().unwrap();
+
+        // Both timed curfew (minutes: 60) and permanent curfew (minutes: 0) must preserve manual permanent ban.
+        for mins in [60u64, 0u64] {
+            let cf = disp
+                .rpc_curfew(&json!({ "id": gid, "minutes": mins }))
+                .await;
+            assert_eq!(cf["success"], true, "curfew({mins}) failed: {cf}");
+            let blocked = read_json_object_fresh(&state.join("blocked.json"));
+            assert_eq!(
+                blocked[mac]["source"], "manual",
+                "curfew({mins}) overwrote permanent manual ban"
+            );
+            assert!(
+                blocked[mac].get("expires").is_none(),
+                "curfew({mins}) added expires to permanent manual ban"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_curfewsnooze_respects_always_rule_in_other_group() {
+        let td = TestDir::new("snooze-respects-other-always");
+        let state = td.path().join("state");
+        let tmp = td.path().join("tmp");
+        let disp = build_fw_dispatcher(&state, &tmp, false).await;
+
+        let shared_mac = "aa:bb:cc:dd:ee:72";
+        let only_g1_mac = "aa:bb:cc:dd:ee:73";
+
+        let pol = disp
+            .rpc_policyadd(&json!({
+                "policy": { "name": "Always Block", "block": true, "block_scope": "wan_only" }
+            }))
+            .await;
+        assert_eq!(pol["success"], true);
+        let pid = pol["id"].as_u64().unwrap();
+
+        let g1 = disp
+            .rpc_groupadd(&json!({
+                "name": "GroupA",
+                "macs": format!("{shared_mac},{only_g1_mac}")
+            }))
+            .await;
+        let g2 = disp
+            .rpc_groupadd(&json!({ "name": "GroupB", "macs": shared_mac }))
+            .await;
+        let gid1 = g1["id"].as_u64().unwrap();
+        let gid2 = g2["id"].as_u64().unwrap();
+
+        // Both groups hold an `always` blocking rule.
+        assert_eq!(
+            disp.rpc_groupruleadd(&json!({ "group_id": gid1, "policy_id": pid, "when": "always" }))
+                .await["success"],
+            true
+        );
+        assert_eq!(
+            disp.rpc_groupruleadd(&json!({ "group_id": gid2, "policy_id": pid, "when": "always" }))
+                .await["success"],
+            true
+        );
+
+        let now = now_unix_secs();
+        let sn = disp
+            .curfewsnooze_at(&json!({ "id": gid1, "minutes": 30 }), now)
+            .await;
+        assert_eq!(sn["success"], true, "snooze failed: {sn}");
+        assert_eq!(sn["released"], 1);
+
+        let blocked = read_json_object_fresh(&state.join("blocked.json"));
+        assert!(
+            blocked.contains_key(shared_mac),
+            "shared MAC must stay blocked because GroupB has an active `when: always` blocking rule"
+        );
+        assert!(
+            !blocked.contains_key(only_g1_mac),
+            "unshared MAC in snoozed group should be released"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_rpc_ipadd_update_updates_mono_and_reconciles() {
+        let td = TestDir::new("ipadd-update-reconcile");
+        let state = td.path().join("state");
+        let tmp = td.path().join("tmp");
+        let disp = build_fw_dispatcher(&state, &tmp, false).await;
+
+        let ip = "203.0.113.55";
+        let r1 = disp.rpc_ipadd(&json!({ "ip": ip, "minutes": 5 })).await;
+        assert_eq!(r1["success"], true);
+        let mono1 = disp
+            .temp_ban_mono_until
+            .lock()
+            .unwrap()
+            .get(&format!("ip:{ip}"))
+            .copied()
+            .unwrap_or(0);
+        assert!(mono1 > 0);
+
+        // Remove rule_file to prove the update path invokes reconcile_zora_block().
+        let _ = fs::remove_file(&disp.cfg.rule_file);
+        assert!(!disp.cfg.rule_file.exists());
+
+        // Extend minutes from 5 -> 60: must update temp_ban_mono_until AND regenerate rule_file.
+        let r2 = disp.rpc_ipadd(&json!({ "ip": ip, "minutes": 60 })).await;
+        assert_eq!(r2["success"], true);
+        assert_eq!(r2["updated"], true);
+        let mono2 = disp
+            .temp_ban_mono_until
+            .lock()
+            .unwrap()
+            .get(&format!("ip:{ip}"))
+            .copied()
+            .unwrap_or(0);
+        assert!(mono2 > mono1, "mono deadline must advance on extension");
+        assert!(disp.cfg.rule_file.exists(), "update must reconcile rule_file");
+
+        // Upgrade to permanent (omit minutes): must clear temp_ban_mono_until and reconcile.
+        let _ = fs::remove_file(&disp.cfg.rule_file);
+        let r3 = disp.rpc_ipadd(&json!({ "ip": ip })).await;
+        assert_eq!(r3["success"], true);
+        assert_eq!(r3["updated"], true);
+        assert!(r3["expires"].is_null());
+        assert!(!disp
+            .temp_ban_mono_until
+            .lock()
+            .unwrap()
+            .contains_key(&format!("ip:{ip}")));
+        assert!(disp.cfg.rule_file.exists(), "permanent upgrade must reconcile rule_file");
     }
 }

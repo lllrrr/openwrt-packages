@@ -15,10 +15,13 @@ pub use auth::{
     WsTicketStore, DEFAULT_TOKENS_PATH, TOKEN_PREFIX,
 };
 pub use router::{
-    build_router, ApiConfig, ApiConfigFile, ApiState, PeerIp, DEFAULT_BIND_ADDR,
-    DEFAULT_CONFIG_PATH, DEFAULT_MAX_WS_CLIENTS,
+    build_router, ApiConfig, ApiConfigFile, ApiState, PeerIp, TrustedProxyCache, DEFAULT_BIND_ADDR,
+    DEFAULT_CONFIG_PATH, DEFAULT_MAX_WS_CLIENTS, DEFAULT_TRUSTED_PROXIES_PATH,
 };
-pub use ws::{compute_json_delta, WS_FULL_CHECKPOINT_INTERVAL};
+pub use ws::{
+    compute_json_delta, DEFAULT_MAX_WS_PREAUTH, WS_FULL_CHECKPOINT_INTERVAL, WS_MAX_FRAME_BYTES,
+    WS_MAX_MESSAGE_BYTES,
+};
 
 #[derive(Clone, Debug)]
 pub struct WsBroadcastTick {
@@ -86,6 +89,56 @@ pub enum ApiError {
     Config(String),
 }
 
+const MIN_WS_CLIENTS: usize = 1;
+const MAX_WS_CLIENTS: usize = 128;
+
+fn default_bind_addr() -> SocketAddr {
+    DEFAULT_BIND_ADDR
+        .parse()
+        .unwrap_or_else(|_| SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 9530)))
+}
+
+pub(crate) fn apply_config_file(cfg: &mut ApiConfig, file_cfg: ApiConfigFile) {
+    if cfg.allowed_origins.is_empty() && !file_cfg.allowed_origins.is_empty() {
+        cfg.allowed_origins = file_cfg.allowed_origins;
+    }
+    if cfg.web_dir.is_none() {
+        if let Some(dir) = file_cfg
+            .web_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            cfg.web_dir = Some(std::path::PathBuf::from(dir));
+        }
+    }
+    if cfg.bind_addr == default_bind_addr() {
+        if let Some(raw) = file_cfg
+            .bind_addr
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            match raw.parse::<SocketAddr>() {
+                Ok(addr) => cfg.bind_addr = addr,
+                Err(e) => {
+                    tracing::warn!(
+                        path = %cfg.config_path.display(),
+                        bind_addr = %raw,
+                        error = %e,
+                        "ignoring invalid bind_addr in api_config.json"
+                    );
+                }
+            }
+        }
+    }
+    if cfg.max_ws_clients == DEFAULT_MAX_WS_CLIENTS {
+        if let Some(max_ws) = file_cfg.max_ws_clients {
+            cfg.max_ws_clients = max_ws.clamp(MIN_WS_CLIENTS, MAX_WS_CLIENTS);
+        }
+    }
+}
+
 /// Starts the authenticated HTTP/WebSocket API server and 1s telemetry broadcast publisher,
 /// running until `shutdown` resolves.
 pub async fn serve<F>(
@@ -96,32 +149,18 @@ pub async fn serve<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    if cfg.allowed_origins.is_empty() || cfg.web_dir.is_none() {
-        let file_cfg = match ApiConfigFile::load(&cfg.config_path) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::error!(
-                    path = %cfg.config_path.display(),
-                    error = %e,
-                    "api_config.json invalid; falling back to safe defaults"
-                );
-                ApiConfigFile::default()
-            }
-        };
-        if cfg.allowed_origins.is_empty() && !file_cfg.allowed_origins.is_empty() {
-            cfg.allowed_origins = file_cfg.allowed_origins;
+    let file_cfg = match ApiConfigFile::load(&cfg.config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(
+                path = %cfg.config_path.display(),
+                error = %e,
+                "api_config.json invalid; falling back to safe defaults"
+            );
+            ApiConfigFile::default()
         }
-        if cfg.web_dir.is_none() {
-            if let Some(dir) = file_cfg
-                .web_dir
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                cfg.web_dir = Some(std::path::PathBuf::from(dir));
-            }
-        }
-    }
+    };
+    apply_config_file(&mut cfg, file_cfg);
     if cfg.web_dir.is_none() {
         let default_www = std::path::PathBuf::from("/www");
         if default_www.is_dir() {
@@ -137,7 +176,7 @@ where
                 error = %e,
                 "api_tokens.json invalid; starting with empty token store"
             );
-            TokenStore::from_records(Vec::new())
+            TokenStore::empty_watching(&cfg.tokens_path)
         }
     });
     if tokens.is_empty() {
@@ -296,5 +335,52 @@ mod tests {
             0,
             "ws_snapshot must not run when no WS clients are connected"
         );
+    }
+
+    #[test]
+    fn apply_config_file_honors_bind_addr_and_clamps_max_ws_clients() {
+        let mut cfg = ApiConfig::default();
+        apply_config_file(
+            &mut cfg,
+            ApiConfigFile {
+                allowed_origins: vec!["https://panel.example.com".into()],
+                bind_addr: Some("0.0.0.0:9535".into()),
+                max_ws_clients: Some(64),
+                web_dir: Some("/srv/zora".into()),
+            },
+        );
+        assert_eq!(cfg.bind_addr, "0.0.0.0:9535".parse().unwrap());
+        assert_eq!(cfg.max_ws_clients, 64);
+        assert_eq!(cfg.web_dir, Some(PathBuf::from("/srv/zora")));
+        assert_eq!(cfg.allowed_origins, vec!["https://panel.example.com"]);
+
+        // Explicit CLI bind_addr override must not be clobbered by api_config.json.
+        let mut cli_cfg = ApiConfig {
+            bind_addr: "192.168.1.1:9999".parse().unwrap(),
+            ..ApiConfig::default()
+        };
+        apply_config_file(
+            &mut cli_cfg,
+            ApiConfigFile {
+                bind_addr: Some("0.0.0.0:9535".into()),
+                max_ws_clients: Some(500),
+                ..ApiConfigFile::default()
+            },
+        );
+        assert_eq!(cli_cfg.bind_addr, "192.168.1.1:9999".parse().unwrap());
+        assert_eq!(cli_cfg.max_ws_clients, 128);
+
+        // Lower clamp + invalid bind_addr ignored safely.
+        let mut low_cfg = ApiConfig::default();
+        apply_config_file(
+            &mut low_cfg,
+            ApiConfigFile {
+                bind_addr: Some("not-a-socket-addr".into()),
+                max_ws_clients: Some(0),
+                ..ApiConfigFile::default()
+            },
+        );
+        assert_eq!(low_cfg.bind_addr, default_bind_addr());
+        assert_eq!(low_cfg.max_ws_clients, 1);
     }
 }

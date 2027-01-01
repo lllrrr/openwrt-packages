@@ -590,7 +590,7 @@ return baseclass.extend({
 				return hRow('ztd-dev-row ztd-simple-row zora-drawer-card', [
 					hRow('ztd-dev-top', [
 						'<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(cleanName) + '</span></div></div>',
-						'<span class="badge-pill is-accent tabular">' + sharePct + '%</span>',
+						'<span class="z-tag is-mono">' + sharePct + '%</span>',
 						'<strong class="ztd-dev-total tabular">' + fmtBytes(tot) + '</strong>'
 					]),
 					'<div class="luminous-track is-slim" aria-hidden="true"><div class="luminous-fill" style="width:' + fillPct + '%">' + (segSum > 0 ? (mkSeg('seg-dd', dd, segSum) + mkSeg('seg-du', du, segSum) + mkSeg('seg-pd', pd, segSum) + mkSeg('seg-pu', pu, segSum)) : fallbackSeg) + '</div></div>',
@@ -627,11 +627,11 @@ return baseclass.extend({
 				var b = Number(x.bytes) || 0, mult = Number(x.mult) || 1, eff = Number(x.effective_bytes) || b;
 				var sharePct = b > 0 ? Math.min(100, Math.round(b * 100 / pSum)) : 0, fillPct = Math.max(8, Math.min(100, Math.round(Math.pow(b / pMax, 0.45) * 100)));
 				var hosts = asArr(x.top_hosts).slice(0, 3);
-				var hostsHtml = hosts.length ? ('<div class="ztd-host-chips mono">' + hosts.map(function(h) { return '<span class="ztd-host-chip" title="' + esc(h.host || '') + '">' + esc(h.host || '') + ' · ' + esc(fmtBytesCompact(Number(h.bytes) || 0)) + '</span>'; }).join('') + '</div>') : '';
+				var hostsHtml = hosts.length ? ('<div class="ztd-host-chips mono">' + hosts.map(function(h) { return '<span class="z-tag" title="' + esc(h.host || '') + '">' + esc(h.host || '') + ' · ' + esc(fmtBytesCompact(Number(h.bytes) || 0)) + '</span>'; }).join('') + '</div>') : '';
 				return hRow('ztd-dev-row ztd-simple-row zora-drawer-card', [
 					hRow('ztd-dev-top', [
-						'<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(x.name || '-') + '</span>' + (mult !== 1 ? '<span class="badge-pill mono">' + esc(mult) + 'x</span>' : '') + '</div></div>',
-						'<span class="badge-pill is-accent tabular">' + sharePct + '%</span>',
+						'<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(x.name || '-') + '</span>' + (mult !== 1 ? '<span class="z-tag is-mono">' + esc(mult) + 'x</span>' : '') + '</div></div>',
+						'<span class="z-tag is-mono">' + sharePct + '%</span>',
 						'<strong class="ztd-dev-total tabular">' + fmtBytes(b) + '</strong>'
 					]),
 					'<div class="luminous-track is-slim" aria-hidden="true"><div class="luminous-fill" style="width:' + fillPct + '%"><span class="seg-pd" style="width:100%"></span></div></div>',
@@ -651,7 +651,7 @@ return baseclass.extend({
 				(dirDevs.length ? dirDevs.map(function(d, i) {
 					var sharePct = d.direct > 0 ? Math.min(100, Math.round(d.direct * 100 / dirBase)) : 0, fillPct = Math.max(8, Math.min(100, Math.round(Math.pow(d.direct / dirMax, 0.45) * 100)));
 					return hRow('ztd-dev-row ztd-simple-row zora-drawer-card is-interactive', [
-						hRow('ztd-dev-top', [zicons.deviceBadgeHTML(self.devInfoFor(d), 26), '<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(d.name) + '</span>' + ingressTagHtml(d) + '</div><span class="ztd-dev-ip mono">' + esc(d.ip || d.mac || '—') + '</span></div>', '<span class="badge-pill is-ok tabular">' + sharePct + '%</span>', '<strong class="ztd-dev-total tabular">' + fmtBytes(d.direct) + '</strong>']),
+						hRow('ztd-dev-top', [zicons.deviceBadgeHTML(self.devInfoFor(d), 26), '<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(d.name) + '</span>' + ingressTagHtml(d) + '</div><span class="ztd-dev-ip mono">' + esc(d.ip || d.mac || '—') + '</span></div>', '<span class="z-tag is-mono">' + sharePct + '%</span>', '<strong class="ztd-dev-total tabular">' + fmtBytes(d.direct) + '</strong>']),
 						'<div class="luminous-track is-slim" aria-hidden="true"><div class="luminous-fill" style="width:' + fillPct + '%">' + mkSeg('seg-dd', d.direct_dn, d.direct) + mkSeg('seg-du', d.direct_up, d.direct) + '</div></div>',
 						'<div class="ztd-dev-meta tabular"><span class="cbd-io mono">↓ ' + esc(fmtBytesCompact(d.direct_dn)) + ' · ↑ ' + esc(fmtBytesCompact(d.direct_up)) + '</span></div>'
 					], { role: 'button', tabindex: '0', 'data-td-dir-idx': i, 'data-td-ip': d.ip, 'data-td-mac': d.mac });
@@ -671,7 +671,7 @@ return baseclass.extend({
 					dirAppsHtml = '<div class="ztd-sec-lbl">' + esc(Ltxt('直连应用排行', 'Direct by App')) + '</div>' + appsFallbackNoteHtml + dApps.slice(0, 20).map(function(a) {
 						var sharePct = a.dir > 0 ? Math.min(100, Math.round(a.dir * 100 / dAppSum)) : 0, fillPct = Math.max(8, Math.min(100, Math.round(Math.pow(a.dir / dAppMax, 0.45) * 100)));
 						return hRow('ztd-dev-row ztd-simple-row zora-drawer-card', [
-							hRow('ztd-dev-top', ['<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(zrpc.stripEmoji(a.name) || a.name) + '</span></div></div>', '<span class="badge-pill is-ok tabular">' + sharePct + '%</span>', '<strong class="ztd-dev-total tabular">' + fmtBytes(a.dir) + '</strong>']),
+							hRow('ztd-dev-top', ['<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(zrpc.stripEmoji(a.name) || a.name) + '</span></div></div>', '<span class="z-tag is-mono">' + sharePct + '%</span>', '<strong class="ztd-dev-total tabular">' + fmtBytes(a.dir) + '</strong>']),
 							'<div class="luminous-track is-slim" aria-hidden="true"><div class="luminous-fill" style="width:' + fillPct + '%">' + mkSeg('seg-dd', a.dd, a.dir) + mkSeg('seg-du', a.du, a.dir) + '</div></div>',
 							'<div class="ztd-dev-meta tabular"><span class="cbd-io mono">↓ ' + esc(fmtBytesCompact(a.dd)) + ' · ↑ ' + esc(fmtBytesCompact(a.du)) + '</span></div>'
 						]);
@@ -710,7 +710,7 @@ return baseclass.extend({
 		listEl.innerHTML = devs.length ? devs.map(function(d, i) {
 			var mv = metricOf(d), sharePct = mv > 0 ? Math.min(100, Math.round(mv * 100 / shareBase)) : 0;
 			var fillPct = mv > 0 ? Math.max(8, Math.min(100, Math.round(Math.pow(mv / maxVal, 0.45) * 100))) : 0;
-			var barInner, metaHtml, tdTip, pillCls = isProxyOnly ? 'is-accent' : (isDirectOnly ? 'is-ok' : 'is-accent');
+			var barInner, metaHtml, tdTip;
 			if (isProxyOnly) {
 				barInner = mkSeg('seg-pd', d.proxy_dn, d.proxy) + mkSeg('seg-pu', d.proxy_up, d.proxy);
 				tdTip = T('common.proxy') + ' ↓' + fmtBytes(d.proxy_dn) + ' ↑' + fmtBytes(d.proxy_up);
@@ -730,7 +730,7 @@ return baseclass.extend({
 					'<span class="cbd-io mono">↓ ' + esc(fmtBytesCompact(d.direct_dn + (honkOn ? d.proxy_dn : 0))) + ' · ↑ ' + esc(fmtBytesCompact(d.direct_up + (honkOn ? d.proxy_up : 0))) + '</span>';
 			}
 			return hRow('ztd-dev-row zora-drawer-card is-interactive', [
-				hRow('ztd-dev-top', [zicons.deviceBadgeHTML(self.devInfoFor(d), 28), '<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(d.name) + '</span>' + ingressTagHtml(d) + '</div><span class="ztd-dev-ip mono">' + esc(d.ip || d.mac || '—') + '</span></div>', '<span class="badge-pill ' + pillCls + ' tabular">' + sharePct + '%</span>', '<strong class="ztd-dev-total tabular">' + fmtBytes(mv) + '</strong>']),
+				hRow('ztd-dev-top', [zicons.deviceBadgeHTML(self.devInfoFor(d), 28), '<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(d.name) + '</span>' + ingressTagHtml(d) + '</div><span class="ztd-dev-ip mono">' + esc(d.ip || d.mac || '—') + '</span></div>', '<span class="z-tag is-mono">' + sharePct + '%</span>', '<strong class="ztd-dev-total tabular">' + fmtBytes(mv) + '</strong>']),
 				'<div class="luminous-track is-slim" aria-hidden="true"><div class="luminous-fill" style="width:' + fillPct + '%">' + barInner + '</div></div>',
 				'<div class="ztd-dev-meta tabular" title="' + esc(tdTip) + '">' + metaHtml + '</div>'
 			], { role: 'button', tabindex: '0', 'data-td-idx': i, 'data-td-ip': d.ip, 'data-td-mac': d.mac });

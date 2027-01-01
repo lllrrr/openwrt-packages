@@ -82,7 +82,7 @@ return baseclass.extend({
 			{ q: 'game', lbl: Ltxt('游戏', 'Game') }, { q: 'smart', lbl: Ltxt('智能', 'Smart') }
 		];
 		var headHtml = '<div class="zora-ipick-head">' +
-			'<input id="zora-ipick-search" class="zora-ipick-search" type="search" autocomplete="off" spellcheck="false" placeholder="' + esc(Ltxt('搜索本地或在线 20万+ 图标 (中/英)...', 'Search local or online icons...')) + '" aria-label="' + esc(Ltxt('搜索设备图标', 'Search device icons')) + '">' +
+			'<input id="zora-ipick-search" class="zora-ipick-search" type="search" autocomplete="off" spellcheck="false" placeholder="' + esc(Ltxt('搜索本地或在线 20万+ 图标 (中/英)…', 'Search local or online icons…')) + '" aria-label="' + esc(Ltxt('搜索设备图标', 'Search device icons')) + '">' +
 			'<div class="zora-ipick-quick">' + quickTags.map(function(tg) {
 				return '<button type="button" class="zora-ipick-chip" data-quick-q="' + esc(tg.q) + '">' + esc(tg.lbl) + '</button>';
 			}).join('') + '</div>' +
@@ -246,7 +246,7 @@ return baseclass.extend({
 			}
 			h += '<div id="zora-ipick-online" class="zora-ipick-sec">' +
 				onlineSecTitle +
-				'<div class="zora-ipick-status">' + esc(Ltxt('正在搜索在线图标...', 'Searching online icons...')) + '</div>' +
+				'<div class="zora-ipick-status">' + esc(Ltxt('正在搜索在线图标…', 'Searching online icons…')) + '</div>' +
 			'</div>';
 			if (bodyEl) bodyEl.innerHTML = h;
 			if (immediate || !resolveOnlineQuery(rawQ)) runOnlineSearch(rawQ, seq);

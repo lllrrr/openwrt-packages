@@ -178,8 +178,8 @@ function dayHeaderHtml(label, count) {
 		'<span class="tabular" style="font-size:11px;font-weight:500;color:var(--ink-muted);padding:0 2px;">' + count + '</span></div>';
 }
 function statusPillHtml(isOff, en) {
-	return '<span class="zora-card-status" style="gap:4px;font-weight:500;color:' + (isOff ? 'var(--ink-muted)' : 'var(--ok)') +
-		';"><span class="zora-status-dot"></span>' + esc(isOff ? (en ? 'Left' : '已离线') : (en ? 'Joined' : '已上线')) + '</span>';
+	return '<span class="z-status ' + (isOff ? 'is-muted' : 'is-ok') + '"><span class="z-status-dot" aria-hidden="true"></span><span>' +
+		esc(isOff ? (en ? 'Left' : '已离线') : (en ? 'Joined' : '已上线')) + '</span></span>';
 }
 function spineHtml(dotCls) {
 	return '<div class="zora-ut-spine" aria-hidden="true"><span class="zora-ut-line"></span><span class="zora-ut-dot ' + dotCls + '"></span></div>';
@@ -230,7 +230,10 @@ return baseclass.extend({
 			E('div', { 'class': 'card-head' }, [
 				E('div', { 'class': 'card-head-left' }, [
 					E('h2', { 'class': 'card-title' }, meta.title || zi18n.t('card.device_timeline.title')),
-					E('span', { 'class': 'zora-card-status tabular', 'id': 'zora-dt-online-badge', 'style': 'color:var(--ok);' }, en ? '0 Online' : '0 在线')
+					E('span', { 'class': 'z-status is-muted tabular', 'id': 'zora-dt-online-badge' }, [
+						E('span', { 'class': 'z-status-dot', 'aria-hidden': 'true' }),
+						E('span', {}, en ? '0 Online' : '0 在线')
+					])
 				]),
 				E('div', { 'class': 'card-head-right' }, [rangeBtn, kindBtn, modeSeg])
 			]),
@@ -328,9 +331,9 @@ return baseclass.extend({
 			var badgeSig = snap.summary.online + '|' + snap.summary.steady + '|' + lang;
 			if (this._lastBadgeSig !== badgeSig || !badge.childNodes.length) {
 				var txt = snap.summary.online + (en ? ' Online' : ' 在线') + (snap.summary.steady > 0 ? (' · ' + snap.summary.steady + (en ? ' Steady' : ' 常驻')) : '');
-				badge.className = 'zora-card-status tabular';
-				badge.style.color = snap.summary.online > 0 ? 'var(--ok)' : 'var(--ink-muted)';
-				badge.innerHTML = '<span class="zora-status-dot"></span><span>' + esc(txt) + '</span>';
+				badge.className = 'z-status ' + (snap.summary.online > 0 ? 'is-ok' : 'is-muted') + ' tabular';
+				badge.style.color = '';
+				badge.innerHTML = '<span class="z-status-dot" aria-hidden="true"></span><span>' + esc(txt) + '</span>';
 				this._lastBadgeSig = badgeSig;
 			}
 		}
@@ -484,7 +487,7 @@ return baseclass.extend({
 		var lang = zi18n.getLang(), en = (lang === 'en'), self = this;
 		if (this._shellMounted && this._renderedLang === lang && box.querySelector('#zora-dt-scroll')) return;
 		this._renderedLang = lang;
-		var ph = en ? 'Filter client...' : '筛选终端...';
+		var ph = en ? 'Filter client…' : '筛选终端…';
 		box.innerHTML =
 			'<div class="zora-ut-wrap" id="zora-dt-wrap"><div class="zora-ut-bar"><div class="zora-ut-stats tabular" id="zora-dt-stats"></div>' +
 			'<div class="zora-ut-search-wrap"><svg class="zora-ut-search-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
@@ -671,13 +674,13 @@ return baseclass.extend({
 				scrollEl.innerHTML = dom.emptyState(
 					en ? 'No Transitions Today Yet' : '今天暂无上下线变更',
 					en ? (snap.summary.online + ' clients online · ' + snap.events.length + ' retained earlier events') : ('当前 ' + snap.summary.online + ' 台在线 · 留存 ' + snap.events.length + ' 条历史记录'),
-					'<button type="button" class="micro-pill" data-ut-show-all="1">' + (en ? ('View All (' + snap.events.length + ')') : ('查看全部留存 (' + snap.events.length + ')')) + '</button>',
+					'<button type="button" class="btn-ghost is-xs" data-ut-show-all="1">' + (en ? ('View All (' + snap.events.length + ')') : ('查看全部留存 (' + snap.events.length + ')')) + '</button>',
 					'zora-ut-empty is-filter'
 				);
 			} else {
 				scrollEl.innerHTML = dom.emptyState(en ? 'No Matching Events' : '无匹配记录',
 					en ? 'No client state changes match the active filter' : '当前筛选条件下未命中任何记录',
-					'<button type="button" class="micro-pill" data-ut-reset="1">' + (en ? 'Reset Filter' : '重置筛选') + '</button>', 'zora-ut-empty is-filter');
+					'<button type="button" class="btn-ghost is-xs" data-ut-reset="1">' + (en ? 'Reset Filter' : '重置筛选') + '</button>', 'zora-ut-empty is-filter');
 			}
 		} else if (this.mode === 'exact') {
 			scrollEl.innerHTML = this._renderExactSections(filtered, snap);

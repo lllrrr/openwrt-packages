@@ -35,7 +35,9 @@ use crate::ubus_method_specs;
 use crate::wal::{
     WalConfig, WalDnsSample, WalIpSample, WalStatus, WalStore, WAL_COMPACT_BYTES,
 };
-use crate::write_util::{append_evlog, write_json_atomic};
+use crate::write_util::{
+    append_evlog, lock_state_file_sync, next_tmp_seq, state_file_lock, write_json_atomic,
+};
 
 pub(crate) use helpers::{
     build_ip_to_mac, check_dnssec_proxy, flow_4tuple_key, is_local_redirect_dnat, is_non_proxy_ob,
@@ -117,7 +119,7 @@ pub struct ZoraDispatcher {
     pub(crate) honk: HonkClient,
     pub(crate) geoip: Arc<GeoIpManager>,
     pub(crate) ebpf: Arc<EbpfRuntime>,
-    pub(crate) wal: WalStore,
+    pub(crate) wal: Option<WalStore>,
     pub(crate) snapshots: SnapshotHub,
     pub(crate) flow_rates: FlowRateTracker,
     pub(crate) flow_rates_2s: Mutex<HashMap<String, FlowRate2s>>,
@@ -203,30 +205,35 @@ impl ZoraDispatcher {
         let cache = JsonFileCache::new();
         let summaries = SummaryCache::new();
         let honk = HonkClient::new(cfg.state_dir.clone(), cfg.tmp_dir.clone(), cache.clone());
-        let (wal, replay) = WalStore::open(WalConfig {
-            dir: cfg.wal_dir.clone(),
-            flush_secs: cfg.wal_flush_secs,
-            compact_bytes: WAL_COMPACT_BYTES,
-        });
-        let restored_dns = replay.dns_entries.len();
-        for rec in replay.dns_entries {
-            ebpf.restore_dns_sample(DnsSample {
-                ip: rec.ip,
-                host: rec.host,
-                cnames: rec.cnames,
-                ts: rec.ts,
-                ifindex: rec.ifindex,
+        let wal = if cfg.read_only {
+            None
+        } else {
+            let (wal, replay) = WalStore::open(WalConfig {
+                dir: cfg.wal_dir.clone(),
+                flush_secs: cfg.wal_flush_secs,
+                compact_bytes: WAL_COMPACT_BYTES,
             });
-        }
-        if replay.recovered_records > 0 || replay.truncated_tail_bytes > 0 {
-            info!(
-                dir = %cfg.wal_dir.display(),
-                recovered_records = replay.recovered_records,
-                restored_dns,
-                truncated_tail_bytes = replay.truncated_tail_bytes,
-                "replayed crash-safe Delta WAL on startup"
-            );
-        }
+            let restored_dns = replay.dns_entries.len();
+            for rec in replay.dns_entries {
+                ebpf.restore_dns_sample(DnsSample {
+                    ip: rec.ip,
+                    host: rec.host,
+                    cnames: rec.cnames,
+                    ts: rec.ts,
+                    ifindex: rec.ifindex,
+                });
+            }
+            if replay.recovered_records > 0 || replay.truncated_tail_bytes > 0 {
+                info!(
+                    dir = %cfg.wal_dir.display(),
+                    recovered_records = replay.recovered_records,
+                    restored_dns,
+                    truncated_tail_bytes = replay.truncated_tail_bytes,
+                    "replayed crash-safe Delta WAL on startup"
+                );
+            }
+            Some(wal)
+        };
         let mem_mb = read_meminfo().total_mb;
         let sp = read_storage_policy_for_mem(&cfg.state_dir, mem_mb);
         let dns_log = Arc::new(Mutex::new(PersistentRingLog::open(
@@ -1281,14 +1288,35 @@ impl ZoraDispatcher {
 
     /// Synchronously flush dirty kernel eBPF IP counters and DNS samples to the Delta WAL.
     pub fn flush_wal_sync(&self, reason: &str) -> usize {
+        let Some(ref wal) = self.wal else {
+            return 0;
+        };
         let stats = self.ebpf.stats();
         let (ips, dns) = self.collect_wal_samples_from(&stats);
-        match self.wal.flush_if_dirty(&ips, &dns, reason) {
+        match wal.flush_if_dirty(&ips, &dns, reason) {
             Ok(n) => n,
             Err(err) => {
                 warn!(reason, error = %err, "WAL flush failed");
                 0
             }
+        }
+    }
+
+    pub(crate) fn wal_status_snapshot(&self) -> WalStatus {
+        match self.wal.as_ref() {
+            Some(wal) => wal.status(),
+            None => WalStatus {
+                enabled: false,
+                dir: self.cfg.wal_dir.display().to_string(),
+                wal_bytes: 0,
+                pending_deltas: 0,
+                last_flush_ts: 0,
+                total_flushes: 0,
+                total_compactions: 0,
+                recovered_records: 0,
+                truncated_tail_bytes: 0,
+                last_error: None,
+            },
         }
     }
 
@@ -1448,9 +1476,12 @@ impl ZoraDispatcher {
     }
 
     fn wal_status_with_stats(&self, stats: &EbpfStatsSnapshot) -> WalStatus {
+        let Some(ref wal) = self.wal else {
+            return self.wal_status_snapshot();
+        };
         let (ips, dns) = self.collect_wal_samples_from(stats);
-        let _ = self.wal.compute_pending_deltas(&ips, &dns);
-        self.wal.status()
+        let _ = wal.compute_pending_deltas(&ips, &dns);
+        wal.status()
     }
 
     fn build_memory_credibility(
@@ -1670,20 +1701,72 @@ impl ZoraDispatcher {
                 "all" => {
                     let file = format!("zora-backup-{ts}.tar.gz");
                     let out_path = backups_dir.join(&file);
-                    crate::ops::run_backup(&state_dir, &tmp_dir, &out_path)?;
-                    let bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
-                    Ok(json!({
-                        "success": true,
-                        "kind": "all",
-                        "path": out_path.display().to_string(),
-                        "file": file,
-                        "bytes": bytes,
-                    }))
+                    let stage = tmp_dir.join(format!(
+                        "zora-backup-rpc-{}-{}",
+                        std::process::id(),
+                        next_tmp_seq()
+                    ));
+                    let _ = fs::remove_dir_all(&stage);
+                    fs::create_dir_all(&stage)
+                        .map_err(|e| format!("create backup staging dir failed: {e}"))?;
+                    let res = (|| -> Result<Value, String> {
+                        let hist_snap_path = stage.join(crate::history_db::HISTORY_DB_FILE);
+                        let hist_snap = {
+                            let mut guard = hist_db.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(db) = guard.as_mut() {
+                                db.vacuum_into(&hist_snap_path)?;
+                                Some(hist_snap_path)
+                            } else if active_hist_path.is_file() {
+                                let tier = crate::state::classify_storage_tier(
+                                    read_meminfo().total_mb,
+                                    crate::state::free_mb_for_path(&active_hist_path),
+                                );
+                                let mut db = crate::history_db::HistoryDb::open_writable_for_tier(
+                                    &active_hist_path,
+                                    tier,
+                                )?;
+                                db.vacuum_into(&hist_snap_path)?;
+                                Some(hist_snap_path)
+                            } else {
+                                None
+                            }
+                        };
+                        let logs_snap_path = stage.join("logs.db");
+                        let logs_snap = match logs_bridge.backup_into(&logs_snap_path) {
+                            Ok(()) => Some(logs_snap_path),
+                            Err(e) if !logs_bridge.path().is_file() => {
+                                debug!(error = %e, "logs.db absent; skipping logs snapshot in backup");
+                                None
+                            }
+                            Err(e) => return Err(e),
+                        };
+                        crate::ops::run_backup_with_snapshots(
+                            &state_dir,
+                            &tmp_dir,
+                            &out_path,
+                            hist_snap.as_deref(),
+                            logs_snap.as_deref(),
+                        )?;
+                        let bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+                        Ok(json!({
+                            "success": true,
+                            "kind": "all",
+                            "path": out_path.display().to_string(),
+                            "file": file,
+                            "bytes": bytes,
+                        }))
+                    })();
+                    let _ = fs::remove_dir_all(&stage);
+                    res
                 }
                 "history" => {
                     let file = format!("zora-history-{ts}.db");
                     let out_path = backups_dir.join(&file);
-                    let tmp_out = backups_dir.join(format!(".{file}.tmp.{}", std::process::id()));
+                    let tmp_out = backups_dir.join(format!(
+                        ".{file}.tmp.{}.{}",
+                        std::process::id(),
+                        next_tmp_seq()
+                    ));
                     let snap_res = {
                         let mut guard = hist_db.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(db) = guard.as_mut() {
@@ -1814,15 +1897,17 @@ impl ZoraDispatcher {
                         "tar.gz archive restore requires kind='all' (got '{kind}')"
                     ));
                 }
-                // Verify archive manifest, SHA-256 of every file, JSON syntax, and SQLite integrity
-                // BEFORE closing any live DB handles.
-                crate::ops::run_restore(&state_dir, &tmp_dir, &canon_source, true)?;
+                // Decompress and verify archive manifest, SHA-256 of every file, JSON syntax,
+                // SQLite integrity, and free space ONCE BEFORE closing any live DB handles.
+                let verified = crate::ops::prepare_restore(&state_dir, &tmp_dir, &canon_source)?;
+                verified.check_target_space(&state_dir, &tmp_dir)?;
 
                 let mut hist_guard = hist_db.lock().unwrap_or_else(|e| e.into_inner());
                 drop(hist_guard.take());
                 logs_bridge.close_handles();
 
-                let restore_res = crate::ops::run_restore(&state_dir, &tmp_dir, &canon_source, false);
+                let restore_res =
+                    crate::ops::apply_verified_restore(verified, &state_dir, &tmp_dir);
 
                 // Always reopen live history_db and logs_bridge handles cleanly after restore attempt.
                 let pol = crate::state::read_storage_policy(&state_dir);
@@ -1965,6 +2050,7 @@ impl ZoraDispatcher {
                 self.cache.clear();
                 self.summaries.clear();
                 self.snapshots.clear();
+                let _ = self.module_broker.reload_l2_manifests();
                 append_evlog(
                     &self.cfg.tmp_dir,
                     "info",
@@ -2405,7 +2491,9 @@ impl ZoraDispatcher {
         }
 
         // 2. Clean flash & tmpfs JSON files (preserving row-level totals & blocked.json).
-        let files_removed = self.forget_device_from_files(&ip_set, &mac_set, &dev_keys);
+        let files_removed = self
+            .forget_device_from_files(&ip_set, &mac_set, &dev_keys)
+            .await;
         // Persist forgotten MACs so stale /tmp/dhcp.leases or /etc/config/dhcp entries
         // cannot resurrect offline devices before lease expiry; auto-clears if truly live again.
         self.mark_macs_forgotten(&mac_set);
@@ -2481,6 +2569,8 @@ impl ZoraDispatcher {
             return;
         }
         let path = self.state_path("forgotten.json");
+        let lock = state_file_lock(&path);
+        let _guard = lock_state_file_sync(&lock);
         let mut obj = crate::write_util::read_json_object_fresh(&path);
         let now = now_unix_secs();
         let mut dirty = false;
@@ -2503,6 +2593,8 @@ impl ZoraDispatcher {
         if !path.is_file() {
             return;
         }
+        let lock = state_file_lock(&path);
+        let _guard = lock_state_file_sync(&lock);
         let mut obj = crate::write_util::read_json_object_fresh(&path);
         let before = obj.len();
         for raw in macs {
@@ -2515,7 +2607,31 @@ impl ZoraDispatcher {
         }
     }
 
-    fn forget_device_from_files(
+    async fn mutate_json_file_locked<F>(&self, path: PathBuf, mode: u32, f: F) -> u64
+    where
+        F: FnOnce(&mut Value) -> u64,
+    {
+        let lock = state_file_lock(&path);
+        let _guard = lock.lock().await;
+        if !path.is_file() {
+            return 0;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            return 0;
+        };
+        let Ok(mut val) = serde_json::from_str::<Value>(&raw) else {
+            return 0;
+        };
+        let changed = f(&mut val);
+        if changed > 0 && write_json_atomic(&path, &val, mode).is_ok() {
+            self.invalidate_path(&path);
+            changed
+        } else {
+            0
+        }
+    }
+
+    async fn forget_device_from_files(
         &self,
         ips: &[String],
         macs: &[String],
@@ -2537,23 +2653,6 @@ impl ZoraDispatcher {
             .collect();
         let mut total_removed = 0u64;
 
-        let mut mutate_json = |path: PathBuf, mode: u32, f: &dyn Fn(&mut Value) -> u64| {
-            if !path.is_file() {
-                return;
-            }
-            let Ok(raw) = fs::read_to_string(&path) else {
-                return;
-            };
-            let Ok(mut val) = serde_json::from_str::<Value>(&raw) else {
-                return;
-            };
-            let changed = f(&mut val);
-            if changed > 0 && write_json_atomic(&path, &val, mode).is_ok() {
-                self.invalidate_path(&path);
-                total_removed += changed;
-            }
-        };
-
         let remove_map_keys = |map: &mut serde_json::Map<String, Value>,
                                set: &std::collections::HashSet<String>|
          -> u64 {
@@ -2563,41 +2662,45 @@ impl ZoraDispatcher {
         };
 
         // Live traffic snapshot only (Scheme C keeps traffic_history / appstats / devapps untouched).
-        mutate_json(self.tmp_path("zora-traffic-live.json"), 0o644, &|val| {
-            let mut n = 0u64;
-            for sect in ["bps", "conns", "direct_conns", "proxy_conns", "capped"] {
-                if let Some(m) = val.get_mut(sect).and_then(Value::as_object_mut) {
-                    n += remove_map_keys(m, &key_set);
+        total_removed += self
+            .mutate_json_file_locked(self.tmp_path("zora-traffic-live.json"), 0o644, |val| {
+                let mut n = 0u64;
+                for sect in ["bps", "conns", "direct_conns", "proxy_conns", "capped"] {
+                    if let Some(m) = val.get_mut(sect).and_then(Value::as_object_mut) {
+                        n += remove_map_keys(m, &key_set);
+                    }
                 }
-            }
-            n
-        });
+                n
+            })
+            .await;
 
         // Presence.
         for p in [
             self.tmp_path("zora-presence.json"),
             self.state_path("presence.json"),
         ] {
-            mutate_json(p, 0o644, &|val| {
-                let mut n = 0u64;
-                if let Some(m) = val.get_mut("devs").and_then(Value::as_object_mut) {
-                    n += remove_map_keys(m, &mac_set);
-                }
-                if let Some(events) = val.get_mut("events").and_then(Value::as_array_mut) {
-                    let before = events.len();
-                    events.retain(|ev| {
-                        let em = ev
-                            .get("mac")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_ascii_lowercase();
-                        let ei = ev.get("ip").and_then(Value::as_str).unwrap_or("");
-                        !(mac_set.contains(&em) || ip_set.contains(ei))
-                    });
-                    n += before.saturating_sub(events.len()) as u64;
-                }
-                n
-            });
+            total_removed += self
+                .mutate_json_file_locked(p, 0o644, |val| {
+                    let mut n = 0u64;
+                    if let Some(m) = val.get_mut("devs").and_then(Value::as_object_mut) {
+                        n += remove_map_keys(m, &mac_set);
+                    }
+                    if let Some(events) = val.get_mut("events").and_then(Value::as_array_mut) {
+                        let before = events.len();
+                        events.retain(|ev| {
+                            let em = ev
+                                .get("mac")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let ei = ev.get("ip").and_then(Value::as_str).unwrap_or("");
+                            !(mac_set.contains(&em) || ip_set.contains(ei))
+                        });
+                        n += before.saturating_sub(events.len()) as u64;
+                    }
+                    n
+                })
+                .await;
         }
 
         // Custom alias, icon, known device record (user explicitly requested removing these).
@@ -2606,34 +2709,38 @@ impl ZoraDispatcher {
             self.state_path("device_icons.json"),
             self.state_path("known_devices.json"),
         ] {
-            mutate_json(p, 0o644, &|val| {
-                if let Some(m) = val.as_object_mut() {
-                    remove_map_keys(m, &key_set)
-                } else {
-                    0
-                }
-            });
+            total_removed += self
+                .mutate_json_file_locked(p, 0o644, |val| {
+                    if let Some(m) = val.as_object_mut() {
+                        remove_map_keys(m, &key_set)
+                    } else {
+                        0
+                    }
+                })
+                .await;
         }
 
         // Device groups membership (including auto_enrolled_macs).
-        mutate_json(self.state_path("groups.json"), 0o644, &|val| {
-            let mut n = 0u64;
-            if let Some(groups) = val.get_mut("groups").and_then(Value::as_array_mut) {
-                for g in groups {
-                    for field in ["macs", "auto_enrolled_macs"] {
-                        if let Some(arr) = g.get_mut(field).and_then(Value::as_array_mut) {
-                            let before = arr.len();
-                            arr.retain(|v| {
-                                let s = v.as_str().unwrap_or("").to_ascii_lowercase();
-                                !mac_set.contains(&s)
-                            });
-                            n += before.saturating_sub(arr.len()) as u64;
+        total_removed += self
+            .mutate_json_file_locked(self.state_path("groups.json"), 0o644, |val| {
+                let mut n = 0u64;
+                if let Some(groups) = val.get_mut("groups").and_then(Value::as_array_mut) {
+                    for g in groups {
+                        for field in ["macs", "auto_enrolled_macs"] {
+                            if let Some(arr) = g.get_mut(field).and_then(Value::as_array_mut) {
+                                let before = arr.len();
+                                arr.retain(|v| {
+                                    let s = v.as_str().unwrap_or("").to_ascii_lowercase();
+                                    !mac_set.contains(&s)
+                                });
+                                n += before.saturating_sub(arr.len()) as u64;
+                            }
                         }
                     }
                 }
-            }
-            n
-        });
+                n
+            })
+            .await;
 
         total_removed
     }
@@ -2663,5 +2770,88 @@ fn extract_module_params(params: &Value) -> Result<Value, String> {
             }
         }
         Some(other) => Ok(other.clone()),
+    }
+}
+
+#[cfg(test)]
+mod wal_and_backup_tests {
+    use super::*;
+    use zora_ebpf::{EbpfConfig, EbpfRuntime};
+
+    #[tokio::test]
+    async fn test_readonly_dispatcher_never_opens_or_truncates_wal() {
+        let base = std::env::temp_dir().join(format!(
+            "zora-ro-wal-{}-{}",
+            std::process::id(),
+            next_tmp_seq()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let state = base.join("state");
+        let tmp = base.join("tmp");
+        let missing_wal = base.join("never-created-wal");
+        let existing_wal = base.join("existing-wal");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+        fs::create_dir_all(&existing_wal).unwrap();
+        let corrupt_tail = b"partial-corrupt-tail-bytes-that-ro-must-not-truncate";
+        fs::write(existing_wal.join("delta.wal"), corrupt_tail).unwrap();
+
+        let geoip = Arc::new(zora_geoip::GeoIpManager::new(zora_geoip::GeoIpConfig {
+            cfg_file: state.join("geoip.json"),
+            managed_dir: state.join("ipdb"),
+            dl_status_file: tmp.join("zora-geoip-dl.json"),
+            v4_candidates: vec![],
+            v6_candidates: vec![],
+            overlay_path: state.clone(),
+        }));
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        let ebpf = Arc::new(
+            EbpfRuntime::start(
+                EbpfConfig {
+                    enabled: false,
+                    ..EbpfConfig::default()
+                },
+                rx,
+            )
+            .await,
+        );
+
+        let disp1 = ZoraDispatcher::new(
+            ZoraConfig {
+                state_dir: state.clone(),
+                tmp_dir: tmp.clone(),
+                wal_dir: missing_wal.clone(),
+                run_nft_selfcheck: false,
+                read_only: true,
+                ..ZoraConfig::default()
+            },
+            Arc::clone(&geoip),
+            Arc::clone(&ebpf),
+        );
+        assert!(disp1.wal.is_none());
+        assert!(!missing_wal.exists(), "--read-only must not create wal_dir");
+        assert!(!disp1.wal_status().enabled);
+        assert_eq!(disp1.flush_wal_sync("test"), 0);
+
+        let disp2 = ZoraDispatcher::new(
+            ZoraConfig {
+                state_dir: state,
+                tmp_dir: tmp,
+                wal_dir: existing_wal.clone(),
+                run_nft_selfcheck: false,
+                read_only: true,
+                ..ZoraConfig::default()
+            },
+            geoip,
+            ebpf,
+        );
+        assert!(disp2.wal.is_none());
+        assert_eq!(
+            fs::read(existing_wal.join("delta.wal")).unwrap(),
+            corrupt_tail,
+            "--read-only must not truncate existing delta.wal"
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

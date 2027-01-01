@@ -103,6 +103,107 @@ function addr_has_connection(ip, proxy, port) {
 	return false;
 }
 
+function trusted_entry_enabled(v) {
+	return (v === true || v === 1 || v === '1' || v === 'true' || v === 'TRUE' || (type(v) == 'object' && v.enabled !== false));
+}
+
+function ipv4_num(ip) {
+	let p = split(ip, '.');
+	if (length(p) != 4)
+		return null;
+	let n = 0;
+	for (let s in p) {
+		if (!match(s, /^[0-9]{1,3}$/))
+			return null;
+		let v = int(s);
+		if (v < 0 || v > 255)
+			return null;
+		n = (n * 256) + v;
+	}
+	return n;
+}
+
+function ipv6_words(ip) {
+	if (index(ip, ':') < 0 || !match(ip, /^[0-9a-fA-F:]+$/))
+		return null;
+	let halves = split(ip, '::');
+	if (length(halves) > 2)
+		return null;
+	let left = halves[0] != '' ? split(halves[0], ':') : [];
+	let right = (length(halves) == 2 && halves[1] != '') ? split(halves[1], ':') : [];
+	let missing = 8 - length(left) - length(right);
+	if ((length(halves) == 1 && missing != 0) || missing < 0)
+		return null;
+	let out = [];
+	for (let h in left)
+		push(out, hex(h));
+	for (let i = 0; i < missing; i++)
+		push(out, 0);
+	for (let h in right)
+		push(out, hex(h));
+	return out;
+}
+
+function cidr_contains(cidr, addr) {
+	let slash = index(cidr, '/');
+	if (slash <= 0)
+		return cidr == addr;
+	let net_s = substr(cidr, 0, slash);
+	let pfx_s = substr(cidr, slash + 1);
+	if (!match(pfx_s, /^[0-9]{1,3}$/))
+		return false;
+	let pfx = int(pfx_s);
+	if (index(net_s, '.') >= 0 && index(addr, '.') >= 0) {
+		if (pfx < 0 || pfx > 32)
+			return false;
+		let an = ipv4_num(addr);
+		let nn = ipv4_num(net_s);
+		if (an == null || nn == null)
+			return false;
+		if (pfx == 0)
+			return true;
+		let shift = 32 - pfx;
+		return (an >> shift) == (nn >> shift);
+	}
+	if (index(net_s, ':') >= 0 && index(addr, ':') >= 0) {
+		if (pfx < 0 || pfx > 128)
+			return false;
+		let aw = ipv6_words(addr);
+		let nw = ipv6_words(net_s);
+		if (!aw || !nw)
+			return false;
+		let rem = pfx;
+		for (let i = 0; i < 8 && rem > 0; i++) {
+			let bits = rem >= 16 ? 16 : rem;
+			let shift = 16 - bits;
+			if ((aw[i] >> shift) != (nw[i] >> shift))
+				return false;
+			rem -= bits;
+		}
+		return true;
+	}
+	return false;
+}
+
+function is_trusted_proxy(trusted, addr) {
+	if (type(trusted) != 'object')
+		return false;
+	let norm = (substr(addr, 0, 7) == '::ffff:' && index(addr, '.') >= 0) ? substr(addr, 7) : addr;
+	if (exists(trusted, norm) && trusted_entry_enabled(trusted[norm]))
+		return true;
+	if (norm != addr && exists(trusted, addr) && trusted_entry_enabled(trusted[addr]))
+		return true;
+	for (let k, v in trusted) {
+		if (!trusted_entry_enabled(v))
+			continue;
+		if (k == norm || k == addr)
+			return true;
+		if (index(k, '/') >= 0 && (cidr_contains(k, norm) || (norm != addr && cidr_contains(k, addr))))
+			return true;
+	}
+	return false;
+}
+
 function client_log_addr() {
 	let addr = http.getenv('REMOTE_ADDR') || '?';
 
@@ -111,7 +212,7 @@ function client_log_addr() {
 
 	try {
 		let trusted = json(readfile('/etc/zora/trusted_proxies.json') || '{}');
-		if (!trusted || !trusted[addr])
+		if (!trusted || !is_trusted_proxy(trusted, addr))
 			return addr;
 
 		let real = null;

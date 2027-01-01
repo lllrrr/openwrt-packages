@@ -18,7 +18,11 @@ use crate::WsBroadcastTick;
 
 pub const FIRST_FRAME_AUTH_TIMEOUT: Duration = Duration::from_secs(3);
 pub const WS_CLOSE_UNAUTHORIZED: u16 = 4001;
+pub const WS_CLOSE_CAPACITY: u16 = 1013;
 pub const WS_FULL_CHECKPOINT_INTERVAL: u32 = 30;
+pub const WS_MAX_MESSAGE_BYTES: usize = 64 * 1024;
+pub const WS_MAX_FRAME_BYTES: usize = 64 * 1024;
+pub const DEFAULT_MAX_WS_PREAUTH: usize = 8;
 
 /// Computes an RFC 7396 JSON Merge Patch transforming `prev` into `curr`.
 ///
@@ -118,6 +122,16 @@ struct FirstFrameAuth {
 enum FirstFrameError {
     Unauthorized,
     Closed,
+}
+
+enum WsAuthState {
+    Authenticated {
+        scope: TokenScope,
+        guard: WsClientGuard,
+    },
+    PendingFirstFrame {
+        preauth_guard: WsClientGuard,
+    },
 }
 
 /// Parses WS query parameters. Returns `Err(())` if `?token=` is present (forbidden so callers
@@ -227,55 +241,62 @@ pub async fn ws_handler(
         return json_error(StatusCode::FORBIDDEN, "WebSocket Origin not allowed");
     }
 
-    if state.rate_limiter.is_limited(peer_ip) {
+    let client_ip = state.resolve_client_ip(peer_ip, &headers);
+    if state.rate_limiter.is_limited(client_ip) {
         return retry_after_429(state.rate_limiter.window_secs());
     }
 
     let ws = match ws {
-        Ok(ws) => ws,
+        Ok(ws) => ws
+            .max_message_size(WS_MAX_MESSAGE_BYTES)
+            .max_frame_size(WS_MAX_FRAME_BYTES),
         Err(rej) => return rej.into_response(),
     };
 
-    let Some(guard) = WsClientGuard::try_acquire(Arc::clone(&state.ws_clients), state.max_ws_clients)
-    else {
-        return json_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "maximum WebSocket client limit reached",
-        );
-    };
-
-    let pre_auth_scope = if let Some(ticket) = ticket_opt {
-        match state.tickets.consume(&ticket) {
-            Some(scope) => Some(scope),
-            None => {
-                state.rate_limiter.record_failure(peer_ip);
-                drop(guard);
-                return json_error(
-                    StatusCode::UNAUTHORIZED,
-                    "invalid or expired WebSocket ticket",
-                );
-            }
-        }
+    let auth_state = if let Some(ticket) = ticket_opt {
+        let Some(scope) = state.tickets.consume(&ticket) else {
+            state.rate_limiter.record_failure(client_ip);
+            return json_error(
+                StatusCode::UNAUTHORIZED,
+                "invalid or expired WebSocket ticket",
+            );
+        };
+        let Some(guard) =
+            WsClientGuard::try_acquire(Arc::clone(&state.ws_clients), state.max_ws_clients)
+        else {
+            return json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "maximum WebSocket client limit reached",
+            );
+        };
+        WsAuthState::Authenticated { scope, guard }
     } else {
-        None
+        // First-frame auth uses a separate small pre-auth pool so unauthenticated handshakes
+        // cannot starve authenticated WebSocket client slots.
+        let Some(preauth_guard) =
+            WsClientGuard::try_acquire(Arc::clone(&state.ws_preauth), state.max_ws_preauth)
+        else {
+            return json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "too many pending WebSocket authentications",
+            );
+        };
+        WsAuthState::PendingFirstFrame { preauth_guard }
     };
 
-    ws.on_upgrade(move |socket| {
-        handle_ws_connection(socket, state, peer_ip, pre_auth_scope, guard)
-    })
+    ws.on_upgrade(move |socket| handle_ws_connection(socket, state, client_ip, auth_state))
 }
 
 async fn handle_ws_connection(
     mut socket: WebSocket,
     state: Arc<ApiState>,
-    peer_ip: IpAddr,
-    pre_auth_scope: Option<TokenScope>,
-    _guard: WsClientGuard,
+    client_ip: IpAddr,
+    auth_state: WsAuthState,
 ) {
-    let scope = match pre_auth_scope {
-        Some(scope) => scope,
-        None => {
-            match tokio::time::timeout(
+    let (scope, _guard) = match auth_state {
+        WsAuthState::Authenticated { scope, guard } => (scope, guard),
+        WsAuthState::PendingFirstFrame { preauth_guard } => {
+            let scope = match tokio::time::timeout(
                 FIRST_FRAME_AUTH_TIMEOUT,
                 recv_first_auth_frame(&mut socket, &state),
             )
@@ -284,7 +305,7 @@ async fn handle_ws_connection(
                 Ok(Ok(scope)) => scope,
                 Ok(Err(FirstFrameError::Closed)) => return,
                 Ok(Err(FirstFrameError::Unauthorized)) | Err(_) => {
-                    state.rate_limiter.record_failure(peer_ip);
+                    state.rate_limiter.record_failure(client_ip);
                     let _ = socket
                         .send(Message::Close(Some(CloseFrame {
                             code: WS_CLOSE_UNAUTHORIZED,
@@ -293,7 +314,20 @@ async fn handle_ws_connection(
                         .await;
                     return;
                 }
-            }
+            };
+            drop(preauth_guard);
+            let Some(guard) =
+                WsClientGuard::try_acquire(Arc::clone(&state.ws_clients), state.max_ws_clients)
+            else {
+                let _ = socket
+                    .send(Message::Close(Some(CloseFrame {
+                        code: WS_CLOSE_CAPACITY,
+                        reason: "maximum WebSocket client limit reached".into(),
+                    })))
+                    .await;
+                return;
+            };
+            (scope, guard)
         }
     };
 
@@ -448,7 +482,7 @@ async fn recv_first_auth_frame(
                 }
                 let record = state
                     .tokens
-                    .verify(&parsed.token)
+                    .verify_bearer(&parsed.token)
                     .ok_or(FirstFrameError::Unauthorized)?;
                 return Ok(record.scope);
             }
@@ -734,23 +768,66 @@ mod tests {
         }
 
         async fn send_text(&mut self, text: &str) {
+            self.send_text_raw(text).await.expect("write ws text");
+        }
+
+        async fn send_text_raw(&mut self, text: &str) -> std::io::Result<()> {
             use tokio::io::AsyncWriteExt;
 
             let bytes = text.as_bytes();
             let mask = [0x12u8, 0x34, 0x56, 0x78];
-            let mut frame = Vec::with_capacity(bytes.len() + 10);
+            let mut frame = Vec::with_capacity(bytes.len() + 14);
             frame.push(0x81); // FIN + text opcode
             if bytes.len() < 126 {
                 frame.push(0x80 | (bytes.len() as u8));
-            } else {
+            } else if bytes.len() <= u16::MAX as usize {
                 frame.push(0x80 | 126);
                 frame.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+            } else {
+                frame.push(0x80 | 127);
+                frame.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
             }
             frame.extend_from_slice(&mask);
             for (i, b) in bytes.iter().enumerate() {
                 frame.push(b ^ mask[i % 4]);
             }
-            self.stream.write_all(&frame).await.expect("write ws text");
+            self.stream.write_all(&frame).await
+        }
+
+        async fn try_connect_status(addr: std::net::SocketAddr, path: &str) -> u16 {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+            let mut stream = tokio::net::TcpStream::connect(addr)
+                .await
+                .expect("tcp connect");
+            let req = format!(
+                "GET {path} HTTP/1.1\r\n\
+                 Host: {addr}\r\n\
+                 Upgrade: websocket\r\n\
+                 Connection: Upgrade\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                 Sec-WebSocket-Version: 13\r\n\r\n"
+            );
+            stream.write_all(req.as_bytes()).await.expect("write upgrade");
+
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 1024];
+            loop {
+                let n = stream.read(&mut tmp).await.expect("read upgrade");
+                assert!(n > 0, "eof during ws upgrade");
+                buf.extend_from_slice(&tmp[..n]);
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let head = std::str::from_utf8(&buf).expect("utf8 headers");
+            let first_line = head.lines().next().expect("status line");
+            first_line
+                .split_whitespace()
+                .nth(1)
+                .expect("status code")
+                .parse::<u16>()
+                .expect("numeric status")
         }
     }
 
@@ -888,6 +965,104 @@ mod tests {
             assert_eq!(frame["seq"], json!(seq));
             assert_eq!(frame["data"], snap);
         }
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn ws_preauth_isolates_client_slots_and_caps_pending_and_frame_size() {
+        use std::net::{Ipv4Addr, SocketAddr};
+        use tokio::io::AsyncReadExt;
+
+        let tok = crate::TokenStore::generate_token("ro", TokenScope::Readonly).expect("token");
+        let raw_token = tok.raw_token.clone();
+        let store = Arc::new(crate::TokenStore::from_records(vec![tok.record]));
+        let (ws_tx, _) = broadcast::channel::<WsBroadcastTick>(16);
+        let mut state_inner = ApiState::new(
+            Arc::new(DummyDispatcher),
+            store,
+            vec![],
+            ws_tx,
+            2,
+        );
+        state_inner.max_ws_preauth = 2;
+        let state = Arc::new(state_inner);
+
+        let app = crate::build_router(Arc::clone(&state), None);
+        let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        // 1. Open 2 pending first-frame WS connections (saturates max_ws_preauth=2) WITHOUT
+        // consuming any authenticated ws_clients slots.
+        let mut pending1 = TestWsClient::connect(addr, "/api/v1/ws").await;
+        let _pending2 = TestWsClient::connect(addr, "/api/v1/ws").await;
+        assert_eq!(state.ws_preauth.load(Ordering::Acquire), 2);
+        assert_eq!(state.ws_clients.load(Ordering::Acquire), 0);
+
+        // 3rd unauthenticated first-frame WS upgrade is rejected with 503.
+        assert_eq!(TestWsClient::try_connect_status(addr, "/api/v1/ws").await, 503);
+
+        // Invalid ?ticket= is rejected with 401 BEFORE acquiring ws_clients.
+        assert_eq!(
+            TestWsClient::try_connect_status(addr, "/api/v1/ws?ticket=bogus").await,
+            401
+        );
+        assert_eq!(state.ws_clients.load(Ordering::Acquire), 0);
+
+        // 2. Valid ?ticket= succeeds even while pre-auth pool is full, acquiring 1 client slot.
+        let (ticket, _) = state.tickets.issue(TokenScope::Readonly).expect("ticket");
+        let mut authed = TestWsClient::connect(addr, &format!("/api/v1/ws?ticket={ticket}")).await;
+        let ok_frame = authed.recv_json().await;
+        assert_eq!(ok_frame["type"], json!("auth_ok"));
+        assert_eq!(state.ws_clients.load(Ordering::Acquire), 1);
+
+        // 3. Completing first-frame auth on pending1 frees its pre-auth slot and acquires a client slot.
+        pending1
+            .send_text(&json!({ "type": "auth", "token": raw_token }).to_string())
+            .await;
+        let ok2 = pending1.recv_json().await;
+        assert_eq!(ok2["type"], json!("auth_ok"));
+        assert_eq!(state.ws_preauth.load(Ordering::Acquire), 1);
+        assert_eq!(state.ws_clients.load(Ordering::Acquire), 2);
+
+        // 4. Sending a frame larger than 64 KiB closes the connection instead of buffering.
+        let oversized = "x".repeat(WS_MAX_FRAME_BYTES + 1024);
+        let write_res = authed.send_text_raw(&oversized).await;
+        let closed = if write_res.is_err() {
+            true
+        } else {
+            let mut drain = [0u8; 256];
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    match authed.stream.read(&mut drain).await {
+                        Ok(0) | Err(_) => break true,
+                        Ok(_) => {
+                            // Server may send a Close frame (opcode 8) before EOF.
+                            if drain[0] & 0x0f == 8 {
+                                break true;
+                            }
+                        }
+                    }
+                }
+            })
+            .await
+            .expect("server must close oversized WS frame promptly")
+        };
+        assert!(closed);
+
+        // Allow drop cleanup on the closed connection and verify slot release.
+        drop(authed);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(state.ws_clients.load(Ordering::Acquire), 1);
 
         server.abort();
     }

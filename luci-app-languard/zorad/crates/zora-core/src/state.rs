@@ -2979,19 +2979,55 @@ pub fn read_global_ipv6_from_path(path: &Path, dev_filter: Option<&str>) -> Vec<
     out
 }
 
-/// Pure read-only OpenWrt `/etc/config/*` option reader (supports named sections and `@type[idx]`).
+/// Validate and normalize an IPv4/IPv6 address or CIDR, returning `(normalized, is_ipv6)`.
+pub(crate) fn normalize_ip_or_cidr_family(raw: &str) -> Option<(String, bool)> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 43 || s.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return None;
+    }
+    if let Some((addr_s, plen_s)) = s.split_once('/') {
+        if plen_s.is_empty() || !plen_s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let plen: u8 = plen_s.parse().ok()?;
+        match addr_s.parse::<IpAddr>().ok()? {
+            IpAddr::V4(v4) if plen <= 32 => Some((format!("{v4}/{plen}"), false)),
+            IpAddr::V6(v6) if plen <= 128 => Some((format!("{v6}/{plen}"), true)),
+            _ => None,
+        }
+    } else {
+        match s.parse::<IpAddr>().ok()? {
+            IpAddr::V4(v4) => Some((v4.to_string(), false)),
+            IpAddr::V6(v6) => Some((v6.to_string(), true)),
+        }
+    }
+}
+
+/// Validate and normalize an IPv4/IPv6 address or CIDR string.
+pub(crate) fn normalize_ip_or_cidr(raw: &str) -> Option<String> {
+    normalize_ip_or_cidr_family(raw).map(|(norm, _)| norm)
+}
+
+/// Pure read-only OpenWrt `/etc/config/*` option/list reader (supports named sections and `@type[idx]`).
 pub fn read_uci_option(config_path: &Path, section_spec: &str, option_name: &str) -> Option<String> {
     let raw = read_string_bounded(config_path, 128 * 1024)?;
     let (want_type, want_idx, want_name) = parse_uci_section_spec(section_spec);
     let mut type_counts: HashMap<String, usize> = HashMap::new();
     let mut in_target = false;
+    let mut list_vals: Vec<String> = Vec::new();
 
     for raw_line in raw.lines() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some(rest) = line.strip_prefix("config ") {
+        if let Some(rest) = line
+            .strip_prefix("config")
+            .filter(|r| r.starts_with(char::is_whitespace))
+        {
+            if !list_vals.is_empty() {
+                return Some(list_vals.join(" "));
+            }
             let mut parts = rest.split_whitespace();
             let stype = parts.next().map(unquote_uci).unwrap_or_default();
             let sname = parts.next().map(unquote_uci);
@@ -3006,15 +3042,31 @@ pub fn read_uci_option(config_path: &Path, section_spec: &str, option_name: &str
                 false
             };
         } else if in_target {
-            if let Some(rest) = line.strip_prefix("option ") {
-                let mut parts = rest.splitn(2, char::is_whitespace);
+            if let Some(rest) = line
+                .strip_prefix("option")
+                .filter(|r| r.starts_with(char::is_whitespace))
+            {
+                let mut parts = rest.trim_start().splitn(2, char::is_whitespace);
                 let key = parts.next().map(unquote_uci).unwrap_or_default();
                 let val = parts.next().map(|v| unquote_uci(v.trim())).unwrap_or_default();
                 if key == option_name {
                     return Some(val);
                 }
+            } else if let Some(rest) = line
+                .strip_prefix("list")
+                .filter(|r| r.starts_with(char::is_whitespace))
+            {
+                let mut parts = rest.trim_start().splitn(2, char::is_whitespace);
+                let key = parts.next().map(unquote_uci).unwrap_or_default();
+                let val = parts.next().map(|v| unquote_uci(v.trim())).unwrap_or_default();
+                if key == option_name && !val.is_empty() {
+                    list_vals.push(val);
+                }
             }
         }
+    }
+    if !list_vals.is_empty() {
+        return Some(list_vals.join(" "));
     }
     None
 }
@@ -4426,4 +4478,35 @@ DISTRIB_DESCRIPTION='OpenWrt 25.12.6 r29000-abcdef'
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn test_read_uci_option_parses_list_and_option() {
+        let dir = temp_dir("uci-list");
+        let dhcp = dir.join("dhcp");
+        fs::write(
+            &dhcp,
+            "\
+config dnsmasq
+\toption domainneeded '1'
+\tlist server '1.1.1.1#53'
+\tlist server '8.8.8.8'
+
+config dhcp 'lan'
+\tlist server '9.9.9.9'
+",
+        )
+        .unwrap();
+        assert_eq!(
+            read_uci_option(&dhcp, "@dnsmasq[0]", "domainneeded").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            read_uci_option(&dhcp, "@dnsmasq[0]", "server").as_deref(),
+            Some("1.1.1.1#53 8.8.8.8")
+        );
+        assert_eq!(
+            read_uci_option(&dhcp, "lan", "server").as_deref(),
+            Some("9.9.9.9")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

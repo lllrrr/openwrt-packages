@@ -152,7 +152,7 @@ return baseclass.extend({
 			if (self._destroyed || self.section !== 'system') return;
 			if (res[3] && typeof res[3] === 'object') self.caps = res[3];
 			self.sysData = {
-				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '4.5.4' },
+				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '4.6.0' },
 				selfcheck: res[0] || {},
 				storage: res[1] || null,
 				featuresData: res[2] || {},
@@ -258,8 +258,9 @@ return baseclass.extend({
 			var errText = String(d.error || d.message || d.status || '').trim();
 			return {
 				available: false,
+				tone: 'is-warn',
 				summary: L('不可用', 'Unavailable'),
-				listHtml: '<div class="zora-muted-note" id="zora-doctor-unavailable">' + esc(errText || L('doctor RPC 暂不可用或返回错误。', 'doctor RPC unavailable or returned an error.')) + '</div>'
+				listHtml: '<div class="zora-muted-note" id="zora-doctor-unavailable">' + esc(errText || L('doctor RPC 暂不可用或返回错误', 'doctor RPC unavailable or returned an error')) + '</div>'
 			};
 		}
 		var checks = Array.isArray(d.checks) ? d.checks : [];
@@ -446,13 +447,15 @@ return baseclass.extend({
 			var cls = ok === true ? 'is-ok' : (ok === false ? 'is-bad' : 'is-opt');
 			var pill = ok === true ? L('正常', 'OK') : (ok === false ? L('异常', 'Issue') : L('未报告', 'N/A'));
 			var mark = ok === true ? '✓' : (ok === false ? '✗' : '–');
+			var dotCls = ok === true ? 'is-ok' : (ok === false ? 'is-danger' : 'is-muted');
 			var titleAttr = r.val.title ? (' title="' + esc(r.val.title) + '"') : '';
 			return '<div class="zora-check-item ' + cls + '" data-doctor-check="' + esc(r.id) + '"' + titleAttr + ' style="padding:8px 11px;">' +
 				'<div class="zora-check-left"><span class="zora-check-mark">' + mark + '</span><div><div class="zora-check-name">' + esc(r.label) + '</div><div class="zora-check-detail">' + esc(r.val.text) + '</div></div></div>' +
-				'<span class="badge-pill is-xs ' + (ok === true ? 'is-ok' : (ok === false ? 'is-danger' : 'is-warn')) + '">' + esc(pill) + '</span></div>';
+				'<span class="z-status ' + dotCls + '"><span class="z-status-dot" aria-hidden="true"></span><span>' + esc(pill) + '</span></span></div>';
 		}).join('');
 		return {
 			available: true,
+			tone: badCount ? 'is-danger' : (unknownCount ? 'is-muted' : 'is-ok'),
 			summary: badCount ? L(badCount + ' 项异常', badCount + ' issue' + (badCount === 1 ? '' : 's')) : (unknownCount ? L(unknownCount + ' 项未报告', unknownCount + ' not reported') : L('全部正常', 'Healthy')),
 			listHtml: '<div class="zora-check-grid">' + rowsHtml + '</div>'
 		};
@@ -465,8 +468,9 @@ return baseclass.extend({
 		var badgeEl = this.byId('zora-upd-badge');
 		if (badgeEl) {
 			var b = this.renderUpdateStatusBadge(upd);
-			badgeEl.className = 'badge-pill' + (b.cls ? (' ' + b.cls) : '');
-			badgeEl.textContent = b.text;
+			var bTone = b.cls || 'is-muted';
+			badgeEl.className = 'z-status ' + bTone;
+			badgeEl.innerHTML = '<span class="z-status-dot" aria-hidden="true"></span><span>' + esc(b.text) + '</span>';
 		}
 		var canUpdate = !!(upd.has_update && upd.latest);
 		var applyBtn = this.byId('zora-upd-apply');
@@ -740,7 +744,7 @@ return baseclass.extend({
 		var s = this.sysData || {};
 		var upd = s.update || {};
 		var updBadge = this.renderUpdateStatusBadge(upd);
-		var curVer = upd.current || this.currentVersion || '4.5.4';
+		var curVer = upd.current || this.currentVersion || '4.6.0';
 		var canUpdate = !!(upd.has_update && upd.latest);
 		var updBody = (typeof upd.body === 'string') ? upd.body.trim() : '';
 		var notesVer = String(upd.latest || curVer).replace(/^[vV]/, '');
@@ -753,7 +757,7 @@ return baseclass.extend({
 				'<div style="display:flex;flex-direction:column;gap:6px;">' +
 					'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
 						'<span class="zora-field-label" style="margin:0;">' + esc(L('更新日志', 'Release Notes')) + '</span>' +
-						'<span class="badge-pill mono">v' + esc(notesVer) + '</span>' +
+						'<span class="z-tag is-mono mono">v' + esc(notesVer) + '</span>' +
 					'</div>' +
 					'<div class="zora-upd-notes zora-md">' + mdHtml + '</div>' +
 				'</div>';
@@ -763,27 +767,30 @@ return baseclass.extend({
 		var checks = sc.checks || [];
 		var checkNames = getCheckNames();
 		var scCaps = this.getCaps();
+		var ebpfTone = (scCaps && scCaps.ebpf && scCaps.ebpf.active) ? 'is-ok' : 'is-warn';
 		var ebpfPillHtml = (scCaps && scCaps.ebpf)
-			? ('<span class="badge-pill ' + (scCaps.ebpf.active ? 'is-ok' : 'is-warn') + '">' + esc(scCaps.ebpf.active ? L('CO-RE eBPF 已激活', 'CO-RE eBPF Active') : L('eBPF 回退模式', 'eBPF Fallback')) + '</span>')
+			? ('<span class="z-status ' + ebpfTone + '"><span class="z-status-dot" aria-hidden="true"></span><span>' + esc(scCaps.ebpf.active ? L('CO-RE eBPF 已激活', 'CO-RE eBPF Active') : L('eBPF 回退模式', 'eBPF Fallback')) + '</span></span>')
 			: '';
 		var storageParts = this.buildStorageParts(s.storage || null);
 		var doctorParts = this.buildDoctorParts(s.doctor || {});
+		var doctorTone = doctorParts.tone || (doctorParts.available ? 'is-muted' : 'is-warn');
 		var doctorCardHtml =
 			'<article class="bento-card zora-set-card" id="zora-doctor-card" style="grid-column:1/-1;">' +
 				'<div class="card-head">' +
-					'<div style="min-width:0;flex:1;"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><h2 class="card-title">' + esc(L('系统诊断 (doctor)', 'System Doctor')) + '</h2><span class="badge-pill ' + (doctorParts.available ? '' : 'is-warn') + '">' + esc(doctorParts.summary) + '</span></div><p class="zora-card-desc">' + esc(L('SQLite WAL/quick_check、logs.db、Flow Offloading、ctnetlink/eBPF、代理内核与存储层级', 'SQLite WAL/quick_check, logs.db, Flow Offloading, ctnetlink/eBPF, proxy core and storage tier')) + '</p></div>' +
+					'<div style="min-width:0;flex:1;"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><h2 class="card-title">' + esc(L('系统诊断 (doctor)', 'System Doctor')) + '</h2><span class="z-status ' + doctorTone + '"><span class="z-status-dot" aria-hidden="true"></span><span>' + esc(doctorParts.summary) + '</span></span></div><p class="zora-card-desc">' + esc(L('SQLite WAL/quick_check、logs.db、Flow Offloading、ctnetlink/eBPF、代理内核与存储层级', 'SQLite WAL/quick_check, logs.db, Flow Offloading, ctnetlink/eBPF, proxy core and storage tier')) + '</p></div>' +
 					'<div class="zora-btn-row"><button type="button" class="btn-tactile" id="zora-doctor-refresh">' + esc(L('重新检测', 'Refresh')) + '</button></div>' +
 				'</div>' +
 				doctorParts.listHtml +
 			'</article>';
 
+		var updTone = updBadge.cls || 'is-muted';
 		var updateCardHtml =
 			'<article class="bento-card zora-set-card">' +
 				'<div class="card-head" style="margin-bottom:10px;">' +
 					'<div style="min-width:0;flex:1;">' +
 						'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
 							'<h2 class="card-title">' + esc(L('版本更新', 'Updates')) + '</h2>' +
-							'<span class="badge-pill ' + updBadge.cls + '" id="zora-upd-badge">' + esc(updBadge.text) + '</span>' +
+							'<span class="z-status ' + updTone + '" id="zora-upd-badge"><span class="z-status-dot" aria-hidden="true"></span><span>' + esc(updBadge.text) + '</span></span>' +
 						'</div>' +
 						'<p class="zora-card-desc">' + esc(L('SHA-256 校验原地热更新，保留 /etc/zora 配置', 'SHA-256 verified hot update preserving /etc/zora config')) + '</p>' +
 					'</div>' +
@@ -793,7 +800,7 @@ return baseclass.extend({
 					'</div>' +
 				'</div>' +
 				'<div class="zora-set-stack">' +
-					'<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;">' +
+					'<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:var(--fs-sm);">' +
 						'<span style="color:var(--ink-secondary);font-weight:600;">' + esc(L('当前版本', 'Installed Version')) + ': <span class="mono" id="zora-upd-cur-ver" style="color:var(--ink-primary);">v' + esc(curVer) + '</span></span>' +
 						'<span class="zora-muted-note mono" id="zora-upd-checked">' + esc(L('上次检查', 'Last checked')) + ': ' + (upd.checked_at ? fmtTime(upd.checked_at) : esc(L('从未', 'Never'))) + (upd.has_update && upd.latest ? (' · ' + esc(L('最新', 'Latest')) + ': v' + esc(upd.latest)) : '') + '</span>' +
 					'</div>' +
@@ -805,7 +812,7 @@ return baseclass.extend({
 		var backupCardHtml =
 			'<article class="bento-card zora-set-card">' +
 				'<div class="card-head">' +
-					'<div><h2 class="card-title">' + esc(L('配置备份', 'Backup')) + '</h2><p class="zora-card-desc">' + esc(L('JSON 仅备份规则、分组、别名、图标、策略与界面偏好（不含历史流量/日志及运行期 IP 缓存）；如需迁移流量历史与应用/连接日志，请配合下方 SQLite 在线快照。', 'JSON backs up rules, groups, aliases, icons, policies, and UI preferences only (no traffic history, logs, or runtime IP cache). Pair with the SQLite snapshot below to migrate history and logs.')) + '</p></div>' +
+					'<div><h2 class="card-title">' + esc(L('配置备份', 'Backup')) + '</h2><p class="zora-card-desc">' + esc(L('JSON 仅备份规则、分组、别名、图标、策略与界面偏好（不含历史流量/日志及运行期 IP 缓存）；如需迁移流量历史与应用/连接日志，请配合下方 SQLite 在线快照', 'JSON backs up rules, groups, aliases, icons, policies, and UI preferences only (no traffic history, logs, or runtime IP cache); pair with the SQLite snapshot below to migrate history and logs')) + '</p></div>' +
 					'<button type="button" class="btn-tactile" id="zora-bk-export" style="flex-shrink:0;">' + esc(L('导出 JSON 备份', 'Export JSON Backup')) + '</button>' +
 				'</div>' +
 				'<div class="zora-set-stack">' +
@@ -813,7 +820,7 @@ return baseclass.extend({
 					'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
 						'<label class="btn-tactile zora-file-label">' +
 							'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>' +
-							'<span>' + esc(L('选择 .json 备份…', 'Choose .json backup...')) + '</span>' +
+							'<span>' + esc(L('选择 .json 备份…', 'Choose .json backup…')) + '</span>' +
 							'<input type="file" id="zora-bk-file" accept=".json,application/json" hidden>' +
 						'</label>' +
 						'<span class="zora-file-chip mono" id="zora-bk-file-chip">' + esc(L('未选择备份文件', 'No backup file selected')) + '</span>' +
@@ -822,7 +829,7 @@ return baseclass.extend({
 					'<div class="zora-btn-row"><button type="button" class="btn-tactile is-primary" id="zora-bk-import-txt">' + esc(L('恢复配置', 'Restore')) + '</button></div>' +
 					'<div class="zora-drawer-sec is-divided" id="zora-db-backup-box" style="gap:8px;">' +
 						'<div class="zora-field-label" style="margin:0;">' + esc(L('SQLite 在线快照 (VACUUM INTO)', 'SQLite Online Snapshot (VACUUM INTO)')) + '</div>' +
-						'<p class="zora-muted-note" style="margin:0;">' + esc(L('SQLite 快照备份的是长期流量历史（history.db）与 DNS/连接/事件日志（logs.db），与上方 JSON 配置备份互补。使用 VACUUM INTO 生成事务一致的快照（绝不直接复制 WAL 文件）；支持单库 .db 或完整 .tar.gz，恢复前校验完整性并清理陈旧 -wal/-shm。', 'SQLite snapshots back up traffic history (history.db) and DNS/flow/event logs (logs.db), complementing the JSON config backup above. Uses VACUUM INTO for a transactionally consistent snapshot (never raw-copies a WAL database); accepts .db or .tar.gz bundles, validates integrity and removes stale -wal/-shm on restore.')) + '</p>' +
+						'<p class="zora-muted-note" style="margin:0;">' + esc(L('SQLite 快照备份的是长期流量历史（history.db）与 DNS/连接/事件日志（logs.db），与上方 JSON 配置备份互补；使用 VACUUM INTO 生成事务一致的快照（绝不直接复制 WAL 文件），支持单库 .db 或完整 .tar.gz，恢复前校验完整性并清理陈旧 -wal/-shm', 'SQLite snapshots back up traffic history (history.db) and DNS/flow/event logs (logs.db), complementing the JSON config backup above; uses VACUUM INTO for a transactionally consistent snapshot, accepts .db or .tar.gz bundles, validates integrity and removes stale -wal/-shm on restore')) + '</p>' +
 						'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
 							'<select class="zora-select" id="zora-db-backup-kind" style="width:auto;min-width:120px;" aria-label="' + esc(L('数据库目标', 'Database Target')) + '">' +
 								'<option value="all">' + esc(L('全部数据库', 'All Databases')) + '</option>' +
@@ -835,7 +842,7 @@ return baseclass.extend({
 						'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
 							'<label class="btn-tactile zora-file-label">' +
 								'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>' +
-								'<span>' + esc(L('选择快照 (.db / .tar.gz)…', 'Choose snapshot (.db / .tar.gz)...')) + '</span>' +
+								'<span>' + esc(L('选择快照 (.db / .tar.gz)…', 'Choose snapshot (.db / .tar.gz)…')) + '</span>' +
 								'<input type="file" id="zora-db-restore-file" accept=".db,.sqlite,.sqlite3,.tar.gz,application/gzip,application/octet-stream" hidden>' +
 							'</label>' +
 							'<span class="zora-file-chip mono" id="zora-db-restore-chip">' + esc(L('未选择快照文件', 'No snapshot selected')) + '</span>' +
@@ -844,14 +851,15 @@ return baseclass.extend({
 				'</div>' +
 			'</article>';
 
+		var scTone = sc.ok ? 'is-ok' : 'is-warn';
 		this.bodyEl.innerHTML =
 			'<div class="zora-settings-grid">' +
 				/* Row 1 (Full Width): Self-Check (3-col on wide desktop >= 1100px, 2-col 760-1099px, 1-col < 760px) */
 				'<article class="bento-card zora-set-card" style="grid-column:1 / -1;">' +
 					'<div class="card-head">' +
-						'<div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><h2 class="card-title">' + esc(L('健康自检', 'Self-Check')) + '</h2><span class="badge-pill tabular">' + checks.length + '</span>' + ebpfPillHtml + '</div><p class="zora-card-desc">' + esc(L('内核集合、规则链与关键依赖巡检', 'Kernel sets, nftables chains, and dependency checks')) + '</p></div>' +
+						'<div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><h2 class="card-title">' + esc(L('健康自检', 'Self-Check')) + '</h2><span class="z-tag is-mono mono tabular">' + checks.length + '</span>' + ebpfPillHtml + '</div><p class="zora-card-desc">' + esc(L('内核集合、规则链与关键依赖巡检', 'Kernel sets, nftables chains, and dependency checks')) + '</p></div>' +
 						'<div class="zora-btn-row">' +
-							'<span class="badge-pill ' + (sc.ok ? 'is-ok' : 'is-warn') + '">' + esc(sc.ok ? L('全部正常', 'Healthy') : L('存在异常', 'Attention')) + '</span>' +
+							'<span class="z-status ' + scTone + '"><span class="z-status-dot" aria-hidden="true"></span><span>' + esc(sc.ok ? L('全部正常', 'Healthy') : L('存在异常', 'Attention')) + '</span></span>' +
 							'<button type="button" class="btn-tactile" id="zora-sc-sync">' + esc(L('内核同步', 'Sync')) + '</button>' +
 						'</div>' +
 					'</div>' +
@@ -908,21 +916,21 @@ return baseclass.extend({
 								var sKey = st.status === 'running' ? 'dep.status_running'
 									: (st.status === 'stopped' ? 'dep.status_stopped'
 									: (st.status === 'readonly' ? 'dep.status_readonly' : 'dep.status_missing'));
-								var tone = st.status === 'running' ? 'is-ok' : (st.status === 'stopped' || st.status === 'readonly' ? 'is-warn' : 'is-danger');
-								return '<span class="badge-pill is-xs ' + tone + ' zora-dep-pill is-' + esc(st.status) + '">' + esc(zi18n.t(sKey)) + '</span>';
+								var tone = st.status === 'running' ? 'is-ok' : (st.status === 'stopped' ? 'is-muted' : (st.status === 'readonly' ? 'is-warn' : 'is-danger'));
+								return '<span class="z-status ' + tone + ' zora-dep-pill is-' + esc(st.status) + '"><span class="z-status-dot" aria-hidden="true"></span><span>' + esc(zi18n.t(sKey)) + '</span></span>';
 							};
 							return '<div class="card-head">' +
 								'<div style="min-width:0;flex:1;">' +
 									'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
 										'<h2 class="card-title">' + esc(L('功能模块（即插即用）', 'Plug-and-Play Modules')) + '</h2>' +
-										'<span class="badge-pill mono">' + esc(prof === 'full' ? L('完整模式', 'Full') : (prof === 'light' ? L('轻量模式', 'Light') : L('自定义', 'Custom'))) + '</span>' +
+										'<span class="z-tag">' + esc(prof === 'full' ? L('完整模式', 'Full') : (prof === 'light' ? L('轻量模式', 'Light') : L('自定义', 'Custom'))) + '</span>' +
 									'</div>' +
 									'<p class="zora-card-desc">' + esc(L('新装默认轻量模式（默认保留在线记录与隧道，关闭其余重负载模块以节省内存与 CPU）；关闭的模块将停止后台任务并释放规则内存', 'Fresh installs default to Light mode (keeps Presence & Tunnel enabled while stopping heavier modules); disabled modules stop background work and free rule memory')) + '</p>' +
 								'</div>' +
 							'</div>' +
 							(fd.recommend_full
 								? '<div class="zora-muted-note" style="margin-bottom:10px;padding:8px 10px;border-radius:10px;background:var(--accent-soft);color:var(--accent-bright);">' +
-									esc(L('检测到当前路由器内存充足（' + memMb + ' MB），可一键切换至「完整模式」体验全部功能。', 'Your router has ' + memMb + ' MB RAM — switch to Full mode to unlock all features.')) +
+									esc(L('检测到当前路由器内存充足（' + memMb + ' MB），可一键切换至「完整模式」体验全部功能', 'Your router has ' + memMb + ' MB RAM — switch to Full mode to unlock all features')) +
 								'</div>'
 								: '') +
 							'<div class="seg-control" style="margin-bottom:12px;">' +
@@ -964,7 +972,7 @@ return baseclass.extend({
 										'<span class="zora-field-label" style="margin:0;">' + esc(Tf('diag.stun_title', null, 'STUN / FullCone 探测节点', 'STUN / FullCone Probe Servers')) + '</span>' +
 										'<span class="badge-pill mono tabular" id="zora-diag-stun-cnt">0 / 0</span>' +
 									'</div>' +
-									'<p class="zora-muted-note zora-diag-probes-desc">' + esc(Tf('diag.stun_desc', null, '路由器同端口并发探测 NAT 映射类型（FullCone / 对称型），可开关默认节点或添加自定义 STUN 服务器（最多 12 个）', 'Concurrent UDP STUN servers used for FullCone vs Symmetric NAT detection. Toggle defaults or add custom servers (up to 12).')) + '</p>' +
+									'<p class="zora-muted-note zora-diag-probes-desc">' + esc(Tf('diag.stun_desc', null, '路由器同端口并发探测 NAT 映射类型（FullCone / 对称型），可开关默认节点或添加自定义 STUN 服务器（最多 12 个）', 'Concurrent UDP STUN servers used for FullCone vs Symmetric NAT detection — toggle defaults or add custom servers (up to 12)')) + '</p>' +
 								'</div>' +
 								'<button type="button" class="btn-ghost is-xs" id="zora-diag-stun-reset">' + esc(Tf('diag.stun_reset', null, '恢复默认 6 节点', 'Reset 6 Defaults')) + '</button>' +
 							'</div>' +
@@ -1018,7 +1026,7 @@ return baseclass.extend({
 							'</div>' +
 						'</div>' +
 						'<div id="zora-storage-body">' + storageParts.listHtml + '</div>' +
-						'<div class="zora-muted-note" style="margin:6px 0 0;">' + esc(L('logs.db 独立于 history.db，用于隔离高频 DNS、连接流与事件日志写入。', 'logs.db is isolated from history.db to separate high-churn DNS, flow, and event log writes.')) + '</div>' +
+						'<div class="zora-muted-note" style="margin:6px 0 0;">' + esc(L('logs.db 独立于 history.db，用于隔离高频 DNS、连接流与事件日志写入', 'logs.db is isolated from history.db to separate high-churn DNS, flow, and event log writes')) + '</div>' +
 						(function() {
 							var pol = (s.storage && s.storage.policy) || {};
 							var p1m = pol.traffic_1m_days || 7;
@@ -1124,7 +1132,7 @@ return baseclass.extend({
 											'<button type="button" class="micro-pill is-xs" data-ts-tier="low_ram">' + esc(zi18n.t('st.ts_tier_low')) + '</button>' +
 											'<button type="button" class="micro-pill is-xs" data-ts-tier="balanced">' + esc(zi18n.t('st.ts_tier_bal')) + '</button>' +
 											'<button type="button" class="micro-pill is-xs" data-ts-tier="aggressive">' + esc(zi18n.t('st.ts_tier_agg')) + '</button>' +
-											'<span class="zora-ts-custom-tag" id="zora-ts-tier-custom" hidden>' + esc(zi18n.t('st.ts_tier_custom')) + '</span>' +
+											'<span class="z-tag" id="zora-ts-tier-custom" hidden>' + esc(zi18n.t('st.ts_tier_custom')) + '</span>' +
 										'</div>' +
 									'</div>' +
 									'<div class="zora-form-grid-2">' +
@@ -1180,7 +1188,7 @@ return baseclass.extend({
 							'<div class="zora-st-danger-row">' +
 								'<div class="zora-st-danger-info">' +
 									'<div class="zora-field-label" style="margin:0;">' + esc(L('重置全部流量统计', 'Reset All Traffic Stats')) + '</div>' +
-									'<div class="zora-muted-note">' + esc(L('彻底清空实时曲线、分钟/小时/日历史流量与内存流量缓存；不影响防火墙封禁、设备别名、QoS 或任何配置', 'Permanently wipe live ring, 1m/1h/1d traffic history & tmpfs counters. Firewall rules, aliases, QoS & settings are untouched.')) + '</div>' +
+									'<div class="zora-muted-note">' + esc(L('彻底清空实时曲线、分钟/小时/日历史流量与内存流量缓存；不影响防火墙封禁、设备别名、QoS 或任何配置', 'Permanently wipe live ring, 1m/1h/1d traffic history & tmpfs counters; firewall rules, aliases, QoS & settings are untouched')) + '</div>' +
 								'</div>' +
 								'<button type="button" class="btn-ghost is-danger-txt" id="zora-st-traffic-reset" style="flex-shrink:0;">' + esc(L('清空流量统计', 'Reset Traffic')) + '</button>' +
 							'</div>';
@@ -1194,7 +1202,7 @@ return baseclass.extend({
 		if (updCheckBtn) {
 			updCheckBtn.addEventListener('click', function() {
 				updCheckBtn.disabled = true;
-				updCheckBtn.textContent = L('检查中…', 'Checking...');
+				updCheckBtn.textContent = L('检查中…', 'Checking…');
 				callUpdateCheck('1').then(function(res) {
 					var r = res || {};
 					if (self.sysData) self.sysData.update = r;
@@ -1239,7 +1247,7 @@ return baseclass.extend({
 					var progEl = document.getElementById('zora-upd-progress');
 					if (progEl) {
 						progEl.hidden = false;
-						progEl.textContent = L('正在启动更新…', 'Starting update...');
+						progEl.textContent = L('正在启动更新…', 'Starting update…');
 					}
 					return callUpdateApply(target).then(function(res) {
 						if (res && res.success === false) throw new Error(res.error || L('启动更新失败', 'Failed to start update'));
@@ -1345,11 +1353,11 @@ return baseclass.extend({
 						'<div class="zora-diag-probe-info">' +
 							'<div class="zora-diag-probe-top">' +
 								'<span class="zora-diag-probe-name mono" title="' + esc(disp) + '">' + esc(disp) + '</span>' +
-								'<span class="badge-pill is-xs ' + (isCn ? 'is-ok' : 'is-accent') + '">' + esc(isCn ? 'CN' : 'INTL') + '</span>' +
-								'<span class="zora-diag-probe-tag">' + esc(tagTxt) + '</span>' +
+								'<span class="z-tag is-mono mono">' + esc(isCn ? 'CN' : 'INTL') + '</span>' +
+								'<span class="z-tag">' + esc(tagTxt) + '</span>' +
 							'</div>' +
 						'</div>' +
-						(!builtin ? ('<button type="button" class="btn-ghost is-xs is-bare is-ico zora-diag-probe-del" data-ds-del="' + esc(key) + '" title="' + esc(L('删除', 'Delete')) + '" aria-label="' + esc(L('删除 ' + disp, 'Delete ' + disp)) + '">' + CLOSE_SVG + '</button>') : '') +
+						(!builtin ? ('<button type="button" class="btn-ghost is-xs is-bare is-ico is-danger-txt zora-diag-probe-del" data-ds-del="' + esc(key) + '" title="' + esc(L('删除', 'Delete')) + '" aria-label="' + esc(L('删除 ' + disp, 'Delete ' + disp)) + '">' + CLOSE_SVG + '</button>') : '') +
 					'</div>';
 				}).join('');
 				listEl.querySelectorAll('[data-ds-toggle]').forEach(function(sw) {
@@ -1499,12 +1507,12 @@ return baseclass.extend({
 						'<div class="zora-diag-probe-info">' +
 							'<div class="zora-diag-probe-top">' +
 								'<span class="zora-diag-probe-name" title="' + esc(lbl) + '">' + esc(lbl) + '</span>' +
-								'<span class="badge-pill is-xs ' + (isCn ? 'is-ok' : 'is-accent') + '">' + esc(grpTxt) + '</span>' +
-								'<span class="zora-diag-probe-tag">' + esc(tagTxt) + '</span>' +
+								'<span class="z-tag">' + esc(grpTxt) + '</span>' +
+								'<span class="z-tag">' + esc(tagTxt) + '</span>' +
 							'</div>' +
 							'<span class="zora-diag-probe-url mono" title="' + esc(url) + '">' + esc(url) + '</span>' +
 						'</div>' +
-						(!builtin ? ('<button type="button" class="btn-ghost is-xs is-bare is-ico zora-diag-probe-del" data-dp-del="' + esc(id) + '" title="' + esc(L('删除', 'Delete')) + '" aria-label="' + esc(L('删除 ' + lbl, 'Delete ' + lbl)) + '">' + CLOSE_SVG + '</button>') : '') +
+						(!builtin ? ('<button type="button" class="btn-ghost is-xs is-bare is-ico is-danger-txt zora-diag-probe-del" data-dp-del="' + esc(id) + '" title="' + esc(L('删除', 'Delete')) + '" aria-label="' + esc(L('删除 ' + lbl, 'Delete ' + lbl)) + '">' + CLOSE_SVG + '</button>') : '') +
 					'</div>';
 				}).join('');
 				listEl.querySelectorAll('[data-dp-toggle]').forEach(function(sw) {

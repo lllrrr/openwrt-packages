@@ -81,7 +81,7 @@ zorad token revoke <ID>
 
 | # | 端点 | 方法 | 鉴权 | 说明 |
 | --- | --- | --- | --- | --- |
-| 1 | `/api/v1/health` | `GET` | 无需鉴权 | 存活探针，返回 `{ "ok": true, "service": "zorad", "version": "4.5.4" }` |
+| 1 | `/api/v1/health` | `GET` | 无需鉴权 | 存活探针，返回 `{ "ok": true, "service": "zorad", "version": "4.6.0" }` |
 | 2 | `/api/v1/schema` | `GET` | Bearer (`readonly` / `admin`) | 返回全部 **167 个外部 RPC** 的 JSON Schema；支持弱 `ETag` / `304 Not Modified` 与 `gzip`（≥ 1 KB） |
 | 3 | `/api/v1/rpc/{method}` | `POST` | Bearer（写方法需 `admin`） | 调用单个 RPC 方法。请求体为 JSON 对象（空体等同 `{}`）；读方法支持弱 `ETag` / `304`，响应 ≥ 1 KB 自动 `gzip` |
 | 4 | `/api/v1/ws-ticket` | `POST` | Bearer (`readonly` / `admin`) | 签发一次性 30 秒 WebSocket 票据 `{ "ticket": "...", "expires_in": 30 }`（浏览器连接 WS 前使用） |

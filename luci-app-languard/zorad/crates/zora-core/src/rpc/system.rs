@@ -1,10 +1,11 @@
 //! System capabilities, health, selfcheck, IPv6, feeds, GeoIP, WireGuard,
 //! tunnels, eBPF stats, and CPU telemetry RPC handlers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::net::{IpAddr, Ipv6Addr};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -15,12 +16,12 @@ use tokio::time::{timeout, Duration};
 use crate::honk::ProxyEngineInfo;
 use crate::netlink;
 use crate::state::{
-    detect_wan_dev, detect_wan_devs, extract_ep_ip, is_private_or_special_ip, list_sys_net_devs,
-    now_unix_secs, parse_wg_ini, proc_find_pid_by_cmdline, proc_find_pid_by_name,
-    read_conntrack_stat, read_gateway_static, read_loadavg, read_meminfo, read_string_bounded,
-    read_sys_br_ports, read_sys_net_attr, read_temp_c, read_u64_file, read_uci_option,
-    read_uptime_secs, read_wg_uapi_socket, scan_procs, statvfs_storage, udp_port_listening,
-    ProcEntry,
+    detect_wan_dev, detect_wan_devs, extract_ep_ip, is_private_or_special_ip,
+    is_private_or_special_ipv6, list_sys_net_devs, now_unix_secs, parse_wg_ini,
+    proc_find_pid_by_cmdline, proc_find_pid_by_name, read_conntrack_stat, read_gateway_static,
+    read_loadavg, read_meminfo, read_string_bounded, read_sys_br_ports, read_sys_net_attr,
+    read_temp_c, read_u64_file, read_uci_option, read_uptime_secs, read_wg_uapi_socket, scan_procs,
+    statvfs_storage, udp_port_listening, ProcEntry,
 };
 
 use super::helpers::{
@@ -480,12 +481,49 @@ impl ZoraDispatcher {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        let if6_all = read_string_bounded(Path::new("/proc/net/if_inet6"), 64 * 1024)
+            .map(|raw| parse_if_inet6_global(&raw))
+            .unwrap_or_default();
+        let mut wan_v6_entries: Vec<&IfInet6Entry> =
+            if6_all.iter().filter(|e| e.dev == wan_dev).collect();
+        for d in &wan_devs {
+            if d != &wan_dev {
+                wan_v6_entries.extend(if6_all.iter().filter(|e| e.dev == *d));
+            }
+        }
+        let wan_ip6_list: Vec<String> = {
+            let mut list = Vec::new();
+            let mut seen = HashSet::new();
+            for e in &wan_v6_entries {
+                let cidr = e.cidr();
+                if seen.insert(cidr.clone()) {
+                    list.push(cidr);
+                }
+            }
+            list
+        };
+        let lan_v6_entry = if6_all
+            .iter()
+            .find(|e| e.dev == lan_dev)
+            .or_else(|| {
+                lan_info
+                    .devs
+                    .iter()
+                    .find_map(|d| if6_all.iter().find(|e| e.dev == *d))
+            });
+        let lan_ip6 = lan_v6_entry.map(IfInet6Entry::cidr).unwrap_or_default();
+        let wan_ip6_prefix = lan_v6_entry
+            .or_else(|| wan_v6_entries.iter().copied().find(|e| e.prefix_len < 128))
+            .or_else(|| wan_v6_entries.first().copied())
+            .map(|e| ipv6_network_prefix(e.addr, e.prefix_len))
+            .unwrap_or_default();
         let wan_ip6 = wp
             .as_ref()
             .and_then(|d| d.get("wan_ip6"))
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(str::to_string)
+            .or_else(|| wan_v6_entries.first().map(|e| e.addr.to_string()))
             .unwrap_or_else(|| {
                 read_global_ipv6_prefer_netlink(Some(&wan_dev))
                     .into_iter()
@@ -715,6 +753,7 @@ impl ZoraDispatcher {
         };
 
         let dnssec_proxy = check_dnssec_proxy(Path::new("/etc/dnsmasq.conf"));
+        let dns_servers = self.collect_upstream_dns_servers();
         let ebpf_st = self.ebpf.stats();
         let wal_st = self.wal_status_with_stats(&ebpf_st);
         let cred = self.build_memory_credibility(&ebpf_st, &wal_st);
@@ -754,6 +793,7 @@ impl ZoraDispatcher {
             "lan_subnets": lan_info.subnets,
             "lan_phys": lan_phys,
             "lan_ip": lan_info.primary_ip,
+            "lan_ip6": lan_ip6,
             "lan_mac": lan_mac,
             "wan_dev": &wan_dev,
             "wan_devs": &wan_devs,
@@ -761,6 +801,8 @@ impl ZoraDispatcher {
             "wan_up": wan_up,
             "wan_ip": wan_ip,
             "wan_ip6": wan_ip6,
+            "wan_ip6_list": wan_ip6_list,
+            "wan_ip6_prefix": wan_ip6_prefix,
             "wan_isp": wan_isp,
             "wan_loc": wan_loc,
             "wan_geo": wan_geo,
@@ -768,6 +810,7 @@ impl ZoraDispatcher {
             "wan_loss_pct": wan_loss_pct,
             "wan_latency": wan_latency,
             "dnssec_proxy": dnssec_proxy,
+            "dns_servers": dns_servers,
             "stun": stun,
         });
 
@@ -2109,5 +2152,506 @@ impl ZoraDispatcher {
             let _ = fs::write(cache_path, payload.to_string());
         }
         val
+    }
+
+    fn collect_upstream_dns_servers(&self) -> Vec<Value> {
+        let uci_entries = read_string_bounded(&self.cfg.dhcp_uci_path, 128 * 1024)
+            .map(|raw| parse_uci_dnsmasq_servers(&raw))
+            .unwrap_or_default();
+
+        let resolv_candidates = [
+            self.tmp_path("resolv.conf.d/resolv.conf.auto"),
+            self.tmp_path("resolv.conf.auto"),
+            PathBuf::from("/etc/resolv.conf"),
+        ];
+        let mut resolv_external: Vec<DnsServerEntry> = Vec::new();
+        let mut resolv_loopback: Vec<DnsServerEntry> = Vec::new();
+        for rf in &resolv_candidates {
+            if let Some(raw) = read_string_bounded(rf, 32 * 1024) {
+                let parsed = parse_resolv_dns_servers(&raw);
+                if parsed.is_empty() {
+                    continue;
+                }
+                let all_loopback = parsed.iter().all(|e| is_loopback_dns_addr(&e.addr));
+                if !all_loopback {
+                    resolv_external = parsed;
+                    break;
+                } else if resolv_loopback.is_empty() {
+                    resolv_loopback = parsed;
+                }
+            }
+        }
+
+        let mut merged: Vec<DnsServerEntry> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut push_unique = |entries: Vec<DnsServerEntry>| {
+            for e in entries {
+                if seen.insert(e.addr.clone()) {
+                    merged.push(e);
+                }
+            }
+        };
+
+        let uci_has_external = uci_entries.iter().any(|e| !is_loopback_dns_addr(&e.addr));
+        if uci_has_external || !resolv_external.is_empty() {
+            push_unique(
+                uci_entries
+                    .into_iter()
+                    .filter(|e| !is_loopback_dns_addr(&e.addr))
+                    .collect(),
+            );
+            push_unique(resolv_external);
+        } else {
+            push_unique(uci_entries);
+            push_unique(resolv_loopback);
+        }
+
+        merged
+            .into_iter()
+            .map(|e| {
+                json!({
+                    "addr": e.addr,
+                    "family": e.family,
+                    "iface": e.iface,
+                    "source": e.source,
+                })
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DnsServerEntry {
+    addr: String,
+    family: &'static str,
+    iface: String,
+    source: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct IfInet6Entry {
+    dev: String,
+    addr: Ipv6Addr,
+    prefix_len: u8,
+    deprecated: bool,
+}
+
+impl IfInet6Entry {
+    fn cidr(&self) -> String {
+        format!("{}/{}", self.addr, self.prefix_len)
+    }
+}
+
+fn is_loopback_dns_addr(addr: &str) -> bool {
+    addr.parse::<IpAddr>()
+        .map(|ip| match ip {
+            IpAddr::V4(v4) => v4.is_loopback(),
+            IpAddr::V6(v6) => v6.is_loopback(),
+        })
+        .unwrap_or(false)
+}
+
+/// Parse `resolv.conf` / `resolv.conf.auto` nameserver entries, tracking `# Interface <iface>`.
+/// Deduplicates preserving order and skips loopback (`127.*` / `::1`) unless no external servers exist.
+fn parse_resolv_dns_servers(raw: &str) -> Vec<DnsServerEntry> {
+    let mut external = Vec::new();
+    let mut loopback = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut current_iface = String::new();
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(comment) = trimmed.strip_prefix('#') {
+            let c = comment.trim_start();
+            if let Some(rest) = c
+                .get(..9)
+                .filter(|p| p.eq_ignore_ascii_case("interface"))
+                .and_then(|_| c.get(9..))
+                .filter(|r| r.starts_with(char::is_whitespace))
+            {
+                if let Some(iface) = rest.split_whitespace().next() {
+                    current_iface = iface.to_string();
+                }
+            }
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        if parts.next() != Some("nameserver") {
+            continue;
+        }
+        let Some(raw_tok) = parts.next() else {
+            continue;
+        };
+        let raw_addr = raw_tok.split('#').next().unwrap_or(raw_tok);
+        let (host, zone) = match raw_addr.split_once('%') {
+            Some((h, z)) if !z.is_empty() => (h, Some(z)),
+            _ => (raw_addr, None),
+        };
+        let Ok(ip) = host.parse::<IpAddr>() else {
+            continue;
+        };
+        let (family, is_lo) = match ip {
+            IpAddr::V4(v4) => ("v4", v4.is_loopback()),
+            IpAddr::V6(v6) => ("v6", v6.is_loopback()),
+        };
+        let addr = match zone {
+            Some(z) => format!("{ip}%{z}"),
+            None => ip.to_string(),
+        };
+        if !seen.insert(addr.clone()) {
+            continue;
+        }
+        let entry = DnsServerEntry {
+            addr,
+            family,
+            iface: current_iface.clone(),
+            source: "resolv",
+        };
+        if is_lo {
+            loopback.push(entry);
+        } else {
+            external.push(entry);
+        }
+    }
+
+    if external.is_empty() {
+        loopback
+    } else {
+        external
+    }
+}
+
+fn unquote_uci_val(s: &str) -> &str {
+    let t = s.trim();
+    if let Some(rest) = t.strip_prefix('\'') {
+        if let Some(end) = rest.find('\'') {
+            return &rest[..end];
+        }
+    } else if let Some(rest) = t.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            return &rest[..end];
+        }
+    }
+    t
+}
+
+/// Parse plain IP / IP#port `option server` and `list server` entries from `/etc/config/dhcp` `@dnsmasq[0]`,
+/// skipping domain-scoped `/domain/` rules.
+fn parse_uci_dnsmasq_servers(raw: &str) -> Vec<DnsServerEntry> {
+    let mut external = Vec::new();
+    let mut loopback = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut dnsmasq_idx = 0usize;
+    let mut in_target = false;
+
+    for raw_line in raw.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line
+            .strip_prefix("config")
+            .filter(|r| r.starts_with(char::is_whitespace))
+        {
+            let stype = rest
+                .split_whitespace()
+                .next()
+                .map(unquote_uci_val)
+                .unwrap_or("");
+            if stype == "dnsmasq" {
+                in_target = dnsmasq_idx == 0;
+                dnsmasq_idx += 1;
+            } else {
+                in_target = false;
+            }
+            continue;
+        }
+        if !in_target {
+            continue;
+        }
+        let body = line
+            .strip_prefix("list")
+            .or_else(|| line.strip_prefix("option"))
+            .filter(|r| r.starts_with(char::is_whitespace));
+        let Some(body) = body else {
+            continue;
+        };
+        let mut parts = body.trim_start().splitn(2, char::is_whitespace);
+        let key = parts.next().map(unquote_uci_val).unwrap_or("");
+        if key != "server" {
+            continue;
+        }
+        let val = parts.next().map(unquote_uci_val).unwrap_or("");
+        for tok in val.split_whitespace() {
+            if tok.is_empty() || tok.contains('/') {
+                continue;
+            }
+            let (addr_port, iface) = match tok.split_once('@') {
+                Some((a, i)) => (a, i),
+                None => (tok, ""),
+            };
+            let (host_raw, port_opt) = match addr_port.split_once('#') {
+                Some((h, p)) => match p.parse::<u16>() {
+                    Ok(port) if port > 0 => (h, Some(port)),
+                    _ => continue,
+                },
+                None => (addr_port, None),
+            };
+            let host = host_raw
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(host_raw);
+            let Ok(ip) = host.parse::<IpAddr>() else {
+                continue;
+            };
+            let (family, is_plain_lo) = match ip {
+                IpAddr::V4(v4) => ("v4", v4.is_loopback() && port_opt.is_none()),
+                IpAddr::V6(v6) => ("v6", v6.is_loopback() && port_opt.is_none()),
+            };
+            let addr = match port_opt {
+                Some(p) => format!("{ip}#{p}"),
+                None => ip.to_string(),
+            };
+            if !seen.insert(addr.clone()) {
+                continue;
+            }
+            let entry = DnsServerEntry {
+                addr,
+                family,
+                iface: iface.to_string(),
+                source: "uci",
+            };
+            if is_plain_lo {
+                loopback.push(entry);
+            } else {
+                external.push(entry);
+            }
+        }
+    }
+
+    if external.is_empty() {
+        loopback
+    } else {
+        external
+    }
+}
+
+/// Parse `/proc/net/if_inet6` extracting global unicast IPv6 addresses with their prefix lengths,
+/// skipping link-local (`fe80::`), ULA (`fc00::/7`), loopback (`::1`), and non-global scopes.
+fn parse_if_inet6_global(raw: &str) -> Vec<IfInet6Entry> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<(String, Ipv6Addr, u8)> = HashSet::new();
+    for line in raw.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 6 {
+            continue;
+        }
+        let hex = cols[0];
+        if hex.len() != 32 || !hex.is_ascii() {
+            continue;
+        }
+        let Ok(prefix_len) = u8::from_str_radix(cols[2], 16) else {
+            continue;
+        };
+        if prefix_len > 128 {
+            continue;
+        }
+        let Ok(scope) = u8::from_str_radix(cols[3], 16) else {
+            continue;
+        };
+        // Scope 0x00 is RT_SCOPE_UNIVERSE (global unicast).
+        if scope != 0 {
+            continue;
+        }
+        let flags = u8::from_str_radix(cols[4], 16).unwrap_or(0);
+        let dev = cols[5];
+        let mut bytes = [0u8; 16];
+        let mut ok = true;
+        for (i, slot) in bytes.iter_mut().enumerate() {
+            match u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16) {
+                Ok(b) => *slot = b,
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let addr = Ipv6Addr::from(bytes);
+        if is_private_or_special_ipv6(&addr) {
+            continue;
+        }
+        if !seen.insert((dev.to_string(), addr, prefix_len)) {
+            continue;
+        }
+        out.push(IfInet6Entry {
+            dev: dev.to_string(),
+            addr,
+            prefix_len,
+            deprecated: (flags & 0x20) != 0,
+        });
+    }
+    // Prefer non-deprecated addresses first while preserving kernel listing order within each group.
+    out.sort_by_key(|e| e.deprecated);
+    out
+}
+
+fn ipv6_network_prefix(addr: Ipv6Addr, prefix_len: u8) -> String {
+    let plen = prefix_len.min(128);
+    let mask = if plen == 0 { 0u128 } else { !0u128 << (128 - plen) };
+    let net = Ipv6Addr::from(u128::from(addr) & mask);
+    format!("{net}/{plen}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_resolv_dns_servers_multi_iface_and_dedup() {
+        let raw = "\
+# Generated by netifd
+# Interface wan
+nameserver 202.96.209.5
+nameserver 202.96.209.133
+nameserver 202.96.209.5
+# Unrelated comment should keep wan6 below intact
+# Interface wan6
+nameserver 240e:005a::6666
+nameserver 240e:5a::6666
+nameserver 240e:5b::6666
+nameserver 127.0.0.1
+nameserver ::1
+";
+        let got = parse_resolv_dns_servers(raw);
+        assert_eq!(
+            got,
+            vec![
+                DnsServerEntry {
+                    addr: "202.96.209.5".into(),
+                    family: "v4",
+                    iface: "wan".into(),
+                    source: "resolv",
+                },
+                DnsServerEntry {
+                    addr: "202.96.209.133".into(),
+                    family: "v4",
+                    iface: "wan".into(),
+                    source: "resolv",
+                },
+                DnsServerEntry {
+                    addr: "240e:5a::6666".into(),
+                    family: "v6",
+                    iface: "wan6".into(),
+                    source: "resolv",
+                },
+                DnsServerEntry {
+                    addr: "240e:5b::6666".into(),
+                    family: "v6",
+                    iface: "wan6".into(),
+                    source: "resolv",
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_parse_resolv_dns_servers_loopback_fallback() {
+        let raw = "\
+search lan
+nameserver 127.0.0.1
+nameserver ::1
+nameserver 127.0.0.1
+";
+        let got = parse_resolv_dns_servers(raw);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].addr, "127.0.0.1");
+        assert_eq!(got[0].family, "v4");
+        assert_eq!(got[1].addr, "::1");
+        assert_eq!(got[1].family, "v6");
+    }
+
+    #[test]
+    fn test_parse_uci_dnsmasq_servers_option_list_and_domain_skip() {
+        let raw = "\
+config dnsmasq
+\toption domainneeded '1'
+\toption server '223.5.5.5 119.29.29.29#53' # primary
+\tlist server '/cn/223.5.5.5'
+\tlist server '/local/'
+\tlist server '2400:3200::1#5353'
+\tlist server '127.0.0.1#5335'
+\tlist server '223.5.5.5'
+
+config dnsmasq 'secondary'
+\tlist server '9.9.9.9'
+
+config dhcp 'lan'
+\tlist server '8.8.4.4'
+";
+        let got = parse_uci_dnsmasq_servers(raw);
+        assert_eq!(
+            got,
+            vec![
+                DnsServerEntry {
+                    addr: "223.5.5.5".into(),
+                    family: "v4",
+                    iface: String::new(),
+                    source: "uci",
+                },
+                DnsServerEntry {
+                    addr: "119.29.29.29#53".into(),
+                    family: "v4",
+                    iface: String::new(),
+                    source: "uci",
+                },
+                DnsServerEntry {
+                    addr: "2400:3200::1#5353".into(),
+                    family: "v6",
+                    iface: String::new(),
+                    source: "uci",
+                },
+                DnsServerEntry {
+                    addr: "127.0.0.1#5335".into(),
+                    family: "v4",
+                    iface: String::new(),
+                    source: "uci",
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_parse_if_inet6_global_extracts_prefix_and_skips_special() {
+        let raw = "\
+00000000000000000000000000000001 01 80 10 80 lo
+fe80000000000000021122fffe334455 05 40 20 80 br-lan
+fd123456789a00000000000000000001 05 40 00 80 br-lan
+2408823ca61683700000000000000001 05 40 00 80 br-lan
+2408823ca61683000000000000000002 09 40 00 20 pppoe-wan
+2408823ca6168300123456789abcdef0 09 40 00 80 pppoe-wan
+2408823ca61683000000000000000001 09 80 00 80 pppoe-wan
+";
+        let got = parse_if_inet6_global(raw);
+        assert_eq!(got.len(), 4);
+        assert_eq!(got[0].dev, "br-lan");
+        assert_eq!(got[0].cidr(), "2408:823c:a616:8370::1/64");
+        assert_eq!(
+            ipv6_network_prefix(got[0].addr, got[0].prefix_len),
+            "2408:823c:a616:8370::/64"
+        );
+        // Active pppoe-wan entries precede the deprecated one.
+        assert_eq!(got[1].dev, "pppoe-wan");
+        assert_eq!(got[1].cidr(), "2408:823c:a616:8300:1234:5678:9abc:def0/64");
+        assert_eq!(got[2].dev, "pppoe-wan");
+        assert_eq!(got[2].cidr(), "2408:823c:a616:8300::1/128");
+        assert_eq!(got[3].dev, "pppoe-wan");
+        assert_eq!(got[3].cidr(), "2408:823c:a616:8300::2/64");
+        assert!(got[3].deprecated);
     }
 }

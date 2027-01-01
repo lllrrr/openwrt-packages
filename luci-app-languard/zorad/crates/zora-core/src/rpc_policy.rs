@@ -1368,37 +1368,27 @@ impl ZoraDispatcher {
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
-        // AutoDirect now runs in-process as built-in L1 Rust module `zora.autodirect`
-        // (zero shell script / jq / curl hard dependency; legacy flags kept true for API parity).
+        // AutoDirect runs in-process as built-in L1 Rust module `zora.autodirect`
+        // (legacy flags kept true for API parity).
         let script_installed = true;
         let jq_installed = true;
 
         match engine_info.engine.as_str() {
-            "honk" => {
-                let writable = script_installed && jq_installed;
-                let reason = if !script_installed {
-                    "未安装 /usr/sbin/zora-autodirect".to_string()
-                } else if !jq_installed {
-                    "未安装 jq，AutoDirect 无法自动写入规则".to_string()
-                } else {
-                    String::new()
-                };
-                AutoDirectAdapterInfo {
-                    engine: engine_info.engine.clone(),
-                    engine_label: engine_info.label.clone(),
-                    adapter: "honk_api".to_string(),
-                    writable,
-                    mounted: true,
-                    provider_name: target_group.to_string(),
-                    provider_path: "/api/v1/config/sources/main".to_string(),
-                    provider_format: "dae".to_string(),
-                    mount_hint: String::new(),
-                    reason,
-                    singbox_version: String::new(),
-                    script_installed,
-                    jq_installed,
-                }
-            }
+            "honk" => AutoDirectAdapterInfo {
+                engine: engine_info.engine.clone(),
+                engine_label: engine_info.label.clone(),
+                adapter: "honk_api".to_string(),
+                writable: true,
+                mounted: true,
+                provider_name: target_group.to_string(),
+                provider_path: "/api/v1/config/sources/main".to_string(),
+                provider_format: "dae".to_string(),
+                mount_hint: String::new(),
+                reason: String::new(),
+                singbox_version: String::new(),
+                script_installed,
+                jq_installed,
+            },
             "mihomo" | "openclash" => {
                 let preferred_name = cfg_provider_name.unwrap_or("zora-autodirect");
                 let providers = self.honk.fetch_clash_rule_providers(engine_info).await;

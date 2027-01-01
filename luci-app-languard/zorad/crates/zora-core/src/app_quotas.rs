@@ -21,7 +21,7 @@ use crate::rpc::ZoraDispatcher;
 use crate::state::{format_local_day, local_tm, normalize_mac, now_unix_secs, read_dhcp_leases};
 use crate::write_util::{
     append_evlog, is_trusted_proxy_target, load_trusted_proxy_cidrs, read_json_object_fresh,
-    write_json_atomic,
+    try_read_json_object_fresh, write_json_atomic,
 };
 
 pub(crate) const APP_QUOTAS_FILE: &str = "app_quotas.json";
@@ -448,21 +448,32 @@ struct EvaluatedRule {
 }
 
 impl ZoraDispatcher {
-    pub(crate) fn load_app_quotas_doc(&self) -> AppQuotaDoc {
+    fn try_load_app_quotas_doc(&self) -> Result<AppQuotaDoc, String> {
         let path = self.state_path(APP_QUOTAS_FILE);
-        let obj = read_json_object_fresh(&path);
+        let obj = try_read_json_object_fresh(&path, 8 * 1024 * 1024)?;
         if obj.is_empty() {
-            return AppQuotaDoc {
+            return Ok(AppQuotaDoc {
                 v: 1,
                 app_groups: Vec::new(),
                 rules: Vec::new(),
-            };
+            });
         }
-        serde_json::from_value(Value::Object(obj)).unwrap_or_else(|_| AppQuotaDoc {
-            v: 1,
-            app_groups: Vec::new(),
-            rules: Vec::new(),
-        })
+        serde_json::from_value(Value::Object(obj))
+            .map_err(|e| format!("failed to parse {}: {e}", path.display()))
+    }
+
+    pub(crate) fn load_app_quotas_doc(&self) -> AppQuotaDoc {
+        match self.try_load_app_quotas_doc() {
+            Ok(doc) => doc,
+            Err(e) => {
+                tracing::warn!(error = %e, "app_quotas.json corrupt or unreadable; using empty fallback");
+                AppQuotaDoc {
+                    v: 1,
+                    app_groups: Vec::new(),
+                    rules: Vec::new(),
+                }
+            }
+        }
     }
 
     fn save_app_quotas_doc(&self, doc: &AppQuotaDoc) -> Result<(), String> {
@@ -1014,7 +1025,13 @@ impl ZoraDispatcher {
             return json!({ "success": false, "error": e });
         }
 
-        let mut doc = self.load_app_quotas_doc();
+        let mut doc = match self.try_load_app_quotas_doc() {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!(error = %e, "refusing to overwrite corrupt app_quotas.json");
+                return json!({ "success": false, "error": e });
+            }
+        };
         let raw_id = param_str(params, "id", "").trim().to_string();
         let id = if raw_id.is_empty() {
             let mut next = doc.app_groups.len() + 1;
@@ -1099,7 +1116,13 @@ impl ZoraDispatcher {
             return json!({ "success": false, "error": "invalid app group id" });
         }
 
-        let mut doc = self.load_app_quotas_doc();
+        let mut doc = match self.try_load_app_quotas_doc() {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!(error = %e, "refusing to overwrite corrupt app_quotas.json");
+                return json!({ "success": false, "error": e });
+            }
+        };
         if !doc.app_groups.iter().any(|g| g.id == id) {
             return json!({ "success": false, "error": "app group not found" });
         }
@@ -1176,7 +1199,13 @@ impl ZoraDispatcher {
             return json!({ "success": false, "error": e });
         }
 
-        let mut doc = self.load_app_quotas_doc();
+        let mut doc = match self.try_load_app_quotas_doc() {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!(error = %e, "refusing to overwrite corrupt app_quotas.json");
+                return json!({ "success": false, "error": e });
+            }
+        };
         let raw_id = param_str(params, "id", "").trim().to_string();
         let id = if raw_id.is_empty() {
             let mut next = doc.rules.len() + 1;
@@ -1333,7 +1362,13 @@ impl ZoraDispatcher {
         if !is_safe_id(&id) {
             return json!({ "success": false, "error": "invalid quota id" });
         }
-        let mut doc = self.load_app_quotas_doc();
+        let mut doc = match self.try_load_app_quotas_doc() {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!(error = %e, "refusing to overwrite corrupt app_quotas.json");
+                return json!({ "success": false, "error": e });
+            }
+        };
         let before = doc.rules.len();
         doc.rules.retain(|r| r.id != id);
         if doc.rules.len() == before {
@@ -1367,7 +1402,13 @@ impl ZoraDispatcher {
         let add_min = parse_u32_param(params, "add_min", 30).min(720);
         let today = format_local_day(now_unix_secs() as i64);
 
-        let mut doc = self.load_app_quotas_doc();
+        let mut doc = match self.try_load_app_quotas_doc() {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!(error = %e, "refusing to overwrite corrupt app_quotas.json");
+                return json!({ "success": false, "error": e });
+            }
+        };
         let Some(rule) = doc.rules.iter_mut().find(|r| r.id == id) else {
             return json!({ "success": false, "error": "quota rule not found" });
         };

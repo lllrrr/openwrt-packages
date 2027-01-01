@@ -100,7 +100,7 @@ var settingsProto = {
 
 	create: function(opts) {
 		var self = Object.create(this);
-		self.opts = opts || {}; self.section = normalizeSection(opts && opts.section); self.currentVersion = '4.5.4';
+		self.opts = opts || {}; self.section = normalizeSection(opts && opts.section); self.currentVersion = '4.6.0';
 		self.cache = { devices: [], apps: [], wgConfigs: {} };
 		self._ipCatSeq = 0; self._updPollTimer = null; self._geoipPollTimer = null; self._logsPollTimer = null; self._logsSearchTimer = null; self._logsReqSeq = 0;
 		self._logsSubtab = 'events';
@@ -163,6 +163,9 @@ var settingsProto = {
 		this.section = normalizeSection(initialSection || this.section);
 		if (!this._boundGlobalSync) {
 			this._boundGlobalSync = true;
+			if (this._evAbort) { try { this._evAbort.abort(); } catch (e) {} }
+			this._evAbort = (typeof AbortController === 'function') ? new AbortController() : null;
+			var evSig = this._evAbort ? { signal: this._evAbort.signal } : undefined;
 			var syncApp = function() {
 				if (self._destroyed) return;
 				if (self.section === 'appearance' && self.bodyEl && self.hostEl && !self.hostEl.hidden && _settingsTabModules.appearance)
@@ -174,21 +177,27 @@ var settingsProto = {
 				var k = ev && ev.detail && ev.detail.key;
 				if (_settingsTabModules.logs && (!k || k === 'evlog_poll_sec')) self.syncLogsPollTimer();
 			};
-			window.addEventListener('zora:theme-changed', syncApp);
-			window.addEventListener('zora:poll-changed', onPollChanged);
-			window.addEventListener('zora:slow-poll-changed', syncApp);
-			window.addEventListener('zora:wallpaper-changed', syncApp);
-			window.addEventListener('zora:surface-changed', syncApp);
-			window.addEventListener('zora:palette-changed', syncApp);
-			window.addEventListener('zora:byte-unit-changed', syncApp);
+			window.addEventListener('zora:theme-changed', syncApp, evSig);
+			window.addEventListener('zora:poll-changed', onPollChanged, evSig);
+			window.addEventListener('zora:slow-poll-changed', syncApp, evSig);
+			window.addEventListener('zora:wallpaper-changed', syncApp, evSig);
+			window.addEventListener('zora:surface-changed', syncApp, evSig);
+			window.addEventListener('zora:palette-changed', syncApp, evSig);
+			window.addEventListener('zora:byte-unit-changed', syncApp, evSig);
 			window.addEventListener('zora:settings-anchor', function(ev) {
 				if (self._destroyed) return;
 				var d = ev && ev.detail;
 				if (d && d.id) window._zoraSettingsAnchor = d;
 				if (self.hostEl && !self.hostEl.hidden) self._consumePendingAnchor();
-			});
-			window.addEventListener('zora:lang-changed', function() { if (self._destroyed) return; if (self.hostEl && !self.hostEl.hidden) { self.buildShell(); self.switchSection(self.section, true); } });
-			window.addEventListener('zora:subview-changed', function(ev) { if (self._destroyed) return; if ((ev && ev.detail ? ev.detail : {}).sub !== 'settings') { self.stopLogsPoll(); self.stopGeoipPoll(); self.stopModulesViewer(); } });
+			}, evSig);
+			window.addEventListener('zora:lang-changed', function() { if (self._destroyed) return; if (self.hostEl && !self.hostEl.hidden) { self.buildShell(); self.switchSection(self.section, true); } }, evSig);
+			window.addEventListener('zora:subview-changed', function(ev) {
+				if (self._destroyed) return;
+				if ((ev && ev.detail ? ev.detail : {}).sub !== 'settings') {
+					if (self._updPollTimer) { clearInterval(self._updPollTimer); self._updPollTimer = null; }
+					self.stopLogsPoll(); self.stopGeoipPoll(); self.stopModulesViewer();
+				}
+			}, evSig);
 		}
 		if (!this._verFetched) {
 			this._verFetched = true;
@@ -211,7 +220,7 @@ var settingsProto = {
 		var backBtn = E('button', {
 			type: 'button', 'class': 'btn-tactile', id: 'zora-settings-back',
 			click: function() {
-				var goBack = function() { self.stopLogsPoll(); self.stopGeoipPoll(); self.stopModulesViewer(); if (self.opts.onBack) self.opts.onBack(); };
+				var goBack = function() { if (self._updPollTimer) { clearInterval(self._updPollTimer); self._updPollTimer = null; } self.stopLogsPoll(); self.stopGeoipPoll(); self.stopModulesViewer(); if (self.opts.onBack) self.opts.onBack(); };
 				if (self.hasDirtyChanges()) {
 					self.confirmDiscard(
 						goBack,
@@ -231,7 +240,7 @@ var settingsProto = {
 				backBtn,
 				E('div', { 'class': 'zora-settings-heading' }, [
 					E('h1', { 'class': 'zora-settings-title' }, L('Zora 设置', 'Zora Settings')),
-					E('p', { 'class': 'zora-settings-sub', id: 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '4.5.4') + ' · OpenWrt')
+					E('p', { 'class': 'zora-settings-sub', id: 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '4.6.0') + ' · OpenWrt')
 				])
 			]),
 			this.pillsEl = E('nav', { 'class': 'zora-settings-pills', 'aria-label': L('设置分组', 'Settings sections') }, getSections().map(function(sec) {
@@ -340,6 +349,8 @@ var settingsProto = {
 	destroy: function() {
 		this._destroyed = true;
 		this._renderSeq++;
+		if (this._evAbort) { try { this._evAbort.abort(); } catch (e) {} this._evAbort = null; }
+		this._boundGlobalSync = false;
 		if (this._colorPicker) { try { this._colorPicker.close(); } catch (e) {} this._colorPicker = null; }
 		if (this._onOpenLogs) { window.removeEventListener('zora:open-logs', this._onOpenLogs); this._onOpenLogs = null; }
 		if (this._onOpenSettings) { window.removeEventListener('zora:open-settings', this._onOpenSettings); this._onOpenSettings = null; }
@@ -376,7 +387,8 @@ var settingsProto = {
 		if (!el) return;
 		window._zoraSettingsAnchor = null;
 		requestAnimationFrame(function() {
-			try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { try { el.scrollIntoView(); } catch (e2) {} }
+			var behavior = dom.prefersReducedMotion() ? 'auto' : 'smooth';
+			try { el.scrollIntoView({ behavior: behavior, block: 'start' }); } catch (e) { try { el.scrollIntoView(); } catch (e2) {} }
 			el.classList.remove('zora-anchor-flash');
 			void el.offsetWidth;
 			el.classList.add('zora-anchor-flash');
@@ -393,7 +405,8 @@ var settingsProto = {
 		window.__zoraPendingSettingsFocus = null;
 		var wrap = (el.closest && el.closest('.zora-field, .switch-row, .zora-compact-row')) || el;
 		requestAnimationFrame(function() {
-			try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { try { el.scrollIntoView(); } catch (e2) {} }
+			var behavior = dom.prefersReducedMotion() ? 'auto' : 'smooth';
+			try { el.scrollIntoView({ behavior: behavior, block: 'center' }); } catch (e) { try { el.scrollIntoView(); } catch (e2) {} }
 			try {
 				if (!el.disabled && typeof el.focus === 'function') el.focus({ preventScroll: true });
 			} catch (e) {

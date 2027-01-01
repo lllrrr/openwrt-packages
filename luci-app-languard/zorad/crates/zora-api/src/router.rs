@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::SystemTime;
 
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::QueryRejection;
@@ -24,18 +25,20 @@ use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Mutex};
+use tokio_util::io::ReaderStream;
 use tower_http::services::ServeDir;
 
 use crate::auth::{
     extract_bearer_token, AuthError, AuthRateLimiter, TokenScope, TokenStore, WsTicketStore,
     DEFAULT_TOKENS_PATH,
 };
-use crate::ws::ws_handler;
+use crate::ws::{ws_handler, DEFAULT_MAX_WS_PREAUTH};
 use crate::{ApiError, RpcDispatcher, WsBroadcastTick};
 
 pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:9530";
 pub const DEFAULT_CONFIG_PATH: &str = "/etc/zora/api_config.json";
+pub const DEFAULT_TRUSTED_PROXIES_PATH: &str = "/etc/zora/trusted_proxies.json";
 pub const DEFAULT_MAX_WS_CLIENTS: usize = 16;
 pub const DEFAULT_WS_BROADCAST_INTERVAL_MS: u64 = 1000;
 pub const DEFAULT_WS_BROADCAST_CAPACITY: usize = 32;
@@ -47,6 +50,7 @@ const MAX_RPC_BODY_BYTES: usize = 1024 * 1024;
 const MAX_UPLOAD_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_UPLOAD_QUOTA_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_BACKUP_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+const BACKUP_STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const MAX_MODULE_UI_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const GZIP_MIN_BYTES: usize = 1024;
 const MODULE_UI_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; form-action 'none'; sandbox allow-scripts";
@@ -138,16 +142,282 @@ where
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProxyCidr {
+    V4 { net: u32, prefix: u8 },
+    V6 { net: u128, prefix: u8 },
+}
+
+#[inline]
+fn v4_mask(prefix: u8) -> u32 {
+    if prefix == 0 {
+        0
+    } else if prefix >= 32 {
+        u32::MAX
+    } else {
+        !0u32 << (32 - prefix)
+    }
+}
+
+#[inline]
+fn v6_mask(prefix: u8) -> u128 {
+    if prefix == 0 {
+        0
+    } else if prefix >= 128 {
+        u128::MAX
+    } else {
+        !0u128 << (128 - prefix)
+    }
+}
+
+fn normalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)),
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+    }
+}
+
+impl ProxyCidr {
+    fn parse(s: &str) -> Option<Self> {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let (addr_str, prefix_opt) = match trimmed.split_once('/') {
+            Some((a, p)) => (a, Some(p)),
+            None => (trimmed, None),
+        };
+        let ip = addr_str.parse::<IpAddr>().ok()?;
+        match ip {
+            IpAddr::V4(v4) => {
+                let prefix = match prefix_opt {
+                    Some(p) => {
+                        let v = p.parse::<u8>().ok()?;
+                        if v > 32 {
+                            return None;
+                        }
+                        v
+                    }
+                    None => 32,
+                };
+                Some(Self::V4 {
+                    net: u32::from(v4) & v4_mask(prefix),
+                    prefix,
+                })
+            }
+            IpAddr::V6(v6) => {
+                let prefix = match prefix_opt {
+                    Some(p) => {
+                        let v = p.parse::<u8>().ok()?;
+                        if v > 128 {
+                            return None;
+                        }
+                        v
+                    }
+                    None => 128,
+                };
+                if prefix >= 96 {
+                    if let Some(v4) = v6.to_ipv4_mapped() {
+                        let v4_prefix = prefix - 96;
+                        return Some(Self::V4 {
+                            net: u32::from(v4) & v4_mask(v4_prefix),
+                            prefix: v4_prefix,
+                        });
+                    }
+                }
+                Some(Self::V6 {
+                    net: u128::from(v6) & v6_mask(prefix),
+                    prefix,
+                })
+            }
+        }
+    }
+
+    fn contains(&self, ip: IpAddr) -> bool {
+        match (*self, normalize_ip(ip)) {
+            (Self::V4 { net, prefix }, IpAddr::V4(v4)) => (u32::from(v4) & v4_mask(prefix)) == net,
+            (Self::V6 { net, prefix }, IpAddr::V6(v6)) => (u128::from(v6) & v6_mask(prefix)) == net,
+            _ => false,
+        }
+    }
+}
+
+fn parse_trusted_proxy_file(path: &Path) -> Vec<ProxyCidr> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    if raw.trim().is_empty() {
+        return Vec::new();
+    }
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) else {
+        tracing::warn!(
+            path = %path.display(),
+            "trusted_proxies.json invalid; ignoring forwarded headers"
+        );
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(map.len());
+    for (key, val) in map {
+        let enabled = match val {
+            Value::Bool(b) => b,
+            Value::Number(n) => n.as_u64() == Some(1),
+            Value::String(s) => {
+                let t = s.trim();
+                t.eq_ignore_ascii_case("true") || t == "1"
+            }
+            Value::Object(m) => m.get("enabled") != Some(&Value::Bool(false)),
+            _ => false,
+        };
+        if enabled {
+            if let Some(cidr) = ProxyCidr::parse(&key) {
+                out.push(cidr);
+            }
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProxyFileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn read_proxy_stamp(path: &Path) -> Option<ProxyFileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(ProxyFileStamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+        #[cfg(unix)]
+        ino: {
+            use std::os::unix::fs::MetadataExt;
+            meta.ino()
+        },
+    })
+}
+
+fn parse_forwarded_ip(raw: &str) -> Option<IpAddr> {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        return Some(normalize_ip(ip));
+    }
+    if let Ok(sock) = trimmed.parse::<SocketAddr>() {
+        return Some(normalize_ip(sock.ip()));
+    }
+    if let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Ok(ip) = inner.parse::<IpAddr>() {
+            return Some(normalize_ip(ip));
+        }
+    }
+    None
+}
+
+#[derive(Debug, Default)]
+struct CachedTrustedProxies {
+    loaded: bool,
+    stamp: Option<ProxyFileStamp>,
+    cidrs: Vec<ProxyCidr>,
+}
+
+/// Mtime-cached reader for `/etc/zora/trusted_proxies.json` used to resolve forwarded client IPs
+/// strictly when the TCP peer matches an enabled trusted proxy entry.
+pub struct TrustedProxyCache {
+    path: PathBuf,
+    cache: RwLock<CachedTrustedProxies>,
+}
+
+impl TrustedProxyCache {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            cache: RwLock::new(CachedTrustedProxies::default()),
+        }
+    }
+
+    fn ensure_fresh(&self) {
+        let current_stamp = read_proxy_stamp(&self.path);
+        {
+            let guard = self.cache.read().unwrap_or_else(|e| e.into_inner());
+            if guard.loaded && guard.stamp == current_stamp {
+                return;
+            }
+        }
+        let cidrs = if current_stamp.is_some() {
+            parse_trusted_proxy_file(&self.path)
+        } else {
+            Vec::new()
+        };
+        let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+        guard.loaded = true;
+        guard.stamp = current_stamp;
+        guard.cidrs = cidrs;
+    }
+
+    /// Resolves the effective client IP for rate limiting: honors `X-Forwarded-For` (rightmost
+    /// untrusted hop) or `X-Real-IP` ONLY when `peer_ip` matches an enabled trusted proxy entry.
+    pub fn resolve_client_ip(&self, peer_ip: IpAddr, headers: &HeaderMap) -> IpAddr {
+        let peer = normalize_ip(peer_ip);
+        self.ensure_fresh();
+        let guard = self.cache.read().unwrap_or_else(|e| e.into_inner());
+        if guard.cidrs.is_empty() || !guard.cidrs.iter().any(|c| c.contains(peer)) {
+            return peer;
+        }
+
+        let mut xff_hops: Vec<&str> = Vec::new();
+        for val in headers.get_all("x-forwarded-for") {
+            if let Ok(s) = val.to_str() {
+                for part in s.split(',') {
+                    let trimmed = part.trim();
+                    if !trimmed.is_empty() {
+                        xff_hops.push(trimmed);
+                    }
+                }
+            }
+        }
+        if !xff_hops.is_empty() {
+            for hop in xff_hops.into_iter().rev() {
+                let Some(ip) = parse_forwarded_ip(hop) else {
+                    break;
+                };
+                if !guard.cidrs.iter().any(|c| c.contains(ip)) {
+                    return ip;
+                }
+            }
+        }
+
+        if let Some(real_ip) = headers
+            .get("x-real-ip")
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_forwarded_ip)
+        {
+            if !guard.cidrs.iter().any(|c| c.contains(real_ip)) {
+                return real_ip;
+            }
+        }
+
+        peer
+    }
+}
+
 pub struct ApiState {
     pub dispatcher: Arc<dyn RpcDispatcher>,
     pub tokens: Arc<TokenStore>,
     pub tickets: Arc<WsTicketStore>,
     pub rate_limiter: Arc<AuthRateLimiter>,
+    pub trusted_proxies: Arc<TrustedProxyCache>,
+    pub upload_lock: Arc<Mutex<()>>,
     pub allowed_origins: Vec<String>,
     pub ws_tx: broadcast::Sender<WsBroadcastTick>,
     pub latest_ws_tick: Arc<RwLock<Option<WsBroadcastTick>>>,
     pub ws_clients: Arc<AtomicUsize>,
     pub max_ws_clients: usize,
+    pub ws_preauth: Arc<AtomicUsize>,
+    pub max_ws_preauth: usize,
 }
 
 impl ApiState {
@@ -158,17 +428,29 @@ impl ApiState {
         ws_tx: broadcast::Sender<WsBroadcastTick>,
         max_ws_clients: usize,
     ) -> Self {
+        let trusted_proxies_path = dispatcher
+            .state_dir()
+            .map(|dir| dir.join("trusted_proxies.json"))
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_TRUSTED_PROXIES_PATH));
         Self {
             dispatcher,
             tokens,
             tickets: Arc::new(WsTicketStore::new()),
             rate_limiter: Arc::new(AuthRateLimiter::new()),
+            trusted_proxies: Arc::new(TrustedProxyCache::new(trusted_proxies_path)),
+            upload_lock: Arc::new(Mutex::new(())),
             allowed_origins: normalize_origins(allowed_origins),
             ws_tx,
             latest_ws_tick: Arc::new(RwLock::new(None)),
             ws_clients: Arc::new(AtomicUsize::new(0)),
             max_ws_clients: max_ws_clients.max(1),
+            ws_preauth: Arc::new(AtomicUsize::new(0)),
+            max_ws_preauth: DEFAULT_MAX_WS_PREAUTH,
         }
+    }
+
+    pub fn resolve_client_ip(&self, peer_ip: IpAddr, headers: &HeaderMap) -> IpAddr {
+        self.trusted_proxies.resolve_client_ip(peer_ip, headers)
     }
 }
 
@@ -247,17 +529,18 @@ fn authenticate_bearer(
     peer_ip: IpAddr,
     headers: &HeaderMap,
 ) -> Result<TokenScope, Response> {
-    if state.rate_limiter.is_limited(peer_ip) {
+    let client_ip = state.resolve_client_ip(peer_ip, headers);
+    if state.rate_limiter.is_limited(client_ip) {
         return Err(retry_after_429(state.rate_limiter.window_secs()));
     }
 
     let Some(token) = extract_bearer_token(headers) else {
-        state.rate_limiter.record_failure(peer_ip);
+        state.rate_limiter.record_failure(client_ip);
         return Err(unauthorized_401("missing or invalid Authorization Bearer token"));
     };
 
-    let Some(record) = state.tokens.verify(token) else {
-        state.rate_limiter.record_failure(peer_ip);
+    let Some(record) = state.tokens.verify_bearer(token) else {
+        state.rate_limiter.record_failure(client_ip);
         return Err(unauthorized_401("invalid Bearer token"));
     };
 
@@ -452,6 +735,9 @@ async fn upload_handler(
 
     let len = body.len();
     let write_name = name.clone();
+    // Serialize quota inspection, temp write, and atomic rename so concurrent uploads cannot
+    // race past the 32 MiB uploads/ quota.
+    let _upload_guard = state.upload_lock.lock().await;
     let res = tokio::task::spawn_blocking(move || -> Result<String, (StatusCode, &'static str)> {
         let uploads_dir = state_dir.join("uploads");
         match std::fs::symlink_metadata(&uploads_dir) {
@@ -644,76 +930,94 @@ async fn backup_download_handler(
     };
 
     let read_file = file.clone();
-    let res = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, (StatusCode, &'static str)> {
-        let backups_dir = state_dir.join("backups");
-        match std::fs::symlink_metadata(&backups_dir) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err((
-                        StatusCode::FORBIDDEN,
-                        "backups directory must not be a symlink",
-                    ));
+    let res = tokio::task::spawn_blocking(
+        move || -> Result<(std::fs::File, u64), (StatusCode, &'static str)> {
+            let backups_dir = state_dir.join("backups");
+            match std::fs::symlink_metadata(&backups_dir) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err((
+                            StatusCode::FORBIDDEN,
+                            "backups directory must not be a symlink",
+                        ));
+                    }
+                    if !meta.is_dir() {
+                        return Err((StatusCode::NOT_FOUND, "backup file not found"));
+                    }
                 }
-                if !meta.is_dir() {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     return Err((StatusCode::NOT_FOUND, "backup file not found"));
                 }
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return Err((StatusCode::NOT_FOUND, "backup file not found"));
-            }
-            Err(_) => {
-                return Err((StatusCode::FORBIDDEN, "backups directory access denied"));
-            }
-        }
-
-        let Ok(canon_dir) = std::fs::canonicalize(&backups_dir) else {
-            return Err((StatusCode::NOT_FOUND, "backup file not found"));
-        };
-        let target = backups_dir.join(&read_file);
-        match std::fs::symlink_metadata(&target) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err((StatusCode::FORBIDDEN, "backup symlink rejected"));
+                Err(_) => {
+                    return Err((StatusCode::FORBIDDEN, "backups directory access denied"));
                 }
-                if !meta.is_file() {
+            }
+
+            let Ok(canon_dir) = std::fs::canonicalize(&backups_dir) else {
+                return Err((StatusCode::NOT_FOUND, "backup file not found"));
+            };
+            let target = backups_dir.join(&read_file);
+            match std::fs::symlink_metadata(&target) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err((StatusCode::FORBIDDEN, "backup symlink rejected"));
+                    }
+                    if !meta.is_file() {
+                        return Err((StatusCode::NOT_FOUND, "backup file not found"));
+                    }
+                    if meta.len() > MAX_BACKUP_DOWNLOAD_BYTES {
+                        return Err((
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            "backup file exceeds size limit",
+                        ));
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     return Err((StatusCode::NOT_FOUND, "backup file not found"));
                 }
-                if meta.len() > MAX_BACKUP_DOWNLOAD_BYTES {
-                    return Err((
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        "backup file exceeds size limit",
-                    ));
+                Err(_) => {
+                    return Err((StatusCode::FORBIDDEN, "backup file access denied"));
                 }
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+
+            let Ok(canon_target) = std::fs::canonicalize(&target) else {
+                return Err((StatusCode::NOT_FOUND, "backup file not found"));
+            };
+            if !canon_target.starts_with(&canon_dir) || canon_target == canon_dir {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "backup path escapes backups directory",
+                ));
+            }
+
+            let std_file = std::fs::File::open(&canon_target).map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "failed to open backup file",
+                )
+            })?;
+            let fd_meta = std_file.metadata().map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "failed to inspect backup file",
+                )
+            })?;
+            if !fd_meta.is_file() {
                 return Err((StatusCode::NOT_FOUND, "backup file not found"));
             }
-            Err(_) => {
-                return Err((StatusCode::FORBIDDEN, "backup file access denied"));
+            if fd_meta.len() > MAX_BACKUP_DOWNLOAD_BYTES {
+                return Err((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "backup file exceeds size limit",
+                ));
             }
-        }
-
-        let Ok(canon_target) = std::fs::canonicalize(&target) else {
-            return Err((StatusCode::NOT_FOUND, "backup file not found"));
-        };
-        if !canon_target.starts_with(&canon_dir) || canon_target == canon_dir {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "backup path escapes backups directory",
-            ));
-        }
-
-        std::fs::read(&canon_target).map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "failed to read backup file",
-            )
-        })
-    })
+            Ok((std_file, fd_meta.len()))
+        },
+    )
     .await;
 
-    let bytes = match res {
-        Ok(Ok(bytes)) => bytes,
+    let (std_file, file_len) = match res {
+        Ok(Ok(pair)) => pair,
         Ok(Err((status, msg))) => return json_error(status, msg),
         Err(_) => {
             return json_error(
@@ -741,11 +1045,13 @@ async fn backup_download_handler(
     if let Ok(disp_val) = HeaderValue::from_str(&disposition) {
         builder = builder.header(header::CONTENT_DISPOSITION, disp_val);
     }
-    if let Ok(len_val) = HeaderValue::from_str(&bytes.len().to_string()) {
+    if let Ok(len_val) = HeaderValue::from_str(&file_len.to_string()) {
         builder = builder.header(header::CONTENT_LENGTH, len_val);
     }
+    let async_file = tokio::fs::File::from_std(std_file);
+    let stream = ReaderStream::with_capacity(async_file, BACKUP_STREAM_CHUNK_BYTES);
     builder
-        .body(Body::from(bytes))
+        .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -877,6 +1183,13 @@ async fn module_ui_handler(
         );
     }
 
+    let Some(content_type) = module_ui_content_type(&canon_target) else {
+        return json_error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "SVG assets are forbidden in module UIs",
+        );
+    };
+
     let read_path = canon_target.clone();
     let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || std::fs::read(&read_path)).await else {
         return json_error(
@@ -885,7 +1198,6 @@ async fn module_ui_handler(
         );
     };
 
-    let content_type = module_ui_content_type(&canon_target);
     let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, HeaderValue::from_static(content_type))
@@ -913,20 +1225,22 @@ async fn module_ui_handler(
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-fn module_ui_content_type(path: &Path) -> &'static str {
+fn module_ui_content_type(path: &Path) -> Option<&'static str> {
     match path
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())
         .as_deref()
     {
-        Some("html" | "htm") => "text/html; charset=utf-8",
-        Some("js" | "mjs") => "application/javascript; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("svg") => "image/svg+xml",
-        Some("png") => "image/png",
-        Some("json") => "application/json",
-        _ => "application/octet-stream",
+        Some("html" | "htm") => Some("text/html; charset=utf-8"),
+        Some("js" | "mjs") => Some("application/javascript; charset=utf-8"),
+        Some("css") => Some("text/css; charset=utf-8"),
+        Some("png") => Some("image/png"),
+        Some("jpg" | "jpeg") => Some("image/jpeg"),
+        Some("webp") => Some("image/webp"),
+        Some("json") => Some("application/json"),
+        Some("svg") => None,
+        _ => Some("application/octet-stream"),
     }
 }
 
@@ -1963,6 +2277,7 @@ mod tests {
         std::fs::create_dir_all(ui_root.join("sub")).unwrap();
         std::fs::write(ui_root.join("index.html"), "<h1>Hello</h1>").unwrap();
         std::fs::write(ui_root.join("sub/app.js"), "console.log(1);").unwrap();
+        std::fs::write(ui_root.join("icon.svg"), "<svg></svg>").unwrap();
         std::fs::write(base.join("secret.txt"), "TOP_SECRET").unwrap();
         #[cfg(unix)]
         {
@@ -2092,6 +2407,16 @@ mod tests {
             .unwrap();
         let resp = app.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        // 6. SVG assets are banned in module UIs (415 Unsupported Media Type).
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/modules/zora.demo/ui/icon.svg")
+            .header(header::AUTHORIZATION, format!("Bearer {}", ro.raw_token))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -2452,6 +2777,27 @@ mod tests {
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(&bytes[..], b"SQLITE_DB_DATA");
 
+        // 6. Multi-chunk (> 64 KiB) backup streams completely with exact Content-Length.
+        let large_payload: Vec<u8> = (0..(192 * 1024 + 13)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(backups_dir.join("multi-chunk.tgz"), &large_payload).unwrap();
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/backup/download/multi-chunk.tgz")
+            .header(header::AUTHORIZATION, format!("Bearer {}", fx.admin_token))
+            .body(Body::empty())
+            .unwrap();
+        let resp = fx.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let expected_len = large_payload.len().to_string();
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_len.as_str())
+        );
+        let streamed = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(streamed.as_ref(), large_payload.as_slice());
+
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -2534,6 +2880,168 @@ mod tests {
         std::fs::write(&cfg_path, r#"{"web_dir":"/srv/community-panel"}"#).unwrap();
         let loaded = ApiConfigFile::load(&cfg_path).expect("load api_config");
         assert_eq!(loaded.web_dir.as_deref(), Some("/srv/community-panel"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn trusted_proxy_xff_isolates_rate_limits_and_ignores_untrusted_peers() {
+        let base = std::env::temp_dir().join(format!(
+            "zora-api-trusted-proxy-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let proxies_path = base.join("trusted_proxies.json");
+        std::fs::write(
+            &proxies_path,
+            r#"{
+                "127.0.0.1": true,
+                "10.10.0.0/24": {"enabled": true, "note": "lan proxy"},
+                "192.168.99.5": {"enabled": false}
+            }"#,
+        )
+        .unwrap();
+
+        let fx = make_state_fixture(base.clone(), vec![], None);
+
+        // 1. Direct unit checks for ProxyCidr / rightmost untrusted hop / disabled entries.
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("1.1.1.1, 198.51.100.10, 10.10.0.5"),
+        );
+        // Peer 127.0.0.1 is trusted; rightmost hop 10.10.0.5 is also trusted CIDR -> picks 198.51.100.10.
+        assert_eq!(
+            fx.state
+                .resolve_client_ip(IpAddr::V4(Ipv4Addr::LOCALHOST), &hdrs),
+            "198.51.100.10".parse::<IpAddr>().unwrap()
+        );
+        // Peer 192.168.99.5 is disabled -> X-Forwarded-For ignored.
+        assert_eq!(
+            fx.state
+                .resolve_client_ip("192.168.99.5".parse().unwrap(), &hdrs),
+            "192.168.99.5".parse::<IpAddr>().unwrap()
+        );
+        // Unlisted peer -> X-Forwarded-For ignored.
+        assert_eq!(
+            fx.state
+                .resolve_client_ip("203.0.113.7".parse().unwrap(), &hdrs),
+            "203.0.113.7".parse::<IpAddr>().unwrap()
+        );
+        // X-Real-IP fallback when X-Forwarded-For is absent.
+        let mut real_hdrs = HeaderMap::new();
+        real_hdrs.insert("x-real-ip", HeaderValue::from_static("198.51.100.44"));
+        assert_eq!(
+            fx.state
+                .resolve_client_ip(IpAddr::V4(Ipv4Addr::LOCALHOST), &real_hdrs),
+            "198.51.100.44".parse::<IpAddr>().unwrap()
+        );
+
+        // 2. End-to-end HTTP rate-limit isolation behind trusted proxy 127.0.0.1:
+        // Client A fails 10 times (spoofing leftmost XFF doesn't bypass because rightmost untrusted hop is used).
+        for _ in 0..10 {
+            let req = Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/schema")
+                .header(header::AUTHORIZATION, "Bearer zora_tok_bad")
+                .header("x-forwarded-for", "8.8.8.8, 198.51.100.11")
+                .body(Body::empty())
+                .unwrap();
+            let resp = fx.app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        // Client A's 11th request is 429 even with a valid token and a different spoofed leftmost IP.
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/schema")
+            .header(header::AUTHORIZATION, format!("Bearer {}", fx.ro_token))
+            .header("x-forwarded-for", "9.9.9.9, 198.51.100.11")
+            .body(Body::empty())
+            .unwrap();
+        let resp = fx.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        // Client B behind the same trusted proxy is NOT rate-limited.
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/schema")
+            .header(header::AUTHORIZATION, format!("Bearer {}", fx.ro_token))
+            .header("x-forwarded-for", "198.51.100.22")
+            .body(Body::empty())
+            .unwrap();
+        let resp = fx.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 3. Disabling 127.0.0.1 on disk takes effect immediately on next request.
+        std::fs::write(&proxies_path, r#"{"127.0.0.1":{"enabled":false}}"#).unwrap();
+        assert_eq!(
+            fx.state
+                .resolve_client_ip(IpAddr::V4(Ipv4Addr::LOCALHOST), &hdrs),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn concurrent_uploads_serialized_and_cannot_exceed_quota() {
+        let base = std::env::temp_dir().join(format!(
+            "zora-api-upload-race-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let fx = make_state_fixture(base.clone(), vec![], None);
+
+        let chunk = vec![b'Q'; 12 * 1024 * 1024]; // 3 x 12 MiB = 36 MiB > 32 MiB cap
+        let send_one = |name: &'static str| {
+            let app = fx.app.clone();
+            let token = fx.admin_token.clone();
+            let data = chunk.clone();
+            async move {
+                let req = Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/upload/backup?name={name}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::from(data))
+                    .unwrap();
+                app.oneshot(req).await.unwrap().status()
+            }
+        };
+
+        let (s1, s2, s3) = tokio::join!(
+            send_one("race-1.bin"),
+            send_one("race-2.bin"),
+            send_one("race-3.bin")
+        );
+        let statuses = [s1, s2, s3];
+        assert_eq!(
+            statuses.iter().filter(|&&s| s == StatusCode::OK).count(),
+            2,
+            "statuses={statuses:?}"
+        );
+        assert_eq!(
+            statuses
+                .iter()
+                .filter(|&&s| s == StatusCode::PAYLOAD_TOO_LARGE)
+                .count(),
+            1,
+            "statuses={statuses:?}"
+        );
+
+        let total: u64 = std::fs::read_dir(base.join("uploads"))
+            .unwrap()
+            .flatten()
+            .filter_map(|e| std::fs::metadata(e.path()).ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .sum();
+        assert!(
+            total <= MAX_UPLOAD_QUOTA_BYTES,
+            "uploads total {total} exceeded quota {MAX_UPLOAD_QUOTA_BYTES}"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

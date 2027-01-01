@@ -20,7 +20,9 @@ use crate::tunnel_ingress::{
     ingress_tag_for, is_tunnel_presence_key, normalize_presence_key, parse_tunnel_presence_key,
     tunnel_presence_key,
 };
-use crate::write_util::{read_json_object_fresh, write_json_atomic};
+#[cfg(test)]
+use crate::write_util::lock_state_file_sync;
+use crate::write_util::{read_json_object_fresh, state_file_lock, write_json_atomic};
 
 use super::{is_valid_ipv4_str, FLASH_CHECKPOINT_SEC, PRESENCE_MAX_EVENTS};
 
@@ -178,10 +180,95 @@ struct PresenceEval {
 }
 
 
+#[cfg(not(test))]
+fn probe_l2_batch_blocking(arp_path: &Path, iface: &str, ips: &[String]) -> HashSet<String> {
+    use std::process::Command as StdCommand;
+    use std::sync::mpsc;
+
+    if ips.is_empty() || arp_path != Path::new("/proc/net/arp") {
+        return HashSet::new();
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let (tx, rx) = mpsc::channel::<(String, bool)>();
+    let mut launched = 0usize;
+
+    for ip in ips.iter().take(PRESENCE_MAX_L2_PROBES) {
+        if !is_valid_ipv4_str(ip) {
+            continue;
+        }
+        let tx_c = tx.clone();
+        let ip_c = ip.clone();
+        let iface_c = iface.to_string();
+        if std::thread::Builder::new()
+            .name("zora-l2-probe".to_string())
+            .spawn(move || {
+                let arp_ok = StdCommand::new("arping")
+                    .args(["-q", "-I", &iface_c, "-f", "-c", "2", "-w", "1", &ip_c])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                let ok = if arp_ok {
+                    true
+                } else if Instant::now() < deadline {
+                    StdCommand::new("ping")
+                        .args(["-c", "1", "-W", "1", &ip_c])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false)
+                } else {
+                    false
+                };
+                let _ = tx_c.send((ip_c, ok));
+            })
+            .is_ok()
+        {
+            launched += 1;
+        }
+    }
+    drop(tx);
+
+    let mut alive = HashSet::new();
+    for _ in 0..launched {
+        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        match rx.recv_timeout(rem) {
+            Ok((ip, true)) => {
+                alive.insert(ip);
+            }
+            Ok((_, false)) => {}
+            Err(_) => break,
+        }
+    }
+    alive
+}
+
 impl ZoraDispatcher {
     // =========================================================================
     // 3b. Transition-only presence sampler (15s cadence, 900s flash checkpoint)
     // =========================================================================
+    #[cfg(not(test))]
+    fn probe_l2_iface(&self) -> String {
+        let lan = self.read_lan_info();
+        if !lan.primary_dev.is_empty()
+            && lan
+                .primary_dev
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            lan.primary_dev
+        } else {
+            "br-lan".to_string()
+        }
+    }
+
     #[cfg(test)]
     fn probe_l2_batch(&self, ips: &[String]) -> HashSet<String> {
         // Guardrail: L2 probes (`arping` / `ping` on `br-lan`) must never target tunnel peers.
@@ -195,89 +282,46 @@ impl ZoraDispatcher {
         HashSet::new()
     }
 
-    #[cfg(not(test))]
-    fn probe_l2_batch(&self, ips: &[String]) -> HashSet<String> {
-        use std::process::Command as StdCommand;
-        use std::sync::mpsc;
-
-        if ips.is_empty() || self.cfg.arp_path != Path::new("/proc/net/arp") {
-            return HashSet::new();
-        }
-        let lan = self.read_lan_info();
-        let iface = if !lan.primary_dev.is_empty()
-            && lan
-                .primary_dev
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        {
-            lan.primary_dev
-        } else {
-            "br-lan".to_string()
+    /// Async presence sampler used by the 15s background scheduler:
+    /// 1. Discovers L2 probe candidates without holding `state_file_lock`.
+    /// 2. Runs blocking `arping`/`ping` probes off Tokio worker threads via `spawn_blocking`.
+    /// 3. Re-reads fresh `zora-presence.json` under `state_file_lock`, merges probe verdicts,
+    ///    and writes atomically (zero lost `rename`/`deviceforget`, zero 2s lock stall).
+    pub(super) async fn sched_sample_presence(&self, force_checkpoint: bool) {
+        let now = now_unix_secs();
+        let mono_now = self.mono_secs();
+        let Some((probe_candidates, cand_seen)) =
+            self.collect_l2_probe_candidates(now, mono_now, force_checkpoint)
+        else {
+            return;
         };
 
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let (tx, rx) = mpsc::channel::<(String, bool)>();
-        let mut launched = 0usize;
-
-        for ip in ips.iter().take(PRESENCE_MAX_L2_PROBES) {
-            if !is_valid_ipv4_str(ip) {
-                continue;
-            }
-            let tx_c = tx.clone();
-            let ip_c = ip.clone();
-            let iface_c = iface.clone();
-            if std::thread::Builder::new()
-                .name("zora-l2-probe".to_string())
-                .spawn(move || {
-                    let arp_ok = StdCommand::new("arping")
-                        .args(["-q", "-I", &iface_c, "-f", "-c", "2", "-w", "1", &ip_c])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false);
-                    let ok = if arp_ok {
-                        true
-                    } else if Instant::now() < deadline {
-                        StdCommand::new("ping")
-                            .args(["-c", "1", "-W", "1", &ip_c])
-                            .stdin(Stdio::null())
-                            .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .status()
-                            .map(|s| s.success())
-                            .unwrap_or(false)
-                    } else {
-                        false
-                    };
-                    let _ = tx_c.send((ip_c, ok));
-                })
-                .is_ok()
+        let l2_alive = if !probe_candidates.is_empty() {
+            #[cfg(test)]
             {
-                launched += 1;
+                self.probe_l2_batch(&probe_candidates)
             }
-        }
-        drop(tx);
-
-        let mut alive = HashSet::new();
-        for _ in 0..launched {
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                break;
-            };
-            match rx.recv_timeout(rem) {
-                Ok((ip, true)) => {
-                    alive.insert(ip);
-                }
-                Ok((_, false)) => {}
-                Err(_) => break,
+            #[cfg(not(test))]
+            {
+                let arp_path = self.cfg.arp_path.clone();
+                let iface = self.probe_l2_iface();
+                let cands = probe_candidates;
+                tokio::task::spawn_blocking(move || {
+                    probe_l2_batch_blocking(&arp_path, &iface, &cands)
+                })
+                .await
+                .unwrap_or_default()
             }
-        }
-        alive
-    }
+        } else {
+            HashSet::new()
+        };
 
-    pub(super) fn sched_sample_presence(&self, force_checkpoint: bool) {
-        self.sched_sample_presence_with_mono(now_unix_secs(), self.mono_secs(), force_checkpoint);
+        let tmp_path = self.tmp_path("zora-presence.json");
+        let lock = state_file_lock(&tmp_path);
+        let _guard = lock.lock().await;
+        let apply_now = now_unix_secs();
+        let apply_mono = self.mono_secs();
+        self.apply_presence_sample(apply_now, apply_mono, force_checkpoint, &l2_alive, &cand_seen);
     }
 
     #[cfg(test)]
@@ -285,11 +329,243 @@ impl ZoraDispatcher {
         self.sched_sample_presence_with_mono(now, now, force_checkpoint);
     }
 
+    #[cfg(test)]
     pub(crate) fn sched_sample_presence_with_mono(
         &self,
         now: u64,
         mono_now: u64,
         force_checkpoint: bool,
+    ) {
+        let Some((probe_candidates, cand_seen)) =
+            self.collect_l2_probe_candidates(now, mono_now, force_checkpoint)
+        else {
+            return;
+        };
+        let l2_alive = if !probe_candidates.is_empty() {
+            self.probe_l2_batch(&probe_candidates)
+        } else {
+            HashSet::new()
+        };
+        let tmp_path = self.tmp_path("zora-presence.json");
+        let lock = state_file_lock(&tmp_path);
+        let _guard = lock_state_file_sync(&lock);
+        self.apply_presence_sample(now, mono_now, force_checkpoint, &l2_alive, &cand_seen);
+    }
+
+    /// Pass 0 (lock-free): inspect current presence & neighbor tables to collect bounded L2
+    /// probe candidates before releasing to `spawn_blocking`. Returns `None` when disabled or
+    /// throttled.
+    fn collect_l2_probe_candidates(
+        &self,
+        now: u64,
+        mono_now: u64,
+        force_checkpoint: bool,
+    ) -> Option<(Vec<String>, HashSet<String>)> {
+        if self.cfg.read_only {
+            return None;
+        }
+        let feat = self.load_features();
+        if !self.feature_enabled(&feat, "presence") {
+            return None;
+        }
+
+        let tmp_path = self.tmp_path("zora-presence.json");
+        let persist_path = self.state_path("presence.json");
+        let sqlite_only = self.sqlite_only_history();
+        let mut doc = read_json_object_fresh(&tmp_path);
+        let mut is_cold_init = false;
+        if doc.get("devs").and_then(|v| v.as_object()).is_none() && !sqlite_only {
+            doc = read_json_object_fresh(&persist_path);
+            is_cold_init = true;
+        }
+        if doc.get("devs").and_then(|v| v.as_object()).is_none() {
+            is_cold_init = true;
+        }
+
+        let last_s_mono = self
+            .last_presence_sample_mono
+            .load(std::sync::atomic::Ordering::Acquire);
+        if !force_checkpoint
+            && !is_cold_init
+            && last_s_mono > 0
+            && mono_now.saturating_sub(last_s_mono) < 10
+        {
+            return None;
+        }
+
+        let Some(raw_devs_map) = doc.get("devs").and_then(|v| v.as_object()) else {
+            return Some((Vec::new(), HashSet::new()));
+        };
+        let raw_devs = self.collect_devices_raw();
+        let alias_map = self.load_alias_map();
+        let live = self.current_live_traffic();
+        let live_fresh =
+            self.is_live_traffic_fresh_at(now, mono_now.saturating_mul(1000), 120);
+        let hist: Option<TrafficHistHoursSlim> =
+            read_json_typed::<TrafficHistHoursSlim>(&self.tmp_path("zora-traffic-hist.json"))
+                .filter(|h| h.hours.is_some())
+                .or_else(|| {
+                    if sqlite_only {
+                        None
+                    } else {
+                        read_json_typed(&self.state_path("traffic_history.json"))
+                    }
+                });
+        let cur_hkey = format_local_hour(now as i64);
+        let cur_hb_dev: Option<&HashMap<String, [u64; 4]>> = hist
+            .as_ref()
+            .and_then(|h| h.hours.as_ref())
+            .and_then(|hours| hours.get(&cur_hkey))
+            .and_then(|hb| hb.0.as_ref())
+            .map(|hb| &hb.dev);
+
+        type LiveIpOwnerRank = (bool, bool, u64, Reverse<String>);
+        let mut live_ip_best: HashMap<String, (LiveIpOwnerRank, String)> = HashMap::new();
+        let mut dev_by_mac = HashMap::with_capacity(raw_devs.len());
+        for d in raw_devs {
+            if let Some(nm) = normalize_mac(&d.mac) {
+                let canon = resolve_alias_mac(&alias_map, &nm);
+                if !d.ip.is_empty() {
+                    let prev_ls = raw_devs_map
+                        .get(&canon)
+                        .and_then(|v| v.as_object())
+                        .map(|o| val_u64(o.get("last_seen")))
+                        .unwrap_or(0);
+                    let rank = (d.online, d.neigh_stale, prev_ls, Reverse(canon.clone()));
+                    let replace = live_ip_best
+                        .get(&d.ip)
+                        .is_none_or(|(cur_rank, _)| rank > *cur_rank);
+                    if replace {
+                        live_ip_best.insert(d.ip.clone(), (rank, canon.clone()));
+                    }
+                }
+                dev_by_mac.insert(canon, d);
+            }
+        }
+        let live_ip_owner: HashMap<String, String> = live_ip_best
+            .into_iter()
+            .map(|(ip, (_, mac))| (ip, mac))
+            .collect();
+
+        let forgotten = self.load_forgotten_macs();
+        let seen_mono_map = self
+            .presence_seen_mono
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+
+        let mut probe_candidates: Vec<String> = Vec::new();
+        let mut cand_seen: HashSet<String> = HashSet::new();
+
+        let mut keys: Vec<(&String, &Value)> = raw_devs_map.iter().collect();
+        keys.sort_by(|a, b| a.0.cmp(b.0));
+
+        for (raw_k, v) in keys {
+            let Some(entry) = v.as_object() else {
+                continue;
+            };
+            let Some(nk) = normalize_presence_key(raw_k) else {
+                continue;
+            };
+            if is_tunnel_presence_key(&nk) {
+                continue;
+            }
+            let key = resolve_alias_mac(&alias_map, &nk);
+            if forgotten.contains(&key) {
+                continue;
+            }
+            let was_online = entry
+                .get("online")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !was_online {
+                continue;
+            }
+            let dv = dev_by_mac.get(&key);
+            let old_ip = entry.get("ip").and_then(|v| v.as_str()).unwrap_or("");
+            let ip = dv
+                .map(|x| x.ip.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(old_ip);
+            if !is_valid_ipv4_str(ip) {
+                continue;
+            }
+            let owns_ip = live_ip_owner
+                .get(ip)
+                .map(|owner| owner == &key)
+                .unwrap_or(true);
+            if !owns_ip {
+                continue;
+            }
+            let live_bps = if live_fresh {
+                live.bps
+                    .get(ip)
+                    .and_then(|m| m.0.as_ref())
+                    .map(|b| {
+                        b.du.saturating_add(b.dd)
+                            .saturating_add(b.pu)
+                            .saturating_add(b.pd)
+                    })
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let h_bytes: u64 = cur_hb_dev
+                .and_then(|m| m.get(ip))
+                .map(|arr| {
+                    arr[0]
+                        .saturating_add(arr[1])
+                        .saturating_add(arr[2])
+                        .saturating_add(arr[3])
+                })
+                .unwrap_or(0);
+            let same_hb_key = entry.get("last_hb_key").and_then(|v| v.as_str())
+                == Some(cur_hkey.as_str());
+            let prev_hb_bytes = val_u64(entry.get("last_hb_bytes"));
+            let h_delta = if same_hb_key {
+                h_bytes.saturating_sub(prev_hb_bytes)
+            } else {
+                h_bytes
+            };
+            let raw_online = dv.map(|x| x.online).unwrap_or(false);
+            let raw_neigh_stale = dv.map(|x| x.neigh_stale).unwrap_or(false);
+            let seen_now =
+                raw_online || (is_cold_init && raw_neigh_stale) || live_bps > 0 || h_delta > 0;
+            if seen_now {
+                continue;
+            }
+            let seen_mono_age = if let Some(&prev_m) = seen_mono_map.get(&key) {
+                mono_now.saturating_sub(prev_m)
+            } else {
+                let ls = val_u64(entry.get("last_seen"));
+                if ls > 0 && now >= ls {
+                    now - ls
+                } else {
+                    0
+                }
+            };
+            if seen_mono_age >= PRESENCE_OFFLINE_GRACE_SEC
+                && !cand_seen.contains(ip)
+                && probe_candidates.len() < PRESENCE_MAX_L2_PROBES
+            {
+                cand_seen.insert(ip.to_string());
+                probe_candidates.push(ip.to_string());
+            }
+        }
+
+        Some((probe_candidates, cand_seen))
+    }
+
+    /// Pass 1 + Pass 2 executed while holding `state_file_lock(&tmp_path)`: re-reads fresh
+    /// `zora-presence.json` + `names.json` + `forgotten.json`, merges `l2_alive` verdicts,
+    /// and writes atomically so concurrent `rename`/`deviceforget` are never clobbered.
+    fn apply_presence_sample(
+        &self,
+        now: u64,
+        mono_now: u64,
+        force_checkpoint: bool,
+        l2_alive: &HashSet<String>,
+        cand_seen: &HashSet<String>,
     ) {
         if self.cfg.read_only {
             return;
@@ -527,10 +803,8 @@ impl ZoraDispatcher {
         let mut key_list: Vec<String> = all_keys.into_iter().collect();
         key_list.sort();
 
-        // Pass 1: evaluate liveness, enforce IP-owner guard (LAN only), and collect bounded L2 probe candidates.
+        // Pass 1: evaluate liveness and enforce IP-owner guard (LAN only) against fresh doc.
         let mut evals: Vec<PresenceEval> = Vec::with_capacity(key_list.len());
-        let mut probe_candidates: Vec<String> = Vec::new();
-        let mut cand_seen: HashSet<String> = HashSet::new();
 
         let forgotten = self.load_forgotten_macs();
         let mut revived: Vec<String> = Vec::new();
@@ -740,7 +1014,7 @@ impl ZoraDispatcher {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
 
-            let seen_mono_age = {
+            let _seen_mono_age = {
                 let mut map = self
                     .presence_seen_mono
                     .lock()
@@ -763,20 +1037,6 @@ impl ZoraDispatcher {
                 }
             };
 
-            // Never L2-probe tunnel peers on `br-lan`.
-            if !is_tunnel
-                && !seen_now
-                && was_online
-                && owns_ip
-                && seen_mono_age >= PRESENCE_OFFLINE_GRACE_SEC
-                && is_valid_ipv4_str(&ip)
-                && !cand_seen.contains(&ip)
-                && probe_candidates.len() < PRESENCE_MAX_L2_PROBES
-            {
-                cand_seen.insert(ip.clone());
-                probe_candidates.push(ip.clone());
-            }
-
             evals.push(PresenceEval {
                 key,
                 is_tunnel,
@@ -796,12 +1056,6 @@ impl ZoraDispatcher {
         if !revived.is_empty() {
             self.unforget_macs(&revived);
         }
-
-        let l2_alive = if !probe_candidates.is_empty() {
-            self.probe_l2_batch(&probe_candidates)
-        } else {
-            HashSet::new()
-        };
 
         // Pass 2: apply state transitions using live + L2 probe verdicts.
         for ev in evals {

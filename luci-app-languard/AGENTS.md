@@ -8,13 +8,14 @@ Router for repository rules and hard-won lessons. Keep this file small; put doma
 
 - `zorad/` — 11-package pure-Rust workspace (`zorad` binary + 10 crates); config/rules in `/etc/zora/*.json`, long-term history in `history.db`, high-churn logs/blobs in `logs.db` + `timeslice-blobs.db`.
 - `luci-theme-zora/` — zero-build vanilla JS + CSS LuCI theme/console.
-- Live target: OpenWrt 25.12.6, kernel 6.12.112, `x86_64`, 2 GB RAM, `apk`, `nftables 1.1.6`, `lucky :1443`, `honk` (eBPF TPROXY), `wg-home`, `qosmate`, SSH `:8622`, version `/etc/zora/version` (`4.5.4`).
+- Live target: OpenWrt 25.12.6, kernel 6.12.112, `x86_64`, 2 GB RAM, `apk`, `nftables 1.1.6`, `lucky :1443`, `honk` (eBPF TPROXY), `wg-home`, `qosmate`, SSH `:8622`, version `/etc/zora/version` (`4.6.0`).
 - Branches: `main` (stable release) · `feat/v4-integration` (v4.x integration line).
 
 ## Read before editing (topic guides)
 
 | When touching | Read |
 |---|---|
+| UI design language, tokens, components, dual-material, typography, copy, motion | [DESIGN.md](DESIGN.md) |
 | `luci-theme-zora/`, CSS, popovers/selects, dividers, icons, i18n, `rpcd` ACLs | [docs/traps/ui.md](docs/traps/ui.md) |
 | `nftables`, `dnsmasq`, QoS/DSCP, `honk`/proxy shaping, AppID, `zora-ebpf`, `dns_fallback.rs`, `zora-ctnetlink` | [docs/traps/kernel-ebpf.md](docs/traps/kernel-ebpf.md) |
 | `zorad/` state/SQLite/timers/device lifecycle, workspace layout, musl/APK packaging, router deploy/restart | [docs/traps/daemon-deploy.md](docs/traps/daemon-deploy.md) |

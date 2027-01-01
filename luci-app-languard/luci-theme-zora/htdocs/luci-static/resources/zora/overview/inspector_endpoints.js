@@ -11,7 +11,7 @@
 var esc = dom.esc, asArr = dom.asArr, setTextIf = dom.setTextIf, setStyleIf = dom.setStyleIf, setTitleIf = dom.setTitleIf, hRow = dom.row;
 var safeCall = zrpc.safeCall, fmtBytes = zrpc.fmtBytes, toast = zrpc.toast;
 var T = F.T, isEn = F.isEn, Ltxt = F.Ltxt, fmtGeoFlag = F.fmtGeoFlag, fmtGeoHtml = F.fmtGeoHtml;
-var hBtn = F.hBtn, hEmpty = F.hEmpty, hSkel = F.hSkel, bindActivate = F.bindActivate;
+var hBtn = F.hBtn, hStatus = F.hStatus, hEmpty = F.hEmpty, hSkel = F.hSkel, bindActivate = F.bindActivate;
 var formatAppName = F.formatAppName, fmtBytesCompact = F.fmtBytesCompact, readAppQuad = F.readAppQuad;
 var fmtDirTip = F.fmtDirTip, fmtDirCompact = F.fmtDirCompact, buildLiveRatePillHtml = F.buildLiveRatePillHtml;
 var ingressTagHtml = F.ingressTagHtml, setInspMetaWithRate = F.setInspMetaWithRate, buildAppBarHtml = F.buildAppBarHtml;
@@ -135,7 +135,7 @@ return baseclass.extend({
 								hRow('ztd-dev-top', [
 									zicons.deviceBadgeHTML(info, 28),
 									'<div class="ztd-dev-id"><div class="ztd-dev-name-row">' + ((d.active || dHasLive) ? '<span class="zora-ep-live-dot" title="' + esc(T('ep.live')) + '"></span>' : '') + '<span class="ztd-dev-name">' + esc(dn) + '</span>' + ingressTagHtml(info) + '</div><span class="ztd-dev-ip mono tabular">' + esc(subLineTxt) + '</span></div>',
-									dHasLive ? dLiveHtml : '<span class="badge-pill is-accent tabular">' + share + '%</span>',
+									dHasLive ? dLiveHtml : '<span class="z-tag is-mono">' + share + '%</span>',
 									'<strong class="ztd-dev-total tabular"' + dTipAttr + '>' + fmtBytes(bytesVal) + '</strong>',
 									'<span class="zora-app-chev">' + SVG_CHEVRON_RIGHT + '</span>'
 								]),
@@ -205,7 +205,7 @@ return baseclass.extend({
 
 			actBarEl.innerHTML = hRow('zora-ep-toolbar', [
 				hRow('zora-ep-toolbar-left', [
-					hBtn('zora-da-act-btn' + (isBlk ? ' is-blocked' : ''), esc(btnLbl), { disabled: !canAct, title: !canAct ? T('da.no_ip_block') : btnLbl, id: 'zora-devapp-blk-btn' }),
+					hBtn('btn-ghost is-xs' + (isBlk ? ' is-danger-txt' : ''), esc(btnLbl), { disabled: !canAct, title: !canAct ? T('da.no_ip_block') : btnLbl, id: 'zora-devapp-blk-btn' }),
 					hBtn(schedBtnCls, SVG_CLOCK, { disabled: !canAct, title: schedBtnTitle, 'aria-label': T('da.sched_title'), 'aria-expanded': String(isEditorOpen), id: 'zora-devapp-sched-btn' }),
 					statusHtml
 				]),
@@ -369,14 +369,14 @@ return baseclass.extend({
 			var host = String(ep.host || '').trim(), primary = host || String(ep.key || '').trim() || '-', rawIps = asArr(ep.ips);
 			var dispIps = host ? rawIps.filter(Boolean) : rawIps.filter(function(ip) { return ip && ip !== primary; });
 			var dB = Number(ep.direct_bytes || 0), pB = Number(ep.proxy_bytes || 0), outTip = ep.outbound ? String(ep.outbound) : '';
-			var modePill = (dB > 0 && pB === 0) ? ('<span class="zora-ep-mode is-direct">' + esc(T('ep.direct')) + '</span>')
-				: ((pB > 0 && dB === 0) ? ('<span class="zora-ep-mode is-proxy"' + (outTip ? (' title="' + esc(outTip) + '"') : '') + '>' + esc(T('ep.proxy')) + '</span>')
-				: ((dB > 0 && pB > 0) ? ('<span class="zora-ep-mode is-mix"' + (outTip ? (' title="' + esc(outTip) + '"') : '') + '>' + esc(T('ep.mix')) + '</span>') : ''));
+			var modePill = (dB > 0 && pB === 0) ? hStatus(T('ep.direct'), 'is-ok')
+				: ((pB > 0 && dB === 0) ? hStatus(T('ep.proxy'), 'is-accent', outTip ? { title: outTip } : null)
+				: ((dB > 0 && pB > 0) ? hStatus(T('ep.mix'), 'is-warn', outTip ? { title: outTip } : null) : ''));
 			var mkIpChip = function(ip) {
 				var g = geoOf(ip), gHtml = geoHtmlOf(ip);
 				var body = esc(ip) + (gHtml ? ('<span class="zora-muted-note" style="margin-left:4px;font-family:var(--font-sans);font-size:inherit;">' + gHtml + '</span>') : '');
 				var tip = g ? (ip + ' · ' + g + ' (' + T('ep.copy') + ')') : T('ep.copy');
-				return hBtn('zora-ep-ip-chip mono', body, { 'data-ep-copy': ip, title: tip });
+				return hBtn('z-tag is-mono', body, { 'data-ep-copy': ip, title: tip, style: 'cursor:pointer;' });
 			};
 			var epKey = String(ep.key || '').trim();
 			var epExpandKey = (curApp || '') + '|' + (host || epKey || primary);
@@ -418,8 +418,8 @@ return baseclass.extend({
 			var clsLbl = isUnclassified ? Ltxt('归类', 'Classify') : Ltxt('改归类', 'Reassign');
 			var clsTip = isUnclassified ? Ltxt('手动标记所属应用（最高优先级）', 'Classify domain/IP to an app (highest priority)') : Ltxt('重新指定所属应用（最高优先级覆盖）', 'Reassign to another app (highest-priority override)');
 			var actsHtml = hRow('zora-ep-acts', [
-				canDomAct ? (hBtn('zora-ep-act-btn is-danger', esc(T('ep.block')), { 'data-ep-block': host, title: T('ep.block') + ' ' + host }) + hBtn('zora-ep-act-btn is-ok', esc(T('ep.allow')), { 'data-ep-allow': host, title: T('dom.allow_title', { domain: host }) })) : '',
-				canClassify ? hBtn('zora-ep-act-btn zora-ep-cls-btn' + (isUnclassified ? '' : ' is-reassign'), esc(clsLbl), { 'data-ep-classify': '1', 'data-ep-host': epHost, 'data-ep-ip': epIp, title: clsTip }) : ''
+				canDomAct ? (hBtn('btn-ghost is-xs is-danger-txt', esc(T('ep.block')), { 'data-ep-block': host, title: T('ep.block') + ' ' + host }) + hBtn('btn-ghost is-xs', esc(T('ep.allow')), { 'data-ep-allow': host, title: T('dom.allow_title', { domain: host }) })) : '',
+				canClassify ? hBtn('btn-ghost is-xs', esc(clsLbl), { 'data-ep-classify': '1', 'data-ep-host': epHost, 'data-ep-ip': epIp, title: clsTip }) : ''
 			]);
 			var epTopRightHtml = hRow('zora-ep-top-r', epHasLive
 				? [epLiveHtml, modePill]
@@ -441,7 +441,7 @@ return baseclass.extend({
 				var g = withGeo ? geoOf(s) : '', gHtml = withGeo ? geoHtmlOf(s) : '';
 				var body = esc(s) + (gHtml ? ('<span class="zora-muted-note" style="margin-left:4px;font-family:var(--font-sans);font-size:inherit;">' + gHtml + '</span>') : '');
 				var tip = g ? (s + ' · ' + g + ' (' + T('ep.copy') + ')') : T('ep.copy');
-				return hBtn('zora-ep-ref-chip mono', body, { 'data-ep-copy': s, title: tip });
+				return hBtn('z-tag is-mono', body, { 'data-ep-copy': s, title: tip, style: 'cursor:pointer;' });
 			}))]) : '';
 		};
 		var refHtml = (sigs.length || learnedIps.length)

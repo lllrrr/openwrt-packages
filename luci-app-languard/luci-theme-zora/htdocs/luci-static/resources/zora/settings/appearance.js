@@ -224,11 +224,11 @@ return baseclass.extend({
 				segBtns([1, 3, 10].map(function(sec) { return fmtSecOpt(sec, 3); }), 'data-set-evlog-poll', curEvlogPoll) +
 			'</div><div class="zora-field-hint">' + esc(L('控制「日志」页开启自动刷新时的拉取间隔；切后台或暂停时全部自动休眠。', 'Controls polling interval when Auto-Refresh is enabled in Logs; all timers pause in background tabs.')) + '</div></div>';
 
-		var extLink = '<a class="btn-tactile" href="' + window.L.url('admin/system/system') + '" style="display:inline-flex;align-items:center;gap:5px;text-decoration:none;flex-shrink:0;">' +
+		var extLink = '<a class="btn-ghost" href="' + window.L.url('admin/system/system') + '" style="display:inline-flex;align-items:center;gap:5px;text-decoration:none;flex-shrink:0;">' +
 			esc(L('系统主机名与时区', 'System Hostname & Timezone')) + ' <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg></a>';
 		var layoutBody =
 			toggleRow(L('编排仪表盘', 'Edit Dashboard'), L('进入编辑模式，拖拽调整卡片位置、宽高与显隐', 'Enter edit mode to reorder, resize, or toggle cards'), actBtn(L('编排布局', 'Edit Layout'), 'btn-tactile', { id: 'zora-set-edit-bento' })) +
-			toggleRow(L('默认网格', 'Default Layout'), L('重置所有卡片宽度、高度与显隐状态为默认 12 列排布', 'Reset all card sizes, order, and visibility to 12-column defaults'), actBtn(L('恢复默认', 'Reset Layout'), 'btn-tactile', { id: 'zora-set-reset-bento' })) +
+			toggleRow(L('默认网格', 'Default Layout'), L('重置所有卡片宽度、高度与显隐状态为默认 12 列排布', 'Reset all card sizes, order, and visibility to 12-column defaults'), actBtn(L('恢复默认', 'Reset Layout'), 'btn-ghost is-danger-txt', { id: 'zora-set-reset-bento' })) +
 			toggleRow(L('主题回退', 'Theme Fallback'), L('通过 UCI 切换至官方 Bootstrap 主题，不触碰 fw4 / dnsmasq', 'Switch to OpenWrt Bootstrap via UCI without touching fw4 / dnsmasq'), actBtn(L('切换至 Bootstrap', 'Bootstrap Fallback'), 'btn-tactile is-danger-soft', { id: 'zora-set-escape-bootstrap' })) +
 			toggleRow(L('系统主机名与时区', 'System Hostname & Timezone'), L('前往 OpenWrt 原生系统页面调整主机名、时区与 NTP 时间同步', 'Open native OpenWrt System page for hostname, timezone, and NTP'), extLink);
 
@@ -499,7 +499,7 @@ return baseclass.extend({
 			toast(L('已恢复默认 12 列网格布局', 'Default 12-column layout restored'), 'ok');
 		});
 		if (escBtn) escBtn.addEventListener('click', function() {
-			escBtn.disabled = true; toast(L('正在通过 UCI 切换至 Bootstrap...', 'Switching theme to Bootstrap via UCI...'));
+			escBtn.disabled = true; toast(L('正在通过 UCI 切换至 Bootstrap…', 'Switching theme to Bootstrap via UCI…'));
 			zrpc.commitLuciOption('mediaurlbase', '/luci-static/bootstrap').then(function() { window.location.reload(); })
 				.catch(function(err) { escBtn.disabled = false; toast(L('切换失败: ', 'Switch failed: ') + (err && err.message ? err.message : ''), 'danger'); });
 		});

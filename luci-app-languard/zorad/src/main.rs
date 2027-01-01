@@ -798,14 +798,19 @@ async fn run_serve(opts: ServeOptions) -> Result<(), String> {
         Arc::clone(&geoip),
         Arc::clone(&ebpf),
     ));
-    let _ = dispatcher.cleanup_obsolete_legacy_cache();
+    if !opts.read_only {
+        let _ = dispatcher.cleanup_obsolete_legacy_cache();
+    }
 
     let scheduler_handle = zora_core::spawn_background_schedulers(
         Arc::clone(&dispatcher),
         shutdown_rx.clone(),
     );
 
-    let wal_handle = if opts.wal_flush_secs > 0 {
+    let wal_handle = if opts.read_only {
+        info!("--read-only enabled: periodic Delta WAL flush and memory watermark task disabled");
+        None
+    } else if opts.wal_flush_secs > 0 {
         let disp = Arc::clone(&dispatcher);
         let mut wal_shutdown = shutdown_rx.clone();
         let interval_secs = opts.wal_flush_secs;
@@ -922,13 +927,15 @@ async fn run_serve(opts: ServeOptions) -> Result<(), String> {
     }
     let _ = scheduler_handle.await;
 
-    let wal_t0 = std::time::Instant::now();
-    let wal_flushed = dispatcher.flush_wal_sync("shutdown");
-    info!(
-        flushed = wal_flushed,
-        elapsed_ms = wal_t0.elapsed().as_millis() as u64,
-        "completed synchronous shutdown WAL flush"
-    );
+    if !opts.read_only {
+        let wal_t0 = std::time::Instant::now();
+        let wal_flushed = dispatcher.flush_wal_sync("shutdown");
+        info!(
+            flushed = wal_flushed,
+            elapsed_ms = wal_t0.elapsed().as_millis() as u64,
+            "completed synchronous shutdown WAL flush"
+        );
+    }
 
     let mut first_err: Option<String> = None;
 

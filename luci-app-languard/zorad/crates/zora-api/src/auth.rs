@@ -2,9 +2,9 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::Write;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::http::{header, HeaderMap};
@@ -115,68 +115,204 @@ struct TokenEntry {
     digest: [u8; 32],
 }
 
-/// Immutable in-memory store used during `serve`; token mutations happen only via CLI file helpers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn read_file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileStamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+        #[cfg(unix)]
+        ino: {
+            use std::os::unix::fs::MetadataExt;
+            meta.ino()
+        },
+    })
+}
+
+fn build_entries(records: Vec<TokenRecord>) -> Vec<TokenEntry> {
+    let mut entries = Vec::with_capacity(records.len());
+    for record in records {
+        match hex_decode_32(&record.sha256_hex) {
+            Some(digest) => entries.push(TokenEntry { record, digest }),
+            None => {
+                tracing::warn!(
+                    token_id = %record.id,
+                    "skipping token record with malformed sha256_hex"
+                );
+            }
+        }
+    }
+    entries
+}
+
 #[derive(Debug, Clone, Default)]
-pub struct TokenStore {
+struct TokenStoreInner {
+    stamp: Option<FileStamp>,
     entries: Vec<TokenEntry>,
+}
+
+/// Live-reloading in-memory store used during `serve`; token mutations happen via CLI file
+/// helpers and take effect immediately when `/etc/zora/api_tokens.json` changes on disk.
+#[derive(Debug)]
+pub struct TokenStore {
+    source_path: Option<PathBuf>,
+    inner: RwLock<TokenStoreInner>,
+}
+
+impl Default for TokenStore {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl Clone for TokenStore {
+    fn clone(&self) -> Self {
+        let snapshot = self
+            .inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        Self {
+            source_path: self.source_path.clone(),
+            inner: RwLock::new(snapshot),
+        }
+    }
 }
 
 impl TokenStore {
     pub fn empty() -> Self {
         Self {
-            entries: Vec::new(),
+            source_path: None,
+            inner: RwLock::new(TokenStoreInner::default()),
+        }
+    }
+
+    /// Creates an empty store that watches `path` for future file creation or fixes.
+    pub fn empty_watching(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref().to_path_buf();
+        let stamp = read_file_stamp(&path);
+        Self {
+            source_path: Some(path),
+            inner: RwLock::new(TokenStoreInner {
+                stamp,
+                entries: Vec::new(),
+            }),
         }
     }
 
     pub fn from_records(records: Vec<TokenRecord>) -> Self {
-        let mut entries = Vec::with_capacity(records.len());
-        for record in records {
-            match hex_decode_32(&record.sha256_hex) {
-                Some(digest) => entries.push(TokenEntry { record, digest }),
-                None => {
-                    tracing::warn!(
-                        token_id = %record.id,
-                        "skipping token record with malformed sha256_hex"
-                    );
-                }
-            }
+        Self {
+            source_path: None,
+            inner: RwLock::new(TokenStoreInner {
+                stamp: None,
+                entries: build_entries(records),
+            }),
         }
-        Self { entries }
     }
 
-    /// Loads `/etc/zora/api_tokens.json` read-only. A missing file produces an empty store so
-    /// `/api/v1/health` remains reachable while authenticated endpoints reject with 401.
+    /// Loads `/etc/zora/api_tokens.json` read-only and tracks file metadata for live reload.
+    /// A missing file produces an empty store so `/api/v1/health` remains reachable while
+    /// authenticated endpoints reject with 401 until a token is created via CLI.
     pub fn load_readonly(path: impl AsRef<Path>) -> Result<Self, AuthError> {
-        let file = read_token_file(path.as_ref())?;
-        Ok(Self::from_records(file.tokens))
+        let path = path.as_ref().to_path_buf();
+        let stamp = read_file_stamp(&path);
+        let file = read_token_file(&path)?;
+        Ok(Self {
+            source_path: Some(path),
+            inner: RwLock::new(TokenStoreInner {
+                stamp,
+                entries: build_entries(file.tokens),
+            }),
+        })
+    }
+
+    /// Reloads tokens from disk if the backing file's metadata (`mtime`, size, inode) changed.
+    /// Returns `true` when the in-memory token set was refreshed.
+    pub fn reload_if_changed(&self) -> bool {
+        let Some(path) = self.source_path.as_deref() else {
+            return false;
+        };
+        let current_stamp = read_file_stamp(path);
+        {
+            let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
+            if guard.stamp == current_stamp {
+                return false;
+            }
+        }
+
+        match read_token_file(path) {
+            Ok(file) => {
+                let entries = build_entries(file.tokens);
+                let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+                guard.stamp = current_stamp;
+                guard.entries = entries;
+                true
+            }
+            Err(e) => {
+                tracing::error!(
+                    path = %path.display(),
+                    error = %e,
+                    "failed to reload api_tokens.json; keeping previous token set"
+                );
+                let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+                guard.stamp = current_stamp;
+                false
+            }
+        }
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.reload_if_changed();
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.len() == 0
     }
 
     pub fn list(&self) -> Vec<TokenRecord> {
-        self.entries.iter().map(|e| e.record.clone()).collect()
+        self.reload_if_changed();
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .iter()
+            .map(|e| e.record.clone())
+            .collect()
     }
 
     /// Verifies a raw Bearer token against EVERY stored SHA-256 digest in constant time without
-    /// early short-circuiting.
-    pub fn verify(&self, raw_token: &str) -> Option<&TokenRecord> {
+    /// early short-circuiting, reloading from disk first if the backing token file changed.
+    pub fn verify(&self, raw_token: &str) -> Option<TokenRecord> {
+        self.verify_bearer(raw_token)
+    }
+
+    /// Verifies a raw Bearer token in constant time after checking for live on-disk token updates.
+    pub fn verify_bearer(&self, raw_token: &str) -> Option<TokenRecord> {
+        self.reload_if_changed();
         if raw_token.is_empty() {
             return None;
         }
         let candidate = sha256_bytes(raw_token.as_bytes());
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let mut matched_idx: Option<usize> = None;
-        for (idx, entry) in self.entries.iter().enumerate() {
+        for (idx, entry) in guard.entries.iter().enumerate() {
             if bool::from(candidate.ct_eq(&entry.digest)) {
                 matched_idx = Some(idx);
             }
         }
-        matched_idx.map(|idx| &self.entries[idx].record)
+        matched_idx.map(|idx| guard.entries[idx].record.clone())
     }
 
     /// Generates a fresh CSPRNG Bearer token (`zora_tok_` + 32 random bytes base64url no-pad)
@@ -695,5 +831,41 @@ mod tests {
 
         assert!(limiter.is_limited(ip));
         assert!(!limiter.is_limited(other));
+    }
+
+    #[test]
+    fn token_store_live_reloads_on_create_and_revoke_without_restart() {
+        let guard = TempPathGuard::unique("tokens-live-reload");
+        let path = &guard.0;
+
+        // Starts watching a non-existent file.
+        let store = TokenStore::load_readonly(path).expect("load missing file");
+        assert!(store.is_empty());
+
+        // Creating a token on disk is picked up immediately by verify_bearer.
+        let t1 = TokenStore::create_token_in_file(path, "live-admin", TokenScope::Admin)
+            .expect("create t1");
+        let verified = store
+            .verify_bearer(&t1.raw_token)
+            .expect("newly created token must verify without restart");
+        assert_eq!(verified.id, t1.record.id);
+        assert_eq!(verified.scope, TokenScope::Admin);
+
+        let t2 = TokenStore::create_token_in_file(path, "live-ro", TokenScope::Readonly)
+            .expect("create t2");
+        assert!(store.verify_bearer(&t2.raw_token).is_some());
+
+        // Revoking t1 on disk immediately invalidates it while keeping t2 valid.
+        assert!(TokenStore::revoke_token_in_file(path, &t1.record.id).expect("revoke t1"));
+        assert!(
+            store.verify_bearer(&t1.raw_token).is_none(),
+            "revoked token must fail verify_bearer immediately"
+        );
+        assert!(store.verify_bearer(&t2.raw_token).is_some());
+
+        // Deleting the backing file clears the store immediately.
+        std::fs::remove_file(path).expect("remove token file");
+        assert!(store.verify_bearer(&t2.raw_token).is_none());
+        assert!(store.is_empty());
     }
 }

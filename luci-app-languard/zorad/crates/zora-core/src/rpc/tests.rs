@@ -572,13 +572,33 @@ async fn test_end_to_end_m1_dispatch_and_strict_readonly_invariant() {
     assert!(disp.dispatch_rpc("block", json!({})).await.is_err());
     assert!(disp.dispatch_rpc("tick", json!({})).await.is_err());
 
-    // STRICT M1 READ-ONLY INVARIANT: ZERO files created, deleted, or modified!
+    // STRICT M1 READ-ONLY INVARIANT: ZERO files created/deleted, and ZERO data/WAL bytes modified!
+    // (SQLite `mode=ro` readers attached to a live WAL writer legitimately update their 4-byte
+    // `aReadMark` slot inside the existing mmap'd `*-shm` WAL-index lock table, while never
+    // modifying any `.db`, `-wal`, `.json`, or creating any new file.)
     let state_after = snapshot_tree(sd);
     let tmp_after = snapshot_tree(td);
+    let before_keys: Vec<_> = state_before.keys().collect();
+    let after_keys: Vec<_> = state_after.keys().collect();
     assert_eq!(
-        state_before, state_after,
-        "state_dir MUST NOT be modified by any M1 RPC!"
+        before_keys, after_keys,
+        "state_dir MUST NOT have files created or deleted by any M1 RPC!"
     );
+    for (rel, before_bytes) in &state_before {
+        if rel
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with("-shm"))
+        {
+            continue;
+        }
+        assert_eq!(
+            Some(before_bytes),
+            state_after.get(rel),
+            "state_dir file '{}' MUST NOT be modified by any M1 RPC!",
+            rel.display()
+        );
+    }
     assert_eq!(
         tmp_before, tmp_after,
         "tmp_dir MUST NOT be modified by any M1 RPC!"

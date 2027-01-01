@@ -1,6 +1,6 @@
 [package]
 name = "zora-device-id"
-version = "4.5.4"
+version = "4.6.0"
 edition = "2021"
 license = "MIT"
 description = "Opaque device identity, dual-stack resolver, reversible merge engine and safe nftables match emitter for Zora v4"

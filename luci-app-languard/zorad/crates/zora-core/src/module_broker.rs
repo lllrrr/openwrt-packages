@@ -371,6 +371,51 @@ impl ModuleBroker {
         }
     }
 
+    async fn control_procd_async(&self, id: &str, op: &'static str) -> Result<(), ModuleError> {
+        let id_owned = id.to_string();
+        let state_dir = self.state_dir.clone();
+        tokio::task::spawn_blocking(move || install_and_control_procd(&id_owned, &state_dir, op))
+            .await
+            .map_err(|e| ModuleError::eio(format!("procd task failed: {e}")))?
+    }
+
+    /// Start enabled L2 procd services whose UDS sockets are not alive yet so
+    /// `/etc/init.d/zorad restart` never leaves enabled L2 modules stuck in `"stopped"`.
+    pub async fn start_enabled_l2_modules(&self) {
+        if self.read_only {
+            return;
+        }
+        let disabled = self
+            .disabled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let targets: Vec<(String, PathBuf)> = {
+            let l2 = self.l2.lock().unwrap_or_else(|e| e.into_inner());
+            l2.values()
+                .filter(|e| !disabled.contains(&e.manifest.id) && !e.supervisor.is_tripped())
+                .map(|e| (e.manifest.id.clone(), e.socket_path.clone()))
+                .collect()
+        };
+        for (id, sock) in targets {
+            if sock.exists() {
+                let sock_probe = sock.clone();
+                let alive = tokio::task::spawn_blocking(move || {
+                    UnixStream::connect(&sock_probe).is_ok()
+                })
+                .await
+                .unwrap_or(false);
+                if alive {
+                    continue;
+                }
+                unlink_if_socket(&sock);
+            }
+            if let Err(e) = self.control_procd_async(&id, "install_and_start").await {
+                warn!(id = %id, error = %e, "failed to auto-start enabled L2 module on startup");
+            }
+        }
+    }
+
     /// Atomically sync `<state_dir>/modules/<id>/manifest.json` -> `<state_dir>/modules.d/<id>.json`.
     fn sync_installed_manifest(&self, id: &str) -> Result<(), BrokerRpcError> {
         let src = self.state_dir.join("modules").join(id).join("manifest.json");
@@ -770,8 +815,9 @@ impl ModuleBroker {
                 ))),
             }
         };
-        let allow_unsigned_req = parse_bool("allow_unsigned")
-            || self.state_dir.join("modules.d/.allow_unsigned").is_file();
+        let allow_unsigned_flag = parse_bool("allow_unsigned");
+        let allow_unsigned_marker = self.state_dir.join("modules.d/.allow_unsigned").is_file();
+        let allow_unsigned_req = allow_unsigned_flag || allow_unsigned_marker;
 
         match op.as_str() {
             "reload" => {
@@ -1059,18 +1105,19 @@ impl ModuleBroker {
                     }
                 }
                 if !found_l1 {
-                    let mut l2 = self.l2.lock().unwrap_or_else(|e| e.into_inner());
-                    let Some(entry) = l2.get_mut(target_id) else {
-                        return Err(BrokerRpcError::not_found(format!(
-                            "unknown module '{target_id}'"
-                        )));
-                    };
-                    if entry.supervisor.is_tripped() {
-                        entry.supervisor = Supervisor::default();
+                    {
+                        let mut l2 = self.l2.lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(entry) = l2.get_mut(target_id) else {
+                            return Err(BrokerRpcError::not_found(format!(
+                                "unknown module '{target_id}'"
+                            )));
+                        };
+                        if entry.supervisor.is_tripped() {
+                            entry.supervisor = Supervisor::default();
+                        }
                     }
-                    drop(l2);
-                    let _ = install_and_control_procd(target_id, &self.state_dir, "enable");
-                    let _ = install_and_control_procd(target_id, &self.state_dir, "start");
+                    let _ = self.control_procd_async(target_id, "enable").await;
+                    let _ = self.control_procd_async(target_id, "start").await;
                 }
                 let mut set = self.disabled.lock().unwrap_or_else(|e| e.into_inner());
                 set.remove(target_id);
@@ -1108,8 +1155,8 @@ impl ModuleBroker {
                     if has_sock {
                         let _ = self.call_l2_socket_async(target_id, WireRequest::Stop).await;
                     }
-                    let _ = install_and_control_procd(target_id, &self.state_dir, "stop");
-                    let _ = install_and_control_procd(target_id, &self.state_dir, "disable");
+                    let _ = self.control_procd_async(target_id, "stop").await;
+                    let _ = self.control_procd_async(target_id, "disable").await;
                 }
                 let mut set = self.disabled.lock().unwrap_or_else(|e| e.into_inner());
                 set.insert(target_id.to_string());
@@ -1126,7 +1173,8 @@ impl ModuleBroker {
                     return Err(BrokerRpcError::bad_request("invalid module id"));
                 }
                 let _guard = self.install_lock.lock().await;
-                let _ = install_and_control_procd(target_id, &self.state_dir, "stop");
+                let _ = self.call_l2_socket_async(target_id, WireRequest::Stop).await;
+                let _ = self.control_procd_async(target_id, "stop").await;
                 let root = self.state_dir.join("modules");
                 remove_luci_assets(&root.join(target_id));
                 let live_data = root.join(target_id).join("data");
@@ -1148,7 +1196,7 @@ impl ModuleBroker {
                 sync_luci_assets(&root.join(target_id))
                     .map_err(|e| BrokerRpcError::from_module_err(&e))?;
                 self.sync_installed_manifest(target_id)?;
-                let _ = install_and_control_procd(target_id, &self.state_dir, "install_and_start");
+                let _ = self.control_procd_async(target_id, "install_and_start").await;
                 let _ = self.reload_l2_manifests();
                 Ok(json!({ "success": true, "op": "rollback", "id": target_id }))
             }
@@ -1167,8 +1215,18 @@ impl ModuleBroker {
                 let _guard = self.install_lock.lock().await;
                 let purge_data = parse_bool("purge_data");
                 let _ = self.call_l2_socket_async(target_id, WireRequest::Stop).await;
-                uninstall_module_files(&self.state_dir, target_id, purge_data)
-                    .map_err(|e| BrokerRpcError::from_module_err(&e))?;
+                let state_cl = self.state_dir.clone();
+                let id_owned = target_id.to_string();
+                tokio::task::spawn_blocking(move || {
+                    uninstall_module_files(&state_cl, &id_owned, purge_data)
+                })
+                .await
+                .map_err(|e| BrokerRpcError {
+                    status: 500,
+                    code: "EIO",
+                    message: format!("module uninstall task failed: {e}"),
+                })?
+                .map_err(|e| BrokerRpcError::from_module_err(&e))?;
                 {
                     let mut set = self.disabled.lock().unwrap_or_else(|e| e.into_inner());
                     if set.remove(target_id) {
@@ -1184,21 +1242,80 @@ impl ModuleBroker {
                 }))
             }
             "install" | "upgrade" => {
+                if allow_unsigned_flag && !allow_unsigned_marker {
+                    return Err(BrokerRpcError::forbidden(
+                        "allow_unsigned requires modules.d/.allow_unsigned marker file on disk",
+                    ));
+                }
                 let _guard = self.install_lock.lock().await;
                 let root = self.state_dir.join("modules");
 
                 if !path_val.is_empty() && path_opts.is_none() && op == "install" {
+                    let source = Path::new(path_val);
+                    let mf_raw = fs::read(source.join("manifest.json")).map_err(|e| {
+                        BrokerRpcError {
+                            status: 400,
+                            code: "EINVAL",
+                            message: format!("read manifest.json: {e}"),
+                        }
+                    })?;
+                    let mf: ModuleManifest = serde_json::from_slice(&mf_raw).map_err(|e| {
+                        BrokerRpcError::bad_request(format!("invalid manifest.json: {e}"))
+                    })?;
+                    if !is_valid_module_id(&mf.id) {
+                        return Err(BrokerRpcError::bad_request(format!(
+                            "invalid module id '{}'",
+                            mf.id
+                        )));
+                    }
+                    let existing_dir = root.join(&mf.id);
+                    let was_installed = existing_dir.exists()
+                        || self
+                            .l2
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .contains_key(&mf.id);
+                    if was_installed {
+                        let _ = self.call_l2_socket_async(&mf.id, WireRequest::Stop).await;
+                        let _ = self.control_procd_async(&mf.id, "stop").await;
+                        remove_luci_assets(&existing_dir);
+                    }
                     let verifiers = load_trusted_verifiers(&self.state_dir);
-                    let report = self.install_from_local_dir(
-                        Path::new(path_val),
-                        &verifiers,
-                        allow_unsigned_req,
-                    )?;
+                    let root_cl = root.clone();
+                    let src_cl = source.to_path_buf();
+                    let mf_id_cl = mf.id.clone();
+                    let install_res = tokio::task::spawn_blocking(move || {
+                        install_staged_with_data_preserve(
+                            &root_cl,
+                            &mf_id_cl,
+                            &src_cl,
+                            &verifiers,
+                            allow_unsigned_marker,
+                        )
+                    })
+                    .await
+                    .map_err(|e| BrokerRpcError {
+                        status: 500,
+                        code: "EIO",
+                        message: format!("module install task failed: {e}"),
+                    })?;
+                    let report = match install_res {
+                        Ok(r) => r,
+                        Err(e) => {
+                            if was_installed && existing_dir.exists() {
+                                let _ = sync_luci_assets(&existing_dir);
+                                let _ = self.control_procd_async(&mf.id, "start").await;
+                            }
+                            return Err(BrokerRpcError::from_module_err(&e));
+                        }
+                    };
                     let installed_dir = self.state_dir.join("modules").join(&report.id);
                     let luci_files = sync_luci_assets(&installed_dir)
                         .map_err(|e| BrokerRpcError::from_module_err(&e))?;
                     self.sync_installed_manifest(&report.id)?;
-                    let _ = install_and_control_procd(&report.id, &self.state_dir, "install_and_start");
+                    let _ = self
+                        .control_procd_async(&report.id, "install_and_start")
+                        .await;
                     let _ = self.reload_l2_manifests();
                     return Ok(json!({
                         "success": true,
@@ -1288,7 +1405,9 @@ impl ModuleBroker {
                 let id_owned = target_id.to_string();
                 let state_cl = self.state_dir.clone();
 
-                let (report, verified, used_src) =
+                // Phase 1: download, verify archive_sha256, extract, and verify package_sha256
+                // BEFORE stopping any currently running L2 service.
+                let (stage_dir, verifiers, verified, used_src) =
                     tokio::task::spawn_blocking(move || -> Result<_, ModuleError> {
                         let mut resolved = None;
                         let mut last_fetch_err: Option<ModuleError> = None;
@@ -1296,8 +1415,11 @@ impl ModuleBroker {
 
                         for src in candidate_sources {
                             let verifiers = verifiers_for_source(&state_cl, &src);
-                            match fetch_and_verify_catalog(&src.url, &verifiers, allow_unsigned_req)
-                            {
+                            match fetch_and_verify_catalog(
+                                &src.url,
+                                &verifiers,
+                                allow_unsigned_marker,
+                            ) {
                                 Ok((index, cat_verified)) => {
                                     any_catalog_ok = true;
                                     if let Some(entry) =
@@ -1355,30 +1477,96 @@ impl ModuleBroker {
                             let _ = fs::remove_dir_all(&stage_dir);
                             return Err(e);
                         }
-                        let install_res = install_staged_with_data_preserve(
-                            &root,
-                            &id_owned,
-                            &stage_dir,
-                            &verifiers,
-                            allow_unsigned_req,
-                        );
-                        let _ = fs::remove_dir_all(&stage_dir);
-                        let rep = install_res?;
-                        Ok((rep, cat_verified, used_src))
+                        if !art.package_sha256.trim().is_empty() {
+                            let check_pkg = (|| -> Result<(), ModuleError> {
+                                let mf_raw = fs::read(stage_dir.join("manifest.json"))
+                                    .map_err(|e| ModuleError::from_io("read staged manifest.json", e))?;
+                                let staged_mf: ModuleManifest = serde_json::from_slice(&mf_raw)
+                                    .map_err(|e| {
+                                        ModuleError::einval(format!(
+                                            "invalid staged manifest.json: {e}"
+                                        ))
+                                    })?;
+                                if !staged_mf
+                                    .sha256
+                                    .eq_ignore_ascii_case(art.package_sha256.trim())
+                                {
+                                    return Err(ModuleError::einval(format!(
+                                        "catalog package_sha256 mismatch: expected {}, manifest has {}",
+                                        art.package_sha256.trim(),
+                                        staged_mf.sha256
+                                    )));
+                                }
+                                Ok(())
+                            })();
+                            if let Err(e) = check_pkg {
+                                let _ = fs::remove_dir_all(&stage_dir);
+                                return Err(e);
+                            }
+                        }
+                        Ok((stage_dir, verifiers, cat_verified, used_src))
                     })
                     .await
                     .map_err(|e| BrokerRpcError {
                         status: 500,
                         code: "EIO",
-                        message: format!("module install task failed: {e}"),
+                        message: format!("module download task failed: {e}"),
                     })?
                     .map_err(|e| BrokerRpcError::from_module_err(&e))?;
+
+                // Phase 2: stop running L2 service & clean stale LuCI assets before atomic swap.
+                let existing_dir = root.join(target_id);
+                let was_installed = existing_dir.exists()
+                    || self
+                        .l2
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains_key(target_id);
+                if was_installed {
+                    let _ = self.call_l2_socket_async(target_id, WireRequest::Stop).await;
+                    let _ = self.control_procd_async(target_id, "stop").await;
+                    remove_luci_assets(&existing_dir);
+                }
+
+                // Phase 3: atomic swap with data/ preservation (always cleans stage_dir).
+                let id_install = target_id.to_string();
+                let root_cl = root.clone();
+                let install_res = tokio::task::spawn_blocking(move || {
+                    let rep = install_staged_with_data_preserve(
+                        &root_cl,
+                        &id_install,
+                        &stage_dir,
+                        &verifiers,
+                        allow_unsigned_marker,
+                    );
+                    let _ = fs::remove_dir_all(&stage_dir);
+                    rep
+                })
+                .await
+                .map_err(|e| BrokerRpcError {
+                    status: 500,
+                    code: "EIO",
+                    message: format!("module install task failed: {e}"),
+                })?;
+
+                let report = match install_res {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if was_installed && existing_dir.exists() {
+                            let _ = sync_luci_assets(&existing_dir);
+                            let _ = self.control_procd_async(target_id, "start").await;
+                        }
+                        return Err(BrokerRpcError::from_module_err(&e));
+                    }
+                };
 
                 let installed_dir = self.state_dir.join("modules").join(&report.id);
                 let luci_files = sync_luci_assets(&installed_dir)
                     .map_err(|e| BrokerRpcError::from_module_err(&e))?;
                 self.sync_installed_manifest(&report.id)?;
-                let _ = install_and_control_procd(&report.id, &self.state_dir, "install_and_start");
+                let _ = self
+                    .control_procd_async(&report.id, "install_and_start")
+                    .await;
                 let _ = self.reload_l2_manifests();
                 Ok(json!({
                     "success": true,
@@ -1399,30 +1587,6 @@ impl ModuleBroker {
                 "unsupported module_manage op '{other}'"
             ))),
         }
-    }
-
-    fn install_from_local_dir(
-        &self,
-        source: &Path,
-        verifiers: &[Ed25519Verifier],
-        allow_unsigned: bool,
-    ) -> Result<zora_module::InstallReport, BrokerRpcError> {
-        let mf_raw = fs::read(source.join("manifest.json")).map_err(|e| BrokerRpcError {
-            status: 400,
-            code: "EINVAL",
-            message: format!("read manifest.json: {e}"),
-        })?;
-        let mf: ModuleManifest = serde_json::from_slice(&mf_raw).map_err(|e| {
-            BrokerRpcError::bad_request(format!("invalid manifest.json: {e}"))
-        })?;
-        install_staged_with_data_preserve(
-            &self.state_dir.join("modules"),
-            &mf.id,
-            source,
-            verifiers,
-            allow_unsigned,
-        )
-        .map_err(|e| BrokerRpcError::from_module_err(&e))
     }
 
     async fn call_l2_socket_async(
@@ -1595,7 +1759,8 @@ impl Verifier for MultiEd25519Verifier {
 }
 
 /// Atomically install `stage_dir` into `<root>/<id>`, preserving existing `<root>/<id>/data/`
-/// across upgrades (since `PackageInstaller` moves the old directory to `.prev/<id>`).
+/// across upgrades (since `PackageInstaller` moves the old directory to `.prev/<id>`), even
+/// when the new package ships an empty `data/` directory.
 fn install_staged_with_data_preserve(
     root: &Path,
     id: &str,
@@ -1615,8 +1780,35 @@ fn install_staged_with_data_preserve(
     let report = installer.install_from_dir(stage_dir, |_| Ok(()))?;
     let prev_data = root.join(".prev").join(id).join("data");
     let active_data = root.join(id).join("data");
-    if prev_data.is_dir() && !active_data.exists() {
-        let _ = fs::rename(&prev_data, &active_data);
+    if prev_data.is_dir() {
+        if active_data.is_dir() {
+            let is_empty = fs::read_dir(&active_data)
+                .map(|mut rd| rd.next().is_none())
+                .unwrap_or(false);
+            if is_empty {
+                let _ = fs::remove_dir(&active_data);
+            }
+        }
+        if !active_data.exists() {
+            let _ = fs::rename(&prev_data, &active_data);
+        } else if active_data.is_dir() {
+            // New package shipped files inside `data/`; preserve user files from `prev_data`
+            // without losing them.
+            if let Ok(rd) = fs::read_dir(&prev_data) {
+                for ent in rd.flatten() {
+                    let src = ent.path();
+                    let dst = active_data.join(ent.file_name());
+                    if dst.exists() {
+                        let _ = if dst.is_dir() {
+                            fs::remove_dir_all(&dst)
+                        } else {
+                            fs::remove_file(&dst)
+                        };
+                    }
+                    let _ = fs::rename(&src, &dst);
+                }
+            }
+        }
     }
     Ok(report)
 }
@@ -2515,6 +2707,120 @@ mod tests {
         let st = broker.status("zora.ap.ssh").await.unwrap();
         assert_eq!(st["has_prev"], json!(true));
         assert_eq!(st["prev_version"], json!("0.1.1"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_module_upgrade_preserves_data_when_new_package_ships_empty_data_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "zora-broker-upg-data-{}-{}",
+            std::process::id(),
+            crate::write_util::next_tmp_seq()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("modules.d")).unwrap();
+
+        let make_pkg = |pkg_dir: &Path, ver: &str, with_empty_data: bool| {
+            fs::create_dir_all(pkg_dir.join("bin")).unwrap();
+            let bin_bytes = format!("#!/bin/sh\necho {ver}\n").into_bytes();
+            let bin_path = pkg_dir.join("bin/demo");
+            fs::write(&bin_path, &bin_bytes).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&bin_path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            if with_empty_data {
+                fs::create_dir_all(pkg_dir.join("data")).unwrap();
+            }
+            let sha = zora_module::package_sha256(&[(
+                "bin/demo".to_string(),
+                bin_bytes,
+                0o755,
+            )])
+            .unwrap();
+            let mf = json!({
+                "id": "zora.test.demo",
+                "version": ver,
+                "kind": "l2",
+                "read_actions": ["status"],
+                "write_actions": [],
+                "allowed_paths": ["data"],
+                "ui_entry": null,
+                "sha256": sha,
+                "signature": null,
+                "limits": {
+                    "mem_mb": 16,
+                    "rpc_timeout_ms": 2000,
+                    "job_timeout_ms": 5000
+                }
+            });
+            fs::write(pkg_dir.join("manifest.json"), mf.to_string()).unwrap();
+        };
+
+        let pkg_v1 = dir.join("stage-v1");
+        let pkg_v2 = dir.join("stage-v2");
+        make_pkg(&pkg_v1, "1.0.0", false);
+        make_pkg(&pkg_v2, "2.0.0", true);
+
+        let broker = ModuleBroker::new(dir.clone(), dir.clone(), false);
+
+        // Without modules.d/.allow_unsigned marker, allow_unsigned=true must be rejected (403).
+        let err = broker
+            .manage(&json!({
+                "op": "install",
+                "path": pkg_v1.display().to_string(),
+                "allow_unsigned": true
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, 403);
+
+        // With marker file present, install v1, write user state in data/, then upgrade to v2
+        // whose package contains an empty data/ directory.
+        fs::write(dir.join("modules.d/.allow_unsigned"), b"").unwrap();
+        let r1 = broker
+            .manage(&json!({
+                "op": "install",
+                "path": pkg_v1.display().to_string()
+            }))
+            .await
+            .unwrap();
+        assert_eq!(r1["version"], json!("1.0.0"));
+
+        let user_data_dir = dir.join("modules/zora.test.demo/data");
+        fs::create_dir_all(&user_data_dir).unwrap();
+        fs::write(user_data_dir.join("user_cfg.json"), br#"{"keep":true}"#).unwrap();
+
+        // Simulate empty data/ created during upgrade by installing v2 (which ships empty data/)
+        // and also verify direct install_staged_with_data_preserve when active_data is empty.
+        let r2 = broker
+            .manage(&json!({
+                "op": "install",
+                "path": pkg_v2.display().to_string()
+            }))
+            .await
+            .unwrap();
+        assert_eq!(r2["version"], json!("2.0.0"));
+        assert_eq!(
+            fs::read_to_string(dir.join("modules/zora.test.demo/data/user_cfg.json")).unwrap(),
+            r#"{"keep":true}"#
+        );
+
+        // Also test when the new package creates an explicit empty `data/` inside active dir
+        // (e.g. if installer copied an empty dir or placeholder).
+        let pkg_v3 = dir.join("stage-v3");
+        make_pkg(&pkg_v3, "3.0.0", false);
+        fs::create_dir_all(pkg_v3.join("data")).unwrap();
+        let root = dir.join("modules");
+        // Verify install_staged_with_data_preserve directly even if active_data already exists empty.
+        let _ = install_staged_with_data_preserve(&root, "zora.test.demo", &pkg_v3, &[], true)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("zora.test.demo/data/user_cfg.json")).unwrap(),
+            r#"{"keep":true}"#
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

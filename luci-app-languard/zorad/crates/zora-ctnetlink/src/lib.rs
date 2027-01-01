@@ -2,17 +2,14 @@
 //!
 //! The crate is standalone and dependency-light: Linux socket/netlink plumbing
 //! is isolated under `#[cfg(target_os = "linux")]` in [`linux`], while protocol
-//! parsing and delta accounting are pure Rust and fully testable on any OS.
+//! parsing and flow-offload detection are pure Rust and fully testable on any OS.
 //!
 //! - [`proto`]: strict `nfnetlink` / `ctnetlink` wire parser (typed structs, no JSON DOM)
-//! - [`tracker`]: delta/conservation engine with monotonic `Instant` timestamps,
-//!   full-dump reconciliation, offload awareness and optional filters
 //! - [`linux`]: Linux `NETLINK_NETFILTER` dump/event socket transport (portable
 //!   `UnsupportedPlatform` stub on non-Linux)
 
 pub mod linux;
 pub mod proto;
-pub mod tracker;
 
 use std::fmt;
 
@@ -27,10 +24,6 @@ pub use proto::{
     NFNL_SUBSYS_CTNETLINK, NLA_F_NESTED, NLA_TYPE_MASK, NLM_F_ACK, NLM_F_CREATE, NLM_F_DUMP,
     NLM_F_DUMP_INTR, NLM_F_EXCL, NLM_F_MULTI, NLM_F_REPLACE, NLM_F_REQUEST, NLMSG_DONE,
     NLMSG_ERROR,
-};
-pub use tracker::{
-    detect_flow_offload, FlowDelta, FlowKey, FlowOffloadInfo, Tracker, TrackerBatch,
-    TrackerBufferStats, FLOW_OFFLOAD_ACCOUNTING_NOTE,
 };
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -88,3 +81,178 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Flow-offload detection from a flag string or an nftables ruleset fragment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FlowOffloadInfo {
+    pub software_offload: bool,
+    pub hardware_offload: bool,
+    pub offload_active: bool,
+}
+
+/// Detect software/hardware flow offload from an nftables ruleset fragment or
+/// a UCI/flag input.
+pub fn detect_flow_offload(nft_ruleset_or_flag: &str) -> FlowOffloadInfo {
+    let cleaned = strip_hash_comments(nft_ruleset_or_flag);
+    let normalized = normalize_offload_text(&cleaned);
+    let trimmed = normalized.trim();
+    if trimmed.is_empty() {
+        return FlowOffloadInfo::default();
+    }
+
+    if let Some(flag) = parse_bool_token(trimmed) {
+        return FlowOffloadInfo {
+            software_offload: flag,
+            hardware_offload: false,
+            offload_active: flag,
+        };
+    }
+
+    let (uci_sw, uci_hw) = parse_uci_offload_flags(trimmed);
+    let software_from_nft = trimmed.contains("flow add @") || trimmed.contains("flow offload @");
+    let hardware_from_nft = flowtable_has_hw_offload(trimmed);
+
+    let software_offload = uci_sw.unwrap_or(software_from_nft);
+    let hardware_offload = uci_hw.unwrap_or(hardware_from_nft);
+    FlowOffloadInfo {
+        software_offload,
+        hardware_offload,
+        offload_active: software_offload || hardware_offload,
+    }
+}
+
+fn normalize_offload_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        let c = ch.to_ascii_lowercase();
+        if c == '\'' || c == '"' {
+            continue;
+        }
+        if c == '=' {
+            while out.ends_with(' ') {
+                out.pop();
+            }
+            out.push('=');
+        } else if c.is_whitespace() {
+            if !out.is_empty() && !out.ends_with(' ') && !out.ends_with('=') {
+                out.push(' ');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn parse_bool_token(raw: &str) -> Option<bool> {
+    let token = raw.trim().trim_matches(['\'', '"', ';']).trim();
+    match token {
+        "1" | "true" | "on" | "yes" | "enabled" => Some(true),
+        "0" | "false" | "off" | "no" | "disabled" => Some(false),
+        _ => None,
+    }
+}
+
+fn classify_offload_key(raw_key: &str) -> Option<bool> {
+    let key = raw_key
+        .trim()
+        .trim_matches(['\'', '"'])
+        .rsplit('.')
+        .next()
+        .unwrap_or(raw_key);
+    match key {
+        "flow_offload" | "flow_offloading" => Some(false),
+        "flow_offloading_hw" | "hw_offload" | "hw_offloading" | "flow_offload_hw" => Some(true),
+        _ => None,
+    }
+}
+
+fn parse_uci_offload_flags(normalized: &str) -> (Option<bool>, Option<bool>) {
+    let mut sw: Option<bool> = None;
+    let mut hw: Option<bool> = None;
+    for line in normalized.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        let mut i = 0;
+        while i < tokens.len() {
+            let token = tokens[i];
+            if matches!(token, "option" | "list" | "config") {
+                i += 1;
+                continue;
+            }
+            let (key_part, value_part) = match token.split_once('=') {
+                Some((k, v)) => (k, Some(v)),
+                None => (token, None),
+            };
+            if let Some(is_hw) = classify_offload_key(key_part) {
+                let value = if let Some(v) = value_part {
+                    Some(v)
+                } else if i + 1 < tokens.len() {
+                    i += 1;
+                    Some(tokens[i])
+                } else {
+                    None
+                };
+                if let Some(v) = value.and_then(parse_bool_token) {
+                    if is_hw {
+                        hw = Some(v);
+                    } else {
+                        sw = Some(v);
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+    (sw, hw)
+}
+
+fn strip_hash_comments(input: &str) -> String {
+    input
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn flowtable_has_hw_offload(lower: &str) -> bool {
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find("flowtable") {
+        let start = search_from + rel;
+        let after = start + "flowtable".len();
+        let Some(open_rel) = lower[after..].find('{') else {
+            break;
+        };
+        let open = after + open_rel;
+        let bytes = lower.as_bytes();
+        let mut depth = 0usize;
+        let mut end = None;
+        for (idx, &b) in bytes.iter().enumerate().skip(open) {
+            match b {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        end = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(close) = end else {
+            return false;
+        };
+        let block = &lower[open..=close];
+        if block.contains("flags offload") {
+            return true;
+        }
+        search_from = close + 1;
+    }
+    false
+}
+
+/// Accounting guidance for callers when flow offload or honk TPROXY is active:
+/// offloaded flows may bypass conntrack counter updates/destroy events, and honk
+/// intercepted flows also bypass conntrack. Reconcile the remainder against WAN
+/// interface statistics instead of adding conntrack bytes on top of honk bytes.
+pub const FLOW_OFFLOAD_ACCOUNTING_NOTE: &str = "Flow-offloaded or honk TPROXY flows bypass normal conntrack counter updates: use this collector for conntrack-visible flows, exclude honk-proxied tuples from direct accounting, and reconcile the residual against WAN interface statistics to avoid 2x double-counting.";

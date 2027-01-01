@@ -8,14 +8,13 @@
 //! and `root/usr/lib/lua/zora/traffic.lua` 1:1.
 
 use std::collections::HashSet;
-use std::net::{Ipv4Addr, Ipv6Addr};
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::params::{param_bool, param_i64, param_str};
 use crate::rpc::ZoraDispatcher;
-use crate::state::now_unix_secs;
+use crate::state::{normalize_ip_or_cidr, now_unix_secs};
 use crate::write_util::{
     append_evlog, http_post_json, read_json_object_fresh, validate_external_url, write_json_atomic,
     ParsedCidr,
@@ -457,38 +456,6 @@ fn channel_accepts(ch: &Map<String, Value>, event: &str) -> bool {
         }
         _ => true,
     }
-}
-
-/// Strict IPv4 / IPv6 / CIDR normalization matching v3 `zora/net.lua::normalize_ip`.
-fn normalize_ip_or_cidr(raw: &str) -> Option<String> {
-    let s = raw.trim();
-    if s.is_empty() || s.len() > 43 {
-        return None;
-    }
-    if let Some((addr_part, prefix_part)) = s.split_once('/') {
-        if prefix_part.is_empty() || !prefix_part.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let plen = prefix_part.parse::<u8>().ok()?;
-        if let Ok(v4) = addr_part.parse::<Ipv4Addr>() {
-            return (plen <= 32).then(|| format!("{v4}/{plen}"));
-        }
-        if !addr_part.contains('.') {
-            if let Ok(v6) = addr_part.parse::<Ipv6Addr>() {
-                return (plen <= 128).then(|| format!("{v6}/{plen}"));
-            }
-        }
-        return None;
-    }
-    if let Ok(v4) = s.parse::<Ipv4Addr>() {
-        return Some(v4.to_string());
-    }
-    if !s.contains('.') {
-        if let Ok(v6) = s.parse::<Ipv6Addr>() {
-            return Some(v6.to_string());
-        }
-    }
-    None
 }
 
 async fn send_notify_channel(

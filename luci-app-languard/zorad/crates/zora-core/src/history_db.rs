@@ -642,13 +642,15 @@ impl HistoryDb {
             .map(|m| m.len() > 1024 * 1024)
             .unwrap_or(false);
         if force || pruned || wal_large {
-            let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            if let Err(e) = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+                warn!(error = %e, "history.db wal_checkpoint(TRUNCATE) failed");
+            }
         }
         self.chmod_files();
         Ok(())
     }
 
-    /// Copy the full committed database into a new file atomically using SQLite VACUUM INTO.
+    /// Copy the full committed database into a new file atomically using parameterized SQLite `VACUUM INTO ?1`.
     /// The caller supplies a non-existent target path and renames it into place only after success.
     pub(crate) fn vacuum_into(&mut self, dest: &Path) -> Result<(), String> {
         if !self.writable {
@@ -657,12 +659,11 @@ impl HistoryDb {
         if dest.exists() {
             let _ = fs::remove_file(dest);
         }
-        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-        let escaped = dest.to_string_lossy().replace('\'', "''");
-        if let Err(e) = self
-            .conn
-            .execute_batch(&format!("VACUUM INTO '{}'", escaped))
-        {
+        if let Err(e) = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+            warn!(error = %e, "history.db pre-vacuum wal_checkpoint(TRUNCATE) failed");
+        }
+        let dest_str = dest.to_string_lossy().into_owned();
+        if let Err(e) = self.conn.execute("VACUUM INTO ?1", params![dest_str]) {
             let _ = fs::remove_file(dest);
             return Err(format!("VACUUM INTO failed: {e}"));
         }
@@ -716,47 +717,70 @@ impl HistoryDb {
             .map_err(|e| format!("history.db clean begin failed: {e}"))?;
         match target {
             "traffic" => {
-                tx.execute("DELETE FROM traffic_1m", []).ok();
-                tx.execute("DELETE FROM traffic_1h", []).ok();
-                tx.execute("DELETE FROM traffic_1d", []).ok();
-                tx.execute("DELETE FROM meta WHERE key = ?1", params![TRAFFIC_1M_CURSOR_KEY])
-                    .ok();
+                for table in ["traffic_1m", "traffic_1h", "traffic_1d"] {
+                    tx.execute(&format!("DELETE FROM {table}"), [])
+                        .map_err(|e| format!("history.db clean {table} failed: {e}"))?;
+                }
+                tx.execute(
+                    "DELETE FROM meta WHERE key = ?1",
+                    params![TRAFFIC_1M_CURSOR_KEY],
+                )
+                .map_err(|e| format!("history.db clean meta cursor failed: {e}"))?;
             }
             "presence" => {
-                tx.execute("DELETE FROM presence_events", []).ok();
-                tx.execute("DELETE FROM presence_state", []).ok();
+                for table in ["presence_events", "presence_state"] {
+                    tx.execute(&format!("DELETE FROM {table}"), [])
+                        .map_err(|e| format!("history.db clean {table} failed: {e}"))?;
+                }
             }
             "appstats" | "devapps" => {
-                tx.execute("DELETE FROM app_hourly", []).ok();
-                tx.execute("DELETE FROM app_daily", []).ok();
-                tx.execute("DELETE FROM ledger_devices", []).ok();
-                tx.execute("DELETE FROM app_lasts", []).ok();
-                tx.execute("DELETE FROM app_low", []).ok();
+                for table in [
+                    "app_hourly",
+                    "app_daily",
+                    "ledger_devices",
+                    "app_lasts",
+                    "app_low",
+                ] {
+                    tx.execute(&format!("DELETE FROM {table}"), [])
+                        .map_err(|e| format!("history.db clean {table} failed: {e}"))?;
+                }
             }
             "proxyledger" => {
-                clear_proxy_tables(&tx).ok();
+                clear_proxy_tables(&tx)?;
             }
             "history" | "history_db" | "historydb" | "history-db" | "sqlite" => {
-                tx.execute("DELETE FROM traffic_1m", []).ok();
-                tx.execute("DELETE FROM traffic_1h", []).ok();
-                tx.execute("DELETE FROM traffic_1d", []).ok();
-                tx.execute("DELETE FROM app_hourly", []).ok();
-                tx.execute("DELETE FROM app_daily", []).ok();
-                tx.execute("DELETE FROM ledger_devices", []).ok();
-                tx.execute("DELETE FROM app_lasts", []).ok();
-                tx.execute("DELETE FROM app_low", []).ok();
-                clear_proxy_tables(&tx).ok();
-                tx.execute("DELETE FROM presence_events", []).ok();
-                tx.execute("DELETE FROM presence_state", []).ok();
-                tx.execute("DELETE FROM meta WHERE key = ?1", params![TRAFFIC_1M_CURSOR_KEY])
-                    .ok();
+                for table in [
+                    "traffic_1m",
+                    "traffic_1h",
+                    "traffic_1d",
+                    "app_hourly",
+                    "app_daily",
+                    "ledger_devices",
+                    "app_lasts",
+                    "app_low",
+                    "presence_events",
+                    "presence_state",
+                ] {
+                    tx.execute(&format!("DELETE FROM {table}"), [])
+                        .map_err(|e| format!("history.db clean {table} failed: {e}"))?;
+                }
+                clear_proxy_tables(&tx)?;
+                tx.execute(
+                    "DELETE FROM meta WHERE key = ?1",
+                    params![TRAFFIC_1M_CURSOR_KEY],
+                )
+                .map_err(|e| format!("history.db clean meta cursor failed: {e}"))?;
             }
             _ => return Ok(0),
         }
         tx.commit()
             .map_err(|e| format!("history.db clean commit failed: {e}"))?;
-        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-        let _ = self.conn.execute_batch("VACUUM;");
+        if let Err(e) = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+            warn!(target, error = %e, "history.db clean wal_checkpoint(TRUNCATE) failed");
+        }
+        if let Err(e) = self.conn.execute_batch("VACUUM;") {
+            warn!(target, error = %e, "history.db clean VACUUM failed");
+        }
         self.chmod_files();
         let after = db_total_bytes(&self.path);
         Ok(before.saturating_sub(after))
@@ -2452,17 +2476,52 @@ pub(crate) fn encode_sqlite_file_uri(path: &Path) -> String {
     out
 }
 
-/// Build a safe read-only SQLite URI: uses `mode=ro` whenever a `-wal` sidecar exists
-/// (even 0 bytes!) so live WAL writers are always observed without corruption, and uses
-/// `immutable=1` when no `-wal` sidecar exists so read-only shadow mode creates zero files.
+/// Execute a synchronous SQLite lock/query off Tokio's 2-thread async worker pool.
+/// On the multi-threaded runtime (`zorad serve`), `block_in_place` immediately
+/// detaches this thread from the worker pool and spawns a replacement worker so
+/// concurrent HTTP/ubus/WS calls never stall during `VACUUM` or slow flushes.
+/// On `current_thread` test runtimes or outside Tokio, runs inline.
+pub(crate) fn run_blocking_db<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
+    }
+}
+
+#[cfg(unix)]
+fn parent_not_writable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::metadata(parent)
+        .map(|m| m.permissions().mode() & 0o222 == 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn parent_not_writable(_path: &Path) -> bool {
+    false
+}
+
+/// Build a safe read-only SQLite URI: live paths always use `mode=ro` (even
+/// before `-wal` exists) so attaching before a writer's first WAL commit never
+/// reads stale/corrupt pages. Only fall back to `immutable=1` when the parent
+/// directory itself is non-writable and no `-wal` sidecar exists.
 pub(crate) fn sqlite_read_only_uri(path: &Path) -> String {
     let encoded = encode_sqlite_file_uri(path);
     let wal = PathBuf::from(format!("{}-wal", path.display()));
     let wal_exists = fs::symlink_metadata(&wal).is_ok();
-    if wal_exists {
-        format!("file:{encoded}?mode=ro")
-    } else {
+    if !wal_exists && parent_not_writable(path) {
         format!("file:{encoded}?immutable=1")
+    } else {
+        format!("file:{encoded}?mode=ro")
     }
 }
 
@@ -2871,23 +2930,119 @@ mod tests {
             db.flush_checkpoint(dir.state(), dir.tmp(), now, &StoragePolicy::default(), true)
                 .unwrap();
         }
-        let snapshot = |base: &Path| -> BTreeMap<String, Vec<u8>> {
-            let mut out = BTreeMap::new();
-            for suffix in ["", "-wal", "-shm"] {
-                let p = PathBuf::from(format!("{}{}", base.display(), suffix));
-                if p.exists() {
-                    out.insert(suffix.to_string(), fs::read(&p).unwrap());
-                }
-            }
-            out
-        };
-        let before = snapshot(&path);
+        let db_before = fs::read(&path).unwrap();
         let ro = HistoryDb::open_read_only_existing(&path).expect("read-only open existing");
         assert_eq!(ro.load_traffic_hours().len(), 1);
         assert_eq!(ro.load_traffic_hours()[0].dd, 77);
         drop(ro);
-        let after = snapshot(&path);
-        assert_eq!(before, after, "read-only open/query must not mutate db/wal/shm files");
+        let db_after = fs::read(&path).unwrap();
+        assert_eq!(db_before, db_after, "read-only open/query must not mutate main history.db");
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        assert_eq!(
+            fs::metadata(&wal).map(|m| m.len()).unwrap_or(0),
+            0,
+            "read-only open/query must never write WAL frames"
+        );
+    }
+
+    #[test]
+    fn test_read_only_uri_uses_mode_ro_without_wal_and_sees_later_writes() {
+        let dir = TempRoot::new("ro-no-wal-live");
+        let path = dir.state().join(HISTORY_DB_FILE);
+        {
+            let mut rw = HistoryDb::open_writable(&path).unwrap();
+            rw.upsert_device_alias(&DeviceAliasRow {
+                alias_key: "dev_initial".to_string(),
+                src_id: "dev_initial".to_string(),
+                dst_id: "dev_dst".to_string(),
+                merged_at_unix: 1_767_000_000,
+                snapshot_json: "{}".to_string(),
+            })
+            .unwrap();
+        }
+        // Clean writer close removes -wal; live directory must still open with mode=ro.
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        let _ = fs::remove_file(&wal);
+        assert!(!wal.exists());
+        let uri = sqlite_read_only_uri(&path);
+        assert!(
+            uri.ends_with("?mode=ro"),
+            "live path without -wal must still open with mode=ro, got: {uri}"
+        );
+
+        let ro = HistoryDb::open_read_only_existing(&path).expect("ro open before writer");
+        assert_eq!(ro.load_device_aliases().len(), 1);
+
+        // Writer attaches and commits AFTER ro opened; ro must observe the new row cleanly.
+        let mut rw2 = HistoryDb::open_writable(&path).unwrap();
+        rw2.upsert_device_alias(&DeviceAliasRow {
+            alias_key: "dev_later".to_string(),
+            src_id: "dev_later".to_string(),
+            dst_id: "dev_dst".to_string(),
+            merged_at_unix: 1_767_000_010,
+            snapshot_json: "{}".to_string(),
+        })
+        .unwrap();
+        assert_eq!(ro.load_device_aliases().len(), 2);
+        assert!(ro.quick_check_ok().unwrap());
+    }
+
+    #[test]
+    fn test_vacuum_into_parameterized_handles_quotes_in_path() {
+        let dir = TempRoot::new("vacuum-quote");
+        let path = dir.state().join(HISTORY_DB_FILE);
+        let mut rw = HistoryDb::open_writable(&path).unwrap();
+        rw.upsert_device_alias(&DeviceAliasRow {
+            alias_key: "dev_q".to_string(),
+            src_id: "dev_q".to_string(),
+            dst_id: "dev_dst".to_string(),
+            merged_at_unix: 1_767_000_000,
+            snapshot_json: "{}".to_string(),
+        })
+        .unwrap();
+        let dest = dir.tmp().join("snap'quoted.db");
+        rw.vacuum_into(&dest).expect("parameterized VACUUM INTO succeeds");
+        let ro = HistoryDb::open_read_only_existing(&dest).expect("reopen snapshot");
+        assert_eq!(ro.load_device_aliases().len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_run_blocking_db_does_not_stall_two_worker_tokio_pool() {
+        let lock = std::sync::Arc::new(std::sync::Mutex::new(()));
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let holder_lock = std::sync::Arc::clone(&lock);
+        let holder = std::thread::spawn(move || {
+            let _guard = holder_lock.lock().unwrap();
+            let _ = locked_tx.send(());
+            let _ = release_rx.recv();
+        });
+        locked_rx.recv().unwrap();
+
+        let mut blockers = Vec::new();
+        for _ in 0..2 {
+            let l = std::sync::Arc::clone(&lock);
+            blockers.push(tokio::spawn(async move {
+                run_blocking_db(move || {
+                    let _g = l.lock().unwrap();
+                });
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let t0 = std::time::Instant::now();
+        let ping = tokio::spawn(async { 42u32 }).await.unwrap();
+        assert_eq!(ping, 42);
+        assert!(
+            t0.elapsed() < Duration::from_millis(200),
+            "2-worker Tokio pool was stalled by run_blocking_db"
+        );
+
+        let _ = release_tx.send(());
+        for h in blockers {
+            h.await.unwrap();
+        }
+        holder.join().unwrap();
     }
 
     #[test]

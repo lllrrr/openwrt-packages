@@ -16,6 +16,7 @@ use std::io::{BufRead, BufReader};
 use std::net::IpAddr;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -76,7 +77,20 @@ impl ZoraDispatcher {
             }
         }
 
-        let mpts = self.load_traffic_mins_merged();
+        let db_arc = Arc::clone(&self.history_db);
+        let (db_mins, db_hours, db_days) = crate::history_db::run_blocking_db(move || {
+            let guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_ref() {
+                (
+                    db.load_traffic_mins(),
+                    db.load_traffic_hours(),
+                    db.load_traffic_days(),
+                )
+            } else {
+                (Vec::new(), Vec::new(), Vec::new())
+            }
+        });
+        let mpts = self.load_traffic_mins_merged(db_mins);
         let mut hist: TrafficHistTotalsSlim =
             read_json_typed::<TrafficHistTotalsSlim>(&self.tmp_path("zora-traffic-hist.json"))
                 .filter(|h| h.hours.is_some() || h.days.is_some())
@@ -88,40 +102,30 @@ impl ZoraDispatcher {
                     }
                 })
                 .unwrap_or_default();
-        {
-            let guard = self
-                .history_db
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if let Some(db) = guard.as_ref() {
-                let db_hours = db.load_traffic_hours();
-                if !db_hours.is_empty() {
-                    let hours = hist.hours.get_or_insert_with(HashMap::new);
-                    for row in db_hours {
-                        hours.entry(row.key).or_insert(MaybeObj(Some(
-                            TrafficTotalsBucketSlim {
-                                dd: row.dd,
-                                du: row.du,
-                                pd: row.pd,
-                                pu: row.pu,
-                            },
-                        )));
-                    }
-                }
-                let db_days = db.load_traffic_days();
-                if !db_days.is_empty() {
-                    let days = hist.days.get_or_insert_with(HashMap::new);
-                    for row in db_days {
-                        days.entry(row.key).or_insert(MaybeObj(Some(
-                            TrafficTotalsBucketSlim {
-                                dd: row.dd,
-                                du: row.du,
-                                pd: row.pd,
-                                pu: row.pu,
-                            },
-                        )));
-                    }
-                }
+        if !db_hours.is_empty() {
+            let hours = hist.hours.get_or_insert_with(HashMap::new);
+            for row in db_hours {
+                hours.entry(row.key).or_insert(MaybeObj(Some(
+                    TrafficTotalsBucketSlim {
+                        dd: row.dd,
+                        du: row.du,
+                        pd: row.pd,
+                        pu: row.pu,
+                    },
+                )));
+            }
+        }
+        if !db_days.is_empty() {
+            let days = hist.days.get_or_insert_with(HashMap::new);
+            for row in db_days {
+                days.entry(row.key).or_insert(MaybeObj(Some(
+                    TrafficTotalsBucketSlim {
+                        dd: row.dd,
+                        du: row.du,
+                        pd: row.pd,
+                        pu: row.pu,
+                    },
+                )));
             }
         }
 
@@ -602,21 +606,37 @@ impl ZoraDispatcher {
                 }
             })
             .unwrap_or_default();
-        {
-            let guard = self
-                .history_db
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+        let db_arc = Arc::clone(&self.history_db);
+        let ip_for_db = norm_ip.clone();
+        let (db_hours, db_days) = crate::history_db::run_blocking_db(move || {
+            let guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(db) = guard.as_ref() {
-                for row in db.load_traffic_hours() {
-                    let dev_arr = row.dev.get(&norm_ip).copied();
-                    hist.hours.entry(row.key).or_insert(dev_arr);
-                }
-                for row in db.load_traffic_days() {
-                    let dev_arr = row.dev.get(&norm_ip).copied();
-                    hist.days.entry(row.key).or_insert(dev_arr);
-                }
+                let hours: Vec<(String, Option<[u64; 4]>)> = db
+                    .load_traffic_hours()
+                    .into_iter()
+                    .map(|row| {
+                        let arr = row.dev.get(&ip_for_db).copied();
+                        (row.key, arr)
+                    })
+                    .collect();
+                let days: Vec<(String, Option<[u64; 4]>)> = db
+                    .load_traffic_days()
+                    .into_iter()
+                    .map(|row| {
+                        let arr = row.dev.get(&ip_for_db).copied();
+                        (row.key, arr)
+                    })
+                    .collect();
+                (hours, days)
+            } else {
+                (Vec::new(), Vec::new())
             }
+        });
+        for (key, dev_arr) in db_hours {
+            hist.hours.entry(key).or_insert(dev_arr);
+        }
+        for (key, dev_arr) in db_days {
+            hist.days.entry(key).or_insert(dev_arr);
         }
 
         let live = self.current_live_traffic();
@@ -1381,7 +1401,7 @@ impl ZoraDispatcher {
         }
 
         let st: AppStatsLedgerSlim = if self.sqlite_only_history() {
-            let doc = self.load_proxy_ledger_doc();
+            let doc = crate::history_db::run_blocking_db(|| self.load_proxy_ledger_doc());
             serde_json::to_value(&doc)
                 .ok()
                 .and_then(|v| serde_json::from_value::<AppStatsLedgerSlim>(v).ok())
@@ -1713,7 +1733,10 @@ impl ZoraDispatcher {
     // =========================================================================
     // Private RRD loaders (strictly read-only, zero-DOM)
     // =========================================================================
-    fn load_traffic_mins_merged(&self) -> Vec<TrafficMinTuple> {
+    fn load_traffic_mins_merged(
+        &self,
+        db_mins: Vec<crate::history_db::TrafficMinDbRow>,
+    ) -> Vec<TrafficMinTuple> {
         let doc: TrafficMinsDocSlim =
             read_json_typed::<TrafficMinsDocSlim>(&self.tmp_path("zora-traffic-mins.json"))
                 .filter(|d| {
@@ -1793,22 +1816,14 @@ impl ZoraDispatcher {
 
         let mut by_t: BTreeMap<i64, TrafficMinTuple> =
             pts.into_iter().map(|p| (p.t, p)).collect();
-        {
-            let guard = self
-                .history_db
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if let Some(db) = guard.as_ref() {
-                for row in db.load_traffic_mins() {
-                    by_t.entry(row.ts).or_insert(TrafficMinTuple {
-                        t: row.ts,
-                        dd: row.dd,
-                        du: row.du,
-                        pd: row.pd,
-                        pu: row.pu,
-                    });
-                }
-            }
+        for row in db_mins {
+            by_t.entry(row.ts).or_insert(TrafficMinTuple {
+                t: row.ts,
+                dd: row.dd,
+                du: row.du,
+                pd: row.pd,
+                pu: row.pu,
+            });
         }
         by_t.into_values().collect()
     }

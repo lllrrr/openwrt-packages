@@ -9,7 +9,7 @@
 var esc = dom.esc;
 var fmtBytes = zrpc.fmtBytes, fmtRate = zrpc.fmtRate, toast = zrpc.toast;
 var setTextIf = dom.setTextIf;
-var hEl = dom.el, hRow = dom.row, hPill = dom.pill, hBadge = dom.badge;
+var hEl = dom.el, hRow = dom.row, hPill = dom.pill;
 
 var SVG_LIVE_PLAY = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
 var SVG_LIVE_PAUSE = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1.2"/><rect x="14" y="4" width="5" height="16" rx="1.2"/></svg>';
@@ -85,6 +85,11 @@ function hasZoraCore() {
 function hBtn(cls, body, attrs) {
 	var a = Object.assign({ type: 'button', 'class': cls }, attrs || {});
 	return hEl('button', a, body);
+}
+function hStatus(text, tone, attrs) {
+	var a = Object.assign({}, attrs || {});
+	a['class'] = 'z-status' + (tone ? (' ' + tone) : '') + (a['class'] ? (' ' + a['class']) : '');
+	return hEl('span', a, '<span class="z-status-dot" aria-hidden="true"></span><span>' + esc(text) + '</span>');
 }
 function hEmpty(msg, cls) { return hEl('div', { 'class': cls || 'zora-empty' }, esc(msg)); }
 function hSkel(widths) {
@@ -291,16 +296,21 @@ function isDomainHost(h) {
 	return !!(s && s.indexOf('.') >= 0 && s.indexOf(':') < 0 && !/^\d{1,3}(\.\d{1,3}){3}$/.test(s));
 }
 /* Per-DSCP capsule classes: sibling DSCPs sharing an HFSC tier stay distinguishable. */
-function dscpPillCls(name) {
+var DSCP_PILL_MAP = {
+	EF: 'is-dscp-ef',
+	CS5: 'is-dscp-cs5',
+	CS4: 'is-dscp-cs4',
+	AF41: 'is-dscp-af41',
+	CS0: 'is-dscp-cs0',
+	AF11: 'is-dscp-af11',
+	CS2: 'is-dscp-cs2',
+	CS1: 'is-dscp-cs1'
+};
+function dscpPillCls(name, strict) {
 	var u = String(name || '').trim().toUpperCase();
-	if (u === 'EF') return 'is-dscp-ef';
-	if (u === 'CS5') return 'is-dscp-cs5';
-	if (u === 'CS4') return 'is-dscp-cs4';
-	if (u === 'AF41') return 'is-dscp-af41';
-	if (u === 'CS0' || !u) return 'is-dscp-cs0';
-	if (u === 'AF11') return 'is-dscp-af11';
-	if (u === 'CS2') return 'is-dscp-cs2';
-	if (u === 'CS1') return 'is-dscp-cs1';
+	if (DSCP_PILL_MAP[u]) return DSCP_PILL_MAP[u];
+	if (strict) return '';
+	if (!u) return 'is-dscp-cs0';
 	if (u === 'BLOCK') return 'is-danger';
 	return 'is-accent';
 }
@@ -373,9 +383,9 @@ function buildScheduleStr(start, stop, days) {
 }
 function buildBlockStatusBadge(isBlk, isSched, blkActive, schedObj) {
 	if (!isBlk) return '';
-	if (!isSched) return hBadge(T('da.blocked'), 'is-danger');
+	if (!isSched) return hStatus(T('da.blocked'), blkActive === false ? 'is-muted' : 'is-danger');
 	var rng = fmtScheduleRange(schedObj);
-	return blkActive ? hBadge(T('da.sched_blocking') + ' ' + rng, 'is-danger tabular') : hBadge(T('da.sched_waiting') + ' ' + rng, 'is-warn tabular');
+	return blkActive ? hStatus(T('da.sched_blocking') + ' ' + rng, 'is-danger tabular') : hStatus(T('da.sched_waiting') + ' ' + rng, 'is-warn tabular');
 }
 function buildSchedEditorHtml(opts) {
 	var dayNamesFull = isEn() ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] : ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
@@ -563,6 +573,7 @@ return baseclass.extend({
 	readSlowPollSec: readSlowPollSec,
 	hasZoraCore: hasZoraCore,
 	hBtn: hBtn,
+	hStatus: hStatus,
 	hEmpty: hEmpty,
 	hSkel: hSkel,
 	makeIconBtn: makeIconBtn,

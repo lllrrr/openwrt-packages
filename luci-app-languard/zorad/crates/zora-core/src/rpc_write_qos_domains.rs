@@ -32,13 +32,13 @@ use crate::nft_batch::{
 use crate::params::{param_bool, param_i64, param_str};
 use crate::rpc::{LanInfo, ZoraDispatcher};
 use crate::state::{
-    detect_wan_dev, normalize_mac, now_unix_secs, proc_find_pid_by_name, read_string_bounded,
-    read_uci_option, scan_procs,
+    detect_wan_dev, normalize_ip_or_cidr, normalize_mac, now_unix_secs, proc_find_pid_by_name,
+    read_string_bounded, read_uci_option, scan_procs,
 };
 use crate::write_util::{
     append_evlog, is_trusted_proxy_target, load_trusted_proxy_cidrs, read_json_object_fresh,
-    run_cmd_bounded, try_read_json_object_fresh, write_json_atomic, write_stream_atomic,
-    write_text_atomic, ParsedCidr, MAX_DOMAINS_JSON_RW_BYTES,
+    run_cmd_bounded, state_file_lock, try_read_json_object_fresh, write_json_atomic,
+    write_stream_atomic, write_text_atomic, ParsedCidr, MAX_DOMAINS_JSON_RW_BYTES,
 };
 
 const VALID_DSCP: &[&str] = &["ef", "cs5", "cs4", "af41", "cs0", "af11", "cs2", "cs1"];
@@ -1049,6 +1049,10 @@ impl ZoraDispatcher {
     }
 
     pub(crate) async fn reconcile_zora_limit_at(&self, now: i64) -> Result<Value, String> {
+        let limit_nft = self.limit_nft_path();
+        let nft_lock = state_file_lock(&limit_nft);
+        let _nft_guard = nft_lock.lock().await;
+
         let limits_path = self.state_path("limits.json");
         let cfg = read_json_object_fresh(&limits_path);
         let explicit_rules = cfg
@@ -1076,8 +1080,10 @@ impl ZoraDispatcher {
                         obj.insert("up_mbps".to_string(), json!(new_up));
                         obj.insert("down_mbps".to_string(), json!(new_dn));
                     } else {
+                        // Do not accidentally activate a disabled/inactive entry's ct_limit.
                         obj.insert("up_mbps".to_string(), json!(mbps));
                         obj.insert("down_mbps".to_string(), json!(mbps));
+                        obj.remove("ct_limit");
                         obj.remove("days");
                         obj.remove("start");
                         obj.remove("stop");
@@ -1154,7 +1160,6 @@ impl ZoraDispatcher {
             self.replace_live_capped_set(&capped);
         }
 
-        let limit_nft = self.limit_nft_path();
         let (maybe_script, active_cnt) = build_limit_nft_script(&rules, &lan, now, &capped, &limit_nft);
 
         let Some(script) = maybe_script else {
@@ -1332,8 +1337,10 @@ impl ZoraDispatcher {
     }
 
     pub(crate) async fn reconcile_zora_tag_at(&self, now: i64) -> Result<Value, String> {
-        let (script, game_rules, dscp_cnt, block_cnt) = self.build_zora_tag_ruleset_at(None, now);
         let qos_nft = self.state_path("appqos.nft");
+        let nft_lock = state_file_lock(&qos_nft);
+        let _nft_guard = nft_lock.lock().await;
+        let (script, game_rules, dscp_cnt, block_cnt) = self.build_zora_tag_ruleset_at(None, now);
 
         let applied = if self.cfg.run_nft_selfcheck {
             let ok = self
@@ -1390,11 +1397,16 @@ impl ZoraDispatcher {
 
         let servers_path = self.state_path("domainblock.servers");
         write_text_atomic(&servers_path, &servers_text, 0o644)?;
+        self.invalidate_path(&servers_path);
 
         // Remove stale legacy domainblock.hosts and /tmp/hosts mirror if present.
-        let _ = fs::remove_file(self.state_path("domainblock.hosts"));
-        if self.cfg.run_nft_selfcheck {
-            let _ = fs::remove_file(Path::new("/tmp/hosts/zora-domainblock.hosts"));
+        let hosts_path = self.state_path("domainblock.hosts");
+        if fs::remove_file(&hosts_path).is_ok() {
+            self.invalidate_path(&hosts_path);
+        }
+        let live_hosts = self.tmp_path("hosts").join("zora-domainblock.hosts");
+        if fs::remove_file(&live_hosts).is_ok() {
+            self.invalidate_path(&live_hosts);
         }
 
         // Update sidecar `domains.meta.json` so read-only `adguardstatus` / `domainlist` stay synced.
@@ -2119,26 +2131,9 @@ fn normalize_ipv4(raw: &str) -> Option<String> {
     raw.trim().parse::<Ipv4Addr>().ok().map(|ip| ip.to_string())
 }
 
-fn normalize_ip_or_cidr(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Some((addr_s, pfx_s)) = trimmed.split_once('/') {
-        let pfx: u8 = pfx_s.parse().ok()?;
-        match addr_s.parse::<IpAddr>().ok()? {
-            IpAddr::V4(v4) if pfx <= 32 => Some(format!("{v4}/{pfx}")),
-            IpAddr::V6(v6) if pfx <= 128 => Some(format!("{v6}/{pfx}")),
-            _ => None,
-        }
-    } else {
-        trimmed.parse::<IpAddr>().ok().map(|ip| ip.to_string())
-    }
-}
-
 /// Strictly validate an `app_ips.json` element for `reconcile_honk_bypass`:
-/// must be a canonical IPv4 or IPv4/CIDR with zero control chars/braces/parens,
-/// and must not overlap the RFC 2544 fake-IP range (`198.18.0.0/15`).
+/// must be a canonical IPv4 or IPv4/CIDR (non-`/0`, non-unspecified) with zero
+/// control chars/braces/parens, and must not overlap the RFC 2544 fake-IP range (`198.18.0.0/15`).
 fn validate_honk_bypass_entry(raw: &str) -> Option<String> {
     if raw
         .chars()
@@ -2151,6 +2146,9 @@ fn validate_honk_bypass_entry(raw: &str) -> Option<String> {
         return None;
     }
     let parsed = ParsedCidr::parse(&norm)?;
+    if matches!(parsed, ParsedCidr::V4 { prefix: 0, .. } | ParsedCidr::V4 { net: 0, .. }) {
+        return None;
+    }
     let fake_ip = ParsedCidr::V4 {
         net: u32::from(Ipv4Addr::new(198, 18, 0, 0)),
         prefix: 15,
@@ -4741,5 +4739,20 @@ mod tests {
         assert!(d.reconcile_dnsmasq_domains().await.is_err());
         assert_eq!(fs::read_to_string(&domains_path).unwrap(), sentinel_domains);
         assert_eq!(fs::read_to_string(&servers_path).unwrap(), sentinel_servers);
+    }
+
+    #[test]
+    fn test_validate_honk_bypass_entry_rejects_catchall_zero() {
+        assert_eq!(validate_honk_bypass_entry("0.0.0.0/0"), None);
+        assert_eq!(validate_honk_bypass_entry("0.0.0.0"), None);
+        assert_eq!(validate_honk_bypass_entry("198.18.0.1"), None);
+        assert_eq!(
+            validate_honk_bypass_entry("1.1.1.1").as_deref(),
+            Some("1.1.1.1")
+        );
+        assert_eq!(
+            validate_honk_bypass_entry("203.0.113.0/24").as_deref(),
+            Some("203.0.113.0/24")
+        );
     }
 }

@@ -370,11 +370,47 @@ impl ZoraDispatcher {
         );
         self.snapshots
             .trafficlive
-            .get_or_refresh(&cache_key, || async { self.build_trafficlive(params) })
+            .get_or_refresh(&cache_key, || async {
+                self.build_trafficlive_async(params).await
+            })
             .await
     }
 
+    pub(crate) async fn build_trafficlive_async(&self, params: &Value) -> Value {
+        let db_arc = Arc::clone(&self.history_db);
+        let (db_hours, db_days) = tokio::task::spawn_blocking(move || {
+            let guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_ref() {
+                (db.load_traffic_hours(), db.load_traffic_days())
+            } else {
+                (Vec::new(), Vec::new())
+            }
+        })
+        .await
+        .unwrap_or_default();
+        self.build_trafficlive_with_db(params, db_hours, db_days)
+    }
+
+    #[cfg(test)]
     pub(crate) fn build_trafficlive(&self, params: &Value) -> Value {
+        let db_arc = Arc::clone(&self.history_db);
+        let (db_hours, db_days) = crate::history_db::run_blocking_db(move || {
+            let guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(db) = guard.as_ref() {
+                (db.load_traffic_hours(), db.load_traffic_days())
+            } else {
+                (Vec::new(), Vec::new())
+            }
+        });
+        self.build_trafficlive_with_db(params, db_hours, db_days)
+    }
+
+    fn build_trafficlive_with_db(
+        &self,
+        params: &Value,
+        db_hours: Vec<crate::history_db::TrafficBucketDbRow>,
+        db_days: Vec<crate::history_db::TrafficBucketDbRow>,
+    ) -> Value {
         let now = now_unix_secs() as i64;
         let mut range = param_str(params, "range", "today");
         let day_raw = param_str(params, "day", "");
@@ -399,46 +435,36 @@ impl ZoraDispatcher {
                     }
                 })
                 .unwrap_or_default();
-        {
-            let guard = self
-                .history_db
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if let Some(db) = guard.as_ref() {
-                let db_hours = db.load_traffic_hours();
-                if !db_hours.is_empty() {
-                    let hours = hist.hours.get_or_insert_with(HashMap::new);
-                    for row in db_hours {
-                        hours.entry(row.key).or_insert(MaybeObj(Some(
-                            TrafficBucketSlim {
-                                dd: row.dd,
-                                du: row.du,
-                                pd: row.pd,
-                                pu: row.pu,
-                                wrx: row.wrx,
-                                wtx: row.wtx,
-                                dev: row.dev,
-                            },
-                        )));
-                    }
-                }
-                let db_days = db.load_traffic_days();
-                if !db_days.is_empty() {
-                    let days = hist.days.get_or_insert_with(HashMap::new);
-                    for row in db_days {
-                        days.entry(row.key).or_insert(MaybeObj(Some(
-                            TrafficBucketSlim {
-                                dd: row.dd,
-                                du: row.du,
-                                pd: row.pd,
-                                pu: row.pu,
-                                wrx: row.wrx,
-                                wtx: row.wtx,
-                                dev: row.dev,
-                            },
-                        )));
-                    }
-                }
+        if !db_hours.is_empty() {
+            let hours = hist.hours.get_or_insert_with(HashMap::new);
+            for row in db_hours {
+                hours.entry(row.key).or_insert(MaybeObj(Some(
+                    TrafficBucketSlim {
+                        dd: row.dd,
+                        du: row.du,
+                        pd: row.pd,
+                        pu: row.pu,
+                        wrx: row.wrx,
+                        wtx: row.wtx,
+                        dev: row.dev,
+                    },
+                )));
+            }
+        }
+        if !db_days.is_empty() {
+            let days = hist.days.get_or_insert_with(HashMap::new);
+            for row in db_days {
+                days.entry(row.key).or_insert(MaybeObj(Some(
+                    TrafficBucketSlim {
+                        dd: row.dd,
+                        du: row.du,
+                        pd: row.pd,
+                        pu: row.pu,
+                        wrx: row.wrx,
+                        wtx: row.wtx,
+                        dev: row.dev,
+                    },
+                )));
             }
         }
         let limits = self.cache.load_object_or_empty(&self.state_path("limits.json"));

@@ -700,6 +700,36 @@ impl LogsDb {
         Ok(stats)
     }
 
+    /// Delete all rows from a single ring table (`dns_log`, `flow_log`, or `evlog`)
+    /// inside a transaction, then reclaim freelist pages and run a non-blocking
+    /// `PRAGMA wal_checkpoint(PASSIVE)` without touching the other two tables.
+    pub fn clear_table(&mut self, table: &str) -> Result<usize, LogsError> {
+        self.ensure_writable()?;
+        let canonical = match table {
+            "dns_log" => "dns_log",
+            "flow_log" => "flow_log",
+            "evlog" => "evlog",
+            other => {
+                return Err(LogsError::invalid(format!(
+                    "unknown logs_db table '{other}' (expected dns_log/flow_log/evlog)"
+                )));
+            }
+        };
+        let tx = self.conn.transaction()?;
+        let deleted = tx.execute(&format!("DELETE FROM {canonical}"), [])?;
+        tx.commit()?;
+        if deleted > 0 {
+            incremental_vacuum_all(&self.conn)?;
+            let _: (i64, i64, i64) =
+                self.conn
+                    .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    })?;
+        }
+        self.chmod_files()?;
+        Ok(deleted)
+    }
+
     /// Delete DNS and flow log rows matching any of the provided client/source keys.
     /// Returns `(dns_deleted, flow_deleted)`.
     pub fn delete_by_client_keys(&mut self, keys: &[String]) -> Result<(u64, u64), LogsError> {
@@ -1249,11 +1279,9 @@ fn backup_paths_collide(backup: &Path) -> bool {
         .any(|suffix| symlink_exists(&PathBuf::from(format!("{}{}", backup.display(), suffix))))
 }
 
-/// Run incremental vacuum + TRUNCATE checkpoint and inspect the
-/// `(busy, log, checkpointed)` result row; propagate incomplete checkpoints.
-pub(crate) fn maintenance_after_delete(conn: &Connection) -> Result<(), LogsError> {
-    // Reclaim the full freelist (some SQLite builds only step one page when
-    // `incremental_vacuum` is called without a count).
+/// Reclaim the full freelist (some SQLite builds only step one page when
+/// `incremental_vacuum` is called without a count).
+fn incremental_vacuum_all(conn: &Connection) -> Result<(), LogsError> {
     loop {
         let free: i64 = conn.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
         if free <= 0 {
@@ -1265,6 +1293,13 @@ pub(crate) fn maintenance_after_delete(conn: &Connection) -> Result<(), LogsErro
             break;
         }
     }
+    Ok(())
+}
+
+/// Run incremental vacuum + TRUNCATE checkpoint and inspect the
+/// `(busy, log, checkpointed)` result row; propagate incomplete checkpoints.
+pub(crate) fn maintenance_after_delete(conn: &Connection) -> Result<(), LogsError> {
+    incremental_vacuum_all(conn)?;
     checkpoint_truncate_connection(conn)
 }
 
@@ -1392,6 +1427,97 @@ mod tests {
 
         let _ = fs::remove_file(&wal);
         let _ = fs::remove_dir(&shm);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_table_deletes_only_selected_table_and_rejects_unknown() {
+        let dir = unique_tmp_dir("clear-table");
+        let db_path = dir.join("logs.db");
+        let mut db = LogsDb::open_default(&db_path).unwrap();
+
+        db.insert_dns_batch(&[
+            DnsLogRow {
+                ts: 100,
+                client_key: "192.168.1.10".to_string(),
+                domain: "a.example".to_string(),
+                qtype: "A".to_string(),
+                rcode: 0,
+                blocked: false,
+                upstream: "dnsmasq".to_string(),
+                latency_ms: 4,
+            },
+            DnsLogRow {
+                ts: 101,
+                client_key: "192.168.1.11".to_string(),
+                domain: "b.example".to_string(),
+                qtype: "AAAA".to_string(),
+                rcode: 0,
+                blocked: true,
+                upstream: "dnsmasq".to_string(),
+                latency_ms: 2,
+            },
+        ])
+        .unwrap();
+        db.insert_flow_batch(&[FlowLogRow {
+            ts: 102,
+            src_key: "192.168.1.10".to_string(),
+            dst_ip: "93.184.216.34".to_string(),
+            dst_port: 443,
+            proto: "tcp".to_string(),
+            domain: "example.com".to_string(),
+            app: "Web".to_string(),
+            outbound: "direct".to_string(),
+            node: String::new(),
+            up_bytes: 120,
+            dn_bytes: 480,
+            duration_s: 5,
+        }])
+        .unwrap();
+        db.insert_evlog_batch(&[
+            EvlogRow {
+                ts: 103,
+                level: "info".to_string(),
+                kind: "system".to_string(),
+                device_key: String::new(),
+                summary: "ev1".to_string(),
+                detail_json: "{}".to_string(),
+            },
+            EvlogRow {
+                ts: 104,
+                level: "warn".to_string(),
+                kind: "action".to_string(),
+                device_key: String::new(),
+                summary: "ev2".to_string(),
+                detail_json: "{}".to_string(),
+            },
+        ])
+        .unwrap();
+
+        assert_eq!(db.count_dns().unwrap(), 2);
+        assert_eq!(db.count_flow().unwrap(), 1);
+        assert_eq!(db.count_evlog().unwrap(), 2);
+
+        let cleared = db.clear_table("evlog").unwrap();
+        assert_eq!(cleared, 2);
+        assert_eq!(db.count_evlog().unwrap(), 0);
+        assert_eq!(db.count_dns().unwrap(), 2, "clearing evlog must not touch dns_log");
+        assert_eq!(db.count_flow().unwrap(), 1, "clearing evlog must not touch flow_log");
+
+        assert!(matches!(
+            db.clear_table("timeslice_blobs"),
+            Err(LogsError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            db.clear_table("dns_log; DROP TABLE flow_log"),
+            Err(LogsError::InvalidInput(_))
+        ));
+
+        let mut ro = LogsDb::open_read_only(&db_path).unwrap();
+        assert!(matches!(ro.clear_table("dns_log"), Err(LogsError::ReadOnly)));
+
+        drop(ro);
+        drop(db);
         let _ = fs::remove_dir_all(&dir);
     }
 }

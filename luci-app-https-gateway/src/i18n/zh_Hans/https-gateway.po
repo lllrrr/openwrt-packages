@@ -1,0 +1,397 @@
+# Chinese (Simplified) translation for luci-app-https-gateway
+# Copyright (C) 2024
+# This file is distributed under the same license as the luci-app-https-gateway package.
+#
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Project-Id-Version: luci-app-https-gateway 0.1.0\n"
+"PO-Revision-Date: 2024-01-01 00:00+0000\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "未运行"
+
+msgid "Valid"
+msgstr "有效"
+
+msgid "Pending"
+msgstr "待申请"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "No certificates configured"
+msgstr "未配置任何证书"
+
+msgid "nginx Status"
+msgstr "nginx 状态"
+
+msgid "Proxy Rules"
+msgstr "代理规则数"
+
+msgid "Certificate Status"
+msgstr "证书状态"
+
+msgid "Domain"
+msgstr "域名"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Expires"
+msgstr "过期时间"
+
+msgid "Key Type"
+msgstr "密钥类型"
+
+msgid "nginx configuration test passed"
+msgstr "nginx 配置检查通过"
+
+msgid "nginx configuration error: "
+msgstr "nginx 配置错误: "
+
+msgid "Test nginx Config"
+msgstr "测试 nginx 配置"
+
+msgid "Issue/renew all certificates? This may take 3-5 minutes."
+msgstr "确认申请/续签所有证书？此操作可能需要 3-5 分钟。"
+
+msgid "Certificate issuance started..."
+msgstr "证书申请已启动..."
+
+msgid "Issuing certificates..."
+msgstr "证书申请中..."
+
+msgid "Certificate issuance completed."
+msgstr "证书申请完成。"
+
+msgid "Issue/Renew Certificates"
+msgstr "申请/续签证书"
+
+msgid "Configuration reloaded"
+msgstr "配置已重新加载"
+
+msgid "Reload Configuration"
+msgstr "重载配置"
+
+msgid "HTTPS Gateway - Global Settings"
+msgstr "HTTPS Gateway - 全局设置"
+
+msgid "LAN HTTPS reverse proxy gateway — manage ACME certificates, nginx virtual hosts, and local DNS resolution in one place."
+msgstr "局域网 HTTPS 反向代理网关 - 统一管理证书申请、nginx 虚拟主机、本地 DNS 解析。"
+
+msgid "General Settings"
+msgstr "基本设置"
+
+msgid "Service Status"
+msgstr "服务状态"
+
+msgid "Enable Gateway"
+msgstr "启用网关"
+
+msgid "When disabled, the proxy service stops and uhttpd reverts to default ports."
+msgstr "关闭后将停止代理服务，恢复 uhttpd 默认端口。"
+
+msgid "ACME Email"
+msgstr "ACME 邮箱"
+
+msgid "Let's Encrypt account email for certificate expiry notifications."
+msgstr "Let's Encrypt 账户邮箱，用于证书到期通知。"
+
+msgid "DNS Provider"
+msgstr "DNS 提供商"
+
+msgid "DNS API provider used for DNS-01 challenge validation."
+msgstr "用于 DNS-01 验证的 DNS API 提供商。"
+
+msgid "Alibaba Cloud DNS (dns_ali)"
+msgstr "阿里云 DNS (dns_ali)"
+
+msgid "Cloudflare (dns_cf)"
+msgstr "Cloudflare (dns_cf)"
+
+msgid "IONOS DNS (dns_ionos)"
+msgstr "IONOS DNS (dns_ionos)"
+
+msgid "Tencent DNSPod (dns_dp)"
+msgstr "腾讯云 DNSPod (dns_dp)"
+
+msgid "GoDaddy (dns_gd)"
+msgstr "GoDaddy (dns_gd)"
+
+msgid "DNS API Credentials"
+msgstr "DNS API 凭证"
+
+msgid "Format: Key=\"Value\". Example: Ali_Key=\"LTAI...\", Ali_Secret=\"...\""
+msgstr "格式: Key=\"Value\"。例如 Ali_Key=\"LTAI...\"、Ali_Secret=\"...\""
+
+msgid "DNS Propagation Wait (seconds)"
+msgstr "DNS 传播等待（秒）"
+
+msgid "Time to wait for DNS TXT record propagation. Recommended: 180-300."
+msgstr "DNS TXT 记录传播等待时间，建议 180-300。"
+
+msgid "Use Staging Environment"
+msgstr "使用测试环境"
+
+msgid "Use Let's Encrypt Staging for testing. Certificates will not be trusted by browsers."
+msgstr "开启后使用 Let's Encrypt Staging 环境，调试用（证书不被浏览器信任）。"
+
+msgid "Automatic Local DNS"
+msgstr "自动管理本地 DNS"
+
+msgid "Automatically add domain to router IP mappings in dnsmasq."
+msgstr "自动在 dnsmasq 中添加域名到路由器 IP 的解析记录。"
+
+msgid "HTTPS Gateway - Certificates"
+msgstr "HTTPS Gateway - 证书管理"
+
+msgid "Manage TLS certificates. Supports individual domains and wildcards (*.example.com). A wildcard certificate covers all subdomains without individual issuance."
+msgstr "管理 TLS 证书。支持独立域名和泛域名 (*.example.com)。泛域名证书可覆盖所有子域名，无需逐个申请。"
+
+msgid "Certificate List"
+msgstr "证书列表"
+
+msgid "Add Certificate"
+msgstr "添加证书"
+
+msgid "Enabled"
+msgstr "启用"
+
+msgid "Enter a full domain (e.g. nas.example.com) or wildcard (e.g. *.example.com). Wildcard certificates also cover the base domain."
+msgstr "填写完整域名（如 nas.example.com）或泛域名（如 *.example.com）。泛域名证书会同时覆盖根域名。"
+
+msgid "Domain cannot be empty"
+msgstr "域名不能为空"
+
+msgid "Invalid domain format. Example: sub.example.com or *.example.com"
+msgstr "域名格式无效，例如: sub.example.com 或 *.example.com"
+
+msgid "EC 256 is faster and smaller; RSA 2048 has better compatibility."
+msgstr "EC 256 更快更小，RSA 2048 兼容性更好。"
+
+msgid "EC 256 (Recommended)"
+msgstr "EC 256（推荐）"
+
+msgid "HTTPS Gateway - Proxy Rules"
+msgstr "HTTPS Gateway - 代理规则"
+
+msgid "Configure reverse proxy rules. Each rule maps a domain + path to a backend service, with HTTP and WebSocket support."
+msgstr "配置反向代理规则。每条规则将域名+路径映射到后端服务，支持 HTTP 和 WebSocket。"
+
+msgid "Add Proxy Rule"
+msgstr "添加代理规则"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "A friendly name for this rule, e.g. \"NAS WebUI\", \"Home Assistant\"."
+msgstr "便于识别的规则名称，如 \"NAS WebUI\"、\"Home Assistant\"。"
+
+msgid "Enter the subdomain and select a configured certificate domain."
+msgstr "请输入子域名并选择已配置的证书域名。"
+
+msgid "Subdomain, e.g. nas"
+msgstr "子域名，例如 nas"
+
+msgid "Enter a valid domain (no wildcards), e.g. nas.example.com"
+msgstr "请输入有效域名（不含通配符），如: nas.example.com"
+
+msgid "Path"
+msgstr "路径"
+
+msgid "URL path prefix, e.g. / or /api/. Paths under the same domain must be unique."
+msgstr "URL 路径前缀，如 / 或 /api/。同域名下路径不能重复。"
+
+msgid "Path must start with / and contain only letters, digits, _, ., -, /"
+msgstr "路径必须以 / 开头，只能包含字母、数字、_、.、-、/"
+
+msgid "Upstream"
+msgstr "后端地址"
+
+msgid "Backend service address, e.g. http://192.168.0.100:5000 or http://127.0.0.1:8080"
+msgstr "目标服务的完整地址，如 http://192.168.0.100:5000 或 http://127.0.0.1:8080"
+
+msgid "Upstream address cannot be empty"
+msgstr "后端地址不能为空"
+
+msgid "Enter a valid HTTP/HTTPS address"
+msgstr "请输入有效的 HTTP/HTTPS 地址"
+
+msgid "WebSocket"
+msgstr "WebSocket"
+
+msgid "Enable Upgrade/Connection headers for WebSocket long-lived connections."
+msgstr "开启后添加 Upgrade/Connection 头，支持 WebSocket 长连接。"
+
+msgid "Host Header"
+msgstr "Host 请求头"
+
+msgid "Value for proxy_set_header Host. Leave empty to use default: $host"
+msgstr "proxy_set_header Host 的值。留空则使用默认值：$host"
+
+msgid "X-Forwarded-Proto Header"
+msgstr "X-Forwarded-Proto 请求头"
+
+msgid "Value for proxy_set_header X-Forwarded-Proto. Leave empty to use default: https"
+msgstr "proxy_set_header X-Forwarded-Proto 的值。留空则使用默认值：https"
+
+msgid "Invalid header value: semicolon and braces are not allowed"
+msgstr "请求头值无效：不允许分号和花括号"
+
+msgid "Max Body Size"
+msgstr "最大请求体"
+
+msgid "Maximum client request body, e.g. 50m. Maps to nginx client_max_body_size. Leave empty for the nginx default (1m); 0 disables the limit."
+msgstr "客户端请求体上限，例如 50m。对应 nginx client_max_body_size。留空则用 nginx 默认值（1m）；填 0 表示不限制。"
+
+msgid "Enter a size like 50m, 1g, or 0 (digits with optional k/m/g suffix)"
+msgstr "请输入如 50m、1g 或 0 的大小（数字，可带 k/m/g 后缀）"
+
+msgid "Custom Headers"
+msgstr "自定义请求头"
+
+msgid "Optional extra proxy_set_header directives. Format: Header-Name value. Example: X-Forwarded-Proto $scheme. These are appended last and can override defaults."
+msgstr "可选的额外 proxy_set_header 指令。格式：Header-Name value。例如：X-Forwarded-Proto $scheme。会追加在最后，可覆盖默认值。"
+
+msgid "Use format: Header-Name value (semicolon and braces are not allowed)"
+msgstr "请使用格式：Header-Name value（不允许分号和花括号）"
+
+msgid "HTTPS Gateway"
+msgstr "HTTPS 网关"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Certificates"
+msgstr "证书管理"
+
+msgid "EC 384"
+msgstr "EC 384"
+
+msgid "RSA 2048"
+msgstr "RSA 2048"
+
+msgid "RSA 4096"
+msgstr "RSA 4096"
+
+msgid "Dashboard"
+msgstr "仪表盘"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "HTTPS Gateway \u2014 Dashboard"
+msgstr "HTTPS Gateway — 仪表盘"
+
+msgid "Quick Actions"
+msgstr "快捷操作"
+
+msgid "Getting Started"
+msgstr "快速入门"
+
+msgid "Configure ACME email, DNS provider, and credentials"
+msgstr "配置 ACME 邮箱、DNS 提供商和凭据"
+
+msgid "Add the domains you want to secure"
+msgstr "添加需要签发证书的域名"
+
+msgid "Return here and click \u201cIssue/Renew Certificates\u201d"
+msgstr "返回此页，点击「申请/续签证书」"
+
+msgid "Map each domain to your local services"
+msgstr "将域名映射到对应的内网服务"
+
+msgid "Staging Mode Active"
+msgstr "测试模式已启用"
+
+msgid "Certificates are NOT trusted by browsers. Go to "
+msgstr "当前证书不被浏览器信任，请前往 "
+
+msgid "and disable \"Use Staging Environment\" before issuing real certificates."
+msgstr "关闭「使用测试环境」后再申请正式证书。"
+
+msgid "Testing..."
+msgstr "检测中..."
+
+msgid "nginx configuration test passed."
+msgstr "nginx 配置检查通过。"
+
+msgid "Starting..."
+msgstr "启动中..."
+
+msgid "Requesting certificate issuance..."
+msgstr "正在发起证书申请..."
+
+msgid "Certificate issuance started. This may take 3-5 minutes..."
+msgstr "证书申请已启动，可能需要 3-5 分钟..."
+
+msgid "Issuing..."
+msgstr "申请中..."
+
+msgid "Failed to start certificate issuance: "
+msgstr "证书申请启动失败："
+
+msgid "Reloading..."
+msgstr "重载中..."
+
+msgid "Configuration reloaded successfully."
+msgstr "配置已成功重载。"
+
+msgid "Reload failed: "
+msgstr "重载失败："
+
+msgid "HTTPS Gateway - Settings"
+msgstr "HTTPS Gateway - 设置"
+
+msgid "Global configuration: service control, ACME account, DNS API credentials."
+msgstr "全局配置：服务开关、ACME 账户、DNS API 凭据。"
+
+msgid "Service"
+msgstr "服务"
+
+msgid "ACME / Certificate Issuance"
+msgstr "ACME / 证书申请"
+
+msgid "DNS API provider for DNS-01 challenge. Determines which credential keys are required below."
+msgstr "用于 DNS-01 验证的 DNS 提供商，决定下方需要填写哪些凭据。"
+
+msgid "Enter key=value pairs for your DNS provider. See the hint below for the required keys."
+msgstr "填写所选 DNS 提供商所需的 Key=Value 凭据，所需字段见下方提示。"
+
+msgid "Local DNS"
+msgstr "本地 DNS"
+
+msgid "Automatically add domain \u2192 router IP mappings to dnsmasq so LAN devices resolve to this gateway."
+msgstr "自动在 dnsmasq 中添加域名到路由器 IP 的解析，让局域网设备访问此网关。"
+
+msgid "Required keys for selected provider:"
+msgstr "当前提供商所需凭据："
+
+msgid "No certificates configured yet."
+msgstr "尚未配置任何证书。"
+
+msgid "To issue or renew certificates, go to "
+msgstr "申请或续签证书请前往 "
+
+msgid "Dashboard \u2192 Quick Actions"
+msgstr "仪表盘 → 快捷操作"
+
+msgid "expires"
+msgstr "过期"
+
+msgid "Manage Certificates"
+msgstr "管理证书"
+
+msgid "No certificate covers this domain. "
+msgstr "该域名没有对应的证书覆盖。"
+
+msgid "Add one in Certificates"
+msgstr "在证书管理中添加"

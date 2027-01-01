@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 #[cfg(unix)]
@@ -20,9 +20,9 @@ use serde_json::{json, Map, Value};
 use crate::params::{param_bool, param_str};
 use crate::rpc::ZoraDispatcher;
 use crate::state::{
-    is_private_or_special_ipv4, local_tm, normalize_mac, normalize_timeslice_bucket_sec,
-    now_unix_secs, pid_alive, read_storage_policy_for_mem, read_string_bounded,
-    read_trimmed, snapshot_2s_cap, StoragePolicy,
+    is_private_or_special_ipv4, local_tm, normalize_ip_or_cidr, normalize_mac,
+    normalize_timeslice_bucket_sec, now_unix_secs, pid_alive, read_storage_policy_for_mem,
+    read_string_bounded, read_trimmed, snapshot_2s_cap, StoragePolicy,
 };
 use crate::write_util::{
     append_evlog, http_download_to_file, read_json_object_fresh, read_json_value_fresh,
@@ -43,7 +43,6 @@ const BING_TTL_SECS: u64 = 6 * 3600;
 const BING_MIN_BYTES: usize = 20_000;
 const BING_STATIC_PATH: &str = "/www/luci-static/zora/bing-daily.jpg";
 const CUSTOM_WP_STATIC_PATH: &str = "/www/luci-static/zora/custom-wallpaper.jpg";
-const UPDATE_BIN_PATH: &str = "/usr/sbin/zora-update";
 
 const FEATURE_KEYS: [&str; 8] = [
     "adblock",
@@ -572,36 +571,22 @@ fn is_valid_svg_body(body: &str) -> bool {
     open_tags > 0
 }
 
-fn normalize_ip_or_cidr(raw: &str) -> Option<String> {
-    let s = raw.trim();
-    if s.is_empty() || s.len() > 64 {
+fn normalize_import_ip_or_cidr(raw: &str) -> Option<String> {
+    let norm = normalize_ip_or_cidr(raw)?;
+    let addr_part = norm.split('/').next().unwrap_or(&norm);
+    if addr_part == "0.0.0.0" || addr_part == "::" || norm.ends_with("/0") {
         return None;
     }
-    if let Some((ip_part, prefix_part)) = s.split_once('/') {
-        let ip: IpAddr = ip_part.parse().ok()?;
-        if ip.is_unspecified() {
-            return None;
+    if let Some(stripped) = norm.strip_suffix("/32") {
+        if !stripped.contains(':') {
+            return Some(stripped.to_string());
         }
-        let max_bits: u8 = match ip {
-            IpAddr::V4(_) => 32,
-            IpAddr::V6(_) => 128,
-        };
-        let plen: u8 = prefix_part.parse().ok()?;
-        if !(1..=max_bits).contains(&plen) {
-            return None;
+    } else if let Some(stripped) = norm.strip_suffix("/128") {
+        if stripped.contains(':') {
+            return Some(stripped.to_string());
         }
-        if plen == max_bits {
-            Some(ip.to_string())
-        } else {
-            Some(format!("{ip}/{plen}"))
-        }
-    } else {
-        let ip: IpAddr = s.parse().ok()?;
-        if ip.is_unspecified() {
-            return None;
-        }
-        Some(ip.to_string())
     }
+    Some(norm)
 }
 
 fn is_valid_domain_token(raw: &str) -> bool {
@@ -787,7 +772,7 @@ fn validate_import_data(data: &mut Map<String, Value>) -> Result<(), String> {
         };
         let mut clean = Map::new();
         for (k, meta) in map {
-            let Some(nk) = normalize_ip_or_cidr(k) else {
+            let Some(nk) = normalize_import_ip_or_cidr(k) else {
                 return Err("invalid entry in blocked_ips".to_string());
             };
             if !meta.is_object() {
@@ -845,7 +830,7 @@ fn validate_import_data(data: &mut Map<String, Value>) -> Result<(), String> {
                     };
                     if let Some(ip_v) = robj.get("ip").and_then(Value::as_str) {
                         if !ip_v.is_empty() {
-                            let Some(ni) = normalize_ip_or_cidr(ip_v) else {
+                            let Some(ni) = normalize_import_ip_or_cidr(ip_v) else {
                                 return Err(format!("invalid IP in {qos_key}"));
                             };
                             robj.insert("ip".to_string(), Value::String(ni));
@@ -2671,21 +2656,15 @@ impl ZoraDispatcher {
         if let Err(e) = self.ensure_writable("updateapply") {
             return json!({"success": false, "error": e});
         }
-        // Prefer in-process binary `zorad update <ver>` (retiring legacy shell zora-update);
-        // fall back to UPDATE_BIN_PATH only if explicitly installed as a custom wrapper.
         let exe = std::env::current_exe()
             .ok()
             .filter(|p| p.is_file())
             .unwrap_or_else(|| PathBuf::from("/usr/sbin/zorad"));
-        if exe.is_file() {
-            self.updateapply_with_bin_args(params, &exe, &["update"])
-                .await
-        } else {
-            self.updateapply_with_bin(params, Path::new(UPDATE_BIN_PATH))
-                .await
-        }
+        self.updateapply_with_bin_args(params, &exe, &["update"])
+            .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn updateapply_with_bin(&self, params: &Value, bin_path: &Path) -> Value {
         self.updateapply_with_bin_args(params, bin_path, &[]).await
     }

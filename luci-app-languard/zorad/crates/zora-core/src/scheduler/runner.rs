@@ -177,24 +177,32 @@ pub fn spawn_background_schedulers(
         dispatcher.scheduler_running.store(true, Ordering::Release);
         let _sched_guard = AtomicFlagReset(Arc::clone(&dispatcher.scheduler_running));
 
+        let boot_tick_lock = Arc::new(tokio::sync::Mutex::new(()));
         let (boot_handle, logread_handle, dns_fallback_handle) = if !*shutdown.borrow() {
-            // One-shot boot-time sync + schedeval (never blocks startup or shutdown)
+            // One-shot boot-time sync + schedeval + L2 module auto-start (never blocks startup or shutdown).
             let boot_disp = Arc::clone(&dispatcher);
             let boot_sd = shutdown.clone();
+            let boot_lock = Arc::clone(&boot_tick_lock);
             let boot_h = tokio::spawn(async move {
-                if *boot_sd.borrow() {
-                    return;
+                {
+                    let _boot_guard = boot_lock.lock().await;
+                    if *boot_sd.borrow() {
+                        return;
+                    }
+                    let sync_res = boot_disp.rpc_sync().await;
+                    if sync_res.get("success").and_then(Value::as_bool) != Some(true) {
+                        warn!(result = %sync_res, "boot-time sync failed");
+                    }
+                    if *boot_sd.borrow() {
+                        return;
+                    }
+                    let sched_res = boot_disp.rpc_schedeval().await;
+                    if sched_res.get("success").and_then(Value::as_bool) != Some(true) {
+                        warn!(result = %sched_res, "boot-time schedeval failed");
+                    }
                 }
-                let sync_res = boot_disp.rpc_sync().await;
-                if sync_res.get("success").and_then(Value::as_bool) != Some(true) {
-                    warn!(result = %sync_res, "boot-time sync failed");
-                }
-                if *boot_sd.borrow() {
-                    return;
-                }
-                let sched_res = boot_disp.rpc_schedeval().await;
-                if sched_res.get("success").and_then(Value::as_bool) != Some(true) {
-                    warn!(result = %sched_res, "boot-time schedeval failed");
+                if !*boot_sd.borrow() {
+                    boot_disp.module_broker.start_enabled_l2_modules().await;
                 }
             });
 
@@ -225,7 +233,11 @@ pub fn spawn_background_schedulers(
             (None, None, None)
         };
 
+        let iv15_inflight = Arc::new(AtomicBool::new(false));
+        let iv55_inflight = Arc::new(AtomicBool::new(false));
         let wp_inflight = Arc::new(AtomicBool::new(false));
+        let mut iv15_handle: Option<JoinHandle<()>> = None;
+        let mut iv55_handle: Option<JoinHandle<()>> = None;
         let now_t = TokioInstant::now();
         let mut iv_1s = interval_at(now_t + Duration::from_secs(1), Duration::from_secs(1));
         let mut iv_10s = interval_at(now_t + Duration::from_secs(10), Duration::from_secs(10));
@@ -269,12 +281,36 @@ pub fn spawn_background_schedulers(
                         let _ = dispatcher.rpc_qosrefresh().await;
                     }
                     _ = iv_15s.tick() => {
-                        let _ = dispatcher.rpc_wanpulsesample().await;
-                        dispatcher.sched_sample_presence(false);
+                        if iv15_inflight
+                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                            .is_ok()
+                        {
+                            let d = Arc::clone(&dispatcher);
+                            let inflight = Arc::clone(&iv15_inflight);
+                            iv15_handle = Some(tokio::spawn(async move {
+                                let _guard = AtomicFlagReset(inflight);
+                                let _ = d.rpc_wanpulsesample().await;
+                                d.sched_sample_presence(false).await;
+                            }));
+                        }
                     }
                     _ = iv_55s.tick() => {
-                        let _ = dispatcher.rpc_tick().await;
-                        dispatcher.sched_maybe_run_autodirect(now_unix_secs());
+                        // Run slow 55s tick (feeds/checkpoints) in a guarded non-overlapping task
+                        // mutually excluded with boot sync/schedeval so iv_1s honkpoll never stalls.
+                        if iv55_inflight
+                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                            .is_ok()
+                        {
+                            let d = Arc::clone(&dispatcher);
+                            let inflight = Arc::clone(&iv55_inflight);
+                            let tick_lock = Arc::clone(&boot_tick_lock);
+                            iv55_handle = Some(tokio::spawn(async move {
+                                let _guard = AtomicFlagReset(inflight);
+                                let _tick_guard = tick_lock.lock().await;
+                                let _ = d.rpc_tick().await;
+                                d.sched_maybe_run_autodirect(now_unix_secs());
+                            }));
+                        }
                     }
                     _ = iv_wp.tick() => {
                         if wp_inflight
@@ -298,6 +334,12 @@ pub fn spawn_background_schedulers(
 
         dispatcher.scheduler_running.store(false, Ordering::Release);
         if let Some(h) = boot_handle {
+            h.abort();
+        }
+        if let Some(h) = iv15_handle {
+            h.abort();
+        }
+        if let Some(h) = iv55_handle {
             h.abort();
         }
         if let Some(mut h) = logread_handle {

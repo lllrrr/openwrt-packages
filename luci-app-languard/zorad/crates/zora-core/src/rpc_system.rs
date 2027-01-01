@@ -17,6 +17,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -2700,10 +2701,28 @@ impl ZoraDispatcher {
             &mut seen_tmpfs,
         );
 
+        // Offload all SQLite locks/queries (`history_db` + `logs.db`) off Tokio's
+        // 2-thread async worker pool so `storagestatus` never stalls concurrent RPCs.
+        let history_db_arc = Arc::clone(&self.history_db);
+        let logs_bridge_arc = Arc::clone(&self.logs_bridge);
+        let (history_active, ram_proxy_doc, logs_active, (logs_dns_n, logs_flow_n, logs_ev_n)) =
+            crate::history_db::run_blocking_db(|| {
+                let pdoc = if sqlite_only {
+                    Some(self.load_proxy_ledger_doc())
+                } else {
+                    None
+                };
+                let h_active = history_db_arc
+                    .lock()
+                    .map(|g| g.is_some())
+                    .unwrap_or(false);
+                let (l_active, counts) = logs_bridge_arc.counts_and_active();
+                (h_active, pdoc, l_active, counts)
+            });
+
         // 2. proxyledger (legacy JSON or SQLite proxy tables; NOT added to seen_flash)
         let appstat_read = self.appstats_read_path();
-        let pl_slim: AppStatsLedgerSlim = if sqlite_only {
-            let doc = self.load_proxy_ledger_doc();
+        let pl_slim: AppStatsLedgerSlim = if let Some(doc) = ram_proxy_doc {
             serde_json::to_value(&doc)
                 .ok()
                 .and_then(|v| serde_json::from_value::<AppStatsLedgerSlim>(v).ok())
@@ -2792,10 +2811,7 @@ impl ZoraDispatcher {
                 pol.traffic_1h_days,
                 pol.traffic_1d_days,
                 pol.app_days,
-                crate::state::app_hourly_keep_days_with_sqlite(
-                    pol.app_days,
-                    self.history_db_active()
-                ),
+                crate::state::app_hourly_keep_days_with_sqlite(pol.app_days, history_active),
                 pol.presence_days
             ),
             None,
@@ -2938,7 +2954,6 @@ impl ZoraDispatcher {
 
         // 9c. logs_db (high-churn WAL SQLite logs.db + BlobStore)
         let logs_db_bytes = self.logs_bridge.disk_bytes();
-        let (logs_dns_n, logs_flow_n, logs_ev_n) = self.logs_bridge.counts();
         let logs_db_path = self.logs_bridge.path();
         let logs_loc = if self.logs_bridge.tier_str() == "tiny" {
             "tmpfs"
@@ -2950,7 +2965,7 @@ impl ZoraDispatcher {
             "location": logs_loc,
             "path": logs_db_path.to_string_lossy(),
             "tier": self.logs_bridge.tier_str(),
-            "active": self.logs_bridge.is_active(),
+            "active": logs_active,
             "flash_bytes": if logs_loc == "flash" { logs_db_bytes } else { 0 },
             "tmpfs_bytes": if logs_loc == "tmpfs" { logs_db_bytes } else { 0 },
             "bytes": logs_db_bytes,

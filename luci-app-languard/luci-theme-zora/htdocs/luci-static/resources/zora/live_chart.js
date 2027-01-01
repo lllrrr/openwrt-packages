@@ -631,7 +631,7 @@ return baseclass.extend({
 		/* space #8: custom-range capsule is mounted inside the chart stage and overlays its top-right */
 		var customBar = E('div', { 'class': 'zora-lc-custom-bar', id: 'zora-lc-custom-bar', style: 'display:' + (showCustomInit ? 'flex' : 'none') + ';align-items:center;gap:4px;flex-wrap:nowrap;' }, [
 			E('button', { type: 'button', 'class': 'micro-pill mono tabular', id: 'zora-lc-cal-btn', click: function(ev) { self._openCustomCalPopover(ev.currentTarget); } }, self.customFrom + ' – ' + self.customTo),
-			E('button', { type: 'button', 'class': 'micro-pill is-xs is-active', id: 'zora-lc-custom-apply', click: function() { self._applyCustomRange(); } }, en ? 'Apply' : '查看')
+			E('button', { type: 'button', 'class': 'btn-tactile is-xs is-primary', id: 'zora-lc-custom-apply', click: function() { self._applyCustomRange(); } }, en ? 'Apply' : '查看')
 		]);
 		customBar.hidden = !showCustomInit;
 
@@ -820,13 +820,13 @@ return baseclass.extend({
 					'</div>' +
 				'</div>' +
 				'<div class="zora-chart-zoombar" id="zora-lc-zoombar" hidden>' +
-					'<div class="zora-zb-info"><span class="zora-zb-badge mono tabular" id="zora-lc-zb-info">-</span><span class="zlc-d-span" id="zora-lc-zb-hint"></span></div>' +
+					'<div class="zora-zb-info"><span class="z-tag is-mono" id="zora-lc-zb-info">-</span><span class="zlc-d-span" id="zora-lc-zb-hint"></span></div>' +
 					'<div class="zora-zb-acts">' +
 						zbBtn('pan-left', en ? 'Pan earlier (50%)' : '向前平移 50%', SVG_CHEVRON_LEFT) +
 						zbBtn('pan-right', en ? 'Pan later (50%)' : '向后平移 50%', SVG_CHEVRON_RIGHT) +
 						zbBtn('zoom-out', en ? 'Zoom out 2×' : '缩小 2×', SVG_MINUS) +
 						zbBtn('zoom-in', en ? 'Zoom in 2×' : '放大 2×', SVG_PLUS) +
-						'<button type="button" class="micro-pill is-xs is-live zora-zb-live" data-lc-zb="live" title="' + (en ? 'Back to live 3m stream' : '一键返回 3 分钟实时波形') + '">' + esc(en ? 'Back to Live' : '● 返回实时') + '</button>' +
+						'<button type="button" class="btn-ghost is-xs zora-zb-live" data-lc-zb="live" title="' + (en ? 'Back to live 3m stream' : '一键返回 3 分钟实时波形') + '">' + esc(en ? 'Back to Live' : '● 返回实时') + '</button>' +
 					'</div>' +
 				'</div>' +
 				'<div class="zora-lc-plot">' +
@@ -858,7 +858,7 @@ return baseclass.extend({
 								'<line class="zora-lc-zero-axis" x1="0" y1="' + SVG_MID_Y + '" x2="' + SVG_W + '" y2="' + SVG_MID_Y + '" stroke="var(--hairline-strong)" stroke-width="1.2" vector-effect="non-scaling-stroke"/>' +
 								'<line class="zora-lc-hover-line" id="zora-lc-hover-line" x1="0" y1="0" x2="0" y2="' + SVG_H + '" stroke="var(--ink-secondary)" stroke-width="1.2" stroke-dasharray="3 2" vector-effect="non-scaling-stroke"/>' +
 							'</svg>' +
-							'<div class="zora-lc-brush" id="zora-lc-brush" hidden style="display:none;position:absolute;top:0;bottom:0;pointer-events:none;background:rgba(14,165,233,0.14);border-left:1.5px solid var(--accent,#0ea5e9);border-right:1.5px solid var(--accent,#0ea5e9);border-radius:3px;z-index:4;"></div>' +
+							'<div class="zora-lc-brush" id="zora-lc-brush" hidden style="display:none;position:absolute;top:0;bottom:0;pointer-events:none;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:1.5px solid var(--accent);border-right:1.5px solid var(--accent);border-radius:3px;z-index:4;"></div>' +
 							'<div class="zora-lc-empty-msg" id="zora-lc-empty-msg" hidden style="display:none;position:absolute;inset:0;align-items:center;justify-content:center;pointer-events:none;font-size:var(--fs-xs);color:var(--ink-muted);z-index:3;"></div>' +
 							'<span class="zora-lc-wm is-dn" aria-hidden="true">' + (en ? '↓ DOWNLOAD' : '↓ 下行') + '</span>' +
 							'<span class="zora-lc-wm is-up" aria-hidden="true">' + (en ? '↑ UPLOAD' : '↑ 上行') + '</span>' +
@@ -1252,22 +1252,21 @@ return baseclass.extend({
 			};
 			var inspectLabel = en ? 'Inspect moment' : '透视此时刻';
 			var inspectBtn = (p.ts != null) ? ('<button type="button" class="zora-ts-inspect-btn zora-lc-ts-btn" data-lc-ts-inspect="' + esc(String(p.ts)) + '" title="' + esc(inspectLabel) + '" aria-label="' + esc(inspectLabel) + '">' + SVG_TS_INSPECT + '</button>') : '';
-			return '<span class="zlc-d-badge is-scrub mono tabular">' + esc(badgeTxtHover) + '</span>' + inspectBtn + sep +
+			return '<span class="z-tag is-mono">' + esc(badgeTxtHover) + '</span>' + inspectBtn + sep +
 				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-down)"></span><span class="zlc-d-text">↓ <strong>' + fmtRate(p.totDn) + '</strong>' + buildSub(p.dd, p.pd, p.dnB) + '</span></span>' + sep +
 				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--dir-up)"></span><span class="zlc-d-text">↑ <strong>' + fmtRate(p.totUp) + '</strong>' + buildSub(p.du, p.pu, p.upB) + '</span></span>';
 		}
 		if (!ps.isLive) {
 			var tot = ps.totals || { dd: 0, du: 0, pd: 0, pu: 0 };
 			var badgeTxt = this.zoomWindow ? ((en ? 'Zoom' : '缩放') + ' · ' + res) : (spanDisplayLabel(this.span, en) + ' · ' + res);
-			return '<span class="zlc-d-badge is-scrub">' + esc(badgeTxt) + '</span><span class="zlc-d-span">' + (en ? (pts.length + ' pts') : (pts.length + ' 桶')) + '</span>' + sep +
+			return '<span class="z-tag is-mono">' + esc(badgeTxt) + '</span><span class="zlc-d-span">' + (en ? (pts.length + ' pts') : (pts.length + ' 桶')) + '</span>' + sep +
 				'<span class="zlc-d-item">' + dot('var(--direct-down)') + '↓ <strong>' + fmtBytes(tot.dd + tot.pd) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtBytes(tot.dd) + ' / ' + proxyLbl + ' ' + fmtBytes(tot.pd) + ')</span></span>' + sep +
 				'<span class="zlc-d-item">' + dot('var(--dir-up)') + '↑ <strong>' + fmtBytes(tot.du + tot.pu) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtBytes(tot.du) + ' / ' + proxyLbl + ' ' + fmtBytes(tot.pu) + ')</span></span>' + sep +
 				'<span class="zlc-d-item">' + (en ? 'Peak ' : '峰值 ') + '<strong>' + fmtRate(ps.peakBps) + '</strong></span>';
 		}
 		if (!pts.length) return '';
 		var last = pts[pts.length - 1];
-		return '<span class="' + (this.paused ? 'zlc-d-badge is-paused' : 'zlc-d-badge is-live') + '">' + (this.paused ? (en ? 'Paused' : '暂停') : (en ? 'Live' : '实时')) + '</span>' +
-			'<span class="zlc-d-item">' + dot('var(--direct-down)') + directLbl + ' ↓ ' + fmtRate(last.dd) + '</span>' +
+		return '<span class="zlc-d-item">' + dot('var(--direct-down)') + directLbl + ' ↓ ' + fmtRate(last.dd) + '</span>' +
 			'<span class="zlc-d-item">' + dot('var(--proxy-down)') + proxyLbl + ' ↓ ' + fmtRate(last.pd) + '</span>' + sep +
 			'<span class="zlc-d-item">' + dot('var(--direct-up)') + directLbl + ' ↑ ' + fmtRate(last.du) + '</span>' +
 			'<span class="zlc-d-item">' + dot('var(--proxy-up)') + proxyLbl + ' ↑ ' + fmtRate(last.pu) + '</span>';
@@ -1289,12 +1288,11 @@ return baseclass.extend({
 			if (detailEl.getAttribute('data-detail-mode') !== seriesSig) { detailEl.innerHTML = this._renderDetailHtml(null); detailEl.setAttribute('data-detail-mode', seriesSig); }
 			return;
 		}
-		var pts = ps.pts, last = pts[pts.length - 1], en = zi18n.isEn(), modeSig = 'live:' + (this.paused ? '1' : '0') + ':' + (en ? 'en' : 'zh');
+		var pts = ps.pts, last = pts[pts.length - 1], en = zi18n.isEn(), modeSig = 'live:' + (en ? 'en' : 'zh');
 		if (detailEl.getAttribute('data-detail-mode') !== modeSig) {
 			var directLbl = en ? 'Direct' : '直连', proxyLbl = en ? 'Proxy' : '代理';
 			var dtItem = function(col, lbl, arr, k) { return '<span class="zlc-d-item"><span class="cbd-dot" style="background:' + col + '"></span>' + lbl + ' ' + arr + ' <span class="tabular" data-dt="' + k + '"></span></span>'; };
-			detailEl.innerHTML = '<span class="' + (this.paused ? 'zlc-d-badge is-paused' : 'zlc-d-badge is-live') + '">' + (this.paused ? (en ? 'Paused' : '暂停') : (en ? 'Live' : '实时')) + '</span>' +
-				dtItem('var(--direct-down)', directLbl, '↓', 'dd') + dtItem('var(--proxy-down)', proxyLbl, '↓', 'pd') + '<span class="ztd-sep">·</span>' +
+			detailEl.innerHTML = dtItem('var(--direct-down)', directLbl, '↓', 'dd') + dtItem('var(--proxy-down)', proxyLbl, '↓', 'pd') + '<span class="ztd-sep">·</span>' +
 				dtItem('var(--direct-up)', directLbl, '↑', 'du') + dtItem('var(--proxy-up)', proxyLbl, '↑', 'pu');
 			detailEl.setAttribute('data-detail-mode', modeSig);
 		}
