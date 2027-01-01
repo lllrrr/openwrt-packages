@@ -1,0 +1,190 @@
+<%
+local ST = require("luci.gateway_switch_status")
+local st = ST.collect_status()
+local cur_mode = st.mode
+%>
+<style>
+.bsx-wrap { max-width: 980px; margin: 0 auto; padding: 6px 2px 20px; }
+.bsx-hint { color: #888; font-size: 12px; margin: 4px 0 16px; line-height: 1.6; }
+.bsx-card { background:#fff; border:1px solid #e3e6ea; border-radius:12px; padding:20px 22px; margin-bottom:16px; box-shadow:0 1px 6px rgba(0,0,0,.05); }
+.bsx-card h3 { margin:0 0 14px; font-size:15px; font-weight:600; color:#333; }
+.bsx-mode-title { font-size:13px; color:#888; margin-bottom:10px; }
+/* 模式切换器 */
+.bsx-switch { display:flex; gap:10px; }
+.bsx-switch button { flex:1; padding:18px 10px; font-size:16px; font-weight:600; border:2px solid #e3e6ea;
+  border-radius:10px; background:#fafbfc; color:#666; cursor:pointer; transition:.15s; }
+.bsx-switch button:hover { border-color:#7fb3e8; }
+.bsx-switch button.active-main { border-color:#2b7ccc; background:#eaf3fc; color:#1c5fa8; }
+.bsx-switch button.active-bypass { border-color:#27954b; background:#eaf8ee; color:#1c7a3c; }
+.bsx-switch button small { display:block; font-size:11px; font-weight:400; color:#999; margin-top:6px; }
+/* 状态徽标行 */
+.bsx-badges { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
+.bsx-badge { font-size:12px; padding:6px 12px; border-radius:20px; background:#f0f2f5; color:#555; }
+.bsx-badge b { color:#222; font-weight:600; }
+.bsx-badge.ok { background:#eaf8ee; color:#1c7a3c; }
+.bsx-badge.bad { background:#fdecec; color:#c0392b; }
+/* 工具表 */
+.bsx-tool { display:flex; align-items:center; gap:12px; padding:11px 0; border-top:1px solid #f0f0f0; }
+.bsx-tool:first-child { border-top:none; }
+.bsx-tool .nm { flex:1; font-size:14px; font-weight:500; }
+.bsx-tool .nm small { display:block; color:#999; font-size:11px; font-weight:400; margin-top:2px; }
+.bsx-dot { width:9px; height:9px; border-radius:50%; display:inline-block; margin-right:6px; }
+.bsx-dot.on { background:#2e9e4f; } .bsx-dot.off { background:#bbb; }
+.bsx-tag { font-size:11px; padding:2px 8px; border-radius:4px; background:#eef; color:#557; }
+.bsx-mini { font-size:12px; padding:5px 12px; border-radius:5px; border:1px solid #ccc; background:#fff; color:#555; cursor:pointer; }
+.bsx-mini:hover { border-color:#888; }
+.bsx-empty { color:#999; font-size:13px; padding:8px 0; }
+/* 操作按钮 */
+.bsx-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.bsx-actions button { font-size:13px; padding:8px 14px; border:none; border-radius:6px; color:#fff; cursor:pointer; }
+.bsx-btn-green { background:#27954b; } .bsx-btn-gray { background:#7a828a; }
+.bsx-btn-blue { background:#2b7ccc; } .bsx-btn-red { background:#c0392b; }
+.bsx-actions button:disabled { opacity:.5; cursor:not-allowed; }
+/* 日志 */
+.bsx-log { background:#1d1f21; color:#c5e8c8; font-family:monospace; font-size:12px; line-height:1.55;
+  padding:12px 14px; border-radius:8px; max-height:230px; overflow:auto; white-space:pre-wrap; word-break:break-all; margin:0; }
+</style>
+
+<div class="bsx-wrap">
+	<h2>网关切换</h2>
+	<p class="bsx-hint">主路由与 x86 旁路由之间的上网出口切换。切到旁路由时会停用本机所有代理工具并由旁路由接管；切回主路由时自动恢复原来的工具状态。</p>
+
+	<!-- 模式切换 -->
+	<div class="bsx-card">
+		<h3>上网出口</h3>
+		<div class="bsx-mode-title">当前：<b id="bsx-mode-label"><%=cur_mode == "bypass" and "旁路由" or "主路由"%></b></div>
+		<div class="bsx-switch">
+			<button id="bsx-btn-main" class="<%=cur_mode == "main" and "active-main" or ""%>" onclick="bsxAct('off')">
+				主路由<small>本机代理工具接管上网</small>
+			</button>
+			<button id="bsx-btn-bypass" class="<%=cur_mode == "bypass" and "active-bypass" or ""%>" onclick="bsxAct('on')">
+				旁路由<small>由旁路由接管上网</small>
+			</button>
+		</div>
+		<div class="bsx-badges">
+			<span class="bsx-badge <%=st.gw_online and "ok" or "bad"%>">旁路由 <%=st.gateway%> <b id="bsx-gw"><%=st.gw_online and "在线" or "离线"%></b></span>
+			<span class="bsx-badge <%=st.auto_enabled and "ok" or ""%>">自动守护 <b id="bsx-auto"><%=st.auto_enabled and "已启用" or "已禁用"%></b></span>
+			<span class="bsx-badge">本机代理运行 <b id="bsx-active"><%=st.active_tools%></b> 个</span>
+			<span class="bsx-badge">DHCP <b id="bsx-dhcp"><%=st.dhcp_option ~= "" and "旁路由下发" or "默认(主路由)"%></b></span>
+		</div>
+	</div>
+
+	<!-- 主路由代理工具 -->
+	<div class="bsx-card">
+		<h3>本机代理工具 <span style="font-size:12px;color:#999;font-weight:400">（自动探测，可单独启停）</span></h3>
+		<div id="bsx-tools">
+		<%
+		if #st.tools == 0 then
+		%>
+			<div class="bsx-empty">未在本机探测到已安装的代理工具。</div>
+		<%
+		else
+			for _, t in ipairs(st.tools) do
+		%>
+			<div class="bsx-tool" data-key="<%=t.key%>">
+				<div class="nm"><span class="bsx-dot <%=t.running == "1" and "on" or "off"%>"></span><%=t.name%>
+					<small>启停状态：<%=t.enable == "1" and "已启用" or "未启用"%> · 运行：<%=t.running == "1" and "运行中" or "已停止"%></small>
+				</div>
+				<span class="bsx-tag"><%=t.key%></span>
+				<button class="bsx-mini" onclick="bsxTool('<%=t.key%>', '<%=t.running == "1" and "off" or "on"%>')"><%=t.running == "1" and "停止" or "启动"%></button>
+			</div>
+		<%
+			end
+		end
+		%>
+		</div>
+	</div>
+
+	<!-- 操作与守护 -->
+	<div class="bsx-card">
+		<h3>控制</h3>
+		<div class="bsx-actions">
+			<button class="bsx-btn-green" id="bsx-auto-btn" onclick="bsxAct('<%=st.auto_enabled and "auto_off" or "auto_on"%>')"><%=st.auto_enabled and "停用自动守护" or "启用自动守护"%></button>
+			<button class="bsx-btn-blue" onclick="bsxAct('check')">立即检测</button>
+			<button class="bsx-btn-gray" onclick="bsxAct('rollback')">回滚配置</button>
+			<button class="bsx-btn-gray" onclick="bsxGoSettings()">设置</button>
+		</div>
+		<p class="bsx-hint" id="bsx-detail">旁路由 <%=st.gateway%> · 连续在线 <%=st.ok_count%>/<%=st.ok_limit%> · 连续离线 <%=st.fail_count%>/<%=st.fail_limit%> · 租约 <%=st.lease%> · cron <%=st.cron_ok and "正常" or "异常"%> · DNS探测 <%=st.probe_dns and "开" or "关"%></p>
+	</div>
+
+	<!-- 日志 -->
+	<div class="bsx-card">
+		<h3>运行日志</h3>
+		<pre class="bsx-log" id="bsx-log"><%=st.log ~= "" and st.log or "(暂无日志)"%></pre>
+	</div>
+</div>
+
+<script type="text/javascript">
+var bsxUrl = window.location.pathname.replace(/\/$/, '');
+var bsxBusy = false;
+
+function bsxGoSettings() { window.location.href = bsxUrl + '/settings'; }
+
+function bsxSet(id, text, cls, base) {
+	var el = document.getElementById(id);
+	if (!el) return;
+	el.textContent = text;
+	el.className = (base || '') + (cls ? ' ' + cls : '');
+}
+
+function bsxRefresh() {
+	XHR.get(bsxUrl + '/status', null, function(x, d) {
+		if (!d) return;
+		bsxSet('bsx-mode-label', d.mode === 'bypass' ? '旁路由' : '主路由');
+		var bm = document.getElementById('bsx-btn-main'), bp = document.getElementById('bsx-btn-bypass');
+		bm.className = d.mode === 'main' ? 'active-main' : '';
+		bp.className = d.mode === 'bypass' ? 'active-bypass' : '';
+		bsxSet('bsx-gw', d.gw_online ? '在线' : '离线', d.gw_online ? 'ok' : 'bad');
+		bsxSet('bsx-auto', d.auto_enabled ? '已启用' : '已禁用', d.auto_enabled ? 'ok' : '');
+		bsxSet('bsx-active', String(d.active_tools));
+		bsxSet('bsx-dhcp', d.dhcp_option ? '旁路由下发' : '默认(主路由)');
+		var ab = document.getElementById('bsx-auto-btn');
+		ab.textContent = d.auto_enabled ? '停用自动守护' : '启用自动守护';
+		ab.setAttribute('onclick', "bsxAct('" + (d.auto_enabled ? 'auto_off' : 'auto_on') + "')");
+		document.getElementById('bsx-detail').textContent =
+			'旁路由 ' + d.gateway + ' · 连续在线 ' + d.ok_count + '/' + d.ok_limit +
+			' · 连续离线 ' + d.fail_count + '/' + d.fail_limit +
+			' · 租约 ' + d.lease + ' · cron ' + (d.cron_ok ? '正常' : '异常') +
+			' · DNS探测 ' + (d.probe_dns ? '开' : '关');
+		// 工具状态
+		(d.tools || []).forEach(function(t) {
+			var row = document.querySelector('.bsx-tool[data-key="' + t.key + '"]');
+			if (!row) return;
+			var dot = row.querySelector('.bsx-dot');
+			dot.className = 'bsx-dot ' + (t.running === '1' ? 'on' : 'off');
+			var sm = row.querySelector('.nm small');
+			sm.textContent = '启停状态：' + (t.enable === '1' ? '已启用' : '未启用') + ' · 运行：' + (t.running === '1' ? '运行中' : '已停止');
+			var btn = row.querySelector('.bsx-mini');
+			btn.textContent = t.running === '1' ? '停止' : '启动';
+			btn.setAttribute('onclick', "bsxTool('" + t.key + "', '" + (t.running === '1' ? 'off' : 'on') + "')");
+		});
+		var logEl = document.getElementById('bsx-log');
+		var lg = d.log || '(暂无日志)';
+		if (logEl.textContent !== lg) logEl.textContent = lg;
+		logEl.scrollTop = logEl.scrollHeight;
+	});
+}
+
+function bsxGuard() {
+	if (bsxBusy) return false;
+	bsxBusy = true;
+	var bs = document.querySelectorAll('.bsx-actions button, .bsx-mini, .bsx-switch button');
+	for (var i=0;i<bs.length;i++) bs[i].disabled = true;
+	setTimeout(function(){ bsxBusy = false; for (var i=0;i<bs.length;i++) bs[i].disabled = false; }, 3000);
+	return true;
+}
+
+function bsxAct(action) {
+	if (!bsxGuard()) return;
+	if (action === 'rollback' && !confirm('确定用最新备份回滚并切回主路由？')) { bsxBusy=false; return; }
+	XHR.get(bsxUrl + '/action', { action: action }, function(x, d) { setTimeout(bsxRefresh, 1200); });
+}
+
+function bsxTool(key, op) {
+	if (!bsxGuard()) return;
+	XHR.get(bsxUrl + '/tool', { key: key, op: op }, function(x, d) { setTimeout(bsxRefresh, 1200); });
+}
+
+bsxRefresh();
+setInterval(bsxRefresh, 5000);
+</script>

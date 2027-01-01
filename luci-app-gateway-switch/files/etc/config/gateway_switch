@@ -1,0 +1,7 @@
+config general 'main'
+	option gateway '192.168.5.2'
+	option auto_enabled '1'
+	option fail_limit '2'
+	option ok_limit '2'
+	option probe_dns '1'
+	option lease '2m'

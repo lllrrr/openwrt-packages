@@ -1,0 +1,27 @@
+#!/bin/sh /etc/rc.common
+# 网关切换 · 自动守护开机自启
+# 负责注册 cron 每分钟探测条目；守护开关由 /etc/config/gateway_switch 的 auto_enabled 控制
+
+START=99
+
+CRON_LINE='* * * * * /root/gateway-auto.sh check >>/root/gateway-auto.cron.log 2>&1'
+
+start() {
+	# 确保cron条目存在（去重）
+	crontab -l 2>/dev/null | grep -q '/root/gateway-auto.sh check' || {
+		(crontab -l 2>/dev/null; echo "$CRON_LINE") | crontab -
+	}
+	/etc/init.d/cron enable >/dev/null 2>&1
+	/etc/init.d/cron restart >/dev/null 2>&1
+}
+
+stop() {
+	# 仅移除本app的cron条目，保留用户其他任务
+	crontab -l 2>/dev/null | grep -v '/root/gateway-auto.sh check' | crontab -
+	/etc/init.d/cron restart >/dev/null 2>&1
+}
+
+restart() {
+	stop
+	start
+}
