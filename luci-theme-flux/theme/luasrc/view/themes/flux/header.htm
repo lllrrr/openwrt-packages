@@ -1,0 +1,76 @@
+<%
+local sys = require "luci.sys"
+local disp = require "luci.dispatcher"
+local hostname = tostring(sys.hostname() or "OpenWrt"):gsub("<[^>]*>", "")
+local ver = ""
+local vf = io.open("/usr/share/flux/version")
+if vf then ver = vf:read("*l") or ""; vf:close() end
+if not ver:match("^[0-9A-Za-z._-]+$") then ver = "1.2.6" end
+local lang = disp.lang or "en"
+local ctx = disp.context or {}
+local rp = ctx.requestpath or {}
+local pageid = (#rp > 0) and table.concat(rp, "-") or (ctx.path or "")
+-- UCI is the single source of truth: expose /etc/config/flux before flux.js
+-- so a stale localStorage cache cannot override router-wide settings.
+local uci = require "luci.model.uci".cursor()
+local FLUX_UCI_OPTIONS = {
+	"mode", "preset", "primary_color", "secondary_color",
+	"custom_primary", "custom_secondary", "custom_saved",
+	"hostname_font", "card_style", "login_effect",
+	"kpi_cards", "kpi_cards_on", "density",
+	"fontscale", "refreshms", "loginpulse",
+	"cardsorder", "cardson"
+}
+local flux_parts = {}
+for _, k in ipairs(FLUX_UCI_OPTIONS) do
+	local v = uci:get("flux", "global", k)
+	if v and v ~= "" then
+		local safe = tostring(v):gsub("[^A-Za-z0-9._#:,-]", "")
+		if safe ~= "" then
+			flux_parts[#flux_parts + 1] = string.format('"%s":"%s"', k, safe)
+		end
+	end
+end
+local flux_uci_json = "{" .. table.concat(flux_parts, ",") .. "}"
+http:prepare_content("text/html; charset=UTF-8")
+-%>
+<!DOCTYPE html>
+<html lang="<%=lang%>" data-flux-luci="1" data-mode="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="darkreader-lock">
+<meta name="theme-color" content="#090a0f">
+<title><%=hostname%> · Flux</title>
+<link rel="stylesheet" href="/luci-static/bootstrap/cascade.css">
+<link rel="stylesheet" href="<%=media%>/flux-widgets.css?v=<%=ver%>">
+<link rel="stylesheet" href="<%=media%>/flux.css?v=<%=ver%>">
+<link rel="stylesheet" href="<%=media%>/flux-luci.css?v=<%=ver%>">
+<link rel="icon" href="<%=media%>/favicon.ico" sizes="any">
+<link id="flux-favicon" rel="icon" type="image/svg+xml" href="<%=media%>/flux-logo.svg">
+<script>window.FLUX_UCI_SETTINGS = <%=flux_uci_json%>;</script>
+<script src="<%=media%>/flux.js?v=<%=ver%>"></script>
+<script defer src="<%=media%>/flux-menu.js?v=<%=ver%>"></script>
+</head>
+<body class="lang_<%=lang%> flux-theme flux-luci" data-page="<%=pageid%>">
+<% if not blank_page then %>
+<div class="fl-shell">
+  <header class="fl-header fl-topbar" id="fl-header">
+    <a class="fl-topbar-brand" href="<%=disp.build_url('admin/dashboard')%>" title="Dashboard" aria-label="Dashboard">
+      <span class="fl-brand-logo" id="fl-brand-logo"></span>
+      <strong class="fl-brand-name"><%=hostname%></strong>
+      <span class="fl-brand-ver" id="fl-brand-ver"></span>
+    </a>
+    <div id="indicators" class="fl-indicators"></div>
+    <div class="fl-header-tools" id="fl-header-tools"></div>
+  </header>
+  <div class="fl-body" data-flux-layout="sidebar+main">
+    <aside class="fl-sidebar" id="fl-sidebar">
+      <nav class="fl-nav" id="fl-nav"></nav>
+      <div class="fl-sidebar-foot" id="fl-sidebar-foot"></div>
+    </aside>
+    <div class="fl-main">
+      <main class="fl-content main-content" id="maincontent">
+        <div class="fl-page-head"><div class="fl-crumbs" id="fl-crumbs"></div></div>
+        <div id="flux-dashboard" style="display:none"></div>
+        <div id="tabmenu" style="display:none"></div>

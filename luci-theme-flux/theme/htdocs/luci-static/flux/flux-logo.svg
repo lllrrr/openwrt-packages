@@ -1,0 +1,11 @@
+<svg class="brand-logo-svg flux-brand-logo" viewBox="0 0 24 24" width="24" height="24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="flux-crosshair-grad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0891B2" />
+      <stop offset="100%" stop-color="#4F46E5" />
+    </linearGradient>
+  </defs>
+  <path d="M3 8V3H8M16 3H21V8M21 16V21H16M8 21H3V16" stroke="url(#flux-crosshair-grad)" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" />
+  <path d="M12 3V6M12 18V21M3 12H6M18 12H21" stroke="url(#flux-crosshair-grad)" stroke-width="2" stroke-linecap="square" />
+  <path d="M9 12H15M12 9V15" stroke="#0891B2" stroke-width="2.2" stroke-linecap="square" />
+</svg>

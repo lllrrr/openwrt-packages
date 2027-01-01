@@ -1,0 +1,13 @@
+'use strict';
+import * as wol from '/usr/share/lusion/ucode/wol.uc';
+
+const methods = {
+	wake: {
+		args: { mac: '', iface: '' },
+		call: function(req) {
+			return wol.wake(req.args ?? {});
+		}
+	}
+};
+
+return { 'luci.wolultra': methods };

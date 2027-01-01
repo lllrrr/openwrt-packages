@@ -1,0 +1,53 @@
+{#
+ Lusion — footer template (Apache-2.0)
+-#}
+
+{%
+	import { readfile, stat } from 'fs';
+	let lusion_version = trim(readfile('/usr/share/lusion/version') ?? '');
+	if (!match(lusion_version, /^[0-9A-Za-z._-]{1,40}$/))
+		lusion_version = 'dev';
+
+	/* file mtimes bust static asset caches even when the version stays the same */
+	let lusion_js_v = lusion_version;
+	const js_st = stat('/www' + media + '/lusion.js');
+	if (js_st?.mtime)
+		lusion_js_v = lusion_version + '-' + js_st.mtime + (js_st.size ? '-' + js_st.size : '');
+
+	/* Packages built reproducibly share the same mtime, so include size too. */
+	let lusion_res_v = lusion_version;
+	const menu_st = stat('/www/luci-static/resources/menu-lusion.js');
+	const view_st = stat('/www/luci-static/resources/view/lusion/overview.js');
+	const menu_tag = menu_st?.mtime ? menu_st.mtime + (menu_st.size ? '-' + menu_st.size : '') : '0';
+	const view_tag = view_st?.mtime ? view_st.mtime + (view_st.size ? '-' + view_st.size : '') : '0';
+	lusion_res_v += '-m' + menu_tag + '-v' + view_tag;
+-%}
+
+		{% if (!blank_page): %}
+				</div>
+				<div class="ls-footer">
+					<span>
+						Powered by
+						<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{{ version.luciname }} ({{ version.luciversion }})</a>
+						·
+						<a href="{{ entityencode(version.disturl ?? '#', true) }}" target="_blank" rel="noreferrer">
+							{{ version.distname }} {{ version.distversion }}{% if (version.distrevision): %} ({{ version.distrevision }}){% endif %}
+						</a>
+						·
+						<a href="https://github.com/cheneylaw/luci-theme-lusion" target="_blank" rel="noreferrer">Lusion v{{ lusion_version }}</a>
+						{% if (lua_active): %}
+						· {{ _('Lua compatibility mode active') }}
+						{% endif %}
+					</span>
+				</div>
+			</main>
+		</div>
+
+		<nav class="ls-dock" id="ls-dock" aria-label="分组导航"></nav>
+
+		<script src="{{ media }}/lusion.js?v={{ lusion_js_v }}"></script>
+		<script>if (window.L && L.env) L.env.resource_version = (L.env.resource_version || '') + '-lusion{{ lusion_res_v }}';</script>
+		<script>L.require('menu-lusion')</script>
+		{% endif %}
+	</body>
+</html>

@@ -1,0 +1,122 @@
+#!/bin/sh
+# luci-theme-flux — wireless capability / radio telemetry probe.
+# Emits one compact JSON payload:
+#   {"hasWireless":bool,
+#    "radios":[{id,iface,ssid,band,proto,channel,width,txpower,noise,up,clients}],
+#    "assoc":{"<lower-mac>":{ssid,band,iface,rssi,txRate,rxRate}}}
+# Called internally by flux-api (which owns the auth gate). On wired-only
+# boxes this returns hasWireless:false fast, so the dashboard keeps the exact
+# wired-only UI — no new tabs, cards, badges or copy changes whatsoever.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+has=0
+radios='[]'
+assoc='{}'
+
+# 1) Authoritative radio list from ubus network.wireless status.
+status=$(ubus call network.wireless status 2>/dev/null)
+if printf '%s' "$status" | jq -e 'type=="object"' >/dev/null 2>&1; then
+	has=$(printf '%s' "$status" | jq -r 'keys|length' 2>/dev/null)
+fi
+# 2) Fallback: count wifi-device sections in /etc/config/wireless.
+if [ "${has:-0}" -eq 0 ] 2>/dev/null; then
+	uci_n=$(awk '/^[[:space:]]*config[[:space:]]+wifi-device/{c++} END{print c+0}' /etc/config/wireless 2>/dev/null)
+	has=${uci_n:-0}
+fi
+case "$has" in ''|*[!0-9]*) has=0 ;; esac
+
+if [ "$has" -gt 0 ]; then
+	# radio id / ifname / configured ssid / up -> TSV
+	rows=$(printf '%s' "$status" | jq -r '
+		to_entries[] |
+		(.key) as $id |
+		(.value.up // false) as $up |
+		((.value.interfaces // [])[0] // {}) as $if0 |
+		[$id, ($if0.ifname // ""), ($if0.config.ssid // ""), (if $up then 1 else 0 end)] | @tsv
+	' 2>/dev/null)
+	[ -z "$rows" ] && rows='radio0		1'
+	rowf="/tmp/flux-wl-rows.$$"
+	printf '%s\n' "$rows" > "$rowf"
+	while IFS="$(printf '\t')" read -r id ifname ssid up; do
+		[ -n "$id" ] || continue
+		if [ -z "$ifname" ]; then
+			idx=${id#radio}; case "$idx" in ''|*[!0-9]*) idx=0 ;; esac
+			ifname="wlan$idx"
+		fi
+		[ -n "$up" ] || up=0
+		info=$(iwinfo "$ifname" info 2>/dev/null)
+		essid=$(printf '%s\n' "$info" | sed -n 's/.*ESSID: *"\([^"]*\)".*/\1/p' | head -1)
+		[ -n "$ssid" ] || ssid="$essid"
+		chan=$(printf '%s\n' "$info" | sed -n 's/.*Channel: *\([0-9][0-9]*\).*/\1/p' | head -1)
+		ghz=$(printf '%s\n' "$info" | sed -n 's/.*Channel: *[0-9][0-9]* *(\([0-9.]*\) *GHz).*/\1/p' | head -1)
+		txp=$(printf '%s\n' "$info" | sed -n 's/.*Tx-Power: *\([0-9-][0-9]*\).*/\1/p' | head -1)
+		noise=$(printf '%s\n' "$info" | sed -n 's/.*Noise: *\([0-9-][0-9]*\).*/\1/p' | head -1)
+		hwmode=$(printf '%s\n' "$info" | sed -n 's/.*HW Mode(s): *\([^ ]*\).*/\1/p' | head -1)
+		width=$(iw dev "$ifname" info 2>/dev/null | sed -n 's/.*width: *\([0-9][0-9]*\) *MHz.*/\1MHz/p' | head -1)
+		[ -z "$width" ] && width=''
+		band=''
+		case "$ghz" in
+			6.*) band='6GHz' ;;
+			5.*) band='5GHz' ;;
+			2.*) band='2.4GHz' ;;
+		esac
+		if [ -z "$band" ]; then
+			case "$chan" in
+				''|*[!0-9]*) band='' ;;
+				*) if [ "$chan" -ge 197 ]; then band='6GHz'; elif [ "$chan" -ge 36 ]; then band='5GHz'; else band='2.4GHz'; fi ;;
+			esac
+		fi
+		proto=''
+		case "$hwmode" in
+			*ax*) proto='802.11ax' ;;
+			*ac*) proto='802.11ac' ;;
+			*n*)  proto='802.11n' ;;
+			*g*)  proto='802.11g' ;;
+		esac
+		[ -z "$chan" ] && chan=''
+		[ -z "$txp" ] && txp=''
+		[ -z "$noise" ] && noise=''
+
+		# Association table for this radio.
+		alist=/tmp/flux-wl-assoc.$$
+		iwinfo "$ifname" assoclist 2>/dev/null | awk '
+			$1 ~ /^([0-9A-Fa-f][0-9A-Fa-f]:){5}[0-9A-Fa-f][0-9A-Fa-f]$/ {
+				mac=tolower($1); sig=0; rx=0; tx=0
+				for(i=2;i<=NF;i++){
+					if($i=="signal:" && (i+1)<=NF) sig=($(i+1))+0
+					if($i=="rx:" && (i+1)<=NF) rx=($(i+1))+0
+					if($i=="tx:" && (i+1)<=NF) tx=($(i+1))+0
+				}
+				printf "%s\t%d\t%d\t%d\n", mac, sig, int(rx/1000), int(tx/1000)
+			}' > "$alist"
+		clients=$(wc -l < "$alist" 2>/dev/null)
+		case "$clients" in ''|*[!0-9]*) clients=0 ;; esac
+		aobj='{}'
+		if [ -s "$alist" ]; then
+			while IFS="$(printf '\t')" read -r mac rssi txrate rxrate; do
+				[ -n "$mac" ] || continue
+				[ -n "$rssi" ] || rssi=0; [ -n "$txrate" ] || txrate=0; [ -n "$rxrate" ] || rxrate=0
+				aobj=$(jq -n --arg mac "$mac" --arg ssid "$ssid" --arg band "$band" --arg iface "$ifname" \
+					--argjson rssi "$rssi" --argjson txRate "$txrate" --argjson rxRate "$rxrate" \
+					'{($mac):{ssid:$ssid,band:$band,iface:$iface,rssi:$rssi,txRate:$txRate,rxRate:$rxRate}}' 2>/dev/null)
+				[ -z "$aobj" ] && aobj='{}'
+				assoc=$(printf '%s' "$assoc" | jq -c --argjson a "$aobj" '. + $a' 2>/dev/null)
+				[ -z "$assoc" ] && assoc='{}'
+			done < "$alist"
+		fi
+		rm -f "$alist" 2>/dev/null
+
+		robj=$(jq -n --arg id "$id" --arg iface "$ifname" --arg ssid "$ssid" \
+			--arg band "$band" --arg proto "$proto" --arg channel "$chan" --arg width "$width" \
+			--arg txpower "$txp" --arg noise "$noise" --argjson up "$up" --argjson clients "$clients" \
+			'{id:$id,iface:$iface,ssid:$ssid,band:$band,proto:$proto,channel:$channel,width:$width,txpower:$txpower,noise:$noise,up:($up==1),clients:$clients}' 2>/dev/null)
+		[ -z "$robj" ] && robj='{}'
+		radios=$(printf '%s' "$radios" | jq -c --argjson o "$robj" '. + [$o]' 2>/dev/null)
+		[ -z "$radios" ] && radios='[]'
+	done < "$rowf"
+	rm -f "$rowf" 2>/dev/null
+fi
+
+jq -n -c --argjson has "$has" --argjson radios "$radios" --argjson assoc "$assoc" \
+	'{hasWireless:($has>0),radios:$radios,assoc:$assoc}' 2>/dev/null || \
+	printf '{"hasWireless":false,"radios":[],"assoc":{}}'

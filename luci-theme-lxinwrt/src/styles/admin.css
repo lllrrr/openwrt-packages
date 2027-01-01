@@ -1,0 +1,7 @@
+@import "./admin/primitives.css";
+@import "./admin/shell.css";
+@import "./admin/luci.css";
+@import "./admin/dashboard.css";
+@import "./admin/nftables.css";
+@import "./admin/syslog.css";
+@import "./admin/responsive.css";

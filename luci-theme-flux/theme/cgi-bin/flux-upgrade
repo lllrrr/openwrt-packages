@@ -1,0 +1,194 @@
+#!/bin/sh
+# ============================================================
+# luci-theme-flux — authenticated one-click theme upgrade bridge
+# ------------------------------------------------------------
+# GET  -> {"ok":true,"manager":"opkg|apk","version":"1.2.6"}
+# POST {"url":"https://github.com/waynesg/luci-theme-flux/releases/download/...",
+#       "mirror":"https://ghproxy.net/"}
+#      -> {"ok":true,"manager":"...","log":"..."} or {"ok":false,"error":"..."}
+#
+# Security contract:
+#   * POST requires a valid LuCI sysauth session belonging to root.
+#   * The canonical URL is strictly allow-listed to this repository's
+#     /releases/download/<tag>/<file>.(ipk|apk) namespace — no arbitrary
+#     hosts, no shell metacharacters, no path traversal, no query strings.
+#   * An optional accelerator prefix is host-only HTTPS (no path/query/auth),
+#     and can only prepend the allow-listed canonical URL; the downloaded
+#     filename must still be luci-theme-flux*.ipk|apk.
+#   * The local temporary path is always /tmp/luci-theme-flux-* and is
+#     removed on every exit path; LuCI caches are cleared after install.
+# ============================================================
+
+printf 'Content-Type: application/json; charset=utf-8\n\n'
+
+json_str() {
+	if command -v jq >/dev/null 2>&1; then
+		printf '%s' "$1" | jq -Rs . 2>/dev/null || printf '""'
+	else
+		printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	fi
+}
+fail() {
+	printf '{"ok":false,"error":%s,"log":""}\n' "$(json_str "$1")"
+	exit 0
+}
+fail_log() {
+	printf '{"ok":false,"error":%s,"log":%s}\n' "$(json_str "$1")" "$(json_str "$2")"
+	exit 0
+}
+done_ok() {
+	printf '{"ok":true,"manager":%s,"log":%s}\n' "$(json_str "$MGR")" "$(json_str "$1")"
+	exit 0
+}
+
+TMP=''
+ERR=''
+cleanup() {
+	[ -n "$TMP" ] && rm -f "$TMP" 2>/dev/null
+	[ -n "$ERR" ] && rm -f "$ERR" 2>/dev/null
+}
+trap cleanup EXIT HUP INT TERM
+
+command -v jq >/dev/null 2>&1 || fail 'jq unavailable'
+MGR=''
+if command -v apk >/dev/null 2>&1; then
+	MGR=apk
+elif command -v opkg >/dev/null 2>&1; then
+	MGR=opkg
+fi
+
+CURVER=$(cat /usr/share/flux/version 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+[ -n "$CURVER" ] || CURVER=''
+
+if [ "${REQUEST_METHOD:-GET}" = "GET" ]; then
+	printf '{"ok":true,"manager":%s,"version":%s}\n' "$(json_str "$MGR")" "$(json_str "$CURVER")"
+	exit 0
+fi
+
+[ "$REQUEST_METHOD" = "POST" ] || fail 'post required'
+
+# --- LuCI session gate: only an authenticated root/admin may trigger a write.
+SID=''
+for __fc in $HTTP_COOKIE; do
+	case "$__fc" in
+		sysauth_http=*|sysauth_https=*) SID=${__fc#*=} ;;
+	esac
+done
+case "$SID" in
+	''|*[!A-Za-z0-9_-]*) fail 'unauthorized' ;;
+esac
+SESS=$(ubus call session get "{\"ubus_rpc_session\":\"$SID\"}" 2>/dev/null)
+printf '%s' "$SESS" | jq -e 'select(((.values.username // .username // "") == "root") and ((.values.token // .token // "") != ""))' >/dev/null 2>&1 || fail 'root privileges required'
+
+[ -n "$MGR" ] || fail 'no supported package manager (apk/opkg)'
+
+LEN=${CONTENT_LENGTH:-0}
+case "$LEN" in ''|*[!0-9]*) fail 'invalid content length' ;; esac
+[ "$LEN" -gt 0 ] 2>/dev/null || fail 'empty body'
+[ "$LEN" -le 8192 ] 2>/dev/null || fail 'request too large'
+BODY=$(dd bs=1 count="$LEN" 2>/dev/null)
+printf '%s' "$BODY" | jq -e . >/dev/null 2>&1 || fail 'invalid json'
+
+URL=$(printf '%s' "$BODY" | jq -r '.url // empty' 2>/dev/null)
+[ -n "$URL" ] || fail 'missing download url'
+case "$URL" in
+	*'..'*|*'?'*|*'#'*|*' '*|*';'*|*'$'*|*'`'*|*'&'*|*'|'*|*'<'*|*'>'*|*'"'*|*"'") fail 'invalid download url' ;;
+esac
+case "${URL#https://}" in
+	*'//'*) fail 'invalid download url' ;;
+esac
+ALLOWED='^https://github\.com/waynesg/luci-theme-flux/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.(ipk|apk)$'
+printf '%s' "$URL" | grep -Eq "$ALLOWED" || fail 'download url outside allowed releases namespace'
+
+PKG_FILE=${URL##*/}
+case "$PKG_FILE" in
+	luci-theme-flux*.ipk|luci-theme-flux*.apk) ;;
+	*) fail 'invalid package filename' ;;
+esac
+EXT=${PKG_FILE##*.}
+if [ "$MGR" = apk ]; then
+	[ "$EXT" = apk ] || fail 'this device requires an .apk package'
+else
+	[ "$EXT" = ipk ] || fail 'this device requires an .ipk package'
+fi
+
+# --- optional accelerator prefix: https://host[:port]/ only (no path/auth/query).
+MIRROR=$(printf '%s' "$BODY" | jq -r '.mirror // empty' 2>/dev/null | tr -d '\r\n')
+MIRROR_OK=''
+if [ -n "$MIRROR" ]; then
+	[ ${#MIRROR} -le 128 ] || fail 'mirror prefix too long'
+	printf '%s' "$MIRROR" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{2,5})?/?$' || fail 'invalid mirror prefix (expected https://host/)'
+	case "$MIRROR" in
+		*'..'*|*'github.com'*|*'githubusercontent.com'*) fail 'invalid mirror prefix' ;;
+	esac
+	MIRROR_OK=${MIRROR%/}
+fi
+
+# --- ordered sources: official release first, then accelerator fallbacks.
+# Each candidate has a hard 15s connect/read timeout.
+MIRRORS=''
+[ -n "$MIRROR_OK" ] && MIRRORS="$MIRROR_OK"
+MIRRORS="$MIRRORS https://ghproxy.net https://ghfast.top https://gh-proxy.com"
+
+TMP="/tmp/$PKG_FILE"
+ERR="/tmp/$PKG_FILE.err"
+
+download_once() {
+	_cand=$1
+	_out=$2
+	_err=$3
+	rm -f "$_out" "$_err"
+	if command -v wget >/dev/null 2>&1; then
+		wget -T 15 -t 1 -q -O "$_out" "$_cand" 2>"$_err"
+	elif command -v curl >/dev/null 2>&1; then
+		curl -fsSL --connect-timeout 15 --max-time 15 -o "$_out" "$_cand" 2>"$_err"
+	else
+		printf 'no downloader available (wget/curl)' >"$_err"
+		return 1
+	fi
+}
+
+CANDIDATES="$URL"
+for __m in $MIRRORS; do
+	CANDIDATES="$CANDIDATES ${__m%/}/$URL"
+done
+
+OK=0
+SRC=''
+SZ=0
+TRIED=''
+for __cand in $CANDIDATES; do
+	if download_once "$__cand" "$TMP" "$ERR"; then
+		SZ=$(wc -c < "$TMP" 2>/dev/null | tr -d ' ')
+		case "$SZ" in ''|*[!0-9]*) SZ=0 ;; esac
+		if [ "$SZ" -ge 1024 ]; then
+			OK=1
+			SRC=$__cand
+			break
+		fi
+		DLERR='empty or invalid package (<1024 bytes)'
+	else
+		DLERR=$(head -c 160 "$ERR" 2>/dev/null | tr '\r\n' '  ')
+	fi
+	TRIED="$TRIED
+$__cand -> $(printf '%s' "$DLERR" | cut -c1-120)"
+	rm -f "$TMP" "$ERR"
+done
+
+[ "$OK" -eq 1 ] || fail_log 'download failed from all sources' "$TRIED"
+rm -f "$ERR"
+
+if [ "$MGR" = apk ]; then
+	LOG=$(apk add --allow-untrusted "$TMP" 2>&1)
+	RC=$?
+else
+	LOG=$(opkg install --force-reinstall "$TMP" 2>&1)
+	RC=$?
+fi
+rm -f "$TMP"
+LOG=$(printf 'source: %s (%s bytes)\n%s' "$SRC" "$SZ" "$LOG" | tail -c 3000)
+[ "$RC" -eq 0 ] || { printf '{"ok":false,"error":"package install failed","log":%s}\n' "$(json_str "$LOG")"; exit 0; }
+
+rm -f /tmp/luci-indexcache* 2>/dev/null
+rm -rf /tmp/luci-modulecache/ 2>/dev/null
+done_ok "$LOG"

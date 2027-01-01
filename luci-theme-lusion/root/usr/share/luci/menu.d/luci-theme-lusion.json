@@ -1,0 +1,14 @@
+{
+	"admin/lusion/overview": {
+		"title": "主页",
+		"order": 1,
+		"hidden": true,
+		"action": {
+			"type": "view",
+			"path": "lusion/overview"
+		},
+		"depends": {
+			"acl": [ "luci-theme-lusion" ]
+		}
+	}
+}

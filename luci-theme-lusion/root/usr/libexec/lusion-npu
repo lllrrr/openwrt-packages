@@ -1,0 +1,68 @@
+#!/bin/sh
+# Lusion NPU clock frequency probe (MHz).
+# Priority:
+#   1) ZTE luci-app-zte-oc live status: .../10e10000.clock-controller/oc_status (ppu_khz)
+#   2) ZTE legacy clock-controller npu_freq_mhz attribute
+#   3) ZTE CCF PLL1376 clock (PPU = pll_1376m / 2), readable from debugfs clk_rate/clk_summary
+#   4) Airoha CCF NPU clock ("npu", registered by clk-en7523 for AN7581 / AN7583)
+
+OC=/sys/bus/platform/devices/10e10000.clock-controller/oc_status
+if [ -r "$OC" ]; then
+	khz=$(tr ' ' '\n' < "$OC" 2>/dev/null | sed -n 's/^ppu_khz=//p' | head -n 1)
+	case "$khz" in
+		''|*[!0-9]*) ;;
+		*)
+			if [ "$khz" -gt 0 ]; then
+				echo $((khz / 1000))
+				exit 0
+			fi
+			;;
+	esac
+fi
+
+FREQ=/sys/bus/platform/devices/10e10000.clock-controller/npu_freq_mhz
+if [ -r "$FREQ" ]; then
+	mhz=$(cat "$FREQ" 2>/dev/null)
+	case "$mhz" in
+		''|*[!0-9]*) ;;
+		*)
+			if [ "$mhz" -gt 0 ]; then
+				echo "$mhz"
+				exit 0
+			fi
+			;;
+	esac
+fi
+
+for f in /sys/kernel/debug/clk/pll_1376m_clk/clk_rate /sys/kernel/debug/clk/clk_summary; do
+	[ -r "$f" ] || continue
+	if [ "${f##*/}" = "clk_rate" ]; then
+		rate=$(cat "$f" 2>/dev/null)
+	else
+		rate=$(awk '$1=="pll_1376m_clk" { print $5; exit }' "$f" 2>/dev/null)
+	fi
+	case "$rate" in
+		''|*[!0-9]*) continue ;;
+	esac
+	[ "$rate" -gt 0 ] || continue
+	echo $((rate / 2000000))
+	exit 0
+done
+
+# Airoha AN7581 / AN7583: the clock driver registers the NPU clock as "npu".
+for f in /sys/kernel/debug/clk/npu/clk_rate /sys/kernel/debug/clk/clk_summary; do
+	[ -r "$f" ] || continue
+	if [ "${f##*/}" = "clk_rate" ]; then
+		rate=$(cat "$f" 2>/dev/null)
+	else
+		rate=$(awk '$1=="npu" { print $5; exit }' "$f" 2>/dev/null)
+	fi
+	case "$rate" in
+		''|*[!0-9]*) continue ;;
+	esac
+	[ "$rate" -gt 0 ] || continue
+	echo $((rate / 1000000))
+	exit 0
+done
+
+exit 0

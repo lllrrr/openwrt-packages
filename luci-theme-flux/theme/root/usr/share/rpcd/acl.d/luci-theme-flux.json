@@ -1,0 +1,55 @@
+{
+	"luci-theme-flux": {
+		"description": "Flux theme: read-only telemetry (interfaces, network devices, system, luci-rpc) and the theme settings bridge",
+		"read": {
+			"ubus": {
+				"session": [ "get" ],
+				"system": [ "board", "info" ],
+				"network.interface": [ "dump", "status" ],
+				"network.interface.wan": [ "status" ],
+				"network.interface.wan_6": [ "status" ],
+				"network.interface.lan": [ "status" ],
+				"network.device": [ "status" ],
+				"network.wireless": [ "status" ],
+				"iwinfo": [ "info", "assoclist" ],
+				"luci-rpc": [ "getDHCPLeases", "getNetworkDevices", "getHostHints", "getNetworkInterfaces" ],
+				"file": [ "list", "read" ],
+				"uci": [ "get" ]
+			},
+			"file": {
+				"/proc/stat": [ "read" ],
+				"/proc/meminfo": [ "read" ],
+				"/proc/uptime": [ "read" ],
+				"/proc/loadavg": [ "read" ],
+				"/proc/net/dev": [ "read" ],
+				"/proc/net/arp": [ "read" ],
+				"/proc/net/route": [ "read" ],
+				"/proc/net/tcp": [ "read" ],
+				"/proc/net/udp": [ "read" ],
+				"/proc/net/nf_conntrack": [ "read" ],
+				"/proc/net/nf_conntrack_acct": [ "read" ],
+				"/proc/sys/net/netfilter/nf_conntrack_count": [ "read" ],
+				"/proc/sys/net/netfilter/nf_conntrack_max": [ "read" ],
+				"/sys/class/thermal": [ "list" ],
+				"/sys/class/thermal/thermal_zone*/temp": [ "read" ],
+				"/sys/class/thermal/thermal_zone*/type": [ "read" ],
+				"/sys/devices/*/thermal_zone*/temp": [ "read" ],
+				"/sys/devices/*/thermal_zone*/type": [ "read" ],
+				"/sys/class/hwmon": [ "list" ],
+				"/sys/class/hwmon/hwmon*": [ "list" ],
+				"/sys/class/hwmon/hwmon*/name": [ "read" ],
+				"/sys/class/hwmon/hwmon*/temp*_input": [ "read" ],
+				"/sys/class/net": [ "list" ],
+				"/sys/class/net/*/speed": [ "read" ],
+				"/sys/class/net/*/operstate": [ "read" ]
+			},
+			"uci": [ "luci", "network", "firewall", "dhcp", "flux" ]
+		},
+		"write": {
+			"ubus": {
+				"uci": [ "set", "commit" ]
+			},
+			"uci": [ "flux", "dhcp", "network" ]
+		}
+	}
+}

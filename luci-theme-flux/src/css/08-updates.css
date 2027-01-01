@@ -1,0 +1,128 @@
+/* ---------- minimal update check & one-click upgrade --------------------
+   The footer brand slot stays quiet until SemVer sees a newer release; then
+   a tiny dot + "有新版本 vX.Y.Z" appears beside the version.  The modal uses
+   the same hairline + surface tokens as the rest of Flux in both modes. */
+.fl-footer-update {
+  display: none; align-items: center; gap: 5px;
+  margin: 0; padding: 0; line-height: 1; vertical-align: middle;
+  font-size: 10.5px; font-weight: 500; color: var(--text-secondary);
+  white-space: nowrap;
+}
+.fl-footer-update.is-visible { display: inline-flex; }
+.fl-footer-update-dot {
+  display: block; flex: none; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--accent);
+}
+.fl-footer-brand:hover .fl-footer-update.is-visible { color: var(--accent); }
+
+.fl-upd-wrap[hidden],
+.fl-upd-dialog [hidden] { display: none !important; }
+.fl-upd-wrap {
+  position: fixed; inset: 0; z-index: 950;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: rgba(8, 12, 22, .42);
+}
+.fl-upd-dialog {
+  display: flex; flex-direction: column;
+  width: min(520px, 94vw); max-height: 82vh; overflow: hidden;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--grid-line-strong); border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+}
+.fl-upd-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 15px 18px 12px; border-bottom: 1px solid var(--grid-line);
+}
+.fl-upd-title { font-size: 14px; font-weight: 700; line-height: 1.3; }
+.fl-upd-close {
+  flex: none; border: 0; background: none; padding: 0 2px;
+  font-size: 18px; line-height: 1; color: var(--faint); cursor: pointer;
+  transition: color .15s;
+}
+.fl-upd-close:hover { color: var(--ink); }
+.fl-upd-body {
+  flex: 1 1 auto; min-height: 0; overflow: auto;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 18px;
+}
+.fl-upd-ver {
+  font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--ink);
+}
+.fl-upd-notes {
+  max-height: 180px; overflow: auto;
+  padding: 10px 12px; border: 1px solid var(--grid-line); border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 11.5px; line-height: 1.6; color: var(--text-secondary);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.fl-upd-msg {
+  font-size: 11.5px; line-height: 1.55; color: var(--text-secondary);
+}
+.fl-upd-manual {
+  display: flex; flex-direction: column; gap: 6px;
+  font-size: 11px; line-height: 1.5; color: var(--faint);
+}
+.fl-upd-manual-link {
+  color: var(--accent); text-decoration: underline; overflow-wrap: anywhere;
+}
+/* Optional accelerator prefix: one compact hairline row, only shown when an
+   upgrade package is available.  Blank = automatic mirror fallback. */
+.fl-upd-mirror-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border: 1px dashed var(--grid-line-strong); border-radius: 8px;
+  background: var(--surface-2);
+}
+.fl-upd-mirror-label {
+  flex: none; font-size: 11px; line-height: 1.4;
+  color: var(--text-secondary); white-space: nowrap;
+}
+.fl-upd-mirror {
+  flex: 1 1 auto; min-width: 0; height: 26px; padding: 3px 8px;
+  font-family: var(--font-mono); font-size: 10.5px; line-height: 1.4;
+  color: var(--ink); background: var(--surface);
+  border: 1px solid var(--grid-line-strong); border-radius: 6px;
+  outline: none; box-shadow: none;
+  transition: border-color .15s;
+}
+.fl-upd-mirror:focus { border-color: var(--accent); }
+.fl-upd-mirror::placeholder { color: var(--faint); }
+.fl-upd-cmd,
+.fl-upd-log {
+  display: block; margin: 0; padding: 8px 10px;
+  border: 1px solid var(--grid-line); border-radius: 6px;
+  background: var(--surface-2); font-family: var(--font-mono);
+  font-size: 10.5px; line-height: 1.5; color: var(--ink);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.fl-upd-log { max-height: 120px; overflow: auto; color: var(--text-secondary); }
+.fl-upd-foot {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 18px 16px; border-top: 1px solid var(--grid-line);
+}
+.fl-upd-link {
+  min-width: 0; font-size: 11px; color: var(--accent);
+  text-decoration: none; white-space: nowrap;
+}
+.fl-upd-link:hover { text-decoration: underline; }
+.fl-upd-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.fl-upd-btn {
+  padding: 6px 12px; border-radius: 7px; cursor: pointer;
+  font-size: 11.5px; font-weight: 600; line-height: 1.4;
+  border: 1px solid var(--grid-line-strong);
+  background: transparent; color: var(--text-secondary);
+  transition: color .15s, border-color .15s, background .15s, opacity .15s;
+}
+.fl-upd-btn:hover { color: var(--ink); border-color: var(--text-muted); }
+.fl-upd-btn-primary {
+  border-color: var(--accent); background: var(--accent); color: #ffffff;
+}
+html[data-mode="dark"] .fl-upd-btn-primary { color: #08101c; }
+.fl-upd-btn-primary:hover { opacity: .88; color: #ffffff; }
+html[data-mode="dark"] .fl-upd-btn-primary:hover { color: #08101c; }
+.fl-upd-btn:disabled { opacity: .6; cursor: wait; }
+
+@media (max-width: 520px) {
+  .fl-upd-foot { flex-wrap: wrap; }
+  .fl-upd-actions { margin-left: auto; }
+  .fl-footer-update.is-visible { font-size: 10px; }
+}

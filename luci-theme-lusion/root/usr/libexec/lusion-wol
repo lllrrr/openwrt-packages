@@ -1,0 +1,13 @@
+#!/usr/bin/ucode
+'use strict';
+import * as wol from '/usr/share/lusion/ucode/wol.uc';
+import { respond } from '/usr/share/lusion/ucode/util.uc';
+
+let mode = ARGV[0] ?? 'wake';
+if (mode == 'wake') {
+	let mac = ARGV[1] ?? '';
+	let iface = ARGV[2] ?? '';
+	respond(wol.wake({ mac: mac, iface: iface }));
+} else {
+	respond({ ok: false, error: 'Usage: lusion-wol wake <MAC> [iface]' });
+}

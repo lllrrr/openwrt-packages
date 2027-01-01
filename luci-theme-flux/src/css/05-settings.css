@@ -1,0 +1,796 @@
+/* ============================================================
+   luci-theme-flux — Theme Settings drawer + global type scale (v3.8)
+
+   Two independent concerns live here:
+   1) A 420px right-hand slide-out Drawer (.fl-set-*), opened from the
+      top-bar palette button and the low-key sidebar footer entry.  It is
+      deliberately scoped under its own namespace so it never collides
+      with the pre-existing client-detail drawer (.fl-drawer-*).
+   2) The three-tier font-scale rules driven by --font-scale on <html>.
+      Tier 1 scales 1:1, tier 2 uses a damped formula for menus / tabs,
+      tier 3 pins badges / MAC subtitles / chart axes to fixed 10~11px.
+
+   The drawer's own chrome is EXCLUDED from scaling: it is a tool, not
+   content, so its labels stay a stable 11~13px at every scale step.
+   ============================================================ */
+
+/* ==========================================================
+   1. DRAWER
+   ========================================================== */
+.fl-set-wrap {
+  position: fixed; inset: 0; z-index: 1200; pointer-events: none;
+}
+.fl-set-backdrop {
+  position: absolute; inset: 0;
+  background: rgba(8, 12, 22, .42);
+  opacity: 0; transition: opacity .26s ease;
+  pointer-events: auto;
+  -webkit-backdrop-filter: blur(1.5px); backdrop-filter: blur(1.5px);
+}
+.fl-set-wrap.is-open .fl-set-backdrop { opacity: 1; }
+
+.fl-set-drawer {
+  position: absolute; top: 0; right: 0; bottom: 0;
+  width: 420px; max-width: 96vw;
+  background: var(--surface);
+  border-left: 1px solid var(--grid-line-strong);
+  display: flex; flex-direction: column;
+  transform: translateX(100%);
+  transition: transform .3s cubic-bezier(.22, .7, .3, 1);
+  pointer-events: auto;
+  box-shadow: -20px 0 60px rgba(0, 0, 0, .16);
+  /* Pin the drawer's own type — never inherit the scaled body font. */
+  font-size: 13px !important;
+  color: var(--ink);
+}
+.fl-set-wrap.is-open .fl-set-drawer { transform: translateX(0); }
+
+/* ---- head -------------------------------------------------------------- */
+.fl-set-head {
+  height: 58px; flex: none;
+  display: flex; align-items: center; gap: 11px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--grid-line);
+}
+.fl-set-head-ico {
+  width: 30px; height: 30px; flex: none; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--theme-primary); background: var(--primary-soft);
+  border: 1px solid color-mix(in srgb, var(--theme-primary) 30%, transparent);
+}
+.fl-set-head-ico svg { width: 17px; height: 17px; }
+.fl-set-head-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.fl-set-head-txt strong { font-size: 14px !important; font-weight: 650; letter-spacing: -.01em; }
+.fl-set-head-txt small {
+  font-size: 10px !important; font-family: var(--font-mono);
+  color: var(--faint); letter-spacing: .08em;
+}
+/* Right-aligned header tools: reset then close, on one steady line. */
+.fl-set-head-acts {
+  display: flex; align-items: center; gap: 8px;
+  flex: none !important; margin-left: auto;
+}
+.fl-set-close, .fl-set-reset {
+  /* LuCI's global button padding (6px 15px) would otherwise collapse this
+     30px control's content box to zero and flatten the SVG to 0 width. */
+  width: 30px !important; min-width: 30px !important;
+  height: 30px !important; padding: 0 !important; flex: none !important;
+  border: 1px solid var(--grid-line) !important; border-radius: 8px;
+  background: transparent; color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background .14s, color .14s, border-color .14s;
+}
+.fl-set-close svg, .fl-set-reset svg {
+  width: 15px !important; height: 15px !important; flex: none !important;
+}
+.fl-set-close:hover { background: var(--hover); color: var(--ink); }
+.fl-set-reset:hover, .fl-set-reset:focus-visible {
+  color: var(--warn) !important;
+  border-color: var(--warn) !important;
+  background: color-mix(in srgb, var(--warn) 9%, transparent);
+  outline: none;
+}
+
+/* ---- scroll body ------------------------------------------------------- */
+.fl-set-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.fl-set-scroll::-webkit-scrollbar { width: 6px; }
+.fl-set-scroll::-webkit-scrollbar-thumb { background: var(--grid-line-strong); border-radius: 999px; }
+
+.fl-set-sec {
+  padding: 18px 20px 20px;
+  border-bottom: 1px solid var(--grid-line);   /* 1px 细线分割 */
+}
+.fl-set-sec:last-child { border-bottom: 0; }
+.fl-set-sec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+.fl-set-sec-no {
+  font-family: var(--font-mono); font-size: 11.5px !important; font-weight: 700;
+  color: var(--theme-primary); line-height: 1.25;
+  border: 1px solid color-mix(in srgb, var(--theme-primary) 35%, transparent);
+  background: var(--primary-soft);
+  border-radius: 6px; padding: 3px 6px; letter-spacing: .04em; flex: none;
+}
+/* Section titles must clearly outrank their 13px field subtitles.
+   Chinese (15.5px / 700) keeps the decorative uppercase English caption,
+   while English hides that duplicate caption so its longer translated
+   title stays on ONE line in the 420px drawer with any display face. */
+.fl-set-sec-head strong {
+  font-size: 15px !important; font-weight: 700; letter-spacing: -.015em;
+  white-space: nowrap; min-width: 0;
+}
+html[lang^="zh"] .fl-set-sec-head strong,
+:lang(zh) .fl-set-sec-head strong {
+  font-size: 15.5px !important;
+}
+.fl-set-sec-head small {
+  margin-left: auto; flex: none; font-family: var(--font-mono);
+  font-size: 8.5px !important; color: var(--faint); letter-spacing: .02em;
+  white-space: nowrap;
+}
+html:not([lang^="zh"]) .fl-set-sec-head small,
+:lang(en) .fl-set-sec-head small { display: none; }
+
+/* a labelled setting row, closed by a single hairline */
+.fl-set-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.fl-set-row:last-child { border-bottom: 0; }
+.fl-set-row-label { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.fl-set-row-label strong { font-size: 13px !important; font-weight: 600; }
+.fl-set-row-label small { font-size: 10.5px !important; color: var(--faint); line-height: 1.4; }
+.fl-set-row-ctl { flex: none; display: flex; align-items: center; gap: 8px; }
+
+/* full-width stacked field (used by palettes / colors / cards / preview) */
+.fl-set-field { padding: 4px 0 14px; border-bottom: 1px solid var(--border-hairline); }
+.fl-set-field:last-child { border-bottom: 0; padding-bottom: 2px; }
+.fl-set-field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 6px 0 9px; }
+.fl-set-field-head strong { font-size: 13px !important; font-weight: 600; }
+.fl-set-field-head small { font-size: 10px !important; color: var(--faint); font-family: var(--font-mono); }
+/* v3.9.176 — "Overview card style" (and other long English field names) must
+   stay on ONE line instead of wrapping above the segmented control.  The
+   optional mono hint is allowed to shrink/truncate so the title wins width. */
+.fl-set-field-head strong { white-space: nowrap; flex-shrink: 0; }
+.fl-set-field-head small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* ---- segmented control: single hairline frame, borderless items ------- */
+.fl-set-seg {
+  display: inline-flex; align-items: center; gap: 0;
+  background: #f8fafc; border: 1px solid #e2e8f0;
+  padding: 2px; border-radius: 8px;
+}
+html[data-mode="dark"] .fl-set-seg {
+  background: var(--bg-elevated); border-color: var(--kpi-line);
+}
+.fl-set-seg.is-block { display: flex; width: 100%; }
+.fl-set-seg.is-block > button { flex: 1 1 0; min-width: 0; }
+/* ---- login effects: 2x2 grid of independent cards (font-picker style) ----
+   No outer frame: each option is its own raised card so unselected items
+   never fuse into one strip. Metrics mirror the hostname-font cards. */
+.fl-set-fx-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px; width: 100%;
+}
+.fl-set-fx-grid > button {
+  display: flex; align-items: center; justify-content: center;
+  min-width: 0; min-height: 0 !important; padding: 8px 14px !important;
+  box-sizing: border-box; text-align: center; cursor: pointer;
+  border-radius: 8px !important;
+  border: 1px solid var(--border-subtle) !important;
+  box-shadow: none !important;
+  background: var(--bg-elevated) !important;
+  color: var(--ink) !important;
+  font-size: 13px !important; font-weight: 550; line-height: 1.4;
+  transition: all .15s ease;
+}
+html[data-mode="dark"] .fl-set-fx-grid > button {
+  background: var(--bg-elevated) !important;
+  border-color: var(--border-subtle) !important;
+  color: #e2e8f0 !important;
+}
+.fl-set-fx-grid > button:hover {
+  border-color: var(--theme-primary) !important;
+}
+.fl-set-fx-grid > button.is-active {
+  background: var(--accent-primary) !important;
+  border-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+/* The dark surface rule above outranks .is-active on specificity, so mirror
+   the active treatment here or the selected card looks unselected at night. */
+html[data-mode="dark"] .fl-set-fx-grid > button.is-active {
+  background: var(--accent-primary) !important;
+  border-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+.fl-set-seg > button {
+  border: none !important; box-shadow: none !important; background: transparent;
+  color: #64748b; height: 26px; min-height: 26px; padding: 0 10px; border-radius: 6px;
+  font-size: 11.5px !important; font-weight: 550; white-space: nowrap;
+  transition: background .14s, color .14s;
+}
+html[data-mode="dark"] .fl-set-seg > button { color: #94a3b8; }
+.fl-set-seg > button:hover { color: var(--ink); }
+.fl-set-seg > button.is-active {
+  background: var(--theme-primary) !important;
+  color: var(--accent-fg) !important;
+  text-shadow: var(--accent-shadow);
+  border: none !important; box-shadow: none !important;
+  font-weight: 600;
+}
+
+/* ---- 01 · preset capsules: 4x2 equal grid, text-free ------------------- */
+.fl-set-palettes {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+}
+/* The palette row owns its spacing; the divider now lives inside the
+   collapsible custom block, so no orphan hairline remains when it folds. */
+.fl-set-field-palettes { border-bottom: 0; padding-bottom: 4px; }
+.fl-set-palette {
+  position: relative; display: block;
+  height: 40px; padding: 4px;
+  border: 1px solid var(--set-line);
+  border-radius: 8px;
+  background: var(--surface);           /* identical to the drawer surface */
+  overflow: hidden;
+  transition: border-color .14s, box-shadow .14s;
+}
+.fl-set-palette:hover { border-color: color-mix(in srgb, var(--theme-primary) 45%, transparent); }
+.fl-set-palette.is-active {
+  border: 1.5px solid var(--theme-primary);
+  /* Very faint primary glow — deliberately identical in day and night. */
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary) 10%, transparent),
+              0 0 10px color-mix(in srgb, var(--theme-primary) 18%, transparent);
+}
+/* 50% / 50% seamless vertical split, 5px outer rounding, zero seam. */
+.fl-set-pal-swatch {
+  display: flex; width: 100%; height: 100%;
+  border-radius: 5px; overflow: hidden;
+}
+.fl-set-pal-half {
+  position: relative; flex: 0 0 50%; height: 100%; display: block;
+}
+/* Active badge: 16px solid white disc with a primary-coloured check,
+   centred in the exact middle of the LEFT (primary) half only. */
+.fl-set-pal-check {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 16px; height: 16px; border-radius: 50%;
+  background: #ffffff; color: var(--theme-primary);
+  display: none; align-items: center; justify-content: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+}
+.fl-set-pal-check svg { width: 11px; height: 11px; stroke-width: 2.6; }
+.fl-set-palette.is-active .fl-set-pal-check { display: inline-flex; }
+
+/* --- eighth swatch · custom gateway ------------------------------------ */
+.fl-set-palette-custom { cursor: pointer; }
+.fl-set-pal-custom-inner {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; height: 100%; border-radius: 5px;
+  border: 1px dashed var(--border-strong);
+  color: var(--muted);
+  background-color: transparent;
+  /* Fine light dot matrix, identical in day and night via the muted ink. */
+  background-image: radial-gradient(circle,
+    color-mix(in srgb, var(--muted) 45%, transparent) .85px, transparent .95px);
+  background-size: 6px 6px;
+  transition: border-color .14s, color .14s;
+}
+.fl-set-palette-custom:hover .fl-set-pal-custom-inner { color: var(--theme-primary); border-color: var(--theme-primary); }
+.fl-set-palette.is-active .fl-set-pal-custom-inner {
+  color: var(--theme-primary); border-color: var(--theme-primary);
+}
+.fl-set-pal-custom-ico { display: block; width: 16px; height: 16px; }
+.fl-set-pal-custom-ico svg { width: 16px; height: 16px; stroke-width: 1.7; }
+
+/* --- collapsible custom colour panel ----------------------------------- */
+.fl-set-custom-colors {
+  max-height: 180px; opacity: 1; overflow: hidden;
+  transition: max-height .22s ease, opacity .18s ease;
+}
+.fl-set-custom-colors.is-collapsed {
+  max-height: 0; opacity: 0; pointer-events: none;
+}
+.fl-set-custom-divider {
+  height: 1px; margin: 2px 0 10px;
+  background: var(--border-hairline);
+}
+.fl-set-custom-colors .fl-set-field-hex { padding-top: 0; }
+
+/* ---- 01 · HEX inputs with built-in 14px round picker dots -------------- */
+.fl-set-hex-grid {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;
+}
+.fl-set-hex-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.fl-set-hex-label {
+  font-size: 11.5px !important; font-weight: 600; color: var(--muted);
+}
+.fl-set-hex-box {
+  height: 36px; min-width: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--set-line); border-radius: 8px;
+  background: var(--set-input-bg);
+}
+.fl-set-hex-input {
+  flex: 1 1 auto; min-width: 0; width: 100%;
+  border: 0 !important; outline: 0 !important;
+  background: transparent !important; padding: 0 !important;
+  min-height: 0 !important; border-radius: 0 !important;
+  box-shadow: none !important;
+  font-family: var(--font-mono) !important; font-size: 13px !important;
+  font-weight: 600; color: var(--ink);
+  text-transform: uppercase; letter-spacing: .01em;
+}
+.fl-set-hex-input:focus {
+  color: var(--theme-primary) !important;
+  border: 0 !important; outline: 0 !important; box-shadow: none !important;
+}
+.fl-set-hex-dot {
+  position: relative; flex: none;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--dot, var(--theme-primary));
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, .08);
+  cursor: pointer;
+}
+html[data-mode="dark"] .fl-set-hex-dot { box-shadow: 0 0 0 1px var(--border-strong); }
+/* The native color input is layered over the dot at zero opacity, so a
+   click on the 14px disc opens the OS picker immediately. */
+.fl-set-hex-dot-input {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer;
+}
+
+/* ---- switch row: compact 36x20 capsule --------------------------------- */
+.fl-set-switch { position: relative; display: inline-flex; width: 36px; height: 20px; flex: none; }
+.fl-set-switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 2; }
+.fl-set-switch i { position: absolute; inset: 0; background: var(--surface-3); border-radius: 999px; transition: background .16s; }
+.fl-set-switch i::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  background: #fff; border-radius: 50%; transition: transform .16s;
+}
+.fl-set-switch input:checked + i { background: var(--theme-primary); }
+/* Knob follows the contrast ink (see .fl-switch in 04-overlays.css). */
+.fl-set-switch input:checked + i::after { transform: translateX(16px); background: var(--accent-fg); }
+
+/* ---- 01 appearance section: compact stacked blocks --------------------- */
+.fl-set-title-13 strong { font-size: 13px !important; font-weight: 500; }
+.fl-set-field-mode { padding-top: 0; padding-bottom: 14px; }
+.fl-set-pulse-row { justify-content: space-between; }
+.fl-set-pulse-row .fl-set-row-label strong { font-size: 13px !important; font-weight: 500; }
+/* When the master switch hides the selector, the switch row becomes the
+   visible last item and must shed its bottom hairline. */
+.fl-set-sec.is-fx-off .fl-set-pulse-row { border-bottom: 0; }
+
+/* ---- font-scale live preview ------------------------------------------- */
+.fl-set-preview {
+  display: flex; flex-direction: column; gap: 9px;
+  padding: 12px 13px; border-radius: 9px;
+  border: 1px solid var(--grid-line); background: var(--surface-2);
+}
+/* Two rows keep the preview legible even at 1.2x: row 1 = big value +
+   scale tag, row 2 = the three tier samples. */
+.fl-set-preview-line1, .fl-set-preview-line2 {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+}
+.fl-set-preview-line1 { justify-content: space-between; }
+.fl-set-preview-num {
+  font-family: var(--font-mono); font-weight: 700; color: var(--theme-primary);
+  /* tier 1: 1:1 with the master scale */
+  font-size: calc(20px * var(--font-scale)) !important;
+}
+.fl-set-preview-body { font-size: calc(13px * var(--font-scale)) !important; color: var(--ink); }
+.fl-set-preview-menu {
+  /* tier 2: damped */
+  font-size: calc(13px + (var(--font-scale) - 1) * 6px) !important; color: var(--muted);
+}
+.fl-set-preview-badge {
+  /* tier 3: fixed, never scales */
+  font-family: var(--font-mono); font-size: 10px !important;
+  color: var(--faint); border: 1px solid var(--control-line);
+  border-radius: 5px; padding: 2px 6px;
+}
+.fl-set-preview-tag { margin-left: auto; font-family: var(--font-mono); font-size: 10px !important; color: var(--faint); }
+/* Selected-face row at the top of the live preview. */
+.fl-set-preview-font {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--border-subtle); min-width: 0;
+}
+.fl-set-preview-face {
+  font-size: 15px; font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.fl-set-preview-fontname {
+  flex: none; font-size: 10px !important; color: var(--faint);
+}
+/* The LuCI native-font lock (!important on .fl-set-wrap *) would otherwise
+   flatten the preview's face back to the system font. */
+body.flux-luci .fl-set-wrap .fl-set-preview-num {
+  font-family: var(--font-display, var(--font-sans)), var(--font-cjk), sans-serif !important;
+}
+
+/* ---- card visibility / order list ------------------------------------- */
+.fl-set-cards { display: flex; flex-direction: column; gap: 0; }
+/* Two-column grid.  DOM order is unchanged; CSS fills left→right, top→bottom,
+   so the ↑↓ / drag order still maps to one continuous sequence. */
+.fl-set-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+.fl-set-card-grid .fl-set-card-row { gap: 7px; }
+.fl-set-card-grid .fl-set-card-row:nth-child(odd) { padding-right: 9px; }
+.fl-set-card-grid .fl-set-card-row:nth-child(even) {
+  padding-left: 9px;
+  border-left: 1px solid var(--border-hairline);
+}
+/* Quiet enabled-count / at-limit notice above the card list. */
+.fl-set-card-cap {
+  font-size: 10.5px !important; line-height: 1.4; color: var(--faint);
+  padding: 2px 0 8px; border-bottom: 1px solid var(--border-hairline);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fl-set-card-cap.is-max {
+  color: var(--theme-primary) !important; font-weight: 600;
+}
+.fl-set-card-cap[hidden], .fl-set-field-head small[hidden] {
+  display: none !important;
+}
+.fl-set-card-row {
+  display: flex; align-items: center; gap: 9px;
+  padding: 8px 0; border-bottom: 1px solid var(--border-hairline);
+}
+.fl-set-card-row:last-child { border-bottom: 0; }
+/* Disabled cards are softly dimmed — never struck through. */
+.fl-set-card-row.is-off { opacity: .5; }
+.fl-set-card-row.dragging { opacity: .35; }
+.fl-set-card-row.dragover { box-shadow: inset 0 2px 0 var(--theme-primary); }
+/* v3.9.127 — custom checkbox: the native `accent-color` glyph is drawn by
+   the browser and sits off-centre on HiDPI screens.  Paint our own box and
+   centre the check with flex + a 1px optical nudge so it is dead-centre. */
+.fl-set-card-cb {
+  -webkit-appearance: none; appearance: none;
+  width: 16px; height: 16px; flex: none;
+  margin: 0; box-sizing: border-box;
+  border: 0; outline: 0; border-radius: 4px;
+  background: var(--bg-elevated, #1E293B);
+  box-shadow: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: background .15s, border-color .15s;
+}
+/* LuCI ships a global `input[type=checkbox]::before, ::after` pair that draws
+   a custom box + check.  Suppress both, then paint our own centred glyph. */
+.fl-set-card-cb::before { content: none !important; display: none !important; }
+.fl-set-card-cb::after {
+  content: ''; width: 12px; height: 12px; flex: none;
+  position: static; /* defeat LuCI's global position:relative on ::after */
+  border: 0; box-shadow: none;
+  /* Paint the check with --accent-fg via a luminance mask so it stays legible
+     on both bright (dark ink) and deep (white ink) accent fills. */
+  background-color: var(--accent-fg);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.25L6.5 11.75L13 3.75' fill='none' stroke='%23000000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.25L6.5 11.75L13 3.75' fill='none' stroke='%23000000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  opacity: 0;
+}
+.fl-set-card-cb:checked { background: var(--theme-primary); border-color: var(--theme-primary); }
+.fl-set-card-cb:checked::after { opacity: 1; }
+.fl-set-card-name {
+  flex: 1; min-width: 0; font-size: 11.5px !important; font-weight: 550;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* Inline SVG ↑ / ↓ — explicit arrow geometry, #334155 fill.
+   LuCI's global `button` rule injects `padding:6px 15px; min-height:34px`,
+   which collapses these small icon buttons to a 0px content box and shrinks the
+   SVG to zero width.  Reset the box model here so the arrows stay visible. */
+.fl-set-card-move {
+  width: 24px !important; height: 24px !important;
+  min-width: 24px !important; min-height: 24px !important;
+  padding: 0 !important; box-sizing: border-box;
+  flex: none; line-height: 1;
+  border: 1px solid var(--grid-line); border-radius: 6px;
+  background: transparent; color: #334155;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.fl-set-card-move svg {
+  width: 13px; height: 13px; flex: 0 0 13px; display: block;
+}
+.fl-set-card-move:hover { color: var(--theme-primary); border-color: var(--theme-primary); }
+.fl-set-card-move.is-edge,
+.fl-set-card-move:disabled { opacity: .35; pointer-events: none; cursor: default; }
+html[data-mode="dark"] .fl-set-card-move svg path { fill: #cbd5e1; }
+html[data-mode="dark"] .fl-set-card-move.is-edge svg path { fill: #64748b; }
+
+/* The footer action bar is gone: every setting writes through live.
+   The only destructive action lives in the header as a guarded icon. */
+
+/* ---- reset confirmation ------------------------------------------------- */
+.fl-set-confirm {
+  position: absolute; inset: 0; z-index: 4;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px; pointer-events: auto;
+  background: rgba(8, 12, 22, .34);
+  opacity: 0; transition: opacity .16s ease;
+}
+.fl-set-confirm.is-open { opacity: 1; }
+.fl-set-confirm-card {
+  width: min(320px, 100%); padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--grid-line-strong);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .22);
+  transform: translateY(6px); transition: transform .16s ease;
+}
+.fl-set-confirm.is-open .fl-set-confirm-card { transform: translateY(0); }
+.fl-set-confirm-card strong {
+  display: block; font-size: 14px !important; font-weight: 650;
+  color: var(--ink); margin-bottom: 8px;
+}
+.fl-set-confirm-card p {
+  margin: 0 0 18px; font-size: 12px !important;
+  line-height: 1.65; color: var(--muted);
+}
+.fl-set-confirm-acts { display: flex; gap: 8px; }
+.fl-set-confirm-btn {
+  flex: 1; height: 32px; padding: 0 !important;
+  border: 1px solid var(--grid-line) !important; border-radius: 8px;
+  background: transparent; color: var(--muted);
+  font-size: 12px !important; cursor: pointer;
+  transition: background .14s, color .14s, border-color .14s;
+}
+.fl-set-confirm-btn:hover { background: var(--hover); color: var(--ink); }
+.fl-set-confirm-btn.is-warn {
+  color: var(--warn) !important;
+  border-color: var(--warn) !important;
+  background: color-mix(in srgb, var(--warn) 9%, transparent);
+}
+.fl-set-confirm-btn.is-warn:hover {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+}
+
+/* ---- sidebar footer entry (low-key) ------------------------------------ */
+.fl-sidebar-foot { margin-top: auto; padding-top: 12px; }
+.fl-side-foot-settings {
+  width: 100%; display: flex; align-items: center; gap: 9px;
+  padding: 8px 12px; border: 0; border-top: 1px solid var(--grid-line);
+  background: transparent; color: var(--faint);
+  font-size: calc(13px + (var(--font-scale) - 1) * 6px) !important;
+  font-weight: 500; text-align: left; cursor: pointer;
+  transition: color .14s, background .14s;
+}
+.fl-side-foot-settings svg { width: 15px; height: 15px; flex: none; }
+.fl-side-foot-settings:hover { color: var(--theme-primary); background: var(--hover); }
+
+@media (max-width: 480px) {
+  .fl-set-drawer { width: 100vw; max-width: 100vw; }
+  /* Keep the 4-column capsule grid on narrow screens too — only the gap
+     tightens, so day and night stay structurally identical. */
+  .fl-set-palettes { gap: 8px; }
+}
+
+/* ==========================================================
+   2. GLOBAL TYPE SCALE — three tiers
+   ----------------------------------------------------------
+   Every rule is !important and deliberately specific so it wins over the
+   base component CSS (and, on the router, over flux-luci.css, where a
+   small complementary block re-asserts the same formulas for the CBI
+   rules that already carry !important).
+   ========================================================== */
+
+/* ---- TIER 1 — core values & body copy: 1:1 with --font-scale ----------- */
+body { font-size: calc(13px * var(--font-scale)) !important; }
+
+.fl-card-main, .fl-iface-left strong, .fl-dev-meta strong,
+.fl-crumbs, .cbi-value-title, .cbi-value-field, .cbi-section-table-row,
+#maincontent label, #maincontent p, #maincontent li,
+#maincontent td, #maincontent th, #maincontent input,
+#maincontent select, #maincontent textarea,
+#maincontent .cbi-input-text, #maincontent .cbi-input-select,
+#maincontent .cbi-input-textarea, #maincontent .cbi-dropdown,
+#maincontent .cbi-value-field, #maincontent .cbi-value-title {
+  font-size: calc(13px * var(--font-scale)) !important;
+}
+.fl-info-label, .fl-info-val, .fl-td {
+  font-size: calc(12.5px * var(--font-scale)) !important;
+}
+.fl-access-tag, .fl-port-meta strong, .fl-load-title, .fl-btn,
+.fl-inline-input, .fl-toast {
+  font-size: calc(12px * var(--font-scale)) !important;
+}
+#fl-crumbs > span:first-child,
+.cbi-section > h3, .cbi-title h3, .cbi-tblsection > h3,
+.cbi-section > legend, .cbi-section-node h3 {
+  font-size: calc(14px * var(--font-scale)) !important;
+}
+.fl-sc-rate-val { font-size: calc(14.5px * var(--font-scale)) !important; }
+/* Large-card headers: primary title locked to 14.5px / 600 / 20px so all
+   five cards share one baseline regardless of the master font scale. */
+.fl-panel-title strong, .fl-panel-title-stack strong {
+  font-size: 14.5px !important; font-weight: 600 !important; line-height: 20px !important;
+}
+.fl-panel-title-stack .fl-panel-sub {
+  font-size: 11.5px !important; font-weight: 400 !important; line-height: 16px !important;
+  margin-top: 2px !important;
+}
+#fl-crumbs strong { font-size: calc(17px * var(--font-scale)) !important; }
+.fl-load-val { font-size: calc(11px * var(--font-scale)) !important; }
+
+/* ---- TIER 2 — sidebar menu only: damped ------------------------------- */
+/* 14px + (scale-1)*6px keeps menu labels from wrapping / overflowing.
+   LuCI tab labels are fixed at 13.5px in flux-luci.css (segmented control). */
+.fl-nav-group, .fl-nav-item {
+  font-size: calc(14px + (var(--font-scale) - 1) * 6px) !important;
+}
+
+/* ---- TIER 3 — badges / MAC subtitles / chart axes: FIXED 10~11px ------ */
+/* Keeps pills, interface subtitles and X/Y tick labels from drifting so
+   the charts and capsules never misalign when the master scale changes.
+   Each selector appears in exactly ONE size group — no duplicates that
+   could silently resolve to a later group's value. */
+.fl-card-title, .fl-sc-foot, .fl-dev-sub,
+.fl-port-speed, .fl-load-sub, .fl-toggle-text small, .fl-color-hex,
+.fl-stat3-item span, .fl-info-box small,
+.fl-set-preview-badge, .fl-set-preview-tag {
+  font-size: 10px !important;
+}
+.fl-brand-ver, .fl-panel-sub, .fl-port-role, .fl-panel-hint,
+.fl-field-label, .fl-hue-val, .fl-info-box-k, .fl-src-select,
+.fl-set-head-txt small,
+.fl-set-field-head small, .fl-set-row-label small {
+  font-size: 10.5px !important;
+}
+.fl-pill, .fl-th, .fl-chart-xaxis text, .fl-grid-label,
+.fl-peaks, .fl-page-badge, .fl-preset-name, .fl-id-mac,
+.fl-rate-label {
+  font-size: 11px !important;
+}
+.fl-iface-sub, .fl-panel-title-stack .fl-panel-sub,
+.fl-set-seg > button, .fl-set-card-name,
+.fl-card-row-name {
+  font-size: 11.5px !important;
+}
+
+/* ---- hostname font picker: 2-col grid of font names -------------------- */
+.fl-set-font-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px; width: 100%;
+}
+.fl-set-font-btn {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+  min-width: 0; height: 40px; padding: 7px 10px !important;
+  box-sizing: border-box; text-align: left; cursor: pointer; border-radius: 8px !important;
+  border: 1px solid #e2e8f0 !important; box-shadow: none !important;
+  background: #f8fafc !important; color: var(--ink) !important;
+  transition: border-color .14s, background .14s;
+}
+html[data-mode="dark"] .fl-set-font-btn {
+  background: var(--bg-inset) !important;
+  border-color: var(--border-subtle) !important;
+}
+.fl-set-font-btn:hover { border-color: var(--theme-primary) !important; }
+.fl-set-font-btn.is-active {
+  border-color: var(--theme-primary) !important;
+  background: var(--theme-primary) !important;
+  color: var(--accent-fg) !important;
+  text-shadow: var(--accent-shadow);
+}
+/* The generic dark rule above has higher specificity than .is-active, so
+   without this mirror the selected card keeps the dark surface and looks
+   unselected.  Keep the same solid-primary treatment as the light mode. */
+html[data-mode="dark"] .fl-set-font-btn.is-active {
+  border-color: var(--theme-primary) !important;
+  background: var(--theme-primary) !important;
+  color: var(--accent-fg) !important;
+  text-shadow: var(--accent-shadow);
+}
+/* Name only: identical size and line-height across all six cards. */
+.fl-set-font-name {
+  font-size: 11.5px !important; font-weight: 650; line-height: 16px; height: 16px;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* Toolbar chips + segmented items are pinned at 12px per the restrained
+   design spec; DNS/IPv6 pills at 11.5px. These never follow the master scale. */
+.fl-chip, .fl-seg { font-size: 12px !important; }
+/* New drawer controls are pinned explicitly (13 / 11.5px) so the master
+   font scale never makes the settings tool itself drift. */
+.fl-set-hex-label { font-size: 11.5px !important; }
+.fl-dns-pill, .fl-copy-pill > span { font-size: 11.5px !important; }
+.fl-crumb-sep { font-size: 14px !important; }
+.fl-brand-name { font-size: 15px !important; font-family: var(--font-display), var(--font-cjk) !important; font-weight: 600 !important; letter-spacing: .03em !important; }
+
+/* The drawer chrome is a tool: pin every one of its labels explicitly so
+   it stays stable at 1.2x too (the !important list above also covers it). */
+.fl-set-drawer { font-size: 13px !important; }
+
+/* ==========================================================
+   3. ROW DENSITY  (standard / compact)
+   ========================================================== */
+html[data-flux-density="compact"] .fl-info-row { padding: 4px 0 !important; min-height: 28px !important; }
+html[data-flux-density="compact"] .fl-iface-row { padding: 5px 0 !important; }
+html[data-flux-density="compact"] .fl-tr { padding: 5px 8px !important; }
+html[data-flux-density="compact"] .fl-clients .fl-tr { padding: 4px 8px !important; }
+html[data-flux-density="compact"] .fl-client-row { padding: 4px 8px !important; }
+html[data-flux-density="compact"] .fl-port { padding: 7px 9px !important; }
+/* KPI cards are intentionally NOT here: their height/padding is owned solely
+   by the KPI style switch (.kpi-strip[data-card-style]). Row density must not
+   leak into the KPI strip — that strip is the only thing that switch changes. */
+html[data-flux-density="compact"] #maincontent .cbi-value { padding-top: 2px !important; padding-bottom: 2px !important; }
+html[data-flux-density="compact"] #maincontent .cbi-section-table-row > * { padding-top: 4px !important; padding-bottom: 4px !important; }
+html[data-flux-density="compact"] #maincontent .cbi-section { margin-bottom: 12px !important; }
+
+/* ==========================================================
+   4. KPI CARD DENSITY (compact / detailed)
+   ----------------------------------------------------------
+   Card height/padding is owned exclusively by .kpi-strip[data-card-style]
+   in 02-components.css (60px compact / 102px detailed).  No row-density or
+   other override is allowed to touch it, so the standard/compact switch
+   changes nothing outside the KPI strip.  Typography follows the master
+   scale; at the default 1x it is exactly the specified px.
+   ========================================================== */
+.kpi-c-strong       { font-size: calc(14px * var(--font-scale)) !important; }
+.kpi-c-primary.mono .kpi-c-strong { font-size: calc(13.5px * var(--font-scale)) !important; }
+.kpi-c-primary.conns-value .kpi-c-strong { font-size: calc(12.5px * var(--font-scale)) !important; }
+.kpi-c-secondary    { font-size: calc(11px * var(--font-scale)) !important; }
+.kpi-d-cat          { font-size: calc(11.5px * var(--font-scale)) !important; }
+.kpi-d-badge        { font-size: calc(10px * var(--font-scale)) !important; }
+/* Display-tier values never dip below the 16px red line even at 0.9x. */
+.kpi-d-main         { font-size: max(16px, calc(17px * var(--font-scale))) !important; letter-spacing: 0 !important; font-weight: 600 !important; }
+.kpi-d-main.sm      { font-size: max(16px, calc(16px * var(--font-scale))) !important; letter-spacing: 0 !important; font-weight: 600 !important; }
+.kpi-d-main.conns-value { font-size: calc(14px * var(--font-scale)) !important; }
+.kpi-d-main.mem-value   { font-size: calc(14px * var(--font-scale)) !important; }
+.kpi-d-main.nat-full, .kpi-d-main.nat-plain, .kpi-d-main.nat-sym { font-size: calc(15px * var(--font-scale)) !important; }
+.kpi-d-bottom       { font-size: calc(11px * var(--font-scale)) !important; }
+
+/* ---- Three-way overview card style: captions + fixed-order notice ----- */
+.fl-set-kpi-field .fl-set-seg > button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; height: 52px; min-height: 52px; padding: 5px 8px; line-height: 1.2;
+}
+.fl-set-kpi-field .fl-set-seg-main {
+  font-size: 12px; font-weight: 600; max-width: 100%; white-space: nowrap;
+}
+.fl-set-kpi-field .fl-set-seg-sub {
+  font-size: 9.5px; opacity: .72; font-weight: 400;
+  width: 100%; white-space: normal; text-align: center;
+  line-height: 1.15; word-break: normal; overflow-wrap: normal;
+}
+.fl-set-card-agg-note {
+  display: flex; align-items: flex-start; gap: 6px;
+  font-size: 10.5px; line-height: 1.4; white-space: normal;
+  color: var(--pill-warn-fg);
+  background: var(--pill-warn-bg); border: 1px solid var(--pill-warn-line);
+  border-radius: 6px; padding: 6px 8px; margin: 0 0 8px;
+}
+.fl-set-card-agg-note .fl-set-card-agg-ico { width: 12px; height: 12px; flex: none; margin-top: 2px; }
+.fl-set-card-row.is-fixed-order { cursor: not-allowed; }
+/* Aggregate lock: every card control is natively disabled and visibly muted,
+   yet the card names stay readable in both light and dark themes.  Pointer
+   events stay enabled on the disabled controls so their hover title shows. */
+.fl-set-card-grid.is-aggregate .fl-set-card-row,
+.fl-set-card-grid.is-aggregate .fl-set-card-row.is-off { opacity: .78; }
+.fl-set-card-grid.is-aggregate .fl-set-card-name { color: var(--faint); }
+.fl-set-card-grid.is-aggregate .fl-set-card-cb:disabled {
+  opacity: .42; cursor: not-allowed;
+}
+.fl-set-card-grid.is-aggregate .fl-set-card-move:disabled {
+  opacity: .32; pointer-events: auto; cursor: not-allowed;
+}
+html[data-mode="dark"] .fl-set-card-grid.is-aggregate .fl-set-card-move:disabled svg path { fill: #94a3b8; }
+
+/* Aggregate core typography — wins over the detailed-mode ladder above. */
+.kpi-strip[data-card-style="aggregate"] .fl-agg-core-mid .kpi-d-main {
+  font-size: clamp(max(16px, calc(17px * var(--font-scale))), 1.4vw, calc(24px * var(--font-scale))) !important;
+  overflow: visible;
+  text-overflow: clip;
+}
+.kpi-strip[data-card-style="aggregate"] .fl-agg-core-mid .kpi-d-main.sm {
+  font-size: clamp(max(16px, calc(16px * var(--font-scale))), 1.05vw, calc(18px * var(--font-scale))) !important;
+}
+.kpi-strip[data-card-style="aggregate"] .fl-agg-core .kpi-d-bottom {
+  font-size: calc(11px * var(--font-scale)) !important;
+}
+.kpi-strip[data-card-style="aggregate"] .fl-agg-core .kpi-d-cat {
+  font-size: calc(11px * var(--font-scale)) !important;
+}

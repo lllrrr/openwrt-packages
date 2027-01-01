@@ -1,0 +1,15 @@
+{#
+ Flux — theme footer (v2).  Closes the .fl-shell opened by header.ut.
+ flux-menu.js is loaded with defer in the head, so no extra boot script is
+ needed here.  #topmenu is kept (hidden) for LuCI menu compatibility.
+-#}
+
+	{% if (!blank_page): %}
+				</main>
+			</div>
+		</div>
+		</div>
+		<nav id="topmenu" style="display:none"></nav>
+	{% endif %}
+	</body>
+</html>

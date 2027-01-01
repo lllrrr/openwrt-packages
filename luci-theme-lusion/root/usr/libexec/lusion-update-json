@@ -1,0 +1,91 @@
+#!/usr/bin/ucode
+// Lusion — parse cached GitHub release JSON for the update helper.
+// Licensed under the Apache License 2.0.
+import { readfile } from 'fs';
+
+function trim_ver(v) {
+	return replace(v ?? '', /^[vV]/, '');
+}
+
+function ver_parts(v) {
+	let m = match(v ?? '', /^[vV]?([0-9]+)\.([0-9]+)\.([0-9]+)(-r([0-9]+))?/);
+	if (!m)
+		return [0, 0, 0, 0];
+	return [int(m[1] ?? 0), int(m[2] ?? 0), int(m[3] ?? 0), int(m[5] ?? 0)];
+}
+
+function is_newer(a, b) {
+	let pa = ver_parts(a), pb = ver_parts(b);
+	for (let i = 0; i < 4; i++) {
+		if (pa[i] != pb[i])
+			return pa[i] > pb[i];
+	}
+	return false;
+}
+
+let _args = (type(ARGV) == 'array') ? ARGV : [];
+let _mode = _args[0] ?? 'check';
+
+if (_mode == 'asset') {
+	// asset <name> <release-json-file> -> print numeric asset id
+	let _name = _args[1] ?? '';
+	let _file = _args[2] ?? '/tmp/lusion-update-release.json';
+	let _raw = readfile(_file) ?? '';
+	let _rel = null;
+	try { _rel = (length(_raw) > 0) ? json(_raw) : null; } catch (e) { _rel = null; }
+	let _id = '';
+	if (type(_rel) == 'object' && type(_rel.assets) == 'array') {
+		for (let _a in _rel.assets) {
+			if (type(_a) == 'object' && _a.name == _name && _a.id != null) {
+				_id = '' + _a.id;
+				break;
+			}
+		}
+	}
+	if (length(_id) > 0) {
+		print(_id);
+		exit(0);
+	}
+	exit(1);
+}
+
+let current = trim(readfile('/usr/share/lusion/version') ?? '') || '0.0.0';
+let raw = readfile('/tmp/lusion-update-release.json') ?? '';
+let rel = null;
+try {
+	rel = (length(raw) > 0) ? json(raw) : null;
+} catch (e) {
+	rel = null;
+}
+
+if (type(rel) != 'object' || !rel.tag_name) {
+	print(sprintf('%J', {
+		ok: false,
+		error: 'parse',
+		current: current,
+		latest: '',
+		has_update: false,
+		notes: '',
+		published_at: '',
+		name: '',
+		html_url: ''
+	}));
+	exit(0);
+}
+
+let latest = trim_ver(rel.tag_name);
+let notes = type(rel.body) == 'string' ? rel.body : '';
+if (length(notes) > 12000)
+	notes = substr(notes, 0, 12000);
+
+print(sprintf('%J', {
+	ok: true,
+	error: '',
+	current: current,
+	latest: latest,
+	has_update: is_newer(latest, current),
+	notes: notes,
+	published_at: type(rel.published_at) == 'string' ? rel.published_at : '',
+	name: type(rel.name) == 'string' ? rel.name : ('v' + latest),
+	html_url: type(rel.html_url) == 'string' ? rel.html_url : ''
+}));

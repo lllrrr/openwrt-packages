@@ -1,0 +1,64 @@
+/* ============================================================
+   luci-theme-flux — Sidebar UX: accordion
+   Menu typography (size / weight / letter-spacing / colour) is
+   intentionally left to the base layout + font-scale rules; this
+   file only owns the collapse animation and unique active
+   highlight.  All colours come from CSS variables.
+   ============================================================ */
+
+:root {
+  --nav-anim: 180ms;
+  --nav-active-bg: color-mix(in srgb, var(--theme-primary) 13%, transparent);
+  --nav-active-bar: var(--theme-primary);
+  --nav-active-fg: var(--ink);
+  --nav-active-hover: color-mix(in srgb, var(--theme-primary) 18%, transparent);
+}
+html[data-mode="dark"] {
+  --nav-active-bg: color-mix(in srgb, var(--theme-primary) 18%, transparent);
+  --nav-active-hover: color-mix(in srgb, var(--theme-primary) 24%, transparent);
+}
+
+/* ---- accordion groups: typography inherited from base layout ---------- */
+.fl-nav-group-label {
+  flex: 1; min-width: 0; text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: inline-flex; align-items: center;
+}
+.fl-nav-caret { transition: transform var(--nav-anim) ease; }
+.fl-nav-group.is-collapsed .fl-nav-caret { transform: rotate(-90deg); }
+
+/* 180ms grid-rows collapse — exact height transition, no display:none jump. */
+.fl-nav-group-wrap {
+  display: grid; grid-template-rows: 1fr; opacity: 1;
+  transition: grid-template-rows var(--nav-anim) ease, opacity 150ms ease;
+}
+.fl-nav-group-wrap.is-collapsed { grid-template-rows: 0fr; opacity: 0; }
+.fl-nav-group-wrap > .fl-nav-group-items {
+  min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; gap: 0;
+}
+.fl-nav-group-wrap.is-collapsed > .fl-nav-group-items { visibility: hidden; }
+
+/* ---- single primary-colour active highlight --------------------------- */
+.fl-nav-item { position: relative; }
+.fl-nav-item > span {
+  flex: 1; min-width: 0;
+  display: inline-flex; align-items: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* Primary shallow fill + left vertical bar; never an underline, never solid. */
+.fl-nav-item.is-active, .fl-nav-item.active {
+  background: var(--nav-active-bg) !important;
+  color: var(--nav-active-fg) !important;
+  text-decoration: none !important;
+  border-bottom: 0 !important; box-shadow: none !important;
+  text-shadow: none !important;
+  margin: 0 !important; padding: 6px 12px 6px 30px !important; border-radius: 0 !important;
+}
+.fl-nav-item.is-active::before, .fl-nav-item.active::before {
+  content: ''; position: absolute; left: 0; top: 3px; bottom: 3px;
+  width: 2.5px; border-radius: 0 2px 2px 0;
+  background: var(--nav-active-bar);
+}
+.fl-nav-item.is-active > svg, .fl-nav-item.active > svg { color: var(--theme-primary) !important; }
+.fl-nav-item.is-active > span, .fl-nav-item.active > span { color: var(--nav-active-fg) !important; }

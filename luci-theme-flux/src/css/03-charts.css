@@ -1,0 +1,165 @@
+/* ============================================================
+   luci-theme-flux — Charts: area telemetry + sparklines
+   ============================================================ */
+
+/* Traffic panel: fixed-height chart stage locks the entire telemetry row.
+   Main chart flexes to fill the space freed when the upload strip hides, so
+   15m / today / 7d never shift the legend row or the physical ports below. */
+.fl-panel.fl-traffic { position: relative; display: flex; flex-direction: column; }
+.fl-chart-stage {
+  display: flex; flex-direction: column;
+  flex: 0 0 220px; height: 220px; min-height: 0;
+}
+/* SVG viewBox is synced 1:1 to this box by ResizeObserver — no stretching. */
+.fl-area-svg,
+.fl-today-svg,
+.fl-week-svg { width: 100%; height: 100%; display: block; overflow: visible; }
+
+/* Only the chart matching the active range is displayed; the main plot fills
+   whatever height remains after the fixed upload strip. */
+.fl-chart-wrap { position: relative; flex: 1 1 auto; min-height: 0; }
+.fl-chart-wrap > svg { display: none; }
+.fl-chart-wrap > svg.is-active { display: block; }
+/* NOTE: do not reuse .fl-bar — that class is the 4px progress strip.
+   SVG geometry attributes are CSS-overridable in Chrome, so a same-name
+   class would squash the bars into horizontal lines. */
+.fl-bar-col { transition: opacity .14s; }
+
+/* Hover affordance shared by the 24h area and 7-day stacked charts. */
+.fl-chart-hit { cursor: crosshair; }
+.fl-chart-hover { pointer-events: none; }
+.fl-chart-hover-line {
+  stroke: var(--chart-grid-line); stroke-width: 1; stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+.fl-chart-hover-band { fill: color-mix(in srgb, var(--accent) 9%, transparent); }
+.fl-peak-env { vector-effect: non-scaling-stroke; stroke-linecap: round; }
+/* Live endpoint marker: a 3px screen-space dot with a gently breathing halo.
+   Opacity-only animation keeps the ellipse circular under the squashed viewBox. */
+.fl-live-halo { opacity: .22; animation: flux-live-breathe 2.4s ease-in-out infinite; }
+.fl-live-dot { pointer-events: none; }
+@keyframes flux-live-breathe {
+  0%, 100% { opacity: .12; }
+  50%      { opacity: .42; }
+}
+.fl-week-col { transition: opacity .14s; }
+.fl-week-col.is-dim { opacity: .38; }
+.fl-week-total {
+  font-family: var(--font-mono); font-weight: 700;
+  font-variant-numeric: tabular-nums; fill: var(--text-primary);
+}
+.fl-week-total.is-peak { fill: var(--rate-rx); }
+.fl-week-peak-pill {
+  fill: color-mix(in srgb, var(--rate-rx) 14%, transparent);
+  stroke: color-mix(in srgb, var(--rate-rx) 32%, transparent);
+  stroke-width: 1; vector-effect: non-scaling-stroke;
+}
+/* Compact tooltip lives in HTML outside the squashed SVG, so glyphs stay
+   true-to-size and all colours follow the active light/dark token set.
+   Solid opaque face (#ffffff day / #101420 night) + top stacking level keep
+   bars, hover bands and peak labels ("5.2 GB") from bleeding through. */
+.fl-chart-tip {
+  position: absolute; z-index: 30; pointer-events: none; user-select: none;
+  min-width: 128px; padding: 7px 9px; border-radius: 10px;
+  background: var(--chart-tip-bg, #ffffff); color: var(--text-primary);
+  border: 1px solid var(--chart-tip-border, #cbd5e1);
+  box-shadow: var(--shadow-pop);
+  opacity: 1; font-size: 11px; line-height: 1.5;
+}
+.fl-chart-tip-title {
+  color: var(--text-muted); font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums; margin-bottom: 3px;
+}
+.fl-chart-tip-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fl-chart-tip-row.is-em {
+  margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--chart-grid-line);
+  font-weight: 700;
+}
+.fl-chart-tip-lab { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); }
+.fl-chart-tip-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.fl-chart-tip-val { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+/* 7-day summary sits in the panel's bottom padding so it adds ZERO height
+   to the row; 15m / today keep the exact same legend and row position. */
+.fl-week-summary {
+  display: none; position: absolute; right: 16px; bottom: 1px;
+  max-width: calc(100% - 32px);
+  height: 14px; line-height: 14px; font-size: 10.5px;
+  color: var(--text-muted); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fl-traffic.is-week .fl-week-summary { display: block; }
+/* Axis ticks: 10.5px in the 1:1 pixel viewBox, matching JS styleTick and
+   --chart-tick (#64748B day / #94A3B8 night) on the very first paint. */
+.fl-chart-xaxis text { fill: var(--chart-tick); font-size: 10.5px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+/* Four equidistant guides — dashed 5px on / 3px off to match the design ref. */
+.fl-grid-line { stroke: var(--chart-grid-line); stroke-width: 1; stroke-dasharray: 5 3; vector-effect: non-scaling-stroke; }
+.fl-grid-label { fill: var(--chart-tick); font-size: 10.5px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.fl-line { vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
+/* Night mode: each telemetry curve carries a soft same-hue halo, turning the
+   two traces into lit instrument filaments on the slate panel. Day mode stays
+   crisp (no glow). The halo follows the LIVE accent pair — never a hard-coded
+   cyan — so a red-orange preset glows red-orange like its stroke. */
+html[data-mode="dark"] .fl-area-svg .fl-line.rx {
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--rate-rx) 35%, transparent));
+}
+html[data-mode="dark"] .fl-area-svg .fl-line.tx {
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--rate-tx) 35%, transparent));
+}
+/* v3.9.139 — clip the round stroke cap at the right edge so the curve never
+   pokes past the gradient fade mask. The 2px viewBox inset lives in JS. */
+.fl-spark { width: 70px; height: 20px; flex: none; overflow: hidden; }
+
+/* In KPI rate cards the sparkline is flexible: on a wide card it sits next
+   to the value, on a narrow card it wraps to a full-width row below it.
+   min-width:0 lets it shrink instead of overflowing the card boundary. */
+.fl-sc-rate .fl-spark {
+  flex: 1 1 70px;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 20px;
+}
+
+.fl-peaks {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  margin-top: 10px; font-size: 11px; color: var(--text-muted);
+}
+.fl-peaks .mono { color: var(--ink); font-weight: 650; }
+.fl-peak-label { color: var(--text-muted); }
+.fl-peak-sep { color: var(--grid-line-strong); }
+
+/* Upload-only subordinate strip: fixed height inside the stage, full chart
+   width and the exact same left/right padding as the main chart so its
+   timestamps align vertically with the live dual area wave above it. */
+.fl-tx-scale { flex: 0 0 40px; height: 40px; margin-top: 2px; }
+.fl-tx-scale[hidden] { display: none; }
+.fl-tx-scale-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 1% 0 9.2%;
+  font-size: 10px; line-height: 14px; color: var(--text-muted);
+}
+.fl-tx-scale-label { white-space: nowrap; }
+.fl-tx-scale-val { color: var(--rate-tx); font-weight: 650; white-space: nowrap; }
+.fl-tx-scale-svg { width: 100%; height: 26px; display: block; overflow: hidden; }
+
+/* Live-chart legend + peaks share one compact row. */
+.fl-chart-foot {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin-top: 6px; font-size: 10.5px; color: var(--text-muted);
+}
+.fl-chart-legend {
+  display: flex; align-items: center; gap: 12px;
+  color: var(--text-muted);
+}
+.fl-chart-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.fl-chart-legend-line {
+  width: 14px; height: 3px; border-radius: 2px; flex: 0 0 auto;
+}
+.fl-chart-foot .fl-peaks { margin-top: 0; }
+/* At 1280px, longer English peak labels otherwise push the legend/peaks row
+   onto two lines in 15m/today but not in 7d, shifting the row by 30px.
+   Tighten only the horizontal gaps so every range keeps ONE fixed foot line. */
+@media (min-width: 769px) and (max-width: 1400px) {
+  .fl-traffic .fl-chart-foot { gap: 6px; flex-wrap: nowrap; }
+  .fl-traffic .fl-peaks { gap: 3px; flex-wrap: nowrap; justify-content: flex-end; }
+}

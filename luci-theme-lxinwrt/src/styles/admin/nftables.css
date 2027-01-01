@@ -1,0 +1,906 @@
+.lx-nft-bar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.lx-nft-vis {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.lx-nft-vis[hidden],
+.lx-nft-inspect[hidden] {
+  display: none;
+}
+
+.lx-nft-card {
+  background: var(--lx-surface);
+  border: 1px solid var(--lx-border);
+  border-radius: var(--lx-radius-lg);
+  box-shadow: var(--lx-shadow-xs);
+  padding: 16px;
+  min-width: 0;
+  transition: border-color .2s, box-shadow .2s;
+}
+
+.lx-nft-inspect {
+  scroll-margin-top: 76px;
+}
+
+.lx-nft-ins-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.lx-nft-ins-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lx-nft-ins-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+.lx-nft-ins-tbl {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lx-text-muted);
+}
+
+.lx-nft-ins-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--lx-text-strong);
+}
+
+.lx-nft-ins-meta {
+  font-size: 12px;
+  color: var(--lx-text-muted);
+}
+
+.lx-nft-ins-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lx-nft-ins-btn {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--lx-border);
+  background: var(--lx-surface-subtle);
+  color: var(--lx-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color .14s, background-color .14s, color .14s;
+}
+
+.lx-nft-ins-btn:hover {
+  border-color: var(--lx-border-strong);
+  background: var(--lx-surface-muted);
+  color: var(--lx-text-primary);
+}
+
+.lx-nft-ins-close {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--lx-border);
+  background: transparent;
+  color: var(--lx-text-muted);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color .14s, background-color .14s, color .14s;
+}
+
+.lx-nft-ins-close:hover {
+  border-color: var(--lx-border-strong);
+  background: var(--lx-surface-muted);
+  color: var(--lx-text-primary);
+}
+
+.lx-nft-ins-body {
+  min-width: 0;
+}
+
+.lx-nft-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+}
+
+.lx-nft-card-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--lx-text-strong);
+  letter-spacing: -.015em;
+}
+
+.lx-nft-top-hint {
+  font-size: 12px;
+  color: var(--lx-text-muted);
+}
+
+.lx-nft-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  border: 1px solid var(--lx-border);
+  background: var(--lx-surface-subtle);
+  color: var(--lx-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lx-nft-pill.is-muted {
+  color: var(--lx-text-muted);
+}
+
+.lx-nft-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--lx-border);
+  background: var(--lx-surface-subtle);
+  color: var(--lx-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: border-color .14s, background-color .14s, color .14s;
+}
+
+.lx-nft-toggle:hover {
+  border-color: var(--lx-border-strong);
+  color: var(--lx-text-primary);
+}
+
+.lx-nft-toggle.is-on {
+  background: var(--lx-accent);
+  border-color: var(--lx-accent);
+  color: var(--lx-accent-fg);
+}
+
+.lx-nft-tdot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--lx-text-faint);
+  transition: background-color .14s;
+}
+
+.lx-nft-toggle.is-on .lx-nft-tdot {
+  background: var(--lx-accent-fg);
+}
+
+.lx-nft-tnum {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: .78;
+}
+
+.lx-nft-pipe-wrap {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.lx-nft-pipe {
+  display: grid;
+  grid-template-columns: 100px 20px minmax(144px, 1fr) 20px minmax(196px, 1.35fr) 20px minmax(144px, 1fr) 20px 100px;
+  align-items: center;
+  min-width: 720px;
+}
+
+.lx-nft-pipe.has-ingress {
+  grid-template-columns: 96px 18px minmax(132px, .9fr) 18px minmax(136px, 1fr) 18px minmax(186px, 1.3fr) 18px minmax(136px, 1fr) 18px 96px;
+  min-width: 860px;
+}
+
+.lx-nft-end {
+  text-align: center;
+  padding: 10px 8px;
+  border-radius: var(--lx-radius-md);
+  background: var(--lx-surface-subtle);
+  border: 1px dashed var(--lx-border-strong);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lx-text-strong);
+  min-width: 0;
+}
+
+.lx-nft-end small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--lx-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lx-nft-arrow {
+  text-align: center;
+  font-size: 13px;
+  color: var(--lx-text-faint);
+  user-select: none;
+}
+
+.lx-nft-scol {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lx-nft-stage {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--lx-radius-md);
+  border: 1px solid var(--lx-border);
+  background: var(--lx-surface);
+  color: var(--lx-text-primary);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color .14s, background-color .14s, box-shadow .14s, opacity .14s;
+}
+
+.lx-nft-stage:hover {
+  background: var(--lx-surface-subtle);
+  border-color: var(--lx-border-strong);
+}
+
+.lx-nft-stage.is-selected {
+  background: var(--lx-surface-subtle);
+  border-color: var(--lx-border-focus);
+}
+
+.lx-nft-stage.is-idle,
+.lx-nft-stage.is-empty {
+  opacity: .55;
+}
+
+.lx-nft-stage.is-selected.is-idle,
+.lx-nft-stage.is-selected.is-empty {
+  opacity: 1;
+}
+
+.lx-nft-st-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.lx-nft-st-name {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lx-text-strong);
+  min-width: 0;
+}
+
+.lx-nft-st-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--lx-text-muted);
+}
+
+.lx-nft-st-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--lx-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lx-nft-st-meta .is-hit,
+.lx-nft-jbytes.is-hit {
+  color: var(--lx-text-primary);
+  font-weight: 600;
+}
+
+.lx-nft-jbox {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--lx-radius-md);
+  background: var(--lx-surface-subtle);
+  border: 1px solid var(--lx-border);
+}
+
+.lx-nft-jhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.lx-nft-jtitle {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--lx-text-strong);
+}
+
+.lx-nft-jdesc {
+  font-size: 12px;
+  color: var(--lx-text-muted);
+}
+
+.lx-nft-jsum {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lx-nft-jtot {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lx-text-secondary);
+}
+
+.lx-nft-jlist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lx-nft-jrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--lx-surface);
+  border: 1px solid var(--lx-border);
+}
+
+.lx-nft-jpath {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.lx-nft-jbranches {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lx-nft-jbranch {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lx-nft-jsep,
+.lx-nft-hop {
+  color: var(--lx-text-faint);
+  font-size: 12px;
+  user-select: none;
+}
+
+.lx-nft-jhint {
+  font-size: 11px;
+  color: var(--lx-text-faint);
+}
+
+.lx-nft-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--lx-border);
+  background: var(--lx-surface-subtle);
+  color: var(--lx-text-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: border-color .14s, background-color .14s;
+}
+
+.lx-nft-chip:hover {
+  border-color: var(--lx-border-strong);
+  background: var(--lx-surface-muted);
+}
+
+.lx-nft-chip.is-root {
+  background: var(--lx-surface);
+  border-color: var(--lx-border-strong);
+  font-weight: 500;
+}
+
+.lx-nft-chip.is-inspected {
+  border-color: var(--lx-border-focus);
+  background: var(--lx-surface-muted);
+  color: var(--lx-text-primary);
+}
+
+.lx-nft-chip.has-hit::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--lx-text-strong);
+  flex-shrink: 0;
+}
+
+.lx-nft-ctbl {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--lx-text-muted);
+}
+
+.lx-nft-cprio {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--lx-text-faint);
+}
+
+.lx-nft-jmeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.lx-nft-jbytes {
+  font-size: 12px;
+  color: var(--lx-text-muted);
+}
+
+.lx-nft-empty {
+  padding: 12px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--lx-text-muted);
+}
+
+.lx-nft-stage:focus-visible,
+.lx-nft-chip:focus-visible,
+.lx-nft-toggle:focus-visible,
+.lx-nft-bar-row:focus-visible,
+.lx-nft-ins-btn:focus-visible,
+.lx-nft-ins-close:focus-visible {
+  outline: none;
+  border-color: var(--lx-border-focus);
+}
+
+.lx-nft-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 -8px;
+}
+
+.lx-nft-bar-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 240px) 1fr 104px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .14s, border-color .14s;
+}
+
+.lx-nft-bar-row:hover {
+  background: var(--lx-surface-subtle);
+  border-color: var(--lx-border);
+}
+
+.lx-nft-bar-row.is-inspected {
+  background: var(--lx-surface-subtle);
+  border-color: var(--lx-border-focus);
+}
+
+.lx-nft-bar-lbl {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lx-nft-bar-tbl {
+  font-size: 11px;
+  color: var(--lx-text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lx-nft-bar-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lx-text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lx-nft-bar-track {
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--lx-surface-muted);
+  overflow: hidden;
+}
+
+.lx-nft-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width .24s ease;
+}
+
+.lx-nft-bar-fill.is-c1 { background: var(--lx-accent); }
+.lx-nft-bar-fill.is-c2 { background: var(--lx-text-secondary); }
+.lx-nft-bar-fill.is-c3 { background: var(--lx-text-muted); }
+.lx-nft-bar-fill.is-c4 { background: var(--lx-border-hover); }
+.lx-nft-bar-fill.is-cn { background: var(--lx-border-strong); }
+
+.lx-nft-bar-val {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--lx-text-strong);
+  white-space: nowrap;
+}
+
+.lx-nft-bar-val small {
+  font-size: 11px;
+  color: var(--lx-text-muted);
+}
+
+@media (max-width: 640px) {
+  .lx-nft-card {
+    padding: 14px;
+  }
+
+  .lx-nft-bar-row {
+    grid-template-columns: minmax(118px, 148px) 1fr 84px;
+    gap: 8px;
+  }
+
+  .lx-nft-bar-tbl,
+  .lx-nft-bar-val small {
+    display: none;
+  }
+
+  .lx-nft-ins-body {
+    overflow-x: auto;
+  }
+}
+
+.nft-table {
+  margin-bottom: 20px;
+}
+
+.lx-nft-th {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.lx-nft-th-l,
+.lx-nft-hd {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lx-nft-meta {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--lx-text-muted);
+}
+
+.nft-table h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--lx-text-strong);
+  margin: 0;
+  letter-spacing: -.015em;
+}
+
+.nft-chains {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nft-chain {
+  border-radius: 13px;
+  padding: 14px 16px;
+  scroll-margin-top: 76px;
+  transition: border-color .2s, box-shadow .2s;
+}
+
+.nft-chain[hidden] {
+  display: none;
+}
+
+.nft-chain.is-collapsed {
+  padding: 10px 16px;
+}
+
+.nft-chain.is-collapsed > h4 {
+  margin-bottom: 0;
+}
+
+.nft-chain.is-collapsed > :is(.nft-chain-hook, .nft-rules) {
+  display: none;
+}
+
+.nft-chain:has(> h4:target) {
+  border-color: var(--lx-border-focus);
+}
+
+.nft-chain > h4:focus-visible {
+  outline: none;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--lx-border-focus);
+}
+
+.nft-rules a:focus-visible {
+  outline: none;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px var(--lx-border-focus);
+}
+
+.nft-chain > h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--lx-text-strong);
+  margin: 0 0 10px;
+  scroll-margin-top: 76px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lx-nft-cnt {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--lx-surface-subtle);
+  border: 1px solid var(--lx-border);
+  color: var(--lx-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.lx-nft-chev {
+  color: var(--lx-text-muted);
+  flex-shrink: 0;
+  transition: transform .16s;
+}
+
+.nft-chain:not(.is-collapsed) .lx-nft-chev {
+  transform: rotate(90deg);
+}
+
+.nft-set-items,
+.nft-list-items {
+  white-space: nowrap;
+}
+
+.nft-chain-hook > ul {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--lx-surface-subtle);
+  border: 1px solid var(--lx-row-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--lx-text-secondary);
+}
+
+.nft-chain-hook strong,
+.nft-rules strong {
+  color: var(--lx-text-strong);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nft-rules {
+  width: 100%;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--lx-border);
+  border-radius: 10px;
+}
+
+.nft-rules th {
+  background: var(--lx-surface-subtle);
+  color: var(--lx-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--lx-border);
+}
+
+.nft-rules tr:first-child th:first-child { border-top-left-radius: 9px; }
+.nft-rules tr:first-child th:last-child { border-top-right-radius: 9px; }
+
+:is(.nft-chain, .lx-nft-inspect) .nft-rules tr > td {
+  padding: 9px 12px !important;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--lx-row-border);
+  line-height: 1.5;
+}
+
+.nft-rules tr:last-child > td { border-bottom: 0; }
+.nft-rules tr:not(.table-titles):hover > td { background: var(--lx-surface-subtle); }
+
+:is(.nft-chain, .lx-nft-inspect) .nft-rules .ifacebadge {
+  margin: 3px 6px 3px 0 !important;
+  padding: 3px 8px;
+  gap: 4px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  max-width: 100%;
+  color: var(--lx-text-secondary);
+}
+
+.cbi-tooltip .ifacebadge,
+:is(.lx-nft-inspect, .nft-chain) .nft-rules .cbi-tooltip .ifacebadge {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  color: inherit !important;
+  display: inline;
+  font-family: var(--font-mono);
+}
+
+:is(.nft-chain, .lx-nft-inspect) .nft-rules .lx-nft-kv {
+  gap: 5px;
+  padding: 3px 8px;
+  background: var(--lx-surface-subtle);
+  border-color: var(--lx-border);
+}
+
+.nft-rules .lx-nft-kv > var {
+  color: var(--lx-text-secondary);
+  font-weight: 400;
+}
+
+.nft-rules .lx-nft-op {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lx-text-muted);
+  line-height: 1;
+}
+
+.nft-rules .lx-nft-op.is-neg {
+  color: var(--lx-rose-text);
+  font-weight: 600;
+}
+
+.nft-rules .lx-nft-kv > strong {
+  color: var(--lx-text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nft-rules tr > td:last-child .ifacebadge {
+  background: var(--lx-surface);
+  border-color: var(--lx-border-strong);
+  color: var(--lx-text-primary);
+}
+
+.nft-rules var {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--lx-text-primary);
+}
+
+.nft-rules em {
+  font-style: normal;
+  color: var(--lx-text-muted);
+}
+
+.nft-rules :is(.nft-counter, .nft-comment) {
+  background: var(--lx-surface);
+  color: var(--lx-text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.nft-rules a {
+  color: var(--lx-text-strong);
+  text-decoration: underline;
+  text-decoration-color: var(--lx-border-strong);
+  text-underline-offset: 2px;
+}
+
+.nft-rules a:hover { text-decoration-color: var(--lx-text-strong); }
+
+:is(.nft-chain, .lx-nft-inspect) .nft-rules tr > td.center {
+  padding: 16px 12px !important;
+  color: var(--lx-text-muted);
+  font-size: 13px;
+}

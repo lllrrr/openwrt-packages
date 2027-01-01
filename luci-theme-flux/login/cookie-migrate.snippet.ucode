@@ -1,0 +1,9 @@
+			/* FLUX_COOKIE_MIGRATE_V1: re-issue the session cookie with path=/.
+			 * Users logged in before the path change still hold a cookie scoped
+			 * to /cgi-bin/luci, which /cgi-bin/flux-api cannot read, causing a
+			 * 401 -> login redirect loop on the dashboard.  Re-issuing here
+			 * upgrades legacy cookies transparently on any authenticated page
+			 * view.  Idempotent and harmless for already-migrated sessions. */
+			let _flux_cookie_name = (http.getenv('HTTPS') == 'on') ? 'sysauth_https' : 'sysauth_http',
+			    _flux_cookie_secure = (http.getenv('HTTPS') == 'on') ? '; secure' : '';
+			http.header('Set-Cookie', `${_flux_cookie_name}=${session.sid}; path=/; SameSite=strict; HttpOnly${_flux_cookie_secure}`);

@@ -1,0 +1,141 @@
+#!/usr/bin/ucode
+'use strict';
+import { connect as ubus_connect } from 'ubus';
+import { norm_mac } from '/usr/share/lusion/ucode/util.uc';
+
+function rate_obj(r) {
+	if (type(r) != 'object')
+		return null;
+	let kbps = +r.rate;
+	if (!(kbps > 0))
+		return null;
+	let out = { rate: int(kbps / 100 + 0.5) / 10 };
+	if (r.mhz != null)
+		out.mhz = +r.mhz;
+	if (r.nss != null)
+		out.nss = +r.nss;
+	if (r.eht || r.he || r.vht || r.ht) {
+		if (r.eht) out.eht = true;
+		if (r.he) out.he = true;
+		if (r.vht) out.vht = true;
+		if (r.ht) out.ht = true;
+	}
+	return out;
+}
+
+function wifi_gen(rx, tx) {
+	for (let r in [ rx, tx ]) {
+		if (!r)
+			continue;
+		if (r.eht) return 'Wi-Fi 7';
+		if (r.he) return 'Wi-Fi 6';
+		if (r.vht) return 'Wi-Fi 5';
+		if (r.ht) return 'Wi-Fi 4';
+	}
+	let mhz = (rx && rx.mhz) || (tx && tx.mhz) || 0;
+	if (mhz >= 160) return 'Wi-Fi 6';
+	if (mhz >= 80) return 'Wi-Fi 5';
+	return '';
+}
+
+function collect() {
+	let stations = {}, info = {};
+	let ubus = null;
+	try { ubus = ubus_connect(); } catch (e) {}
+	if (!ubus)
+		return { stations: stations, station_info: info };
+
+	let devs = [];
+	try {
+		let res = ubus.call('iwinfo', 'devices');
+		if (res && type(res.devices) == 'array')
+			devs = res.devices;
+	} catch (e) {}
+
+	for (let dev in devs) {
+		if (type(dev) != 'string' || !match(dev, /^[A-Za-z0-9_.:-]{1,32}$/))
+			continue;
+		let results = [];
+		try {
+			let res = ubus.call('iwinfo', 'assoclist', { device: dev });
+			if (res && type(res.results) == 'array')
+				results = res.results;
+		} catch (e) {}
+		for (let st in results) {
+			if (type(st) != 'object')
+				continue;
+			let mac = norm_mac(st.mac);
+			if (!mac)
+				continue;
+			let rx = rate_obj(st.rx_rate);
+			let tx = rate_obj(st.tx_rate);
+			let signal = st.signal != null ? +st.signal : null;
+			let noise = st.noise != null ? +st.noise : null;
+			let snr = (signal != null && noise != null) ? signal - noise : null;
+			let mhz = (rx && rx.mhz) || (tx && tx.mhz) || null;
+			let nss = (rx && rx.nss) || (tx && tx.nss) || null;
+			let item = {
+				ifname: dev,
+				signal: signal,
+				noise: noise,
+				snr: snr,
+				connected_time: st.connected_time != null ? +st.connected_time : null,
+				rx_rate: rx ? rx.rate : null,
+				tx_rate: tx ? tx.rate : null,
+				mhz: mhz,
+				nss: nss,
+				wifi_gen: wifi_gen(rx, tx)
+			};
+			if (rx && rx.mhz != null)
+				item.rx_mhz = rx.mhz;
+			if (tx && tx.mhz != null)
+				item.tx_mhz = tx.mhz;
+			stations[mac] = dev;
+			info[mac] = item;
+		}
+	}
+
+	// hostapd exposes association duration on many builds; merge only the
+	// missing fields, keeping iwinfo (cached by driver) as the primary source.
+	let objs = [];
+	try { objs = ubus.list(); } catch (e) {}
+	for (let obj in objs) {
+		if (type(obj) != 'string' || !match(obj, /^hostapd\./))
+			continue;
+		let clients = null;
+		try {
+			let res = ubus.call(obj, 'get_clients');
+			if (res && type(res.clients) == 'object')
+				clients = res.clients;
+		} catch (e) {}
+		if (!clients)
+			continue;
+		for (let k in keys(clients)) {
+			let mac = norm_mac(k);
+			if (!mac)
+				continue;
+			let c = clients[k];
+			if (type(c) != 'object')
+				continue;
+			let item = info[mac];
+			if (!item)
+				continue;
+			if (item.connected_time == null && c.connected_time != null)
+				item.connected_time = +c.connected_time;
+			if (item.signal == null && c.signal != null)
+				item.signal = +c.signal;
+		}
+	}
+	return { stations: stations, station_info: info };
+}
+
+const mode = ARGV[0] ?? 'json';
+if (mode == 'awk') {
+	let res = collect();
+	for (let mac in keys(res.stations))
+		print(sprintf('S %s %s\n', uc(mac), res.stations[mac]));
+	for (let mac in keys(res.station_info))
+		print(sprintf('I %s\t%J\n', uc(mac), res.station_info[mac]));
+} else {
+	print(sprintf('%J', collect()), '\n');
+}

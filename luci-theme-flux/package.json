@@ -1,0 +1,10 @@
+{
+  "name": "luci-theme-flux",
+  "version": "1.3.0",
+  "private": true,
+  "description": "Modern geek telemetry dashboard theme for OpenWrt LuCI",
+  "scripts": {
+    "build": "node build.js",
+    "serve": "node serve.js"
+  }
+}

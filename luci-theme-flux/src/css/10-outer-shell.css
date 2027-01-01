@@ -1,0 +1,38 @@
+/* ============================================================
+   Ultra-wide outer frame centering (>1680px only)
+
+   Scope is strictly the outermost shell: sidebar + main content + header
+   move together as one 1680px plate.  No internal component width, column
+   ratio, padding, font size or SVG chart rule is altered here.
+   ============================================================ */
+@media (min-width: 1681px) {
+  /* One step deeper than the canvas so the centered frame separates
+     cleanly from the extra screen real estate on both modes. */
+  html, body {
+    background: #eef1f6;
+  }
+  html[data-mode="dark"],
+  html[data-mode="dark"] body {
+    background: #06090f;
+  }
+
+  /* The whole page frame (sidebar + main) is centered as a single unit;
+     .fl-main / .fl-content.main-content keep their original full width. */
+  .fl-shell {
+    max-width: 1680px;
+    width: 100%;
+    margin: 0 auto;
+    border-left: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  /* Header stays within the same 1680px frame: brand hugs the sidebar edge,
+     right-hand icons align with the dashboard's right edge.  No auto margin
+     here — .fl-header is a column-flex item and auto margins would shrink it
+     to its intrinsic content width instead of stretching to the frame. */
+  .fl-header {
+    width: 100%;
+    max-width: 1680px;
+    margin: 0;
+  }
+}

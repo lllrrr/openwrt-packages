@@ -1,0 +1,615 @@
+/* ============================================================
+   luci-theme-flux — Overlays: popovers, drawer, modal
+   ============================================================ */
+
+.fl-popover {
+  position: fixed; z-index: 500;
+  width: 340px; max-height: calc(100vh - 80px); overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--grid-line-strong);
+  border-radius: 14px; box-shadow: var(--shadow-pop);
+}
+.fl-panel-body { padding: 16px; }
+.fl-panel-h { font-size: 13px; font-weight: 700; margin-bottom: 14px; }
+.fl-panel-sep { height: 1px; background: var(--grid-line); margin: 14px 0; }
+.fl-panel-hint { font-size: 10.5px; color: var(--faint); margin: 4px 0 10px; }
+
+/* theme panel */
+.fl-preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.fl-preset {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 9px; border-radius: 8px;
+  border: 1px solid var(--grid-line); background: var(--surface);
+  text-align: left; font-size: 11px; color: var(--muted);
+}
+.fl-preset.is-active { border-color: var(--theme-primary); background: var(--primary-soft); color: var(--ink); }
+.fl-preset-dots { display: inline-flex; flex: none; }
+.fl-preset-dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--surface); }
+.fl-preset-dots i + i { margin-left: -5px; }
+.fl-preset-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.fl-toggle-row { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.fl-switch { position: relative; display: inline-flex; width: 34px; height: 19px; flex: none; }
+.fl-switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 2; }
+.fl-switch i { position: absolute; inset: 0; background: var(--surface-3); border-radius: 999px; transition: background .16s; }
+.fl-switch i::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px;
+  background: #fff; border-radius: 50%; transition: transform .16s;
+}
+.fl-switch input:checked + i { background: var(--theme-primary); }
+/* Knob follows the contrast ink: dark knob on a light fill, white on deep. */
+.fl-switch input:checked + i::after { transform: translateX(15px); background: var(--accent-fg); }
+.fl-switch.fl-sm { width: 30px; height: 17px; }
+.fl-switch.fl-sm i::after { width: 13px; height: 13px; }
+.fl-switch.fl-sm input:checked + i::after { transform: translateX(13px); }
+.fl-toggle-text { display: flex; flex-direction: column; gap: 2px; }
+.fl-toggle-text strong { font-size: 12px; font-weight: 600; }
+.fl-toggle-text small { font-size: 10px; color: var(--faint); }
+
+.fl-hue-row { display: flex; align-items: center; gap: 8px; margin: 14px 0; }
+.fl-field-label { font-size: 10.5px; color: var(--muted); font-weight: 600; flex: none; }
+.fl-hue {
+  flex: 1; height: 8px; border-radius: 999px; appearance: none; border: 0;
+  background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+.fl-hue::-webkit-slider-thumb {
+  appearance: none; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--hue-color, var(--theme-primary)); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3);
+}
+.fl-hue-val { font-size: 10.5px; color: var(--faint); min-width: 30px; text-align: right; }
+.fl-colors { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fl-color-field { display: flex; flex-direction: column; gap: 5px; }
+.fl-color-box { display: flex; align-items: center; gap: 7px; border: 1px solid var(--grid-line); border-radius: 7px; padding: 4px 6px; }
+.fl-color { width: 24px; height: 24px; border: 0; border-radius: 5px; padding: 0; background: none; cursor: pointer; }
+.fl-color::-webkit-color-swatch-wrapper { padding: 0; }
+.fl-color::-webkit-color-swatch { border: 0; border-radius: 5px; }
+.fl-color:disabled { opacity: .5; cursor: not-allowed; }
+.fl-color-hex { font-size: 10px; color: var(--muted); }
+.fl-actions { display: flex; gap: 8px; }
+.fl-actions .fl-btn { flex: 1; }
+
+/* card manager */
+.fl-cards-panel { width: 400px; }
+.fl-pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.fl-pop-head strong { font-size: 13px; }
+.fl-card-list { display: flex; flex-direction: column; gap: 5px; }
+.fl-card-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 8px; border: 1px solid var(--grid-line); border-radius: 8px;
+  background: var(--surface); transition: opacity .14s, border-color .14s;
+}
+.fl-card-row.is-off { opacity: .5; }
+.fl-card-row.dragging { opacity: .4; }
+.fl-card-row.dragover { border-color: var(--theme-primary); background: var(--primary-soft); }
+.fl-drag { width: 15px; height: 15px; color: var(--faint); cursor: grab; flex: none; }
+.fl-card-row-mid { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fl-card-row-name { font-size: 11.5px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fl-src-select {
+  width: 100%; font-size: 10.5px; padding: 3px 6px;
+  border: 1px solid var(--grid-line); border-radius: 5px; background: var(--surface-2); color: var(--muted);
+}
+
+/* ---------- drawer ---------- */
+.fl-drawer-wrap { position: fixed; inset: 0; z-index: 800; pointer-events: none; }
+.fl-drawer-backdrop { position: absolute; inset: 0; background: rgba(8, 12, 22, .34); opacity: 0; transition: opacity .24s; pointer-events: auto; }
+.fl-drawer-wrap.is-open .fl-drawer-backdrop { opacity: 1; }
+.fl-drawer {
+  position: absolute; top: 0; right: 0; bottom: 0; width: min(480px, 96vw);
+  background: var(--surface); border-left: 1px solid var(--grid-line-strong);
+  display: flex; flex-direction: column;
+  transform: translateX(100%); transition: transform .28s cubic-bezier(.22,.7,.3,1);
+  pointer-events: auto; box-shadow: -18px 0 48px rgba(0,0,0,.12);
+}
+.fl-drawer-wrap.is-open .fl-drawer { transform: translateX(0); }
+.fl-drawer-head {
+  height: 54px; flex: none; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 18px; border-bottom: 1px solid var(--grid-line);
+}
+.fl-drawer-head strong { font-size: 14px; }
+.fl-drawer-scroll { flex: 1; overflow-y: auto; padding: 18px; }
+.fl-drawer-sec { padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid var(--grid-line); }
+.fl-drawer-sec:last-child { border-bottom: 0; margin-bottom: 0; }
+.fl-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.fl-sec-head strong, .fl-sec-title { font-size: 12.5px; font-weight: 650; }
+.fl-sec-title { margin-bottom: 10px; }
+
+.fl-id-sec { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+/* v3.9.176 — stack the 48px avatar and its Change capsule on ONE vertical
+   axis so they cannot drift sideways or overlap.  quickPicker stays absolute
+   (out of flow), so it is unaffected by this flex context. */
+.fl-icon-slot-wrap {
+  position: relative; flex: none; align-self: flex-start;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.fl-big-icon {
+  position: relative; box-sizing: border-box;
+  width: 48px; height: 48px; flex: none; border-radius: 12px;
+  background: color-mix(in srgb, var(--theme-primary) 10%, transparent);
+  color: var(--theme-primary);
+  border: 1.5px dashed color-mix(in srgb, var(--theme-primary) 45%, transparent);
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; transition: all .2s ease;
+}
+.fl-big-icon svg { width: 26px; height: 26px; display: block; }
+/* Solid brand marks: ~13.5% smaller than the 26px line glyph + softened ink. */
+.fl-big-icon svg.flux-icon-brand:not(.flux-brand-wide) { width: 22.5px; height: 22.5px; }
+/* Wide wordmarks keep their horizontal ratio (viewBox cropped to glyph bounds). */
+.fl-big-icon svg.flux-brand-wide { width: 34px; height: 18px; }
+.fl-big-icon:hover svg.flux-icon-brand { opacity: .95; }
+.fl-big-icon:hover, .fl-big-icon[aria-expanded="true"] {
+  border-style: solid; border-color: var(--theme-primary);
+  background: color-mix(in srgb, var(--theme-primary) 14%, transparent);
+}
+/* Hover scrim: dark translucent film with a tiny edit glyph + label. */
+.fl-icon-slot-mask {
+  position: absolute; inset: 0; border-radius: inherit;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  background: rgba(15, 23, 42, .62); backdrop-filter: blur(2px);
+  color: #fff; opacity: 0; pointer-events: none;
+  font-size: 10px; line-height: 1.2; font-weight: 600;
+  transition: opacity .2s ease;
+}
+.fl-icon-slot-mask-ico { width: 12px; height: 12px; flex: none; }
+/* v3.9.176 — one-word Edit label never wraps inside the 48px rounded slot. */
+.fl-icon-slot-mask-label { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.fl-big-icon:hover .fl-icon-slot-mask,
+.fl-big-icon[aria-expanded="true"] .fl-icon-slot-mask { opacity: 1; }
+/* v3.9.176 — in-flow capsule on the SAME centre axis as the avatar (the wrap
+   is a centered flex column).  No absolute offset => no sideways drift / overlap. */
+.fl-icon-change-tag {
+  display: inline-block; align-self: center;
+  font-size: 10px; line-height: 1; padding: 2px 6px; border-radius: 999px;
+  background: var(--bg-card, #fff); border: 1px solid var(--border-subtle, #E5E7EB);
+  color: var(--text-secondary, #64748B); white-space: nowrap;
+  pointer-events: none; z-index: 2;
+}
+html[data-mode="dark"] .fl-icon-change-tag {
+  background: var(--bg-inset, #1E293B); border-color: var(--border-strong, #334155);
+  color: #94A3B8;
+}
+/* Compact one-layer icon matrix anchored under the slot. */
+.fl-icon-picker {
+  position: absolute; top: calc(100% + 14px); left: 0; z-index: 30;
+  width: 300px; padding: 10px; box-sizing: border-box;
+  background: var(--bg-card, #fff); border: 1px solid var(--border-subtle, #E5E7EB);
+  border-radius: 12px; box-shadow: var(--shadow-pop, 0 10px 30px rgba(15,23,42,.16));
+  opacity: 0; visibility: hidden; transform: translateY(-4px);
+  transition: opacity .2s ease, transform .2s ease, visibility .2s;
+}
+.fl-icon-picker.is-open { opacity: 1; visibility: visible; transform: translateY(0); }
+html[data-mode="dark"] .fl-icon-picker {
+  background: var(--bg-card, #111823); border-color: var(--border-strong, #334155);
+}
+.fl-icon-picker-head { font-size: 11px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; }
+/* Full 30-icon library: 4-col compact grid, scrolls inside 280px so the
+   drawer underneath is never buried.  gap 8px keeps tiles airy. */
+.fl-icon-picker-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+  max-height: 280px; overflow-y: auto; overscroll-behavior: contain;
+  padding-right: 2px;
+}
+.fl-icon-opt {
+  height: 50px; min-height: 0 !important; box-sizing: border-box;
+  border: 1px solid var(--border-subtle); border-radius: 8px;
+  background: var(--bg-elevated); color: var(--text-secondary);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 9.5px; padding: 3px 2px !important; box-shadow: none !important;
+  cursor: pointer; transition: all .18s ease;
+}
+/* Unified icon weight: generic Lucide/Tabler line glyphs render at 22px,
+   solid Simple Icons trademarks at 19px (~14% smaller) with softened ink. */
+.fl-icon-opt svg { width: 22px; height: 22px; display: block; flex: none; }
+.fl-icon-opt svg.flux-icon-brand:not(.flux-brand-wide) { width: 19px; height: 19px; }
+.fl-icon-opt svg.flux-brand-wide { width: 38px; height: 19px; }
+.fl-icon-opt:hover svg.flux-icon-brand,
+.fl-icon-opt.is-active svg.flux-icon-brand { opacity: .95; }
+.fl-icon-opt span {
+  display: block; max-width: 100%; line-height: 1.15;
+  white-space: nowrap; word-break: keep-all;
+}
+.fl-icon-opt:hover {
+  color: var(--theme-primary);
+  border-color: color-mix(in srgb, var(--theme-primary) 45%, transparent);
+  background: color-mix(in srgb, var(--theme-primary) 8%, var(--bg-elevated));
+}
+.fl-icon-opt.is-active {
+  border: 1.5px solid var(--theme-primary); color: var(--theme-primary);
+  background: color-mix(in srgb, var(--theme-primary) 14%, var(--bg-elevated));
+  font-weight: 600;
+}
+.fl-id-meta { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1; }
+.fl-name-row { display: flex; align-items: center; gap: 6px; }
+/* Header hierarchy: alias is the 20px/700 headline, the pencil beside it is
+   a light 14px affordance, and the hostname · MAC line sits below at 12px. */
+.fl-name-row .fl-id-name {
+  font-size: 20px; font-weight: 700; line-height: 1.2;
+  color: #0F172A; word-break: break-all;
+}
+html[data-mode="dark"] .fl-name-row .fl-id-name { color: #F1F5F9; }
+.fl-edit {
+  width: 24px; height: 24px; min-width: 24px !important; min-height: 24px !important;
+  padding: 0 !important; box-sizing: border-box;
+  color: #64748B; border: 0 !important; background: transparent !important;
+  box-shadow: none !important;
+}
+.fl-edit:hover { color: var(--theme-primary); }
+.fl-edit svg { width: 14px; height: 14px; flex: 0 0 auto; display: block; }
+.fl-drawer-head .fl-icon-btn {
+  width: 28px; height: 28px; min-width: 28px !important; min-height: 28px !important;
+  color: #475569;
+}
+.fl-drawer-head .fl-icon-btn svg { width: 16px; height: 16px; }
+.fl-inline-input { font-size: 13px; padding: 3px 6px; border: 1px solid var(--theme-primary); border-radius: 5px; background: var(--surface-2); width: 100%; }
+.fl-id-mac { font-size: 11px; color: var(--faint); }
+/* Subtitle: system hostname · MAC, 12px / #64748B. */
+.fl-id-sub { font-size: 12px; line-height: 1.35; color: #64748B; word-break: break-all; }
+html[data-mode="dark"] .fl-id-sub { color: #94A3B8; }
+/* Status pills below the MAC line — generous padding, pill radius, system sans. */
+.fl-id-tags {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 7px;
+}
+.fl-id-tags .fl-id-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 10px; border-radius: 999px; box-sizing: border-box;
+  font-family: var(--font-system);
+  font-size: 11px; line-height: 1.2; font-weight: 500;
+  letter-spacing: 0; white-space: nowrap;
+}
+.fl-id-tags .fl-id-badge-dot {
+  width: 6px; height: 6px; flex: none; border-radius: 50%;
+  background: currentColor;
+}
+.fl-id-tags .fl-badge-online.is-offline .fl-id-badge-dot {
+  background: transparent; border: 1.5px solid currentColor;
+  box-sizing: border-box;
+}
+/* Status badges — exact effect colours: green online, neutral access. */
+.fl-id-tags .fl-badge-online {
+  color: #059669; background: #ECFDF5; border: 1px solid #D1FAE5;
+}
+.fl-id-tags .fl-badge-access {
+  color: #475569; background: #F1F5F9; border: 1px solid #E2E8F0;
+}
+html[data-mode="dark"] .fl-id-tags .fl-badge-online {
+  color: #34D399; background: rgba(5, 150, 105, .16); border-color: rgba(52, 211, 153, .28);
+}
+html[data-mode="dark"] .fl-id-tags .fl-badge-access {
+  color: #CBD5E1; background: rgba(148, 163, 184, .14); border-color: rgba(148, 163, 184, .24);
+}
+/* Read-only IPv4 / MAC label row: hairline #E2E8F0 border, 12px. */
+.fl-copy-row { display: flex; gap: 8px; width: 100%; flex-wrap: wrap; margin-top: 4px; }
+.fl-copy-row .fl-copy-pill {
+  flex: 1; min-width: 140px; justify-content: space-between;
+  font-size: 12px; border-color: #E2E8F0;
+}
+.fl-copy-row .fl-copy-pill > span { font-size: 12px !important; }
+.fl-id-original { font-size: 10px; color: var(--faint); word-break: break-all; }
+/* Offline online-badge goes neutral grey. */
+.fl-id-tags .fl-badge-online.is-offline {
+  color: #64748B; background: #F1F5F9; border-color: #E2E8F0;
+}
+html[data-mode="dark"] .fl-id-tags .fl-badge-online.is-offline {
+  color: #94A3B8; background: rgba(148,163,184,.14); border-color: rgba(148,163,184,.24);
+}
+/* Lease badge: static lease is highlighted in the theme colour, dynamic is neutral. */
+.fl-id-tags .fl-badge-lease {
+  color: #475569; background: #F1F5F9; border: 1px solid #E2E8F0;
+}
+.fl-id-tags .fl-badge-lease.is-static {
+  color: var(--theme-primary); background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--theme-primary) 35%, transparent);
+}
+html[data-mode="dark"] .fl-id-tags .fl-badge-lease:not(.is-static) {
+  color: #CBD5E1; background: rgba(148,163,184,.14); border-color: rgba(148,163,184,.24);
+}
+
+/* ---- embedded DHCP static-lease card ---------------------------------- */
+/* Standalone rounded card so the lease editor is visually separated from
+   the traffic block below it (no shared hairline divider any more). */
+.fl-dhcp-sec {
+  padding: 14px 16px; margin-bottom: 18px;
+  background: var(--bg-subtle, #F8F9FA);
+  border: 1px solid var(--border-subtle, #E5E7EB);
+  border-radius: 12px;
+}
+html[data-mode="dark"] .fl-dhcp-sec {
+  background: var(--bg-inset, #1E293B);
+  border-color: var(--border-strong, #334155);
+}
+.fl-dhcp-head { width: 100%; margin-bottom: 0; }
+.fl-dhcp-head > strong { flex: 1 1 auto; min-width: 0; font-size: 12.5px; }
+
+/* Standard flex switch: label text left, independent track right.
+   The knob is positioned relative to the 38×22 track only, so it can
+   never escape the rounded rail or cover the label. */
+.fl-ip-switch-group {
+  display: inline-flex; align-items: center; gap: 8px;
+  flex-shrink: 0; cursor: pointer;
+}
+.fl-ip-switch-text {
+  white-space: nowrap; font-size: 12.5px; font-weight: 600; color: #64748B;
+}
+html[data-mode="dark"] .fl-ip-switch-text { color: #94A3B8; }
+.fl-ip-switch-group.is-on .fl-ip-switch-text { color: var(--theme-primary); }
+.fl-ip-switch {
+  position: relative; display: inline-block; flex: none;
+  width: 38px; height: 22px; border-radius: 999px;
+  background: #CBD5E1; transition: background .18s;
+}
+.fl-ip-switch-input {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  margin: 0; opacity: 0; cursor: pointer; z-index: 2;
+}
+.fl-ip-switch-knob {
+  position: absolute; top: 3px; left: 3px;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2);
+  transition: transform .18s; pointer-events: none;
+}
+.fl-ip-switch.is-on { background: var(--theme-primary); }
+.fl-ip-switch.is-on .fl-ip-switch-knob { transform: translateX(16px); background: var(--accent-fg); }
+/* Live UCI state chip beside the switch — mirrors the footer status text. */
+.fl-dhcp-state {
+  font-size: 10px; font-weight: 600; line-height: 1; white-space: nowrap;
+  padding: 4px 7px; border-radius: 999px;
+  background: var(--surface-2); color: var(--faint);
+  border: 1px solid var(--grid-line);
+}
+.fl-dhcp-state.is-ok { color: #059669; border-color: rgba(5, 150, 105, .35); background: rgba(5, 150, 105, .10); }
+.fl-dhcp-state.is-dirty { color: #b45309; border-color: rgba(180, 83, 9, .35); background: rgba(180, 83, 9, .10); }
+.fl-dhcp-state.is-err { color: #dc2626; border-color: rgba(220, 38, 38, .35); background: rgba(220, 38, 38, .10); }
+html[data-mode="dark"] .fl-dhcp-state { background: var(--bg-inset); }
+html[data-mode="dark"] .fl-dhcp-state.is-ok { color: #34D399; }
+html[data-mode="dark"] .fl-dhcp-state.is-dirty { color: #FBBF24; }
+html[data-mode="dark"] .fl-dhcp-state.is-err { color: #F87171; }
+.fl-dhcp-form { max-height: 0; opacity: 0; overflow: hidden; transition: max-height .22s, opacity .18s; }
+.fl-dhcp-form.is-open { max-height: 340px; opacity: 1; margin-top: 12px; }
+.fl-dhcp-grid { display: grid; grid-template-columns: 1.2fr 1.1fr 0.9fr; gap: 10px; }
+.fl-dhcp-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.fl-dhcp-field > span { font-size: 10.5px; color: var(--faint); }
+.fl-dhcp-field input, .fl-dhcp-field select {
+  width: 100%; height: 34px; box-sizing: border-box; font-size: 13px; padding: 0 10px;
+  border: 1px solid var(--grid-line); border-radius: 7px;
+  background: var(--surface-2); color: var(--text);
+}
+.fl-dhcp-field input.fl-dhcp-ip { font-family: var(--font-mono); }
+.fl-dhcp-field input:focus, .fl-dhcp-field select:focus { outline: none; border-color: var(--theme-primary); }
+.fl-dhcp-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.fl-dhcp-status { font-size: 10.5px; color: var(--faint); line-height: 1.3; }
+.fl-dhcp-status.is-ok { color: #059669; }
+.fl-dhcp-status.is-err { color: #dc2626; }
+html[data-mode="dark"] .fl-dhcp-status.is-ok { color: #34D399; }
+html[data-mode="dark"] .fl-dhcp-status.is-err { color: #F87171; }
+.fl-dhcp-save { padding: 7px 16px !important; font-size: 11.5px !important; flex: none; }
+.fl-dhcp-save:disabled { opacity: .6; cursor: wait; }
+
+/* ---- network & connection status cards -------------------------------- */
+.fl-netstat-card { min-height: 76px; }
+.fl-netstat-main { font-size: 12.5px; font-weight: 650; line-height: 1.35; word-break: break-word; }
+.fl-netstat-sub { display: block; font-size: 10.5px; color: var(--faint); margin-top: 3px; }
+.fl-conn-link {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 6px; margin-top: 6px; cursor: pointer;
+  font-size: 11px; color: var(--theme-primary);
+}
+.fl-conn-link:hover .fl-conn-more { text-decoration: underline; }
+.fl-conn-more { white-space: nowrap; }
+.fl-conn-link.is-open .fl-conn-more::after { content: ' ⌃'; }
+.fl-conn-detail { max-height: 0; opacity: 0; overflow: hidden; transition: max-height .2s, opacity .18s; }
+.fl-conn-detail.is-open { max-height: 360px; opacity: 1; margin-top: 8px; overflow-y: auto; }
+.fl-conn-detail-msg { font-size: 10.5px; color: var(--faint); padding: 8px 2px; }
+.fl-conn-detail .fl-conn-table { margin-top: 0; }
+
+/* ---- client identity editor (icon / alias / hostname) ------------------ */
+.fl-profile-editor {
+  width: 100%; overflow: hidden; max-height: 0; opacity: 0;
+  margin: 0 0 18px; padding: 0 12px;
+  background: #F8FAFC; border: 0 solid #CBD5E1; border-radius: 10px;
+  transition: max-height .26s ease, opacity .2s ease, margin .26s ease,
+              padding .26s ease, border-width .26s ease;
+}
+.fl-profile-editor.is-open {
+  max-height: 700px; opacity: 1; padding: 12px;
+  margin: 0 0 18px; border-width: 1px;
+}
+html[data-mode="dark"] .fl-profile-editor { background: var(--bg-inset); border-color: var(--border-strong); }
+/* Editor heading + one-line subtitle (no quick-filter box in this design). */
+.fl-profile-title-block { margin-bottom: 12px; }
+.fl-profile-title { font-size: 13px; font-weight: 700; color: #0F172A; line-height: 1.3; }
+html[data-mode="dark"] .fl-profile-title { color: #F1F5F9; }
+.fl-profile-subtitle { font-size: 11px; color: #64748B; margin-top: 3px; }
+html[data-mode="dark"] .fl-profile-subtitle { color: #94A3B8; }
+
+/* Layer 1 — minimal underline tabs.  Per the design spec: flex + a single
+   1px rule beneath, no button chrome, and a 2px active indicator.
+   !important resets neutralise LuCI's global button padding/shadow.
+   v3.9.178 — English category labels are ~1.6× wider than Chinese; with a
+   20px gap the 5th tab ("Brands") was pushed past the 480px client drawer.
+   Tighten the rhythm and make the strip scroll inside the editor on genuinely
+   narrow sheets so no tab can spill outside the visible panel. */
+.custom-tabs {
+  display: flex; gap: 14px; align-items: flex-end;
+  min-width: 0; max-width: 100%;
+  overflow-x: auto; overflow-y: hidden;
+  overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch;
+  scrollbar-width: none; -ms-overflow-style: none;
+  border-bottom: 1px solid #E2E8F0;
+  margin-bottom: 14px; padding-bottom: 2px;
+}
+.custom-tabs::-webkit-scrollbar { display: none; }
+html[data-mode="dark"] .custom-tabs { border-bottom-color: var(--border-subtle); }
+.custom-tab-item {
+  flex: 0 0 auto;
+  font-size: 12px; font-weight: 500;
+  color: #64748B; padding: 6px 2px 8px;
+  cursor: pointer;
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 2px solid transparent !important;
+  transition: color .2s ease, border-color .2s ease;
+  white-space: nowrap;
+  min-height: 0 !important; box-shadow: none !important;
+  box-sizing: border-box; line-height: 1;
+  margin-bottom: -1px;
+}
+.custom-tab-item:hover { color: var(--theme-primary, #0891B2); }
+/* Dark: inactive category tabs read too dim in the deep panel face.  Lift
+   idle to Slate-400 and hover to Slate-200; the active tab below stays on
+   the theme colour (higher-specificity dark rule keeps it unchanged). */
+html[data-mode="dark"] .custom-tab-item { color: #94A3B8; }
+html[data-mode="dark"] .custom-tab-item:hover { color: #E2E8F0; }
+.custom-tab-item.active {
+  color: var(--theme-primary, #0891B2);
+  font-weight: 600;
+  border-bottom: 2px solid var(--theme-primary, #0891B2) !important;
+}
+html[data-mode="dark"] .custom-tab-item.active,
+html[data-mode="dark"] .custom-tab-item.active:hover { color: var(--theme-primary, #0891B2); }
+
+/* Layer 2 — 4-column soft tile grid.  No visible border on idle tiles; the
+   selected tile is the only one that lights up with a primary ring + dot. */
+.fl-profile-icon-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+}
+.fl-profile-icon {
+  position: relative; min-width: 0; width: 100%; height: 56px;
+  box-sizing: border-box; min-height: 0 !important;
+  box-shadow: none !important;
+  border: 1.5px solid transparent; border-radius: 8px;
+  background: #F4F7FA; color: var(--muted);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font-size: 11px; padding: 4px 2px !important;
+}
+html[data-mode="dark"] .fl-profile-icon { background: var(--bg-inset); }
+.fl-profile-icon svg { width: 22px; height: 22px; display: block; flex: none; }
+.fl-profile-icon svg.flux-icon-brand:not(.flux-brand-wide) { width: 19px; height: 19px; }
+/* Wide wordmarks (Samsung / Sony): 44x22 double-width container so
+   the lettering stays legible — never squeezed into the square badge.
+   UGREEN is a square four-petal glyph and uses the 19px badge size above. */
+.fl-profile-icon svg.flux-brand-wide { width: 44px; height: 22px; }
+.fl-profile-icon:hover svg.flux-icon-brand,
+.fl-profile-icon.is-active svg.flux-icon-brand { opacity: .95; }
+.fl-profile-icon > span {
+  display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* Selected feedback: primary ring + a 12px solid primary dot with a tick. */
+.fl-profile-icon:hover { background: #EBF0F5; }
+html[data-mode="dark"] .fl-profile-icon:hover { background: var(--bg-card); }
+
+/* v3.9.169 — dark-mode icon editor contrast.  Idle tiles on the deep panel
+   face were flat & murky: glyphs inherited --muted (#94A3B8), labels shared it,
+   and `border:transparent` left no block silhouette.  Restore a subtle raised
+   plate with a hairline outline and split icon/label colours so the 1.6px
+   appliance strokes and solid brand marks stay crisp.  All rules are dark-
+   scoped; light mode keeps its original #F4F7FA / transparent-border look. */
+html[data-mode="dark"] .fl-profile-icon:not(.is-active) {
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid rgba(255, 255, 255, .07);
+}
+/* Icons: Slate-200 at full opacity when idle; pure white on hover.  Brand
+   solids use currentColor too, so this paints both line and filled glyphs. */
+html[data-mode="dark"] .fl-profile-icon:not(.is-active) svg { color: #E2E8F0; opacity: 1; }
+/* Keep solid brand marks soft in the dark picker too, while line glyphs stay
+   full-opacity; hover restores them to .95 alongside their label. */
+html[data-mode="dark"] .fl-profile-icon:not(.is-active) svg.flux-icon-brand { opacity: .78; }
+html[data-mode="dark"] .fl-profile-icon:not(.is-active):hover svg.flux-icon-brand { opacity: .95; }
+/* Labels: Slate-300 idle → white on hover, in lockstep with the glyph. */
+html[data-mode="dark"] .fl-profile-icon:not(.is-active) > span { color: #CBD5E1; }
+html[data-mode="dark"] .fl-profile-icon:not(.is-active):hover {
+  background: rgba(255, 255, 255, .08);
+  border-color: rgba(255, 255, 255, .16);
+}
+html[data-mode="dark"] .fl-profile-icon:not(.is-active):hover svg,
+html[data-mode="dark"] .fl-profile-icon:not(.is-active):hover > span { color: #FFFFFF; }
+
+.fl-profile-icon.is-active {
+  border: 1.5px solid var(--theme-primary);
+  background: rgba(8, 145, 178, .08);
+  color: var(--theme-primary);
+}
+.fl-profile-icon.is-active::after {
+  content: '✓'; position: absolute; top: 3px; right: 3px;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--theme-primary); color: var(--accent-fg);
+  text-shadow: var(--accent-shadow);
+  font-size: 8px; line-height: 12px; font-weight: 700; text-align: center;
+}
+.fl-profile-fields { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.fl-profile-field { display: flex; flex-direction: column; gap: 5px; }
+.fl-profile-field > span { font-size: 10.5px; font-weight: 600; color: var(--muted); }
+.fl-profile-field input {
+  width: 100%; box-sizing: border-box;
+  padding: 7px 9px; font-size: 11.5px;
+  border: 1px solid var(--grid-line); border-radius: 7px;
+  background: var(--surface); color: var(--ink);
+}
+.fl-profile-field input:focus { outline: none; border-color: var(--theme-primary); }
+.fl-profile-hint { font-size: 9.5px; color: var(--faint); line-height: 1.4; }
+/* Action row shares the input's right edge and never spills past the drawer.
+   LuCI's global button rules can add margins/min-width, so pin the geometry. */
+.fl-profile-actions {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  margin-top: 12px; width: 100%; max-width: 100%; box-sizing: border-box;
+}
+.fl-profile-actions .fl-btn {
+  flex: 0 0 auto; min-width: 0; white-space: nowrap; box-sizing: border-box;
+  margin: 0 !important; padding: 7px 12px !important; font-size: 11px !important;
+}
+
+/* ---- traffic & statistics: compact vertical rhythm --------------------- */
+.fl-traffic-head { margin: 8px 0; }
+
+/* One single row for ↓ download / ↑ upload instead of two stacked boxes. */
+.fl-drawer-rates { display: flex; align-items: baseline; gap: 20px; margin-bottom: 8px; }
+.fl-rate-box { display: flex; flex-direction: row; align-items: baseline; gap: 6px; }
+.fl-rate-label { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.fl-rate-box strong { font-size: 17px; font-weight: 700; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.fl-rate-box strong.rx { color: var(--theme-primary); }
+.fl-rate-box strong.tx { color: var(--theme-secondary); }
+
+/* 96px canvas with 3 Y guides (peak / median / 0 bps).  The chart's viewBox
+   is 140 units tall so 13px tick glyphs still paint at ~9px on screen. */
+.fl-drawer-chart { height: 96px !important; }
+.fl-stat3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; margin-top: 8px; }
+.fl-stat3-item { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px solid var(--grid-line); border-radius: 8px; }
+.fl-stat3-item span { font-size: 10px; color: var(--faint); }
+.fl-stat3-item strong { font-size: 12.5px; }
+.fl-history-note { margin-top: 10px; padding: 7px 10px; font-size: 10.5px; line-height: 1.5;
+  color: var(--faint); border: 1px dashed var(--grid-line); border-radius: 8px; }
+.fl-acct-warn { margin: 8px 14px 0; padding: 7px 10px; font-size: 10.5px; line-height: 1.5;
+  color: var(--warn); border: 1px dashed var(--warn); border-radius: 8px; }
+
+.fl-duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fl-info-box { display: flex; flex-direction: column; gap: 5px; padding: 11px; border: 1px solid var(--grid-line); border-radius: 9px; }
+.fl-info-box-k { font-size: 10.5px; color: var(--faint); }
+.fl-info-box strong { font-size: 12px; font-weight: 600; }
+.fl-info-box small { font-size: 10px; color: var(--faint); }
+.fl-info-box-links a { font-size: 10.5px; color: var(--theme-primary); text-decoration: none; cursor: pointer; }
+.fl-net-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; }
+.fl-net-row strong { font-size: 12px; }
+
+.fl-drawer-foot {
+  flex: none; display: grid; grid-template-columns: 1.35fr 1fr; gap: 9px;
+  padding: 14px 18px; border-top: 1px solid var(--grid-line); background: var(--surface);
+}
+.fl-drawer-foot .fl-btn { padding: 10px; font-size: 12px; }
+
+/* ---------- modal (conntrack) ---------- */
+.fl-modal-wrap { position: fixed; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center; }
+.fl-modal {
+  position: relative; width: min(720px, 94vw); max-height: 80vh; overflow: auto;
+  background: var(--surface); border: 1px solid var(--grid-line-strong);
+  border-radius: 14px; padding: 18px; box-shadow: var(--shadow-pop);
+}
+.fl-conn-table { display: flex; flex-direction: column; margin-top: 12px; }
+.fl-conn-row { display: grid; grid-template-columns: .7fr 1.6fr 1.8fr 1.1fr .8fr; gap: 8px; padding: 8px 6px; border-bottom: 1px solid var(--grid-line); font-size: 10.5px; }
+.fl-conn-th { color: var(--faint); font-weight: 600; background: var(--surface-2); border-radius: 6px; }
+
+@media (max-width: 560px) {
+  .fl-duo { grid-template-columns: 1fr; }
+  .fl-drawer-rates { flex-wrap: wrap; gap: 8px 16px; }
+  .fl-stat3 { grid-template-columns: 1fr; }
+}
+/* Keep the 3-column lease form until very narrow viewports, then let it wrap. */
+@media (max-width: 420px) {
+  .fl-dhcp-grid { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+}

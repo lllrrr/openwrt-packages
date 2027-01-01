@@ -1,0 +1,152 @@
+#!/bin/sh
+# Lusion USB probe — prints one line of JSON describing physical USB ports.
+#
+# Physical ports are discovered from the usbport LED triggers
+# (/sys/class/leds/*:usb*/ports/*), falling back to xHCI root hubs.
+# JSON: {"ports":[{"id","name","connected","maxSpeed","devices":[{product,manufacturer,vid,pid,serial,speed,class}]}]}
+
+json_esc() {
+	tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g' | cut -c1-96
+}
+
+read_attr() {
+	[ -r "$1" ] && tr -d '\r\n' < "$1" 2>/dev/null
+}
+
+float_max() {
+	awk -v a="${1:-0}" -v b="${2:-0}" 'BEGIN { print (b + 0 > a + 0) ? b : a }'
+}
+
+port_count=0
+
+printf '{"ports":['
+
+for led in /sys/class/leds/*:usb*; do
+	[ -d "$led" ] || continue
+	base=${led##*/}
+	raw=${base##*:}
+	# only accept physical labels such as usb1 / usb2
+	case "$raw" in
+		usb*|USB*) ;;
+		*) continue ;;
+	esac
+	name=$(printf '%s' "$raw" | sed 's/^[Uu][Ss][Bb][_-]*/USB /')
+
+	buses=""
+	for pf in "$led"/ports/*; do
+		[ -e "$pf" ] || continue
+		val=$(read_attr "$pf")
+		[ "$val" = "1" ] || continue
+		pn=${pf##*/}
+		root=${pn%%-*}
+		case "$root" in
+			usb*) ;;
+			*) continue ;;
+		esac
+		case " $buses " in
+			*" $root "*) ;;
+			*) buses="$buses $root" ;;
+		esac
+	done
+
+	maxspd=0
+	for b in $buses; do
+		sp=$(read_attr "/sys/bus/usb/devices/$b/speed")
+		case "$sp" in
+			''|*[!0-9.]*) ;;
+			*) maxspd=$(float_max "$maxspd" "$sp") ;;
+		esac
+	done
+
+	devjson=""
+	devcount=0
+	for b in $buses; do
+		busnum=${b#usb}
+		for dd in /sys/bus/usb/devices/${busnum}-*; do
+			[ -d "$dd" ] || continue
+			bn=${dd##*/}
+			case "$bn" in
+				*:*) continue ;;
+			esac
+			vid=$(read_attr "$dd/idVendor")
+			[ -n "$vid" ] || continue
+			[ "$vid" = "1d6b" ] && continue
+			pid=$(read_attr "$dd/idProduct")
+			prod=$(read_attr "$dd/product")
+			mfr=$(read_attr "$dd/manufacturer")
+			ser=$(read_attr "$dd/serial")
+			sp=$(read_attr "$dd/speed")
+			cls=$(read_attr "$dd/bDeviceClass")
+			[ "$devcount" -gt 0 ] && devjson="$devjson,"
+			devjson="$devjson{\"product\":\"$(printf '%s' "$prod" | json_esc)\",\"manufacturer\":\"$(printf '%s' "$mfr" | json_esc)\",\"vid\":\"$vid\",\"pid\":\"$pid\",\"serial\":\"$(printf '%s' "$ser" | json_esc)\",\"speed\":\"$sp\",\"class\":\"$cls\"}"
+			devcount=$((devcount + 1))
+		done
+	done
+
+	connected=false
+	[ "$devcount" -gt 0 ] && connected=true
+	[ "$port_count" -gt 0 ] && printf ','
+	printf '{"id":"%s","name":"%s","connected":%s,"maxSpeed":%s,"devices":[%s]}' \
+		"$raw" "$name" "$connected" "${maxspd:-0}" "$devjson"
+	port_count=$((port_count + 1))
+done
+
+# Fallback for devices without USB LED triggers: one entry per xHCI controller.
+if [ "$port_count" -eq 0 ]; then
+	seen=""
+	idx=0
+	for rh in /sys/bus/usb/devices/usb*; do
+		[ -d "$rh" ] || continue
+		real=$(readlink -f "$rh" 2>/dev/null || echo "$rh")
+		ctrl=${real%/*}
+		case " $seen " in
+			*" $ctrl "*) continue ;;
+		esac
+		seen="$seen $ctrl"
+		idx=$((idx + 1))
+		maxspd=0
+		buses=""
+		for r2 in /sys/bus/usb/devices/usb*; do
+			[ -d "$r2" ] || continue
+			real2=$(readlink -f "$r2" 2>/dev/null || echo "$r2")
+			[ "${real2%/*}" = "$ctrl" ] || continue
+			rname=${r2##*/}
+			buses="$buses $rname"
+			sp=$(read_attr "$r2/speed")
+			case "$sp" in
+				''|*[!0-9.]*) ;;
+				*) maxspd=$(float_max "$maxspd" "$sp") ;;
+			esac
+		done
+		devjson=""
+		devcount=0
+		for b in $buses; do
+			busnum=${b#usb}
+			for dd in /sys/bus/usb/devices/${busnum}-*; do
+				[ -d "$dd" ] || continue
+				case "${dd##*/}" in *:*) continue ;; esac
+				vid=$(read_attr "$dd/idVendor")
+				[ -n "$vid" ] || continue
+				[ "$vid" = "1d6b" ] && continue
+				pid=$(read_attr "$dd/idProduct")
+				prod=$(read_attr "$dd/product")
+				mfr=$(read_attr "$dd/manufacturer")
+				ser=$(read_attr "$dd/serial")
+				sp=$(read_attr "$dd/speed")
+				cls=$(read_attr "$dd/bDeviceClass")
+				[ "$devcount" -gt 0 ] && devjson="$devjson,"
+				devjson="$devjson{\"product\":\"$(printf '%s' "$prod" | json_esc)\",\"manufacturer\":\"$(printf '%s' "$mfr" | json_esc)\",\"vid\":\"$vid\",\"pid\":\"$pid\",\"serial\":\"$(printf '%s' "$ser" | json_esc)\",\"speed\":\"$sp\",\"class\":\"$cls\"}"
+				devcount=$((devcount + 1))
+			done
+		done
+		connected=false
+		[ "$devcount" -gt 0 ] && connected=true
+		[ "$idx" -gt 1 ] && printf ','
+		printf '{"id":"usb%d","name":"USB %d","connected":%s,"maxSpeed":%s,"devices":[%s]}' \
+			"$idx" "$idx" "$connected" "${maxspd:-0}" "$devjson"
+		port_count=$((port_count + 1))
+	done
+fi
+
+printf ']}\n'
+exit 0

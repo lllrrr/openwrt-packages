@@ -1,0 +1,88 @@
+/* ============================================================
+   luci-theme-flux — dashboard-scoped font binding + three-role hierarchy
+   ------------------------------------------------------------
+   The settings font picker drives --font-display / --font-sans /
+   --font-mono AND --flux-font-global ONLY on #flux-dashboard, so the
+   custom face applies to the dashboard (brand wordmark, KPI cards,
+   titles, buttons, status capsules, system load, physical ports,
+   charts) while all other OpenWrt / LuCI pages stay on --font-system.
+
+   Three dense reading zones opt out onto --font-system via the fixed
+   --font-readable-* pair in 06c-readable-locks.css (上网信息 /
+   网络接口状态 / 客户端):
+     --font-readable-sans  --font-system  labels, device names, access
+     --font-readable-mono  --font-system  IP / MAC / rates / totals
+                                          (tabular-nums)
+
+   Role hierarchy below still applies to the sitewide face:
+     --font-display  main KPI numeric cores >=16px + brand wordmark
+     --font-mono     addresses, parameters, chart ticks, long digits
+     --font-sans     subtitles, uptime, peaks, units, buttons, menus
+   ============================================================ */
+
+/* ---- role defaults: clean sans for reading surfaces ----------------- */
+body, button, input, select, textarea,
+.fl-nav-group, .fl-nav-item, .fl-crumbs, .fl-btn, .fl-chip, .fl-seg,
+.fl-thead, .fl-tr-head, .fl-th, .fl-pill, .fl-set-seg > button,
+.fl-set-fx-grid > button,
+.kpi-c-cat, .kpi-c-secondary, .kpi-d-cat, .kpi-d-bottom,
+.fl-uptime, .fl-agg-metric-foot, .fl-agg-card-title, .fl-agg-legend,
+.fl-agg-live-pill, .fl-agg-core-sub, .fl-agg-today, .fl-agg-online-sub,
+.fl-agg-seg-lab, .fl-agg-seg-val, .fl-agg-seg-title,
+.kpi-d-badge, .fl-agg-seg-badge {
+  font-family: var(--font-sans), var(--font-cjk);
+}
+/* Uptime, peaks and captions keep tabular digits for stable ticking. */
+.fl-uptime, .kpi-c-secondary, .kpi-d-bottom,
+.fl-agg-metric-foot, .fl-agg-core-sub, .fl-agg-today {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- mono: addresses, parameters, chart ticks, long digits ----------- */
+.mono, .fl-info-val, .fl-dns-pill, .fl-mac-copy, .fl-mac-txt,
+.fl-public-ip, .fl-iface-drawer-kv-val, .fl-conn-row > span,
+.fl-chart-xaxis text, .fl-grid-label,
+.fl-agg-seg-txt.mono, .fl-agg-seg-core, .fl-agg-lat-txt,
+.fl-brand-ver, .kpi-d-ring .kpi-ring-txt,
+.kpi-c-primary.mono, .kpi-d-main.mono,
+.kpi-d-main.conns-value, .kpi-d-main.mem-value,
+.kpi-c-primary.conns-value, .kpi-c-strong.mem-value {
+  font-family: var(--font-mono), var(--font-cjk);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- display: main KPI numeric cores + brand wordmark only ----------- */
+.fl-brand-name,
+.fl-num:not(.fl-num-mono) {
+  font-family: var(--font-display), var(--font-cjk);
+  font-weight: 600;
+  letter-spacing: .03em;
+}
+/* Belt-and-braces <14px guard: even if a helper ever emits .fl-num inside
+   a small caption, the display face is swapped out for mono. */
+.kpi-strip[data-card-style="compact"] .fl-num,
+.kpi-c-secondary .fl-num, .kpi-d-bottom .fl-num,
+.kpi-d-badge .fl-num, .fl-agg-seg-val .fl-num,
+.fl-agg-core-sub .fl-num, .fl-agg-today .fl-num,
+.fl-agg-online-sub .fl-num, .fl-agg-lat-txt .fl-num,
+.fl-agg-metric-foot .fl-num, .fl-uptime .fl-num {
+  font-family: var(--font-mono), var(--font-cjk);
+  letter-spacing: 0;
+}
+
+/* ---- Picker optical tuning: wide display faces only ------------------ */
+/* Reading text stays on the native system stack; only display tracking is
+   relaxed for Silkscreen's dot-matrix advance. */
+#flux-dashboard[data-font="silkscreen"] .fl-num:not(.fl-num-mono),
+#flux-dashboard[data-font="silkscreen"] .fl-brand-name {
+  letter-spacing: 0 !important;
+}
+#flux-dashboard[data-font="orbitron"] .fl-brand-name {
+  letter-spacing: .02em !important;
+}
+
+/* ---- Phone (<=640px): wide display digits stay inside 2-up cards ----- */
+@media (max-width: 640px) {
+  #flux-dashboard[data-font="silkscreen"] .fl-num:not(.fl-num-mono) { letter-spacing: -.02em !important; }
+  #flux-dashboard[data-font="silkscreen"] .fl-brand-name { font-size: 14px !important; }
+}

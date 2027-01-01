@@ -1,0 +1,130 @@
+/* ==========================================================================
+   luci-theme-flux — CBI Skin Layer  (v4.0, architecture refactor)
+   --------------------------------------------------------------------------
+   Base layer  : OpenWrt stock /luci-static/bootstrap/cascade.css
+                 (loaded FIRST by header.ut).  It owns 100% of the layout and
+                 the show/hide state machine for every native CBI widget:
+                 .cbi-dropdown / .cbi-dynlist / .ifacebox / .zonebadge /
+                 .cbi-value / .table / tabs.  We deliberately do NOT redefine
+                 display / position / float / overflow for any of them.
+
+   This file   : colour + border + radius mapping ONLY.  LuCI's cascade.css
+                 is fully variable-driven (--background-color-*, --text-color-*,
+                 --border-color-*, --primary-color-* ...).  We re-point those
+                 variables at the flux design tokens so stock widgets inherit
+                 the Flux palette in BOTH modes with zero layout overrides.
+
+   NOTE: cascade.css resolves its `--background-color-high` etc. from the
+   `--*-hsl` triplet AT :root parse time, so we override BOTH the raw triplet
+   and the final colours here on <html> — never on <body> — to stay ahead of
+   the base layer in the cascade.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   LIGHT MODE — flux day palette (white chrome, slate hairlines).
+   -------------------------------------------------------------------------- */
+html[data-mode="light"] {
+  --background-color-h: 210; --background-color-s: 20%; --background-color-l: 100%;
+  --background-color-delta-l-sign: -1;
+  --background-color-high-hsl: 0,0%,100%;
+  --background-color-medium-hsl: 210,20%,97%;
+  --background-color-low-hsl: 210,20%,94%;
+  --background-color-high: hsl(0,0%,100%);
+  --background-color-medium: hsl(210,20%,97%);
+  --background-color-low: hsl(210,20%,94%);
+
+  --text-color-h: 215; --text-color-s: 28%; --text-color-l: 12%;
+  --text-color-delta-l-sign: 1;
+  --text-color-highest-hsl: 215,28%,12%;
+  --text-color-high-hsl: 215,22%,26%;
+  --text-color-medium-hsl: 215,16%,40%;
+  --text-color-low-hsl: 215,14%,58%;
+  --text-color-highest: hsl(215,28%,12%);
+  --text-color-high: hsl(215,22%,26%);
+  --text-color-medium: hsl(215,16%,40%);
+  --text-color-low: hsl(215,14%,58%);
+
+  --border-color-h: 214; --border-color-s: 32%; --border-color-l: 91%;
+  --border-color-delta-l-sign: -1;
+  --border-color-high-hsl: 214,32%,80%;
+  --border-color-medium-hsl: 214,32%,87%;
+  --border-color-low-hsl: 214,32%,93%;
+  --border-color-high: hsl(214,32%,80%);
+  --border-color-medium: hsl(214,32%,87%);
+  --border-color-low: hsl(214,32%,93%);
+
+  --primary-color-high: var(--theme-primary);
+  --primary-color-medium: var(--theme-primary);
+  --primary-color-low: var(--theme-secondary);
+  --on-primary-color: #ffffff;
+}
+
+/* --------------------------------------------------------------------------
+   DARK MODE — flux night palette (deep ink-blue, cold-white ink).
+   cascade.css normally keys dark off :root[data-darkmode="true"]; flux keys
+   off html[data-mode="dark"], so we re-declare the entire dark variable set
+   here at the SAME :root level to win over the base layer deterministically.
+   -------------------------------------------------------------------------- */
+html[data-mode="dark"] {
+  --background-color-h: 222; --background-color-s: 34%; --background-color-l: 13%;
+  --background-color-delta-l-sign: 1;
+  --background-color-high-hsl: 222,34%,16%;
+  --background-color-medium-hsl: 222,34%,12%;
+  --background-color-low-hsl: 222,38%,9%;
+  --background-color-high: hsl(222,34%,16%);
+  --background-color-medium: hsl(222,34%,12%);
+  --background-color-low: hsl(222,38%,9%);
+
+  --text-color-h: 210; --text-color-s: 40%; --text-color-l: 96%;
+  --text-color-delta-l-sign: -1;
+  --text-color-highest-hsl: 210,40%,98%;
+  --text-color-high-hsl: 210,32%,92%;
+  --text-color-medium-hsl: 213,20%,73%;
+  --text-color-low-hsl: 215,16%,56%;
+  --text-color-highest: hsl(210,40%,98%);
+  --text-color-high: hsl(210,32%,92%);
+  --text-color-medium: hsl(213,20%,73%);
+  --text-color-low: hsl(215,16%,56%);
+
+  --border-color-h: 215; --border-color-s: 16%; --border-color-l: 24%;
+  --border-color-delta-l-sign: 1;
+  --border-color-high-hsl: 215,16%,32%;
+  --border-color-medium-hsl: 215,16%,24%;
+  --border-color-low-hsl: 215,18%,17%;
+  --border-color-high: hsl(215,16%,32%);
+  --border-color-medium: hsl(215,16%,24%);
+  --border-color-low: hsl(215,18%,17%);
+
+  --primary-color-high: var(--theme-primary);
+  --primary-color-medium: var(--theme-primary);
+  --primary-color-low: var(--theme-secondary);
+  --on-primary-color: var(--accent-fg);
+
+  --error-color-high-rgb: 248,113,113; --error-color-high: #f87171;
+  --error-color-medium: #ef4444; --error-color-low: #dc2626;
+  --success-color-high-rgb: 52,211,153; --success-color-high: #34d399;
+  --success-color-medium: #10b981; --success-color-low: #059669;
+  --warn-color-high: #fbbf24; --warn-color-medium: #f59e0b; --warn-color-low: #d97706;
+  --disabled-opacity: .45;
+}
+
+/* --------------------------------------------------------------------------
+   Cosmetic-only refinements on top of the stock base.  These touch background,
+   colour, border and radius — NEVER display / position / float / overflow —
+   so the native state machine in cascade.css remains authoritative.
+   -------------------------------------------------------------------------- */
+body.flux-luci #maincontent .cbi-dropdown:not(.btn):not(.cbi-button),
+body.flux-luci #maincontent .cbi-dynlist,
+body.flux-luci #maincontent .cbi-button,
+body.flux-luci #maincontent .btn {
+  border-radius: var(--radius-sm);
+}
+body.flux-luci #maincontent .cbi-button.cbi-button-save,
+body.flux-luci #maincontent .cbi-button.cbi-button-apply,
+body.flux-luci #maincontent .cbi-button.cbi-button-positive,
+body.flux-luci #maincontent .btn.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+body.flux-luci #maincontent .cbi-value-description { color: var(--muted); }

@@ -1,0 +1,52 @@
+#!/bin/sh
+# Lusion built-in PON probe for ZTE ZX279133 native PON (zte-ponctl ABI v2)
+# Outputs one JSON line for /usr/libexec/lusion-pon. Does not expose SN/LOID.
+
+OUT=$(zte-ponctl 2>/dev/null)
+[ -z "$OUT" ] && { echo '{"present":false}'; exit 0; }
+
+MODE_RAW=$(echo "$OUT" | sed -n 's/^PON Mode \/ State *: *\([a-z0-9]*\) *->.*/\1/p' | head -n 1)
+STATE=$(echo "$OUT" | sed -n 's/^PON Mode \/ State *: *[a-z0-9]* *-> *\([A-Za-z0-9]*\).*/\1/p' | head -n 1)
+
+# ABI v2 reports tx_laser=0/1 on the Mode / State line (and stage=disabled
+# when the TX laser is switched off). Expose this as a boolean so the UI can
+# show "激光已关闭" instead of a misleading "O1 · 未注册".
+TX_LASER=$(echo "$OUT" | sed -n 's/.*tx_laser=\([01]\).*/\1/p' | head -n 1)
+L_STAGE=$(echo "$OUT" | sed -n 's/.*stage=\([a-z_]*\).*/\1/p' | head -n 1)
+LASER_JSON=''
+if [ "$TX_LASER" = "0" ]; then
+	LASER_JSON=',"laser":false'
+elif [ "$TX_LASER" = "1" ]; then
+	LASER_JSON=',"laser":true'
+elif [ "$L_STAGE" = "disabled" ]; then
+	LASER_JSON=',"laser":false'
+fi
+
+case "$MODE_RAW" in
+	gpon)  MODE="GPON" ;;
+	xgpon) MODE="XGS-PON" ;;
+	xepon) MODE="10G-EPON" ;;
+	epon)  MODE="EPON" ;;
+	"")    MODE="" ;;
+	*)     MODE=$(echo "$MODE_RAW" | tr 'a-z' 'A-Z') ;;
+esac
+
+MODEL_RAW=$(echo "$OUT" | sed -n 's/^Model \/ Factory SN *: *//p' | head -n 1)
+MODEL=$(echo "$MODEL_RAW" | sed -e 's/^ZTE[[:space:]]*//' -e 's/[[:space:]]*\/.*$//' -e 's/[[:space:]]*(.*$//' -e 's/[[:space:]]*$//' | tr -cd 'A-Za-z0-9._+ -' | cut -c1-48)
+
+DDM=$(echo "$OUT" | grep -m1 'Optical DDM')
+RX=$(echo "$DDM" | sed -n 's/.*RX=\([-0-9.]*\) *dBm.*/\1/p')
+TX=$(echo "$DDM" | sed -n 's/.*TX=\([-0-9.]*\) *dBm.*/\1/p')
+TEMP=$(echo "$DDM" | sed -n 's/.*Temp=\([-0-9.]*\) *C.*/\1/p')
+VCC=$(echo "$DDM" | sed -n 's/.*Vcc=\([-0-9.]*\) *V.*/\1/p')
+
+for pair in RX TX TEMP VCC; do
+	eval "v=\$$pair"
+	case "$v" in
+		''|*[!0-9.-]*) eval "${pair}_J=null" ;;
+		*) eval "${pair}_J=$v" ;;
+	esac
+done
+
+printf '{"present":true,"source":"zte-ponctl","state":"%s","mode":"%s","rx":%s,"tx":%s,"temp":%s,"voltage":%s,"vendor":"ZTE","model":"%s"%s}\n' \
+	"$STATE" "$MODE" "$RX_J" "$TX_J" "$TEMP_J" "$VCC_J" "$MODEL" "$LASER_JSON"

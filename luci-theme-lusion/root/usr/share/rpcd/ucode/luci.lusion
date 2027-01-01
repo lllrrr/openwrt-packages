@@ -1,0 +1,104 @@
+'use strict';
+import { query as connections_query } from '/usr/share/lusion/ucode/connections.uc';
+import * as static_ip from '/usr/share/lusion/ucode/static_ip.uc';
+import * as device_meta from '/usr/share/lusion/ucode/device_meta.uc';
+import * as wol from '/usr/share/lusion/ucode/wol.uc';
+import * as client_limits from '/usr/share/lusion/ucode/client_limits.uc';
+import * as home_layout from '/usr/share/lusion/ucode/home_layout.uc';
+
+const methods = {
+	connections: {
+		args: {
+			ip: '', proto: '', state: '', q: '', limit: 0,
+			view: '', group_by: '', scope: '', weight: ''
+		},
+		call: function(req) {
+			return connections_query(req.args ?? {});
+		}
+	},
+
+	static_ip_get: {
+		args: { mac: '' },
+		call: function(req) {
+			return static_ip.get(req.args ?? {});
+		}
+	},
+
+	static_ip_save: {
+		args: {
+			mac: '', action: '', ip: '', name: '',
+			gateway_mode: '', dns_mode: '', dns: ''
+		},
+		call: function(req) {
+			return static_ip.save(req.args ?? {});
+		}
+	},
+
+	device_meta_get: {
+		args: {},
+		call: function() {
+			return device_meta.get_all();
+		}
+	},
+
+	device_get: {
+		args: {},
+		call: function() {
+			return device_meta.get_all();
+		}
+	},
+
+	device_meta_save: {
+		args: { mac: '', name: '', icon: '', access: '' },
+		call: function(req) {
+			return device_meta.save(req.args ?? {});
+		}
+	},
+
+	device_save: {
+		args: { mac: '', name: '', icon: '', access: '' },
+		call: function(req) {
+			return device_meta.save(req.args ?? {});
+		}
+	},
+
+	client_limits_get: {
+		args: {},
+		call: function() {
+			return client_limits.get();
+		}
+	},
+
+	client_limits_set: {
+		args: {
+			mac: '', upload_bytes_per_sec: 0, download_bytes_per_sec: 0,
+			connections: 0
+		},
+		call: function(req) {
+			return client_limits.save(req.args ?? {});
+		}
+	},
+
+	wake: {
+		args: { mac: '', iface: '' },
+		call: function(req) {
+			return wol.wake(req.args ?? {});
+		}
+	},
+
+	home_layout_get: {
+		args: {},
+		call: function() {
+			return home_layout.get();
+		}
+	},
+
+	home_layout_save: {
+		args: { order: '', widths: '' },
+		call: function(req) {
+			return home_layout.save(req.args ?? {});
+		}
+	}
+};
+
+return { 'luci.lusion': methods };

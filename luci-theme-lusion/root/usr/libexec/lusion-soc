@@ -1,0 +1,6 @@
+#!/bin/sh
+# Print device-tree compatible entries one per line (SoC model is usually last).
+f=/sys/firmware/devicetree/base/compatible
+[ -r "$f" ] || f=/proc/device-tree/compatible
+[ -r "$f" ] || exit 0
+tr '\0' '\n' < "$f" 2>/dev/null

@@ -1,0 +1,16 @@
+{
+  "name": "luci-theme-lxinwrt",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ultra-lightweight Fintrack-inspired minimalist LuCI theme for OpenWrt / ImmortalWrt 24.10+ & 25.12+",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/check.mjs",
+    "deploy": "bash scripts/deploy.sh"
+  },
+  "devDependencies": {
+    "lightningcss": "^1.30.0",
+    "vite": "^6.3.0"
+  }
+}

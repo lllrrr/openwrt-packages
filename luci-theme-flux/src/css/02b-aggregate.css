@@ -1,0 +1,499 @@
+/* ============================================================
+   luci-theme-flux — aggregate card style (third layout mode)
+   Only applies under [data-card-style="aggregate"]. Compact and
+   detailed rules in 02-components.css stay completely untouched.
+   ============================================================ */
+
+.kpi-strip[data-card-style="aggregate"] {
+  padding: 16px 20px;
+}
+/* The classic compact/detailed Flex rows are hidden whenever the aggregate
+   template owns the strip, including at >=1600px bridge rules. */
+.kpi-strip[data-card-style="aggregate"] .kpi-row-top,
+.kpi-strip[data-card-style="aggregate"] .kpi-row-bottom {
+  display: none !important;
+}
+
+.fl-agg-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.fl-agg-layout[hidden] { display: none; }
+
+/* ---- Row 1: traffic hero (3/7 of the row) + 4 core cards (1/7 each) --- */
+.fl-agg-main-row {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  align-items: stretch;
+  min-width: 0;
+}
+.fl-agg-card {
+  min-width: 0;
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  border-radius: var(--radius);
+  box-shadow: var(--kpi-card-shadow);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fl-agg-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.fl-agg-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.fl-agg-traffic-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.fl-agg-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.fl-agg-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fl-agg-legend-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.fl-agg-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--pill-ok-fg);
+  background: var(--pill-ok-bg);
+  border: 1px solid var(--pill-ok-line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.fl-agg-live-pill .fl-dot {
+  width: 6px; height: 6px;
+  background: var(--flux-success);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--flux-success) 22%, transparent);
+}
+
+/* Two-column hero: each rate owns its own sparkline scale and has room for
+   the full number + peak caption at any desktop width. */
+.fl-agg-traffic-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--agg-cols, 2), minmax(0, 1fr));
+  gap: 14px;
+  flex: 1;
+  align-items: stretch;
+  min-width: 0;
+}
+.fl-agg-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding-right: 14px;
+  border-right: 1px solid var(--border-subtle);
+}
+.fl-agg-metric:last-child { border-right: none; padding-right: 0; }
+.fl-agg-metric-lab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.fl-agg-metric-ico { width: 12px; height: 12px; flex: 0 0 auto; }
+.fl-agg-metric-ico.rx { color: var(--rate-rx); }
+.fl-agg-metric-ico.tx { color: var(--rate-tx); }
+/* Never ellipsise a live number — shrink one font step instead. */
+.fl-agg-metric-val {
+  font-size: clamp(16px, 1.65vw, 29px);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.fl-agg-metric-val.rx { color: var(--rate-rx); }
+.fl-agg-metric-val.tx { color: var(--rate-tx); }
+/* Number in display face, unit in smaller quieter sans. */
+.fl-agg-metric-val .fl-unit {
+  font-family: var(--font-sans), var(--font-cjk);
+  font-size: .48em; font-weight: 500; opacity: .68;
+  letter-spacing: 0; margin-left: 3px;
+}
+.fl-agg-unit-sub { font-size: .58em; font-weight: 500; color: var(--faint); margin-left: 2px; white-space: nowrap; }
+.fl-agg-spark {
+  display: block;
+  width: 100%;
+  height: 24px;
+  min-height: 24px;
+  flex: 0 0 24px;
+}
+.fl-agg-metric-foot {
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+/* ---- Secondary-zone tokens (mode-paired, no hardcoded light colours) --- */
+:root {
+  --agg-sep: #e2e8f0;
+  --agg-track: #e2e8f0;
+  --agg-cache: color-mix(in srgb, var(--theme-primary) 36%, transparent);
+}
+html[data-mode="dark"] {
+  --agg-sep: rgba(148, 163, 184, 0.16);
+  --agg-track: rgba(148, 163, 184, 0.14);
+  --agg-cache: color-mix(in srgb, var(--theme-primary) 40%, transparent);
+}
+
+/* Core cards: four fixed upper grid tracks keep every hairline separator at
+   the exact same height, while the last 1fr track fills the shared row height.
+   Live numbers may never be ellipsised — one font step down instead. */
+.fl-agg-core {
+  display: grid;
+  grid-template-rows: 14px 34px 22px minmax(0, 1fr);
+  row-gap: 4px;
+  min-height: 164px;
+  container-type: inline-size;
+}
+@container (max-width: 225px) {
+  .fl-agg-core .kpi-ok-tail { display: none; }
+}
+@container (max-width: 245px) {
+  .fl-agg-core .kpi-ok-prefix { display: inline; }
+}
+/* Compact cards (e.g. 1280px, ~146px inner width) drop the window prefix so
+   "52–56°C" and "85° 告警" / "85° Alert" never crowd or wrap. */
+@container (max-width: 175px) {
+  .fl-agg-core .fl-agg-temp-win { display: none; }
+}
+.fl-agg-core .kpi-d-top { align-items: center; }
+.fl-agg-core-mid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.fl-agg-core-mid .kpi-d-main {
+  font-size: clamp(17px, 1.4vw, 24px);
+  letter-spacing: 0;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+}
+.fl-agg-core-mid .kpi-d-main.sm { font-size: clamp(16px, 1.05vw, 18px); }
+.fl-agg-core-mid .kpi-d-main.is-hot { color: var(--flux-danger) !important; }
+.fl-agg-core .kpi-d-ring { width: 34px; height: 34px; flex: 0 0 34px; }
+/* CPU-load caption aligned under the ring in the existing caption row —
+   never adds height or shifts the card's fixed grid tracks. */
+.fl-agg-ring-cap {
+  flex: none; margin-left: auto; font-size: 9px; line-height: 14px; color: var(--faint);
+  white-space: nowrap; padding: 0 2px; border-radius: 3px;
+  background: color-mix(in srgb, var(--faint) 9%, transparent);
+}
+.fl-agg-card[data-id="temp"] .fl-agg-core-sub {
+  flex: 1 1 auto; min-width: 0; font-size: 9px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fl-agg-core-sub {
+  font-size: 10px;
+  color: var(--faint);
+  white-space: normal;
+  line-height: 1.25;
+  overflow: visible;
+  text-wrap: balance;
+}
+.fl-agg-core .kpi-d-bottom.fl-agg-core-upper {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: visible;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fl-agg-online-sub { min-width: 0; }
+.fl-agg-devtxt { font-size: 10px; color: var(--faint); }
+.fl-agg-devtxt-dot { opacity: .55; }
+.fl-agg-devtxt .mono { color: var(--ink); font-weight: 700; }
+
+/* ---- Aligned lower secondary zone ------------------------------------ */
+.fl-agg-core-extra {
+  border-top: 1px solid var(--agg-sep);
+  padding-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  min-height: 0;
+}
+.fl-agg-extra-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.fl-agg-extra-lab { font-size: 10px; color: var(--faint); }
+.fl-agg-extra-val { font-size: 11px; font-weight: 700; color: var(--ink); }
+.fl-agg-extra-cap {
+  font-size: 9px;
+  color: var(--faint);
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fl-agg-extra-spark {
+  display: block;
+  width: 100%;
+  height: 18px;
+  min-height: 18px;
+  flex: 0 0 18px;
+}
+/* 20–90 °C temperature plot: 40px uses the full secondary-zone slack so a
+   1–2 °C drift is legible, while the live dot stays a true circular overlay. */
+.fl-agg-core .fl-agg-temp-plot {
+  position: relative;
+  height: 40px; min-height: 40px; flex: 0 0 40px;
+  overflow: visible;
+}
+.fl-agg-core .fl-agg-temp-plot > .fl-agg-temp-spark {
+  display: block; width: 100%; height: 100%;
+  min-height: 0; flex: 0 0 auto;
+}
+.fl-agg-temp-dot {
+  position: absolute;
+  width: 7px; height: 7px; border-radius: 50%;
+  color: var(--flux-success); background: currentColor;
+  border: 1.5px solid var(--card-bg);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 22%, transparent),
+              0 0 7px 1px color-mix(in srgb, currentColor 50%, transparent);
+  animation: fl-agg-temp-breathe 2.4s ease-in-out infinite;
+  pointer-events: none;
+}
+.fl-agg-temp-dot[hidden] { display: none; }
+@keyframes fl-agg-temp-breathe {
+  0%, 100% {
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, currentColor 16%, transparent),
+                0 0 5px 0 color-mix(in srgb, currentColor 38%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 3.5px color-mix(in srgb, currentColor 26%, transparent),
+                0 0 11px 2px color-mix(in srgb, currentColor 72%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fl-agg-temp-dot { animation: none; }
+}
+
+/* Wired / wireless proportion bar + busiest-client line */
+.fl-agg-mix-bar, .fl-agg-stack {
+  display: flex;
+  width: 100%;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--agg-track);
+}
+.fl-agg-mix-wired, .fl-agg-mix-wifi,
+.fl-agg-stack-used, .fl-agg-stack-cache {
+  height: 100%;
+  transition: width .35s ease;
+}
+.fl-agg-mix-wired { background: var(--theme-primary); }
+.fl-agg-mix-wifi { background: var(--theme-secondary); }
+.fl-agg-top-dev {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 9.5px;
+  line-height: 1.2;
+  color: var(--faint);
+  min-width: 0;
+  white-space: nowrap;
+}
+.fl-agg-top-lab { flex: 0 0 auto; }
+.fl-agg-top-name {
+  flex: 1 1 auto; min-width: 0; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fl-agg-top-val { flex: 0 0 auto; white-space: nowrap; font-weight: 700; color: var(--ink); }
+
+/* 15-min real min–max caption + single 85 °C alert guide legend
+   (dashed underline mirrors the SVG guide).  Both stay on one line at 1280px. */
+.fl-agg-temp-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9px;
+  line-height: 1.2;
+  white-space: nowrap;
+  min-width: 0;
+}
+.fl-agg-temp-range {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 0;
+}
+.fl-agg-temp-win { font-style: normal; }
+.fl-agg-temp-win[hidden] { display: none; }
+.fl-agg-temp-range[hidden] { display: none; }
+.fl-agg-thr { white-space: nowrap; flex: 0 0 auto; padding-bottom: 1px; border-bottom: 1px dashed currentColor; }
+.fl-agg-thr-alert { color: var(--offline-ink); }
+
+/* Memory stacked bar: used / cache / remaining available */
+.fl-agg-stack-used { background: var(--theme-primary); }
+.fl-agg-stack-cache { background: var(--agg-cache); }
+.fl-agg-stack-cap {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1px 6px;
+  font-size: 9.5px;
+  line-height: 1.2;
+  color: var(--faint);
+}
+.fl-agg-stack-kv { white-space: nowrap; }
+.fl-agg-stack-kv[hidden] { display: none; }
+
+/* ---- Row 2: single-line slim status band -----------------------------
+   Content-sized segments distributed with space-between; each hairline
+   divider is its own flex item so it lands exactly midway between two
+   neighbouring segments.  Typography (font-family / size / weight) lives
+   in 06-font-typography.css and is never altered here. */
+.fl-agg-status-band {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  border-radius: var(--radius);
+  box-shadow: var(--kpi-card-shadow);
+  padding: 7px 20px;
+  min-width: 0;
+  overflow: hidden;
+}
+.fl-agg-seg {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  min-width: 0;
+}
+.fl-agg-sep {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 14px;
+  align-self: center;
+  background: var(--border-subtle);
+  pointer-events: none;
+}
+.fl-agg-seg-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-height: 20px;
+  min-width: 0;
+}
+.fl-agg-seg-lab {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.fl-agg-seg-lab .kpi-ico { width: 13px; height: 13px; flex: none; }
+.fl-agg-seg-val {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: 0 1 auto;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+/* Adaptive one-step shrink, applied only when a segment is too tight.
+   Digits stay tabular-nums, single-line and uncut. */
+.fl-agg-seg-val.is-fit-sm { font-size: 11.5px; }
+.fl-agg-seg-val.is-fit-xs { font-size: 10.5px; }
+.fl-agg-seg-lab.is-fit-sm { font-size: 9.5px; }
+.fl-agg-seg-txt { display: inline-flex; align-items: center; white-space: nowrap; }
+.fl-agg-seg-txt.mono, .fl-agg-seg-core { font-variant-numeric: tabular-nums; }
+.fl-agg-today-arrow { display: inline-flex; align-items: center; }
+/* Split today's traffic into the same download / upload tones as the live
+   traffic card, on a single nowrap line. */
+.fl-agg-today { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
+.fl-agg-today-part { display: inline-flex; align-items: center; gap: 2px; }
+.fl-agg-today-sep { color: var(--offline-ink); }
+.fl-agg-today-rx { color: var(--rate-rx); }
+.fl-agg-today-tx { color: var(--rate-tx); }
+.fl-agg-seg-core { font-size: 10.5px; font-weight: 500; color: var(--faint); }
+.fl-agg-seg-txt.fl-agg-ok,
+.fl-agg-seg-txt.load-good,
+.fl-agg-seg-txt.nat-full { color: var(--flux-success); }
+.fl-agg-seg-txt.fl-agg-warn,
+.fl-agg-seg-txt.load-warn { color: var(--flux-warning); }
+.fl-agg-seg-txt.fl-agg-alert,
+.fl-agg-seg-txt.load-alert,
+.fl-agg-seg-txt.nat-sym { color: var(--flux-danger); }
+.fl-agg-seg-badge { display: inline-flex; align-items: center; justify-content: center; font-size: 9.5px; padding: 1px 6px; }
+
+/* ---- Breakpoints: no horizontal overflow at 1440 / 1920 ---------- */
+@media (min-width: 1200px) and (max-width: 1499px) {
+  .fl-agg-main-row {
+    grid-template-columns: minmax(0, 2.4fr) repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .fl-agg-core { padding: 8px 10px; }
+  .fl-agg-traffic-head-right .fl-agg-live-pill { display: none; }
+  .fl-agg-status-band { padding: 7px 14px; }
+}
+@media (max-width: 1199px) {
+  .fl-agg-main-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fl-agg-traffic { grid-column: 1 / -1; }
+  .fl-agg-status-band { flex-wrap: wrap; padding: 7px 14px; }
+  .fl-agg-sep { display: none; }
+  .fl-agg-seg { flex: 1 1 30%; padding: 0 12px; border-right: 1px solid var(--border-subtle); }
+  .fl-agg-seg:nth-of-type(3n) { border-right: none; }
+}

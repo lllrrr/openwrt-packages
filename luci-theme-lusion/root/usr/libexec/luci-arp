@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lusion ARP probe — expose the kernel IPv4 ARP table in /proc/net/arp
+# format for the dashboard client list (DHCP leases + ARP + Wi-Fi stations).
+cat /proc/net/arp 2>/dev/null
+exit 0

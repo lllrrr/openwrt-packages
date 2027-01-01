@@ -1,0 +1,128 @@
+#!/bin/sh
+# Lusion built-in PON probe for Realtek RTL9617C (Taurus) platforms.
+# Reads the vendor PON platform sysfs node (for example
+# /sys/bus/platform/devices/4f5500000.pon) and prints one JSON line for
+# /usr/libexec/lusion-pon. Does not expose SN/LOID.
+
+PON_DIR="${PON_DIR:-}"
+if [ -z "$PON_DIR" ]; then
+	for d in /sys/bus/platform/devices/*.pon; do
+		[ -d "$d" ] || continue
+		if [ -e "$d/serdes" ] || [ -e "$d/mac" ] || [ -e "$d/transceiver" ] ||
+			[ -e "$d/optical" ] || [ -e "$d/bosa" ] || [ -e "$d/led_state" ]; then
+			PON_DIR="$d"
+			break
+		fi
+	done
+fi
+
+if [ -z "$PON_DIR" ] || [ ! -d "$PON_DIR" ]; then
+	echo '{"present":false,"source":"rtl9617c"}'
+	exit 0
+fi
+
+# The Realtek sysfs attributes contain "key=value" tokens; a group can expose
+# multiple keys in one file (for example transceiver has temperature_raw=...).
+field() {
+	[ -r "$1" ] || return 0
+	tr ' \t\r\n' '\n\n\n\n' < "$1" 2>/dev/null | sed -n "s/^$2=//p" | head -n 1
+}
+
+sanitize_text() {
+	printf '%s' "$1" | tr -cd 'A-Za-z0-9._+ -' | cut -c1-24
+}
+
+MODE_RAW=$(field "$PON_DIR/serdes" mode)
+MODE=""
+case "$(printf '%s' "$MODE_RAW" | tr 'A-Z' 'a-z')" in
+	gpon) MODE="GPON" ;;
+	xgpon) MODE="XG-PON" ;;
+	xgspon) MODE="XGS-PON" ;;
+	epon) MODE="EPON" ;;
+	epon-d10g|epon-bi10g|epon-10g|10gepon|xepon) MODE="10G-EPON" ;;
+	"") ;;
+	*) MODE=$(printf '%s' "$MODE_RAW" | tr 'a-z' 'A-Z' | tr -cd 'A-Za-z0-9._+-' | cut -c1-24) ;;
+esac
+
+STATE_RAW=$(field "$PON_DIR/mac" activation)
+STATE=""
+case "$STATE_RAW" in
+	[1-7]) STATE="O$STATE_RAW" ;;
+	0) STATE="未连接" ;;
+	o[1-7]|O[1-7]) STATE=$(printf '%s' "$STATE_RAW" | tr 'a-z' 'A-Z') ;;
+	up|UP|online|ONLINE|registered|REGISTERED|working|WORKING) STATE="已连接" ;;
+	down|DOWN|offline|OFFLINE|los|lof) STATE="未连接" ;;
+	"") ;;
+	*) STATE=$(sanitize_text "$STATE_RAW") ;;
+esac
+
+if [ -z "$STATE" ]; then
+	REG=$(field "$PON_DIR/led_state" registered)
+	case "$REG" in
+		1|true|TRUE|yes|on) STATE="已连接" ;;
+	esac
+	if [ -z "$STATE" ]; then
+		LED_STATE=$(field "$PON_DIR/led_state" state)
+		case "$LED_STATE" in
+			[1-7]) STATE="O$LED_STATE" ;;
+			o[1-7]|O[1-7]) STATE=$(printf '%s' "$LED_STATE" | tr 'a-z' 'A-Z') ;;
+			"") ;;
+			*) STATE=$(sanitize_text "$LED_STATE") ;;
+		esac
+	fi
+fi
+
+T_RAW=$(field "$PON_DIR/transceiver" temperature_raw)
+V_RAW=$(field "$PON_DIR/transceiver" voltage_raw)
+RX_RAW=$(field "$PON_DIR/transceiver" rx_power_raw)
+TX_RAW=$(field "$PON_DIR/transceiver" tx_power_raw)
+
+TEMP="null"
+case "$T_RAW" in
+	''|*[!0-9-]*) ;;
+	*) TEMP=$(awk -v v="$T_RAW" 'BEGIN { if (v >= 32768) v -= 65536; printf "%.2f", v / 256 }') ;;
+esac
+
+VOLT="null"
+case "$V_RAW" in
+	''|*[!0-9]*) ;;
+	*)
+		if [ "$V_RAW" -gt 0 ] 2>/dev/null; then
+			VOLT=$(awk -v v="$V_RAW" 'BEGIN { printf "%.3f", v / 10000 }')
+		fi
+		;;
+esac
+
+power_dbm() {
+	case "$1" in
+		''|*[!0-9]*) printf 'null'; return ;;
+	esac
+	if [ "$1" -le 0 ] || [ "$1" -ge 65535 ]; then
+		printf 'null'
+	else
+		awk -v v="$1" 'BEGIN { printf "%.2f", 10 * log(v / 10000) / log(10) }'
+	fi
+}
+
+RX=$(power_dbm "$RX_RAW")
+TX=$(power_dbm "$TX_RAW")
+
+LASER="true"
+case "$(field "$PON_DIR/optical" tx_disabled)" in
+	1|true|TRUE|yes|on) LASER="false" ;;
+esac
+
+MODEL=$(field "$PON_DIR/bosa" model)
+case "$MODEL" in
+	''|unknown|UNKNOWN|Unknown|none|None) MODEL="" ;;
+esac
+MODEL=$(printf '%s' "$MODEL" | tr -cd 'A-Za-z0-9._+-' | cut -c1-32)
+
+printf '{"present":true,"source":"rtl9617c"'
+[ -n "$STATE" ] && printf ',"state":"%s"' "$STATE"
+[ -n "$MODE" ] && printf ',"mode":"%s"' "$MODE"
+printf ',"rx":%s,"tx":%s,"temp":%s,"voltage":%s,"laser":%s' \
+	"$RX" "$TX" "$TEMP" "$VOLT" "$LASER"
+[ -n "$MODEL" ] && printf ',"model":"%s"' "$MODEL"
+printf '}\n'
+exit 0

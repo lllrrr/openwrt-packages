@@ -1,0 +1,23 @@
+#!/usr/bin/ucode
+'use strict';
+import * as fs from 'fs';
+import { query } from '/usr/share/lusion/ucode/connections.uc';
+import { respond } from '/usr/share/lusion/ucode/util.uc';
+
+let args = {};
+if (ARGV[0] && length(trim(ARGV[0]))) {
+	try { args = json(ARGV[0]); } catch (e) {}
+}
+if (type(args) != 'object' || !length(keys(args))) {
+	try {
+		if (fs.stdin && !fs.stdin.isatty()) {
+			let raw = fs.stdin.read(65536);
+			if (raw && length(trim(raw))) {
+				try { args = json(raw); } catch (e) {}
+			}
+		}
+	} catch (e) {}
+}
+if (type(args) != 'object')
+	args = {};
+respond(query(args));

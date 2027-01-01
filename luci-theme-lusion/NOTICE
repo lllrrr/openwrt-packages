@@ -1,0 +1,13 @@
+Lusion — glass-style LuCI theme for OpenWrt / ImmortalWrt
+Copyright (c) 2026 cheneylaw
+
+This product includes software derived from:
+
+  * OpenWrt LuCI (luci-theme-bootstrap), Copyright OpenWrt / LuCI contributors
+    https://github.com/openwrt/luci — Apache License 2.0
+    File: htdocs/luci-static/lusion/base.css (unmodified upstream cascade stylesheet)
+
+Design inspiration (no code copied):
+
+  * luci-theme-maofan — https://github.com/huladabang/luci-theme-maofan
+  * luci-theme-carbon — https://github.com/mrjoechen/luci-theme-carbon

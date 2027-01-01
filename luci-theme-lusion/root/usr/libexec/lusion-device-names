@@ -1,0 +1,50 @@
+#!/bin/sh
+# Lusion — per-device remark/alias storage for the client list & detail view.
+# File format: one record per line: "<MAC> <base64url(UTF-8 remark)>"
+# Usage: lusion-device-names [get]
+#        lusion-device-names set <MAC> <base64url-name>
+#        lusion-device-names del <MAC>
+
+FILE="/etc/lusion/device-names"
+
+case "$1" in
+	""|get)
+		[ -f "$FILE" ] && cat "$FILE"
+		exit 0
+		;;
+	set|del)
+		mac=$(printf '%s' "$2" | tr 'a-f' 'A-F')
+		case "$mac" in
+			[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]) ;;
+			*) echo "invalid mac" >&2; exit 2 ;;
+		esac
+		enc="$3"
+		[ "$1" = "del" ] && enc=""
+		if [ -n "$enc" ]; then
+			case "$enc" in
+				*[!A-Za-z0-9_-]*) echo "invalid name" >&2; exit 3 ;;
+			esac
+			if [ ${#enc} -gt 512 ]; then
+				echo "name too long" >&2
+				exit 3
+			fi
+		fi
+		mkdir -p /etc/lusion || exit 1
+		tmp="${FILE}.tmp.$$"
+		if [ -f "$FILE" ]; then
+			awk -v m="$mac" '$1 != m' "$FILE" > "$tmp" 2>/dev/null || { rm -f "$tmp"; exit 1; }
+		else
+			: > "$tmp" || exit 1
+		fi
+		if [ -n "$enc" ]; then
+			printf '%s %s\n' "$mac" "$enc" >> "$tmp" || { rm -f "$tmp"; exit 1; }
+		fi
+		mv -f "$tmp" "$FILE" || { rm -f "$tmp"; exit 1; }
+		chmod 600 "$FILE" 2>/dev/null
+		echo "OK"
+		;;
+	*)
+		echo "Usage: lusion-device-names [get] | set <MAC> <name> | del <MAC>" >&2
+		exit 2
+		;;
+esac

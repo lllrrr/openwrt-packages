@@ -1,0 +1,582 @@
+/* ============================================================
+   luci-theme-flux — Design tokens / theme engine
+   全站主题色只通过 --theme-primary / --theme-secondary 联动，
+   由 JS 写入 documentElement 并持久化到 localStorage。
+   ============================================================ */
+
+/* Offline brand fonts — bundled as tiny local woff2 (ASCII subset, <10KB).
+   Oxanium is the primary geometric face, Chakra Petch the fallback. Both are
+   served from the theme's own static dir so the hostname renders identically
+   offline with zero CDN dependency. swap avoids invisible-text FOIT. */
+@font-face {
+  font-family: 'Oxanium';
+  src: url('/luci-static/flux/fonts/Oxanium-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Chakra Petch';
+  src: url('/luci-static/flux/fonts/ChakraPetch-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+/* Two more optional hostname faces, also local ASCII subsets:
+   Orbitron = wide aerospace-telemetry geometry, Silkscreen = retro OLED
+   dot-matrix. No CDN, so choosing either renders identically offline. */
+@font-face {
+  font-family: 'Orbitron';
+  src: url('/luci-static/flux/fonts/Orbitron-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Silkscreen';
+  src: url('/luci-static/flux/fonts/Silkscreen-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+/* JetBrains Mono — the "等宽代码" face in the global-font picker.  Bundled as
+   a local ASCII+latin subset so the monospace option renders fully offline. */
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/luci-static/flux/fonts/JetBrainsMono-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* typography — DASHBOARD-SCOPED picker + system-native elsewhere --------
+     --font-system is the fixed native stack for html/body and EVERY
+     non-dashboard surface (sidebar, top/bottom bars, CBI pages, forms,
+     buttons, tables, modals, settings drawer body, login page) in both modes.
+     The selected custom face (Orbitron / Silkscreen / ...) is written by
+     10-settings.js onto #flux-dashboard, plus --font-display on :root for
+     the header brand / model pill and the settings drawer headings only.
+     flux-luci.css whitelists those elements; everything else in OpenWrt /
+     LuCI stays native.  Inside the dashboard, three dense reading zones
+     (上网信息 / 网络接口状态 / 客户端) opt OUT via --font-readable-* below.
+     --font-cjk is appended wherever Latin tokens are ASCII subsets so Han
+     glyphs fall through to the crisp native black-body face. */
+  --font-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  /* First-paint font fallback mirrors /etc/config/flux (hostname_font
+     'orbitron' = Orbitron · 航天).  10-settings.js applies the UCI value on
+     the same scope as soon as the router settings are read. */
+  --font-default-face: "Orbitron", "Chakra Petch";
+  --font-display: var(--font-default-face), var(--font-cjk);
+  --font-mono: var(--font-system);
+  --font-sans: var(--font-system);
+  --font-cjk: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  /* Fixed native face for the three dense parameter / list zones.  Never
+     written by JS: switching the dashboard font leaves these zones on the
+     system native stack, with tabular-nums keeping columns stable. */
+  --font-readable-sans: var(--font-system);
+  --font-readable-mono: var(--font-system);
+  /* Picker variable + legacy aliases: default to Orbitron · 航天 to mirror
+     first-install UCI; 10-settings.js overrides these ONLY on #flux-dashboard
+     once UCI is read, never on native LuCI surfaces. */
+  --flux-selected-font: var(--font-default-face);
+  --flux-font-global: var(--font-default-face), var(--font-cjk);
+  --flux-mono-font: var(--font-default-face), var(--font-cjk);
+  --hostname-font: var(--font-display);
+
+  /* geometry */
+  --sidebar-w: 212px;
+  --header-h: 60px;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --gap: 14px;
+
+  /* Master type scale.  The Theme Settings drawer writes this on <html>;
+     every font-size rule in 05-settings.css derives from it in three tiers
+     (1:1 / damped / fixed).  Default 1 keeps the original design intact. */
+  --font-scale: 1;
+
+  /* 6 preset pairs — values are the LIGHT defaults; dark overrides below.
+     JS applies user overrides inline on <html>. */
+  --preset-cyan-light: #0891b2;
+  --preset-cyan-light2: #4f46e5;   /* Indigo-600 — high-contrast day default */
+  --preset-cyan-dark: #06b6d4;
+  --preset-cyan-dark2: #818cf8;
+
+  --preset-emerald-light: #059669;
+  --preset-emerald-light2: #34d399;
+  --preset-emerald-dark: #10b981;
+  --preset-emerald-dark2: #6ee7b7;
+
+  --preset-cobalt-light: #2563eb;
+  --preset-cobalt-light2: #38bdf8;
+  --preset-cobalt-dark: #3b82f6;
+  --preset-cobalt-dark2: #7dd3fc;
+
+  --preset-violet-light: #7c3aed;
+  --preset-violet-light2: #a78bfa;
+  --preset-violet-dark: #8b5cf6;
+  --preset-violet-dark2: #c4b5fd;
+
+  --preset-amber-light: #d97706;
+  --preset-amber-light2: #fbbf24;
+  --preset-amber-dark: #f59e0b;
+  --preset-amber-dark2: #fcd34d;
+
+  --preset-slate-light: #334155;
+  --preset-slate-light2: #94a3b8;
+  --preset-slate-dark: #64748b;
+  --preset-slate-dark2: #cbd5e1;
+
+  /* mode-dependent surfaces — v3.9.2 high-contrast instrument palette.
+     Day surfaces keep a strict slate hierarchy: Slate-100 sidebar vs pure
+     white canvas/header, with Slate-300 hairlines so every edge reads crisp
+     and never washes out against the white surface. */
+  --canvas: #ffffff;          /* pure white main canvas / main content (day) */
+  --surface: #ffffff;
+  /* main content + panels share one flat surface (day #fff / night #090a0f) */
+  --panel-bg: #ffffff;
+  /* v3.9.90 — original design ref: the whole light UI is a soft neutral
+     "paper white" precision instrument. Header + sidebar are #FFFFFF; the
+     ONLY tinted band is the KPI strip (#F8F9FA — neutral micro-grey, never
+     cool cyan). All structural dividers stay on the fine #E2E8F0 hairline. */
+  --bg-chrome: #ffffff;          /* header + sidebar (day) — pure white */
+  --bg-strip: #f8f9fa;           /* KPI strip canvas (day) — neutral paper grey */
+  --card-bg: #ffffff;            /* raised KPI cards on the strip */
+  --card-line: #e5e7eb;          /* KPI card hairline — fine, not heavy */
+  /* Shared KPI card lift — restrained paper-on-paper depth only. */
+  --kpi-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  --kpi-card-shadow-hover: 0 2px 6px -2px rgba(15, 23, 42, 0.08);
+  --surface-2: #f1f5f9;
+  --surface-3: #e9eef4;
+  --bg-elevated: #F8FAFC;         /* 2nd-tier slot surface (light): cool white */
+  --bg-subtle: var(--bg-elevated);/* icon tiles / inset controls alias */
+  --sidebar-bg: var(--bg-chrome); /* sidebar = white chrome */
+  /* Design-spec text ladder (one full step darker than the old washed-out
+     values): primary #0F172A / secondary #334155 / muted #475569. */
+  --text-primary: var(--ink);     /* aliases --ink so dark mode stays legible */
+  --ink: #0f172a;                 /* primary text — solid deep black-blue */
+  --muted: #334155;               /* Slate-700 — secondary labels + button text */
+  --faint: #475569;               /* Slate-600 — micro labels / subtitles / ticks */
+  /* Semantic aliases matching the design spec names. */
+  --text-secondary: var(--muted);
+  --text-muted: var(--faint);
+  /* v3.9.154 — offline selective de-noise ladder. NOT a blanket grayscale:
+     disconnected access/rate columns go neutral, sparkline track goes faint,
+     while device name + historical traffic keep a darker readable ink. */
+  --offline-ink: #94A3B8;         /* access icon+text, 0 bps rate — muted slate */
+  --offline-track: #E2E8F0;       /* flat sparkline baseline — low-contrast */
+  --offline-name: #475569;        /* device name + today/7d total — readable */
+  --offline-seg-bg: #475569;      /* 离线 tab active capsule — neutral slate */
+  --offline-seg-fg: #FFFFFF;      /* white ink on the slate capsule */
+  /* Chart axis ticks: fixed 11px-equivalent ink, independent of the master
+     font scale.  Drawn directly by the SVG chart renderer. */
+  --chart-tick: #64748b;
+  --bg-sidebar: var(--sidebar-bg);
+  --bg-card-subtle: #fafbfd;
+  /* v3.9.4 — fine #E2E8F0 hairlines per the original design ref: top-bar
+     bottom edge, sidebar right edge, module grid and the strip divider are
+     all the same crisp Slate-200 line. No heavier Slate-300 edges. */
+  --border-color: #e2e8f0;
+  /* Semantic aliases used by the settings card pickers: keep one source of
+     truth so the requested token names track the live theme accent. */
+  --accent-primary: var(--theme-primary);
+  --border-subtle: #e2e8f0;
+  --grid-line: #e2e8f0;
+  --panel-seam: #e2e8f0;            /* Open Grid 1px cross dividers (day) */
+  --hw-foot-line: rgba(148, 163, 184, 0.12); /* Physical ports footer hairline (day) */
+  /* Right-hand network interface details drawer (day). */
+  --ifdraw-mask: rgba(15, 23, 42, 0.18);
+  --ifdraw-bg: #ffffff;
+  --ifdraw-border: #e2e8f0;
+  --ifdraw-shadow: -16px 0 48px rgba(15, 23, 42, 0.14);
+  --ifdraw-card: #f8fafc;
+  --ifdraw-line: #e2e8f0;
+  --ifdraw-sub: #64748b;
+  --ifdraw-close-hover: rgba(15, 23, 42, 0.06);
+  /* Extra-fine guide lines: info rows + chart guides share #E2E8F0. */
+  --row-line: #e2e8f0;
+  /* Public alias used by the compact info / interface rows. */
+  --border-hairline: #e2e8f0;
+  /* Theme Settings drawer — same fine hairline + input surface (day). */
+  --set-line: #e2e8f0;
+  --set-input-bg: #f8fafc;
+  /* Chart grid guides — #E2E8F0, identical to structural edges. */
+  --chart-grid-line: #e2e8f0;
+  /* Chart hover tooltip: opaque solid surface so bars / peak labels never
+     bleed through, with a crisp edge distinct from the dashed grid guides. */
+  --chart-tip-bg: #ffffff;
+  --chart-tip-border: #cbd5e1;
+  --control-line: #cbd5e1;
+  --grid-line-strong: #cbd5e1;
+  --hover: rgba(15, 23, 42, 0.05);
+  /* Fixed status-semantic palette — green / amber / red, independent of the
+     user's primary/secondary accent and all seven presets.  Legacy aliases
+     --ok/--warn/--danger point here so every consumer stays in sync. */
+  --flux-success: #059669;
+  --flux-warning: #d97706;
+  --flux-danger: #dc2626;
+  --ok: var(--flux-success);
+  --warn: var(--flux-warning);
+  --danger: var(--flux-danger);
+
+  /* ---- Status-semantic capsule palette (mode-paired, accent-independent) --
+     A badge reports STATE, never SELECTION.  The accent (--theme-primary) is
+     reserved strictly for interactive selected controls: active segment tab,
+     current page, toggles, the engaged filter.  These four families are fixed
+     per mode so a red preset can never turn a healthy link into a false alarm.
+       ok      emerald — connected / healthy
+       warn    amber   — degraded (latency 50–150 ms)
+       alert   red     — genuine fault (latency >150 ms / timeout)
+       neutral matte   — informational / inactive (standby, counts, no-egress)
+     Mirrors the global "在线 · 100% 健康" emerald ink. */
+  --pill-ok-bg: rgba(16, 185, 129, 0.10);
+  --pill-ok-fg: #059669;
+  --pill-ok-line: rgba(16, 185, 129, 0.25);
+  --pill-warn-bg: rgba(245, 158, 11, 0.10);
+  --pill-warn-fg: #b45309;
+  --pill-warn-line: rgba(245, 158, 11, 0.25);
+  --pill-alert-bg: rgba(239, 68, 68, 0.10);
+  --pill-alert-fg: #dc2626;
+  --pill-alert-line: rgba(239, 68, 68, 0.25);
+  --pill-neutral-bg: rgba(15, 23, 42, 0.05);
+  --pill-neutral-fg: #475569;
+  --pill-neutral-line: rgba(15, 23, 42, 0.10);
+  /* Link-state capsule — follows the active theme's SECONDARY colour (辅色),
+     so switching presets recolours PPPoE / low-latency / connected pills in
+     step with the theme (amber -> orange, cobalt -> blue, ...).  These are
+     still "healthy link" badges, NOT severity: warn/alert/neutral stay fixed.
+     Day mode blends the secondary toward deep ink so a pale amber/yellow
+     secondary still clears AA contrast on the white surface. */
+  --pill-cyan-bg: color-mix(in srgb, var(--theme-secondary) 12%, transparent);
+  --pill-cyan-fg: color-mix(in srgb, var(--theme-secondary) 58%, #0f172a);
+  --pill-cyan-line: color-mix(in srgb, var(--theme-secondary) 30%, transparent);
+
+  /* Detail-card categorical badges inherit the neutral state palette, so they
+     follow the same accent-independent rule as every other status capsule. */
+  --badge-bg: var(--pill-neutral-bg);
+  --badge-fg: var(--pill-neutral-fg);
+  --badge-line: var(--pill-neutral-line);
+  /* Firmware/board version capsule — shares the secondary-tinted link hue
+     so the top hardware badge and the status pills read as one family. */
+  --fwver-fg: color-mix(in srgb, var(--theme-secondary) 58%, #0f172a);
+  --fwver-bg: color-mix(in srgb, var(--theme-secondary) 12%, transparent);
+  --fwver-line: color-mix(in srgb, var(--theme-secondary) 30%, transparent);
+
+  /* live theme colors (may be overridden inline by JS) */
+  --theme-primary: var(--preset-cyan-light);
+  --theme-secondary: var(--preset-cyan-light2);
+  /* Public accent alias — the single source for interactive selection AND the
+     download main curve.  Resolves at use time, so the dark override of
+     --theme-primary below is picked up automatically. */
+  --accent: var(--theme-primary);
+  /* Public alias for the SECONDARY accent (辅色).  Resolves at use time, so
+     the dark override of --theme-secondary is picked up automatically. */
+  --accent-secondary: var(--theme-secondary);
+  /* Rx/Tx direction ink — both follow the active accent pair in either mode. */
+  --rate-rx: var(--accent);
+  --rate-tx: var(--theme-secondary);
+  --primary-soft: color-mix(in srgb, var(--theme-primary) 12%, transparent);
+  --primary-soft-2: color-mix(in srgb, var(--theme-primary) 22%, transparent);
+  --secondary-soft: color-mix(in srgb, var(--theme-secondary) 12%, transparent);
+  /* Dynamic contrast ink for solid accent fills. JS recomputes these from the
+     live --theme-primary luminance (Y = .299R+.587G+.114B): Y>=150 -> dark ink,
+     else white ink + a faint shadow. These values are the first-paint fallback
+     for the default cyan theme (mid luminance -> white ink). */
+  --accent-fg: #ffffff;
+  --accent-shadow: 0 1px 1px rgba(0, 0, 0, .2);
+  /* Legacy alias kept for third-party rules; follows the dynamic contrast ink. */
+  --on-primary: var(--accent-fg);
+  /* Hardware resource bars stay on the theme accent for a unified card.
+     Only a genuine overload (value >=85 % / temp >=80 °C) tints the numeric
+     value and shows a discreet marker, using this single alert red. */
+  --hw-alert: #ef4444;
+  /* ---- Breathing-link minimal hardware console (light) ------------------ */
+  --crystal-bg: #ffffff;
+  --crystal-border: #e2e8f0;
+  --crystal-shadow: 0 1px 2px rgba(15, 23, 42, .03), 0 6px 18px rgba(15, 23, 42, .035);
+  --crystal-head: #334155;
+  --crystal-sub: #64748b;
+  --port-flow-ink: #475569;       /* live ↑/↓ port rate readout (deeper) */
+  --rj-line: #cbd5e1;
+  --rj-ink: #475569;       /* neutral slate RJ45 frame / socket / pins */
+  --rj-slot-bg: #f1f5f9;   /* very light socket interior */
+  --rj-off: #cbd5e1;       /* unconnected RJ45 outline / gold fingers */
+  --bus-off: #e2e8f0;      /* unconnected topology bus segment (1px) */
+  --rj-pin-off: #94a3b8;
+  --rj-wire-off: #cbd5e1;
+  --rj-pulse-hi: rgba(255, 255, 255, .95);
+  --port-off-bg: #f1f5f9;
+  --port-off-fg: #64748b;
+  --port-off-line: rgba(100, 116, 139, .18);
+  --port-gig-bg: #ecfdf5;
+  --port-gig-fg: #059669;
+  --port-gig-line: rgba(5, 150, 105, .22);
+  --port-multi-bg: #f0f9ff;
+  --port-multi-fg: #0284c7;
+  --port-multi-line: rgba(2, 132, 199, .22);
+  --cs-green: #10b981;   /* theme green: 1000M link / CPU / normal temp */
+  --cs-cyan: #0284c7;    /* 2500M / 10G link / memory */
+  --cs-amber: #d97706;   /* disk / warm temp */
+  --cs-red: #ef4444;     /* alert temp */
+  --cs-slot: #e2e8f0;
+  --cs-card-bg: #f8fafc;
+  --cs-pill-gig-bg: rgba(16, 185, 129, .10);
+  --cs-pill-gig-fg: #059669;
+  --cs-pill-multi-bg: rgba(2, 132, 199, .10);
+  --cs-pill-multi-fg: #0284c7;
+  --bar-gradient: linear-gradient(90deg, var(--theme-primary), var(--theme-secondary));
+  --area-primary: linear-gradient(180deg, color-mix(in srgb, var(--theme-primary) 26%, transparent), transparent 92%);
+  --area-secondary: linear-gradient(180deg, color-mix(in srgb, var(--theme-secondary) 20%, transparent), transparent 92%);
+  --shadow-pop: 0 18px 48px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+html[data-mode="dark"] {
+  /* ---- Deep Ink Slate — colour-matched to the supplied design plate -----
+     v3.9.112: sampled directly from the design reference. The reference
+     face is a deep ink-blue #101420 with hairline #141C28 dividers and a
+     slightly lifted #161E2B control/chip tier. Values below keep the
+     four-tier depth logic while using the design plate's exact hues:
+       1. canvas    #0A0E16  base plate (darker than the panel so it floats)
+       2. card      #101420  design-plate panel face
+       3. elevated  #161E2B  design-plate chip / table-head / KPI tier
+       4. recessed  #0B0F17  sunken inputs / unconnected ports
+     --bg-elevated = raised controls; --bg-recessed = sunken slots. They never
+     alias: a floating button is always brighter than its parent panel. */
+  --bg-canvas: #0A0E16;          /* 1. base canvas — deep ink-black plate */
+  --bg-sidebar: #070B12;         /* 1a. sidebar — one step below canvas */
+  --bg-topbar: #080C15;          /* 1b. topbar/header — just below canvas */
+  --bg-card: #101420;            /* 2. design-plate panel face */
+  --bg-elevated: #161E2B;        /* 3. design-plate chip / head / KPI tier */
+  --bg-recessed: #0B0F17;        /* 4. sunken input / unconnected port */
+  --bg-groove: var(--bg-recessed);/* legacy alias → recessed tier */
+  --bg-inset: var(--bg-recessed);/* inset consumers → recessed tier */
+  --bg-subtle: var(--bg-recessed);/* icon tiles / inset controls → recessed */
+  /* Design-plate dividers are a fine cool-slate hairline, not a bright white
+     edge — layered just enough to separate faces on the near-black field. */
+  --card-line: rgba(148, 163, 184, 0.13); /* panel hairline */
+  --kpi-line: rgba(148, 163, 184, 0.20);  /* control / KPI hairline */
+  --border-subtle: rgba(148, 163, 184, 0.14); /* fine structural line */
+  --border-strong: rgba(148, 163, 184, 0.24); /* control / card edge */
+
+  /* Legacy tokens redirected onto the ladder so every component follows
+     the same depth model without individual re-tuning. */
+  --canvas: var(--bg-canvas);
+  --surface: var(--bg-card);     /* generic raised surface = card step */
+  --panel-bg: var(--bg-canvas);  /* grid panels share the canvas field */
+  --bg-strip: var(--bg-canvas);  /* KPI band == canvas, cards lift from it */
+  --bg-chrome: var(--bg-topbar); /* header/topbar step */
+  --card-bg: var(--bg-card);
+  --card-line: rgba(148, 163, 184, 0.13); /* design-plate panel hairline */
+  --surface-2: var(--bg-recessed);  /* icon tiles, dev icon, table head → recessed */
+  --surface-3: var(--bg-recessed);  /* progress / switch tracks → recessed */
+  --sidebar-bg: var(--bg-sidebar);
+
+  --kpi-card-shadow: 0 4px 10px -3px rgba(2, 6, 23, 0.55);
+  --kpi-card-shadow-hover: 0 8px 18px -5px rgba(2, 6, 23, 0.7);
+
+  --ink: #f8fafc;                  /* primary text / core numbers — cold white */
+  --text-primary: #f8fafc;
+  --muted: #94a3b8;                /* secondary text / table heads / labels */
+  --text-secondary: #94a3b8;
+  --faint: #64748b;                /* muted only — disabled / offline */
+  --text-muted: #64748b;
+  /* v3.9.154 — offline selective de-noise ladder (night values). */
+  --offline-ink: #64748B;
+  --offline-track: #1E293B;
+  --offline-name: #CBD5E1;
+  --offline-seg-bg: #334155;
+  --offline-seg-fg: #CBD5E1;      /* light grey ink on the slate capsule */
+  --grid-line: var(--border-subtle);
+  --panel-seam: rgba(255, 255, 255, 0.06); /* Open Grid 1px cross dividers (night) */
+  --hw-foot-line: rgba(148, 163, 184, 0.14); /* Physical ports footer hairline (night) */
+  /* Right-hand network interface details drawer (night). */
+  --ifdraw-mask: rgba(2, 6, 23, 0.52);
+  --ifdraw-bg: var(--bg-card, #101420);
+  --ifdraw-border: rgba(255, 255, 255, 0.08);
+  --ifdraw-shadow: -18px 0 48px rgba(0, 0, 0, 0.56);
+  --ifdraw-card: rgba(255, 255, 255, 0.025);
+  --ifdraw-line: rgba(255, 255, 255, 0.08);
+  --ifdraw-sub: #94a3b8;
+  --ifdraw-close-hover: rgba(255, 255, 255, 0.08);
+  --row-line: var(--border-subtle);
+  --border-hairline: var(--border-subtle);
+  /* Same structure as day — only the hairline alpha source flips. */
+  --set-line: var(--border-subtle);
+  --set-input-bg: rgba(148, 163, 184, 0.06);
+  --chart-grid-line: rgba(148, 163, 184, 0.15);
+  --chart-tip-bg: #101420;
+  --chart-tip-border: rgba(148, 163, 184, 0.34);
+  --control-line: var(--border-strong);
+  --grid-line-strong: var(--border-strong);
+  --hover: rgba(148, 163, 184, 0.09);
+  /* ---- Night status-semantic capsules. Severity families (ok/warn/alert/
+     neutral) keep fixed hues, never accent-tinted; the healthy-link family
+     below instead follows --theme-secondary. Alphas are tuned for the dark
+     surface (~12% wash / ~25% edge). */
+  --pill-ok-bg: rgba(16, 185, 129, 0.12);
+  --pill-ok-fg: #34d399;
+  --pill-ok-line: rgba(16, 185, 129, 0.25);
+  --pill-warn-bg: rgba(245, 158, 11, 0.12);
+  --pill-warn-fg: #fbbf24;
+  --pill-warn-line: rgba(245, 158, 11, 0.25);
+  --pill-alert-bg: rgba(239, 68, 68, 0.12);
+  --pill-alert-fg: #f87171;
+  --pill-alert-line: rgba(239, 68, 68, 0.25);
+  --pill-neutral-bg: rgba(255, 255, 255, 0.05);
+  --pill-neutral-fg: #94a3b8;
+  --pill-neutral-line: rgba(255, 255, 255, 0.10);
+  /* Link-state capsule — night mode uses the bright secondary directly as
+     ink (clear on the deep canvas), with a translucent wash and hairline. */
+  --pill-cyan-bg: color-mix(in srgb, var(--theme-secondary) 14%, transparent);
+  --pill-cyan-fg: var(--theme-secondary);
+  --pill-cyan-line: color-mix(in srgb, var(--theme-secondary) 34%, transparent);
+  /* Detail-card badges follow the neutral state palette, not the accent. */
+  --badge-bg: var(--pill-neutral-bg);
+  --badge-fg: var(--pill-neutral-fg);
+  --badge-line: var(--pill-neutral-line);
+  /* Firmware capsule shares the bright secondary link hue at night. */
+  --fwver-fg: var(--theme-secondary);
+  --fwver-bg: color-mix(in srgb, var(--theme-secondary) 14%, transparent);
+  --fwver-line: color-mix(in srgb, var(--theme-secondary) 34%, transparent);
+  --flux-success: #34d399;
+  --flux-warning: #fbbf24;
+  --flux-danger: #f87171;
+  --ok: var(--flux-success);
+  --chart-tick: #94a3b8;
+  --warn: var(--flux-warning);
+  --danger: var(--flux-danger);
+  --theme-primary: var(--preset-cyan-dark);
+  --theme-secondary: var(--preset-cyan-dark2);
+  /* Download main curve follows the live accent in BOTH modes. Previously
+     night pinned cyan/indigo regardless of preset, which left a cyan trace on
+     a red-orange theme. --accent resolves to --theme-primary at use time. */
+  --rate-rx: var(--accent);
+  --rate-tx: var(--theme-secondary);
+  /* Dynamic contrast ink (see light block): JS recomputes --accent-fg from the
+     live --theme-primary luminance in EVERY mode. No more fixed dark ink — a
+     deep red/blue/violet preset now gets white ink automatically. These fallbacks
+     match the default night cyan (#06b6d4, Y≈133 -> white ink). */
+  --accent-fg: #ffffff;
+  --accent-shadow: 0 1px 1px rgba(0, 0, 0, .2);
+  --on-primary: var(--accent-fg);
+  /* ---- Breathing-link minimal hardware console (dark) ------------------- */
+  --crystal-bg: var(--bg-card, #162033);
+  --crystal-border: rgba(255, 255, 255, .09);
+  --crystal-shadow: 0 1px 2px rgba(2, 6, 23, .35), 0 8px 24px rgba(2, 6, 23, .28);
+  --crystal-head: #e2e8f0;
+  --crystal-sub: #94a3b8;
+  --port-flow-ink: #b6c6da;       /* live ↑/↓ port rate readout (brighter) */
+  --rj-line: rgba(148, 163, 184, .32);
+  --rj-ink: #94a3b8;       /* neutral slate RJ45 frame / socket / pins */
+  --rj-slot-bg: rgba(255, 255, 255, .04);
+  --rj-off: #475569;       /* unconnected RJ45 outline / gold fingers */
+  --bus-off: #334155;      /* unconnected topology bus segment (1px) */
+  --rj-pin-off: #64748b;
+  --rj-wire-off: rgba(148, 163, 184, .28);
+  --rj-pulse-hi: rgba(255, 255, 255, .90);
+  --port-off-bg: rgba(148, 163, 184, .10);
+  --port-off-fg: #94a3b8;
+  --port-off-line: rgba(148, 163, 184, .18);
+  --port-gig-bg: rgba(16, 185, 129, .12);
+  --port-gig-fg: #34d399;
+  --port-gig-line: rgba(52, 211, 153, .26);
+  --port-multi-bg: rgba(56, 189, 248, .14);
+  --port-multi-fg: #38bdf8;
+  --port-multi-line: rgba(56, 189, 248, .26);
+  --cs-green: #22c55e;
+  --cs-cyan: #38bdf8;
+  --cs-amber: #f59e0b;
+  --cs-red: #ef4444;
+  --cs-slot: rgba(255, 255, 255, .10);
+  --cs-card-bg: rgba(255, 255, 255, .03);
+  --cs-pill-gig-bg: rgba(34, 197, 94, .14);
+  --cs-pill-gig-fg: #4ade80;
+  --cs-pill-multi-bg: rgba(56, 189, 248, .14);
+  --cs-pill-multi-fg: #7dd3fc;
+  --shadow-pop: 0 18px 48px rgba(2, 6, 23, 0.6), 0 2px 8px rgba(2, 6, 23, 0.45);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100%; }
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  /* Native system face by default across OpenWrt / LuCI.  The custom picker
+     only overrides the role tokens inside #flux-dashboard. */
+  font-family: var(--font-system);
+  /* Global tabular numerals: every live rate, percentage, IP and table value
+     locks to a fixed digit advance so per-second refreshes never jitter. */
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+/* Dashboard scope: the ONLY subtree where the theme font picker is allowed
+   to take effect.  Outside it every LuCI page keeps --font-system. */
+#flux-dashboard { font-family: var(--font-sans), var(--font-cjk); }
+button { font-family: inherit; cursor: pointer; color: inherit; }
+input, select { font-family: inherit; color: inherit; }
+/* --- Global autofill neutralisation -------------------------------------
+   UA stylesheets paint autofilled controls with a light background and dark
+   text.  Repaint with the Flux surface token so dark mode never flashes
+   white, including after browser password autofill. */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  background-color: transparent !important;
+  background-image: none !important;
+  -webkit-text-fill-color: var(--ink) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--surface) inset !important;
+  box-shadow: 0 0 0 1000px var(--surface) inset !important;
+  transition: background-color 99999s ease-in-out 0s;
+}
+html[data-mode="dark"] input:-webkit-autofill,
+html[data-mode="dark"] input:-webkit-autofill:hover,
+html[data-mode="dark"] input:-webkit-autofill:focus,
+html[data-mode="dark"] input:-webkit-autofill:active {
+  -webkit-text-fill-color: #F8FAFC !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-elevated) inset !important;
+  box-shadow: 0 0 0 1000px var(--bg-inset) inset !important;
+}
+/* Long digit runs, addresses and telemetry parameters share the mono tier. */
+.mono { font-family: var(--font-mono), var(--font-cjk); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+/* IP / MAC / endpoint identifiers use a dedicated monospace face so hex
+   pairs and dotted quads align cleanly in fixed columns without jitter. */
+.fl-mac-copy, .fl-mac-txt, .fl-dev-sub-txt, .fl-info-val,
+.fl-public-ip, .fl-dns-pill, .fl-iface-drawer-kv-val,
+.fl-conn-row > span { font-family: var(--flux-mono-font); font-variant-numeric: tabular-nums; }
+/* KPI value split: numeric core (display for >=16px, mono for smaller /
+   long strings) + de-emphasised sans unit, prefix and slash. */
+.fl-num, .fl-num-mono {
+  font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.fl-num { font-family: var(--font-display), var(--font-cjk); letter-spacing: .03em; }
+.fl-num-mono { font-family: var(--font-mono), var(--font-cjk); letter-spacing: 0; }
+.fl-val-prefix {
+  font-family: var(--font-sans), var(--font-cjk);
+  font-size: .86em; font-weight: 600; opacity: .82; white-space: nowrap;
+}
+.fl-unit, .fl-slash {
+  font-family: var(--font-sans), var(--font-cjk);
+  font-size: .72em; font-weight: 500; opacity: .68;
+  letter-spacing: 0; margin-left: 2px; white-space: nowrap;
+}
+.fl-slash { margin: 0 3px; opacity: .5; }
+/* Danger action styling — fixed red for destructive operations (reboot). */
+.fl-btn-danger, .fl-danger-btn {
+  color: #ffffff !important;
+  background: var(--flux-danger) !important;
+  border-color: var(--flux-danger) !important;
+}
+html[data-mode="dark"] .fl-btn-danger, html[data-mode="dark"] .fl-danger-btn {
+  color: #0f172a !important;
+}
+.fl-ico-sm { width: 13px; height: 13px; flex: none; }
+::selection { background: var(--primary-soft-2); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--grid-line-strong); border-radius: 8px; }

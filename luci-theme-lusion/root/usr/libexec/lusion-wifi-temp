@@ -1,0 +1,39 @@
+#!/bin/sh
+# Lusion WiFi chip temperature probe.
+# Supports MediaTek mt76/mt79xx hwmon entries and Qualcomm ath11k/ath10k
+# hwmon entries exposed through /sys/class/ieee80211 (QWRT/IPQ807x builds).
+# Prints the highest temperature in millidegrees Celsius found.
+
+best=""
+
+add_temp() {
+	v="$1"
+	[ -n "$v" ] || return 0
+	case "$v" in *[!0-9-]*) return 0 ;; esac
+	[ "$v" -gt -40000 ] && [ "$v" -lt 150000 ] || return 0
+	if [ -z "$best" ] || [ "$v" -gt "$best" ]; then
+		best="$v"
+	fi
+}
+
+for h in /sys/class/hwmon/hwmon*; do
+	[ -r "$h/name" ] || continue
+	name=$(cat "$h/name" 2>/dev/null)
+	case "$name" in
+		mt76*|mt79*|ath11k*|ath10k*) ;;
+		*) continue ;;
+	esac
+	[ -r "$h/temp1_input" ] || continue
+	add_temp "$(cat "$h/temp1_input" 2>/dev/null)"
+done
+
+for f in \
+	/sys/class/ieee80211/phy*/hwmon/hwmon*/temp1_input \
+	/sys/class/ieee80211/phy*/device/hwmon/hwmon*/temp1_input
+do
+	[ -r "$f" ] || continue
+	add_temp "$(cat "$f" 2>/dev/null)"
+done
+
+[ -n "$best" ] && printf '%s\n' "$best"
+exit 0

@@ -1,0 +1,242 @@
+{
+	"luci-theme-lusion": {
+		"description": "Lusion theme: dashboard data, connection list/flow-graph, static DHCP lease, client rate limits, device metadata, Wake-on-LAN and interface language switch",
+		"read": {
+			"ubus": {
+				"system": [
+					"board",
+					"info"
+				],
+				"network.interface": [
+					"dump"
+				],
+				"network.device": [
+					"status"
+				],
+				"network.wireless": [
+					"status"
+				],
+				"luci-rpc": [
+					"getDHCPLeases",
+					"getHostHints"
+				],
+				"file": [
+					"list",
+					"read",
+					"exec"
+				],
+				"uci": [
+					"get"
+				],
+				"luci.client-traffic": [
+					"summary"
+				],
+				"luci.vantage": [
+					"wired",
+					"wireless"
+				],
+				"luci.lusion": [
+					"connections",
+					"static_ip_get",
+					"device_meta_get",
+					"device_get",
+					"client_limits_get",
+					"home_layout_get"
+				],
+				"luci.client-limits": [
+					"settings",
+					"list"
+				]
+			},
+			"file": {
+				"/usr/libexec/lusion-pon": [
+					"exec"
+				],
+				"/usr/libexec/lusion-wifi": [
+					"exec"
+				],
+				"/usr/libexec/lusion-clients": [
+					"exec"
+				],
+				"/usr/libexec/lusion-client-traffic": [
+					"exec"
+				],
+				"/usr/libexec/luci-arp": [
+					"exec"
+				],
+				"/usr/libexec/lusion-wifi-temp": [
+					"exec"
+				],
+				"/proc/stat": [
+					"read"
+				],
+				"/proc/meminfo": [
+					"read"
+				],
+				"/proc/net/dev": [
+					"read"
+				],
+				"/proc/[0-9]*/net/dev": [
+					"read"
+				],
+				"/proc/net/nf_flowtable_summary": [
+					"read"
+				],
+				"/sys/kernel/debug/ecm/ecm_db/connection_count": [
+					"read"
+				],
+				"/proc/[0-9]*/net/nf_flowtable_summary": [
+					"read"
+				],
+				"/proc/sys/net/netfilter/nf_conntrack_count": [
+					"read"
+				],
+				"/proc/sys/net/netfilter/nf_conntrack_max": [
+					"read"
+				],
+				"/sys/class/thermal/thermal_zone0/temp": [
+					"read"
+				],
+				"/sys/class/thermal/thermal_zone1/temp": [
+					"read"
+				],
+				"/sys/class/thermal/thermal_zone2/temp": [
+					"read"
+				],
+				"/sys/class/thermal/thermal_zone3/temp": [
+					"read"
+				],
+				"/sys/class/thermal/thermal_zone4/temp": [
+					"read"
+				],
+				"/sys/devices/virtual/thermal/thermal_zone0/temp": [
+					"read"
+				],
+				"/sys/devices/virtual/thermal/thermal_zone1/temp": [
+					"read"
+				],
+				"/sys/devices/virtual/thermal/thermal_zone2/temp": [
+					"read"
+				],
+				"/sys/devices/virtual/thermal/thermal_zone3/temp": [
+					"read"
+				],
+				"/sys/devices/virtual/thermal/thermal_zone4/temp": [
+					"read"
+				],
+				"/usr/libexec/lusion-latency": [
+					"exec"
+				],
+				"/usr/libexec/lusion-usb": [
+					"exec"
+				],
+				"/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq": [
+					"read"
+				],
+				"/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq": [
+					"read"
+				],
+				"/sys/kernel/debug/qca-nss-drv/stats/cpu_load_ubi": [
+					"read"
+				],
+				"/proc/cpuinfo": [
+					"read"
+				],
+				"/usr/libexec/lusion-soc": [
+					"exec"
+				],
+				"/usr/libexec/lusion-npu": [
+					"exec"
+				],
+				"/tmp/luci-client-history.json": [
+					"read"
+				],
+				"/usr/libexec/lusion-temp": [
+					"exec"
+				],
+				"/usr/libexec/lusion-nat": [
+					"exec"
+				],
+				"/usr/libexec/lusion-update": [
+					"exec"
+				],
+				"/usr/libexec/lusion-device-names": [
+					"exec"
+				],
+				"/usr/libexec/lusion-connections": [
+					"exec"
+				],
+				"/usr/libexec/lusion-stations": [
+					"exec"
+				],
+				"/usr/libexec/lusion-static-ip": [
+					"exec"
+				],
+				"/usr/libexec/lusion-device-meta": [
+					"exec"
+				],
+				"/usr/libexec/lusion-wol": [
+					"exec"
+				],
+				"/proc/net/nf_conntrack": [
+					"read"
+				],
+				"/proc/net/nf_conntrack_count": [
+					"read"
+				],
+				"/proc/net/route": [
+					"read"
+				],
+				"/proc/[0-9]*/net/route": [
+					"read"
+				],
+				"/usr/libexec/lusion-mwan3-exit": [
+					"exec"
+				]
+			},
+			"uci": [
+				"luci",
+				"lusion"
+			]
+		},
+		"write": {
+			"ubus": {
+				"uci": [
+					"set",
+					"commit"
+				],
+				"luci.lusion": [
+					"static_ip_save",
+					"device_meta_save",
+					"device_save",
+					"wake",
+					"client_limits_set",
+					"home_layout_save"
+				],
+				"luci.wolultra": [
+					"wake"
+				],
+				"luci.client-limits": [
+					"set"
+				]
+			},
+			"uci": [
+				"luci"
+			],
+			"file": {
+				"/usr/libexec/lusion-device-names": [
+					"exec"
+				],
+				"/usr/libexec/lusion-static-ip": [
+					"exec"
+				],
+				"/usr/libexec/lusion-device-meta": [
+					"exec"
+				],
+				"/usr/libexec/lusion-wol": [
+					"exec"
+				]
+			}
+		}
+	}
+}

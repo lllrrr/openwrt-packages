@@ -1,0 +1,310 @@
+#!/bin/sh
+# Lusion built-in PON probe for Airoha xPON platforms (PonWrt / QWRT / FiberHome AN7581 etc.)
+# Primary source: airoha ponctl (`ponctl --device ponN status --json`)
+# Fallback source: upstream net/xpon sysfs (`/sys/class/xpon/xponN`)
+# Outputs one JSON line for /usr/libexec/lusion-pon. Does not expose SN/LOID.
+
+PONCTL=""
+for c in /usr/sbin/ponctl /usr/bin/ponctl /sbin/ponctl /bin/ponctl; do
+	if [ -x "$c" ]; then
+		PONCTL="$c"
+		break
+	fi
+done
+if [ -z "$PONCTL" ]; then
+	PONCTL=$(command -v ponctl 2>/dev/null)
+	[ -x "$PONCTL" ] || PONCTL=""
+fi
+
+sanitize_text() {
+	printf '%s' "$1" | tr -cd 'A-Za-z0-9._+ -' | cut -c1-24
+}
+
+map_mode() {
+	_raw=$(printf '%s' "$1" | awk '{print $1}' | tr 'A-Z' 'a-z')
+	case "$_raw" in
+		gpon|gpon*) MODE="GPON" ;;
+		xgspon|xgs-pon|xgs_pon) MODE="XGS-PON" ;;
+		xgpon|xg-pon|xg_pon) MODE="XG-PON" ;;
+		10gepon|10g-epon|10g_epon|xepon|epon-10g-1g|epon-10g-10g|epon-10g) MODE="10G-EPON" ;;
+		epon|epon-1g|epon*) MODE="EPON" ;;
+		25gspon) MODE="25GS-PON" ;;
+		none|not|inactive|down|unknown|"") MODE="" ;;
+		*) MODE=$(printf '%s' "$_raw" | tr 'a-z' 'A-Z' | cut -c1-24) ;;
+	esac
+}
+
+map_lifecycle() {
+	case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in
+		operational|active|up|online|registered|working) echo "已连接" ;;
+		down|los|lof|offline|failed|error) echo "未连接" ;;
+		*) sanitize_text "$1" ;;
+	esac
+}
+
+# Parse a scalar value from a compact JSON object. ponctl emits string, number
+# and boolean values; string values for unsigned counters are quoted.
+json_raw() {
+	printf '%s' "$1" | tr -d '\r\n' | sed -n \
+		's/.*"'"$2"'"[[:space:]]*:[[:space:]]*"\{0,1\}\([^",}]*\)"\{0,1\}.*/\1/p' | head -n 1
+}
+
+# Parse a key from ponctl's human-readable fallback output.
+human_raw() {
+	printf '%s\n' "$1" | tr -d '\r' | sed -n \
+		's/^[[:space:]]*'"$2"'[[:space:]]*:[[:space:]]*//p' | head -n 1
+}
+
+fmt_num() {
+	if [ -n "$1" ] && printf '%s' "$1" | grep -Eq '^-?[0-9]+(\.[0-9]+)?$'; then
+		printf '%s' "$1" | awk '{ printf "%.2f", $1 + 0 }'
+	else
+		printf 'null'
+	fi
+}
+
+raw_power_to_dbm() {
+	awk -v v="$1" 'BEGIN {
+		if (v == "" || v + 0 == 0) { printf "-40.00" }
+		else { printf "%.2f", 10 * log(v + 0) / log(10) - 40 }
+	}'
+}
+
+nw_to_dbm() {
+	awk -v v="$1" 'BEGIN {
+		if (v == "" || v + 0 <= 0) { printf "" }
+		else { printf "%.2f", 10 * log((v + 0) / 1000000) / log(10) }
+	}'
+}
+
+emit_ponctl() {
+	# JSON or human-readable ponctl status has already been stored in OUT.
+	MODE_RAW=""
+	ONU_STATE=""
+	MPCP_STATE=""
+	LIFECYCLE=""
+	FE_ERR=""
+	RX_RAW=""
+	TX_RAW=""
+	TEMP_RAW=""
+	VOLT_RAW=""
+	RX8472=""
+	TX8472=""
+	TEMP8472=""
+	VOLT8472=""
+	TX_LASER=""
+	TX_ENABLED=""
+	LASER_ENABLED=""
+	TX_DISABLE=""
+	TX_DISABLED=""
+
+	case "$OUT" in
+		*'"line"'*|*'"frontend"'*|*'"registration"'*)
+			JSON=$(printf '%s' "$OUT" | tr -d '\r\n' | sed 's/^[^{]*//')
+			MODE_RAW=$(json_raw "$JSON" active_mode)
+			CFG_MODE=$(json_raw "$JSON" configured_mode)
+			ONU_STATE=$(json_raw "$JSON" onu_state)
+			MPCP_STATE=$(json_raw "$JSON" mpcp_state)
+			LIFECYCLE=$(json_raw "$JSON" lifecycle)
+			FE_ERR=$(json_raw "$JSON" error)
+			RX_RAW=$(json_raw "$JSON" rx_power_dbm)
+			TX_RAW=$(json_raw "$JSON" tx_power_dbm)
+			TEMP_RAW=$(json_raw "$JSON" temperature_celsius)
+			VOLT_RAW=$(json_raw "$JSON" voltage_volts)
+			RX8472=$(json_raw "$JSON" rx_power_8472)
+			TX8472=$(json_raw "$JSON" tx_power_8472)
+			TEMP8472=$(json_raw "$JSON" temperature_8472)
+			VOLT8472=$(json_raw "$JSON" voltage_8472)
+			TX_LASER=$(json_raw "$JSON" tx_laser)
+			TX_ENABLED=$(json_raw "$JSON" tx_enabled)
+			LASER_ENABLED=$(json_raw "$JSON" laser_enabled)
+			TX_DISABLE=$(json_raw "$JSON" tx_disable)
+			TX_DISABLED=$(json_raw "$JSON" tx_disabled)
+			case "$(printf '%s' "$MODE_RAW" | tr 'A-Z' 'a-z')" in
+				""|none|not|inactive|down|unknown|"not active") MODE_RAW="$CFG_MODE" ;;
+			esac
+			case "$(printf '%s' "$ONU_STATE" | tr 'A-Z' 'a-z')" in
+				"") ;;
+				o2_3|o2/o3) ONU_STATE="O2/O3" ;;
+			esac
+			;;
+		*'active_mode'*|*'rx_power_dbm'*|*'temperature_celsius'*)
+			MODE_RAW=$(human_raw "$OUT" active_mode)
+			CFG_MODE=$(human_raw "$OUT" configured_mode)
+			ONU_STATE=$(human_raw "$OUT" onu_state)
+			MPCP_STATE=$(human_raw "$OUT" mpcp_state)
+			LIFECYCLE=$(human_raw "$OUT" lifecycle)
+			FE_ERR=$(human_raw "$OUT" error)
+			RX_RAW=$(human_raw "$OUT" rx_power_dbm)
+			TX_RAW=$(human_raw "$OUT" tx_power_dbm)
+			TEMP_RAW=$(human_raw "$OUT" temperature_celsius)
+			VOLT_RAW=$(human_raw "$OUT" voltage_volts)
+			RX8472=$(human_raw "$OUT" rx_power_8472)
+			TX8472=$(human_raw "$OUT" tx_power_8472)
+			TEMP8472=$(human_raw "$OUT" temperature_8472)
+			VOLT8472=$(human_raw "$OUT" voltage_8472)
+			TX_LASER=$(human_raw "$OUT" tx_laser)
+			TX_ENABLED=$(human_raw "$OUT" tx_enabled)
+			LASER_ENABLED=$(human_raw "$OUT" laser_enabled)
+			TX_DISABLE=$(human_raw "$OUT" tx_disable)
+			TX_DISABLED=$(human_raw "$OUT" tx_disabled)
+			case "$(printf '%s' "$MODE_RAW" | tr 'A-Z' 'a-z')" in
+				""|none|not|inactive|down|unknown|"not active") MODE_RAW="$CFG_MODE" ;;
+			esac
+			case "$(printf '%s' "$ONU_STATE" | tr 'A-Z' 'a-z')" in
+				"") ;;
+				o2_3|o2/o3) ONU_STATE="O2/O3" ;;
+			esac
+			;;
+		*)
+			return 1
+			;;
+	esac
+
+	# A non-zero frontend error means the optical module / interface could not
+	# be queried; omit the DDM values instead of displaying bogus zeros.
+	case "$FE_ERR" in
+		""|0|0.0|0.00|false|null) ;;
+		*)
+			RX_RAW=""; TX_RAW=""; TEMP_RAW=""; VOLT_RAW=""
+			RX8472=""; TX8472=""; TEMP8472=""; VOLT8472=""
+			;;
+	esac
+
+	# Support older/lower-level snapshots that expose raw SFF-8472 values.
+	if [ -z "$TEMP_RAW" ] && [ -n "$TEMP8472" ]; then
+		TEMP_RAW=$(awk -v v="$TEMP8472" 'BEGIN { printf "%.2f", (v + 0) / 256 }')
+	fi
+	if [ -z "$VOLT_RAW" ] && [ -n "$VOLT8472" ]; then
+		VOLT_RAW=$(awk -v v="$VOLT8472" 'BEGIN { printf "%.2f", (v + 0) * 0.0001 }')
+	fi
+	if [ -z "$RX_RAW" ] && [ -n "$RX8472" ]; then
+		RX_RAW=$(raw_power_to_dbm "$RX8472")
+	fi
+	if [ -z "$TX_RAW" ] && [ -n "$TX8472" ]; then
+		TX_RAW=$(raw_power_to_dbm "$TX8472")
+	fi
+
+	map_mode "$MODE_RAW"
+
+	# Registration state: ITU ONU state (O5/O2_3...) is preferred, then EPON
+	# MPCP state, then the generic line lifecycle.
+	STATE=""
+	ONU_L=$(printf '%s' "$ONU_STATE" | tr 'A-Z' 'a-z')
+	case "$ONU_L" in
+		""|unknown|none) ;;
+		o1|o2|o3|o4|o5|o6|o7|o2_3|o2/o3) STATE=$(sanitize_text "$ONU_STATE") ;;
+		operational|up|online) STATE="已连接" ;;
+		registered) STATE="已注册" ;;
+		*) STATE=$(sanitize_text "$ONU_STATE") ;;
+	esac
+	if [ -z "$STATE" ]; then
+		case "$(printf '%s' "$MPCP_STATE" | tr 'A-Z' 'a-z')" in
+			registered) STATE="已注册" ;;
+			registering|register-request|register-pending|wait|discovery) STATE="注册中" ;;
+			denied) STATE="未注册" ;;
+			"") STATE=$(map_lifecycle "$LIFECYCLE") ;;
+			*) STATE=$(sanitize_text "$MPCP_STATE") ;;
+		esac
+	fi
+	[ -z "$STATE" ] && STATE=$([ -n "$LIFECYCLE" ] && map_lifecycle "$LIFECYCLE" || echo "已连接")
+
+	# Optional TX laser state (Airoha ponctl variants differ); only emit when
+	# the source exposes an unambiguous flag.
+	LS_OFF=0
+	LS_ON=0
+	for v in "$TX_LASER" "$TX_ENABLED" "$LASER_ENABLED"; do
+		case "$(printf '%s' "$v" | tr 'A-Z' 'a-z')" in
+			0|false|off|disabled) LS_OFF=1 ;;
+			1|true|on|enabled|active) LS_ON=1 ;;
+		esac
+	done
+	for v in "$TX_DISABLE" "$TX_DISABLED"; do
+		case "$(printf '%s' "$v" | tr 'A-Z' 'a-z')" in
+			1|true|on|yes) LS_OFF=1 ;;
+			0|false|off|no) LS_ON=1 ;;
+		esac
+	done
+	LASER_JSON=""
+	if [ "$LS_OFF" = "1" ]; then LASER_JSON=',"laser":false'
+	elif [ "$LS_ON" = "1" ]; then LASER_JSON=',"laser":true'; fi
+
+	printf '{"present":true,"source":"ponctl","state":"%s"' "$STATE"
+	[ -n "$MODE" ] && printf ',"mode":"%s"' "$MODE"
+	printf ',"rx":%s,"tx":%s,"temp":%s,"voltage":%s%s}\n' \
+		"$(fmt_num "$RX_RAW")" "$(fmt_num "$TX_RAW")" \
+		"$(fmt_num "$TEMP_RAW")" "$(fmt_num "$VOLT_RAW")" "$LASER_JSON"
+	exit 0
+}
+
+if [ -n "$PONCTL" ]; then
+	DEV=""
+	for d in /sys/class/net/pon /sys/class/net/pon[0-9]* /sys/class/net/gpon[0-9]* /sys/class/net/xpon[0-9]* /sys/class/net/epon[0-9]*; do
+		[ -e "$d" ] || continue
+		DEV=${d##*/}
+		break
+	done
+	if [ -z "$DEV" ]; then
+		DEV=$("$PONCTL" list 2>/dev/null | sed -n 's/^device=\([^[:space:]]*\).*/\1/p' | head -n 1)
+	fi
+	[ -z "$DEV" ] && DEV=pon0
+
+	for args in "--device $DEV status --json" "status --json" "--device $DEV status" "status"; do
+		# shellcheck disable=SC2086
+		OUT=$("$PONCTL" $args 2>/dev/null)
+		[ -n "$OUT" ] || continue
+		emit_ponctl && exit 0
+	done
+fi
+
+# Fallback: upstream Airoha xPON sysfs (net/xpon) exposes mode/registration
+# and a telemetry/summary line with temp_mc, voltage_uv, tx_nw and rx_nw.
+for x in /sys/class/xpon/xpon /sys/class/xpon/xpon[0-9]*; do
+	[ -d "$x" ] || continue
+
+	MODE_RAW=""
+	[ -r "$x/mode" ] && MODE_RAW=$(head -n 1 "$x/mode" 2>/dev/null)
+	map_mode "$MODE_RAW"
+
+	STATE="已连接"
+	if [ -r "$x/registration" ]; then
+		REG=$(head -n 1 "$x/registration" 2>/dev/null | tr -d '\r\n')
+		case "$(printf '%s' "$REG" | tr 'A-Z' 'a-z')" in
+			operational|registered|up|online) STATE="已连接" ;;
+			down|downloaded) STATE="未注册" ;;
+			discovery|ranging|registering) STATE="注册中" ;;
+			popup|emergency_stop|fault|faulted) STATE="异常" ;;
+			"") ;;
+			*) STATE=$(sanitize_text "$REG") ;;
+		esac
+	fi
+
+	RX_RAW=""; TX_RAW=""; TEMP_RAW=""; VOLT_RAW=""
+	SUM="$x/telemetry/summary"
+	if [ -r "$SUM" ]; then
+		SUM_DATA=$(tr -d '\r\n' < "$SUM" 2>/dev/null)
+		kv_raw() {
+			printf '%s' "$SUM_DATA" | tr ' ' '\n' | sed -n 's/^'"$1"'=//p' | head -n 1
+		}
+		BOSA_MC=$(kv_raw bosa_temp_mc)
+		SOCTEMP_MC=$(kv_raw temp_mc)
+		[ -n "$BOSA_MC" ] && [ "$BOSA_MC" != "0" ] || BOSA_MC="$SOCTEMP_MC"
+		[ -n "$BOSA_MC" ] && TEMP_RAW=$(awk -v v="$BOSA_MC" 'BEGIN { printf "%.2f", (v + 0) / 1000 }')
+		UV=$(kv_raw voltage_uv)
+		[ -n "$UV" ] && VOLT_RAW=$(awk -v v="$UV" 'BEGIN { printf "%.2f", (v + 0) / 1000000 }')
+		TXNW=$(kv_raw tx_nw)
+		RXNW=$(kv_raw rx_nw)
+		[ -n "$TXNW" ] && TX_RAW=$(nw_to_dbm "$TXNW")
+		[ -n "$RXNW" ] && RX_RAW=$(nw_to_dbm "$RXNW")
+	fi
+
+	printf '{"present":true,"source":"xpon-sysfs","state":"%s"' "$STATE"
+	[ -n "$MODE" ] && printf ',"mode":"%s"' "$MODE"
+	printf ',"rx":%s,"tx":%s,"temp":%s,"voltage":%s}\n' \
+		"$(fmt_num "$RX_RAW")" "$(fmt_num "$TX_RAW")" \
+		"$(fmt_num "$TEMP_RAW")" "$(fmt_num "$VOLT_RAW")"
+	exit 0
+done
+
+echo '{"present":false,"source":"airoha-pon"}'
+exit 0

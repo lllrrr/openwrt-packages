@@ -1,0 +1,24 @@
+# FLUX_AUTH_GATE_V1
+# Validate the LuCI session cookie before serving any telemetry JSON.
+# Reads sysauth_http / sysauth_https (cookie path widened to / by deploy).
+FLUX_SID=""
+for __fc in $HTTP_COOKIE; do
+	case "$__fc" in
+		sysauth_http=*|sysauth_https=*) FLUX_SID=${__fc#*=} ;;
+	esac
+done
+FLUX_OK=0
+if [ -n "$FLUX_SID" ]; then
+	FLUX_SESS=$(ubus call session get "{\"ubus_rpc_session\":\"$FLUX_SID\"}" 2>/dev/null)
+	case "$FLUX_SESS" in
+		*'"token"'*) FLUX_OK=1 ;;
+	esac
+fi
+if [ "$FLUX_OK" -ne 1 ]; then
+	echo "Status: 401 Unauthorized"
+	echo "Content-Type: application/json; charset=utf-8"
+	echo "Cache-Control: no-store"
+	echo ""
+	echo '{"error":"unauthorized","login":"/cgi-bin/luci/"}'
+	exit 0
+fi

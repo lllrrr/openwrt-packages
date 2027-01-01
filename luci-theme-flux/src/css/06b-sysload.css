@@ -1,0 +1,499 @@
+/* ==========================================================================
+   06b — Memory & Storage panel (lower-right hardware cell).
+   --------------------------------------------------------------------------
+   Plan A layout:
+     - one 5 x 20 column-major memory waffle (100 cells = 1% each) inside a
+       rounded recessed well beside a 2 x 2 metric grid with a faint cross
+       hairline and colour-coded dots matching the four waffle categories;
+     - up to 3 thin-framed storage tiles (recessed plate, 1px neutral border,
+       2px bottom waterline) in a single row: --cols = min(max(visible,1),3),
+       so 1-2 partitions stretch evenly and 3+ lock to 3 columns (the card
+       height never changes with the partition count).
+   All accent hues resolve live from the theme engine (--theme-primary /
+   --accent-secondary written on <html> by the theme settings, no reload);
+   neutral chrome / borders / warning / danger reuse the shared tokens. No
+   hard-coded accent hex lives in this file.
+   @container mscard stacks the two memory columns only below 430px.
+   ========================================================================== */
+
+.fl-hw-load-card, .flux-sysload-panel, .flux-ms-modal {
+  --ms-ink: var(--accent);                              /* primary: used / healthy fill */
+  --ms-violet: var(--accent-secondary);                 /* secondary: buffers */
+  --ms-well-bg: var(--bg-elevated);                     /* recessed tile / well plate */
+  --ms-idle: var(--surface-3);                          /* neutral idle cell / track */
+  --ms-cache: color-mix(in srgb, var(--theme-primary) 38%, var(--ms-well-bg));
+  --ms-well-border: var(--border-subtle);
+  --ms-divider: var(--border-hairline);
+  --ms-pill-bg: var(--badge-bg);
+  --ms-pill-fg: var(--badge-fg);
+  --ms-pct-bg: var(--primary-soft);
+  --ms-pct-fg: color-mix(in srgb, var(--theme-primary) 72%, var(--ink));
+  --ms-sub: var(--text-muted);
+  --ms-head-ico: var(--accent);
+  --ms-dot-free: var(--offline-ink);
+  --ms-warn: var(--warn);
+  --ms-danger: var(--danger);
+  --ms-warn-soft: color-mix(in srgb, var(--warn) 14%, transparent);
+  --ms-danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+html[data-mode="dark"] .fl-hw-load-card,
+html[data-mode="dark"] .flux-sysload-panel,
+html[data-mode="dark"] .flux-ms-modal {
+  --ms-ink: var(--accent);
+  --ms-violet: var(--accent-secondary);
+  --ms-well-bg: var(--bg-recessed);
+  --ms-idle: var(--bg-elevated);
+  --ms-cache: color-mix(in srgb, var(--theme-primary) 44%, var(--ms-well-bg));
+  --ms-well-border: var(--border-subtle);
+  --ms-divider: var(--border-subtle);
+  --ms-pill-bg: var(--badge-bg);
+  --ms-pill-fg: var(--badge-fg);
+  --ms-pct-bg: var(--primary-soft-2);
+  --ms-pct-fg: color-mix(in srgb, var(--theme-primary) 80%, var(--text-primary));
+  --ms-sub: var(--text-muted);
+  --ms-head-ico: var(--accent);
+  --ms-dot-free: var(--offline-ink);
+  --ms-warn: var(--warn);
+  --ms-danger: var(--danger);
+  --ms-warn-soft: color-mix(in srgb, var(--warn) 18%, transparent);
+  --ms-danger-soft: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
+.fl-hw-load-card, .flux-sysload-panel {
+  height: 100%; min-height: 0; max-height: none; width: 100%;
+  box-sizing: border-box; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: center; gap: 0;
+  font-family: var(--flux-font-global);
+  font-variant-numeric: tabular-nums;
+  contain: layout style;
+}
+.flux-sysload-panel * { font-variant-numeric: tabular-nums; box-sizing: border-box; }
+/* Bottom breathing room stays >=14px; container enables width-aware fallback. */
+.fl-hw-load-card {
+  padding-bottom: 14px;
+  container-type: inline-size;
+  container-name: mscard;
+}
+
+/* ---- rounded recessed waffle well -------------------------------------- */
+.flux-waffle-well {
+  box-sizing: border-box;
+  background: var(--ms-well-bg);
+  border: 1px solid var(--ms-well-border);
+  border-radius: 8px;
+}
+
+/* ---- header (lives in 08-hardware.js .fl-hw-load-card) ------------------- */
+.fl-ms-head {
+  height: 24px !important; min-height: 24px !important; flex: 0 0 24px !important;
+  margin: 0 0 7px 0 !important; align-items: center !important;
+  position: relative;
+}
+.fl-ms-head::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -4px;
+  height: 1px; background: var(--ms-divider); pointer-events: none;
+}
+.fl-ms-title-line {
+  display: inline-flex; align-items: center; gap: 6px; height: 16px;
+}
+.fl-ms-title-line strong {
+  font-size: 14.5px; font-weight: 650; line-height: 1;
+  color: var(--text-primary); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.fl-ms-head-ico {
+  display: block; width: 16px; height: 16px; flex: none;
+  color: var(--ms-head-ico);
+}
+.fl-ms-badge-slot { display: inline-flex; align-items: center; flex: none; }
+.fl-ms-part-pill {
+  display: inline-flex; align-items: center; flex: none;
+  padding: 1px 7px; border-radius: 999px;
+  background: var(--ms-pill-bg); color: var(--ms-pill-fg);
+  font-size: 10px; font-weight: 600; line-height: 14px; white-space: nowrap;
+}
+.fl-ms-part-pill.is-btn {
+  border: 0; cursor: pointer; font-family: inherit; gap: 3px;
+  transition: background-color .15s ease, color .15s ease;
+}
+.fl-ms-part-pill.is-btn:hover {
+  background: color-mix(in srgb, var(--ms-pill-fg) 12%, var(--ms-pill-bg));
+  color: var(--text-primary);
+}
+.fl-ms-part-pill.is-btn[data-alert="warn"] {
+  background: color-mix(in srgb, var(--ms-warn) 16%, var(--ms-pill-bg));
+}
+.fl-ms-part-pill.is-btn[data-alert="alert"] {
+  background: color-mix(in srgb, var(--ms-danger) 15%, var(--ms-pill-bg));
+}
+.fl-ms-pill-dot {
+  display: block; width: 5px; height: 5px; border-radius: 50%;
+  flex: none; background: var(--ms-warn);
+}
+.fl-ms-part-pill.is-btn[data-alert="alert"] .fl-ms-pill-dot { background: var(--ms-danger); }
+.fl-ms-pill-chev { display: block; width: 8px; height: 8px; flex: none; opacity: .75; }
+.fl-ms-part-pill.is-btn:focus-visible,
+.fl-ms-modal-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- shared section headers --------------------------------------------- */
+.fl-ms-mem { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.fl-ms-storage { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fl-ms-sec-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; height: 16px; min-width: 0;
+}
+.fl-ms-sec-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: none; }
+.fl-ms-sec-title {
+  font-size: 12px; font-weight: 650; line-height: 1; color: var(--text-primary);
+  white-space: nowrap;
+}
+.fl-ms-sec-meta {
+  display: inline-flex; align-items: center; justify-content: flex-end;
+  gap: 8px; min-width: 0; flex: 0 1 auto;
+}
+.fl-ms-swap {
+  font-size: 10px; line-height: 1; color: var(--ms-sub);
+  white-space: nowrap; flex: none;
+}
+.fl-ms-swap[hidden] { display: none; }
+.fl-ms-pct-pill {
+  display: inline-flex; align-items: center; flex: none;
+  padding: 1px 6px; border-radius: 999px;
+  background: var(--ms-pct-bg); color: var(--ms-pct-fg);
+  font-size: 10px; font-weight: 700; line-height: 13px;
+}
+.fl-ms-sec-right {
+  font-size: 11px; line-height: 1; color: var(--ms-sub);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+
+/* ---- 5 x 20 column-major memory waffle + 2 x 2 metric grid -------------- */
+.fl-ms-membody {
+  display: flex; flex-direction: row; align-items: center;
+  gap: 16px; width: 100%; min-width: 0; margin-top: 3px;
+}
+.fl-ms-waffle {
+  display: grid;
+  grid-template-rows: repeat(5, 9px);
+  grid-template-columns: repeat(20, 9px);
+  grid-auto-flow: column;
+  gap: 2.5px;
+  flex: 0 0 auto; min-width: 0;
+  margin: 0; padding: 6px;
+  border-radius: 8px;
+}
+.fl-ms-cell {
+  display: block; width: 9px; height: 9px;
+  border-radius: 2px; background: var(--ms-idle);
+  transition: background-color .25s ease;
+}
+.fl-ms-cell.is-used  { background: var(--ms-ink); }
+.fl-ms-cell.is-buf   { background: var(--ms-violet); }
+.fl-ms-cell.is-cache { background: var(--ms-cache); }
+.fl-ms-cell.is-free  { background: var(--ms-idle); }
+
+.fl-ms-metrics {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, auto);
+  flex: 1 1 auto; min-width: 0; width: 100%;
+}
+.fl-ms-metric {
+  display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  min-width: 0; padding: 3px 8px; white-space: nowrap;
+}
+.fl-ms-metric:nth-child(odd) { border-right: 1px solid var(--ms-divider); padding-left: 0; }
+.fl-ms-metric:nth-child(even) { padding-right: 0; }
+.fl-ms-metric:nth-child(-n+2) {
+  border-bottom: 1px solid var(--ms-divider); padding-bottom: 2px;
+}
+.fl-ms-metric:nth-child(n+3) { padding-top: 3px; }
+.fl-ms-metric-line {
+  display: inline-flex; align-items: center; gap: 4px; height: 12px; flex: none;
+}
+.fl-ms-dot {
+  display: block; width: 5px; height: 5px; border-radius: 50%; flex: none;
+  background: var(--ms-idle);
+}
+.fl-ms-dot.is-used  { background: var(--ms-ink); }
+.fl-ms-dot.is-buf   { background: var(--ms-violet); }
+.fl-ms-dot.is-cache { background: var(--ms-cache); }
+.fl-ms-dot.is-free  { background: var(--ms-dot-free); }
+.fl-ms-metric-label {
+  font-size: 10.5px; line-height: 1; color: var(--ms-sub);
+  white-space: nowrap;
+}
+.fl-ms-metric-row {
+  display: flex; align-items: baseline; gap: 4px;
+  height: 14px; min-width: 0; white-space: nowrap;
+}
+.fl-ms-metric-val {
+  display: block; min-width: 0; font-size: 11.5px; font-weight: 650;
+  line-height: 14px; color: var(--text-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fl-ms-metric-pct {
+  flex: none; font-style: normal; font-size: 10px; line-height: 14px;
+  color: var(--ms-sub);
+}
+
+/* ---- 1px horizontal divider --------------------------------------------- */
+.fl-ms-divider { height: 1px; flex: 0 0 1px; background: var(--ms-divider); margin: 4px 0; }
+
+/* ---- storage: plan-A thin-framed tiles + 2px bottom waterline ----------- */
+.fl-ms-part-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
+  gap: 9px;
+  min-width: 0;
+}
+.fl-ms-part-grid[hidden] { display: none; }
+.fl-ms-tile {
+  position: relative; box-sizing: border-box; min-width: 0;
+  background: var(--ms-well-bg);
+  border: 1px solid var(--ms-well-border);
+  border-radius: 9px;
+  container: mstile / inline-size;
+}
+.fl-ms-partcard { padding: 9px 10px 11px; }
+.fl-ms-partcard[hidden] { display: none; }
+.fl-ms-pc-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 4px; height: 15px; min-width: 0;
+}
+/* Row 1: compact name + muted mount path; only the path ellipsizes, the
+   name and pct pill never shrink. The full name / device / exact share
+   live on the tile title. */
+.fl-ms-pc-left {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  flex: 0 1 auto; min-width: 0; height: 15px;
+}
+.fl-ms-pc-name {
+  flex: none; font-size: 11px; font-weight: 650; line-height: 15px;
+  color: var(--text-primary); white-space: nowrap;
+}
+.fl-ms-pc-path {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  font-size: 10px; line-height: 15px; color: var(--ms-sub);
+}
+.fl-ms-pc-pct {
+  display: inline-flex; align-items: center; flex: none;
+  padding: 1px 6px; border-radius: 999px;
+  background: var(--ms-pct-bg); color: var(--ms-pct-fg);
+  font-size: 10px; font-weight: 700; line-height: 13px; white-space: nowrap;
+  transition: background-color .2s ease, color .2s ease;
+}
+.fl-ms-pc-main {
+  display: flex; align-items: baseline; gap: 3px;
+  height: 19px; margin-top: 3px; min-width: 0; white-space: nowrap;
+}
+.fl-ms-pc-free {
+  font-size: 17px; font-weight: 700; line-height: 19px; color: var(--text-primary);
+}
+.fl-ms-pc-unit {
+  font-size: 11px; line-height: 19px; color: var(--ms-sub); white-space: nowrap;
+}
+.fl-ms-pc-foot {
+  display: flex; align-items: center; gap: 4px;
+  height: 13px; margin-top: 2px; min-width: 0; white-space: nowrap;
+}
+/* Row 3: capacity only, left-aligned on the shared text edge; degrades to
+   compact units via JS, then CSS ellipsis (full pair stays in title). */
+.fl-ms-pc-cap {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  font-size: 10.5px; line-height: 13px; color: var(--ms-sub);
+}
+
+/* bottom waterline: 2px track (neutral) + threshold-coloured fill */
+.fl-ms-bar {
+  position: absolute; left: 10px; right: 10px; bottom: 6px;
+  height: 2px; border-radius: 999px; overflow: hidden;
+  background: var(--ms-idle); pointer-events: none;
+}
+.fl-ms-fill {
+  display: block; height: 100%; min-width: 3px; width: 0;
+  border-radius: 999px; background: var(--ms-ink);
+  transition: width .3s ease, background-color .2s ease;
+}
+.fl-ms-fill[data-zero="1"] { min-width: 0; }
+.fl-ms-tile[data-sev="warn"] .fl-ms-fill { background: var(--ms-warn); }
+.fl-ms-tile[data-sev="alert"] .fl-ms-fill { background: var(--ms-danger); }
+.fl-ms-tile[data-sev="warn"] .fl-ms-pc-pct,
+.fl-ms-tile[data-sev="warn"] .fl-ms-mr-pct {
+  background: var(--ms-warn-soft); color: var(--ms-warn);
+}
+.fl-ms-tile[data-sev="alert"] .fl-ms-pc-pct,
+.fl-ms-tile[data-sev="alert"] .fl-ms-mr-pct {
+  background: var(--ms-danger-soft); color: var(--ms-danger);
+}
+
+/* per-tile width fallbacks: drop the fs badge first, then the path so the
+   capacity numbers are never wrapped or clipped */
+@container mstile (max-width: 169px) {
+  .fl-ms-pc-path { display: none; }
+}
+@container mstile (max-width: 102px) {
+  .fl-ms-pc-free { font-size: 15px; }
+  .fl-ms-pc-unit { font-size: 10px; }
+  .fl-ms-pc-cap { font-size: 9px; }
+}
+
+/* ---- narrow card: tighten metrics first, then stack memory columns ------ */
+@container mscard (max-width: 500px) {
+  .fl-ms-membody { gap: 10px; }
+  .fl-ms-metric { padding: 3px 6px; }
+  .fl-ms-metric:nth-child(odd) { padding-left: 0; }
+  .fl-ms-metric:nth-child(even) { padding-right: 0; }
+  .fl-ms-metric-label { font-size: 10px; }
+  .fl-ms-metric-val { font-size: 11px; }
+}
+@container mscard (max-width: 430px) {
+  .fl-ms-membody { flex-direction: column; align-items: stretch; gap: 8px; }
+  .fl-ms-waffle { align-self: flex-start; }
+  .fl-ms-metrics { width: 100%; }
+}
+
+/* ---- narrow screens ----------------------------------------------------- */
+@media (max-width: 640px) {
+  .fl-ms-membody { gap: 8px; }
+  .fl-ms-divider { margin: 4px 0; }
+  .fl-ms-part-grid { gap: 7px; }
+  .fl-ms-partcard { padding: 9px 7px 11px; }
+  .fl-ms-partcard > .fl-ms-bar { left: 7px; right: 7px; }
+}
+
+/* ==========================================================================
+   "All storage partitions" dialog (appended to <body>, outside the card's
+   overflow:hidden context).  Reuses the same --ms-* variables and plan-A
+   tile look (no waffle): 1px border plate + 2px bottom waterline.
+   ========================================================================== */
+html.flux-ms-modal-open,
+html.flux-ms-modal-open body { overflow: hidden !important; }
+.flux-ms-modal {
+  position: fixed; inset: 0; z-index: 940;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  font-family: var(--flux-font-global);
+  font-variant-numeric: tabular-nums;
+}
+.flux-ms-modal[hidden] { display: none; }
+.flux-ms-modal * { box-sizing: border-box; font-variant-numeric: tabular-nums; }
+.flux-ms-modal-backdrop { position: absolute; inset: 0; background: rgba(8, 12, 22, .38); }
+.flux-ms-modal-card {
+  position: relative; display: flex; flex-direction: column;
+  width: min(640px, 100%); max-height: 82vh; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--grid-line-strong);
+  border-radius: 14px; box-shadow: var(--shadow-pop);
+}
+.fl-ms-modal-head {
+  display: flex; align-items: center; gap: 10px; flex: none;
+  padding: 13px 16px 11px; border-bottom: 1px solid var(--grid-line);
+}
+.fl-ms-modal-titlewrap { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.fl-ms-modal-title {
+  font-size: 14px; font-weight: 650; line-height: 1.2; color: var(--text-primary);
+  white-space: nowrap;
+}
+.fl-ms-modal-count {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
+  background: var(--ms-pill-bg); color: var(--ms-pill-fg);
+  font-size: 10px; font-weight: 600; line-height: 14px; white-space: nowrap;
+}
+.fl-ms-modal-close {
+  margin-left: auto; flex: none; width: 28px; height: 28px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: 8px;
+  background: var(--surface-2); color: var(--ms-sub); cursor: pointer;
+}
+.fl-ms-modal-close svg { width: 12px; height: 12px; display: block; }
+.fl-ms-modal-close:hover {
+  color: var(--text-primary); border-color: var(--border-subtle); background: var(--surface);
+}
+.fl-ms-modal-list {
+  display: flex; flex-direction: column; gap: 9px;
+  padding: 14px 16px 16px; overflow-y: auto; max-height: 70vh;
+  scrollbar-width: thin;
+}
+.fl-ms-modal-empty { font-size: 11px; color: var(--ms-sub); padding: 8px 0; }
+
+/* dialog tile (plan A) */
+.fl-ms-mrow {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; column-gap: 14px;
+  padding: 10px 12px 15px;
+}
+.fl-ms-mr-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.fl-ms-mr-l1 {
+  display: flex; align-items: center; gap: 6px;
+  min-width: 0; white-space: nowrap; overflow: hidden;
+}
+.fl-ms-mr-name {
+  font-size: 12px; font-weight: 650; line-height: 16px; color: var(--text-primary);
+  flex: none;
+}
+.fl-ms-mr-path {
+  font-size: 11px; line-height: 16px; color: var(--ms-sub);
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.fl-ms-mr-tag {
+  display: inline-flex; align-items: center; flex: none;
+  padding: 0 5px; border-radius: 4px;
+  background: var(--ms-pill-bg); color: var(--ms-pill-fg);
+  font-size: 9.5px; font-weight: 600; line-height: 15px; white-space: nowrap;
+}
+.fl-ms-mr-tag[hidden] { display: none; }
+.fl-ms-mr-ro {
+  color: var(--ms-warn); background: var(--ms-warn-soft);
+  font-size: 9px; font-weight: 650;
+}
+.fl-ms-mr-docker {
+  background: var(--ms-pct-bg); color: var(--ms-pct-fg);
+}
+.fl-ms-mr-l2 {
+  font-size: 10.5px; line-height: 14px; color: var(--ms-sub);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fl-ms-mr-val {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
+  min-width: 0; white-space: nowrap;
+}
+.fl-ms-mr-v1 { display: flex; align-items: baseline; gap: 3px; }
+.fl-ms-mr-free {
+  font-size: 16px; font-weight: 700; line-height: 18px; color: var(--text-primary);
+}
+.fl-ms-mr-unit { font-size: 10.5px; line-height: 18px; color: var(--ms-sub); }
+.fl-ms-mr-v2 { display: flex; align-items: center; gap: 6px; }
+.fl-ms-mr-pct {
+  display: inline-flex; align-items: center;
+  padding: 1px 6px; border-radius: 999px;
+  background: var(--ms-pct-bg); color: var(--ms-pct-fg);
+  font-size: 10px; font-weight: 700; line-height: 13px;
+  transition: background-color .2s ease, color .2s ease;
+}
+.fl-ms-mr-cap { font-size: 10.5px; line-height: 14px; color: var(--ms-sub); }
+.fl-ms-mr-bar { left: 12px; right: 12px; bottom: 7px; }
+
+.fl-ms-modal-foot {
+  flex: none; padding: 9px 16px 11px;
+  border-top: 1px solid var(--ms-divider);
+  font-size: 10px; line-height: 14px; color: var(--ms-sub); opacity: .9;
+}
+.fl-ms-modal-foot[hidden] { display: none; }
+
+@media (max-width: 640px) {
+  .flux-ms-modal { align-items: flex-end; padding: 0; }
+  .flux-ms-modal-card {
+    width: 100%; max-height: 86vh;
+    border-radius: 14px 14px 0 0; border-left: 0; border-right: 0; border-bottom: 0;
+  }
+  .fl-ms-modal-list {
+    max-height: none;
+    padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .fl-ms-mrow {
+    column-gap: 10px;
+    padding: 9px 10px 14px;
+  }
+  .fl-ms-mr-bar { left: 10px; right: 10px; bottom: 6px; }
+  .fl-ms-mr-free { font-size: 15px; }
+  .fl-ms-modal-foot { padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)); }
+}

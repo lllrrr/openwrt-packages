@@ -1,0 +1,458 @@
+/* ============================================================
+   luci-theme-flux — minimal telemetry login (v2.3)
+   Full-viewport engineering grid, 1px auth card, no header/banner.
+   Mode + accents come from --theme-primary / --theme-secondary which
+   the head bootstrap seeds from the dashboard's localStorage state.
+   ============================================================ */
+
+/* Offline brand fonts — same local woff2 files as flux.css. The login page
+   loads only this stylesheet, so @font-face must be declared here too.
+   Oxanium primary, Chakra Petch fallback; swap avoids FOIT offline. */
+@font-face {
+  font-family: 'Oxanium';
+  src: url('/luci-static/flux/fonts/Oxanium-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Chakra Petch';
+  src: url('/luci-static/flux/fonts/ChakraPetch-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+/* Optional hostname faces — same local woff2 as flux.css, so the login
+   entry matches the dashboard when Orbitron / Silkscreen is selected. */
+@font-face {
+  font-family: 'Orbitron';
+  src: url('/luci-static/flux/fonts/Orbitron-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Silkscreen';
+  src: url('/luci-static/flux/fonts/Silkscreen-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+/* "等宽代码" pick — the same local JetBrains Mono subset as flux.css. */
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/luci-static/flux/fonts/JetBrainsMono-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --canvas: #090a0f;
+  --grid-line: rgba(148, 163, 184, .085);
+  --card-bg: rgba(13, 16, 23, .90);
+  /* One text colour for typed AND autofilled values (Chrome paints autofill
+     with -webkit-text-fill-color; keep it identical to --ink). */
+  --ink: #F1F5F9;
+  --muted: #8896a8;
+  /* Dark-rock field surface — reused by the autofill inset shadow so the
+     password box matches the username box exactly. */
+  --field: #0e1219;
+  --border: rgba(148, 163, 184, .20);
+  --danger-bg: rgba(190, 70, 70, .10);
+  --danger-border: rgba(190, 70, 70, .34);
+  --danger-fg: #e2a0a0;
+  --primary-soft: rgba(6, 182, 212, .11);
+  --primary-soft: color-mix(in srgb, var(--theme-primary) 12%, transparent);
+  --primary-soft-2: rgba(6, 182, 212, .24);
+  --primary-soft-2: color-mix(in srgb, var(--theme-primary) 24%, transparent);
+  /* System-native typography: the login page is NOT the dashboard, so the
+     custom theme font never applies here in either light or dark mode. */
+  --font-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-display: var(--font-system);
+  --font-mono: var(--font-system);
+  --font-sans: var(--font-system);
+  --font-cjk: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-readable-sans: var(--font-system);
+  --font-readable-mono: var(--font-system);
+  --flux-selected-font: var(--font-system);
+  --flux-font-global: var(--font-system);
+  --flux-mono-font: var(--font-system);
+  --hostname-font: var(--font-system);
+}
+
+html[data-mode="light"] {
+  --canvas: #f8fafc;
+  --grid-line: rgba(15, 23, 42, .075);
+  --card-bg: rgba(255, 255, 255, .94);
+  --ink: #0f172a;
+  --muted: #64748b;
+  --field: #f7f9fc;
+  --border: rgba(15, 23, 42, .16);
+  --danger-bg: rgba(190, 60, 60, .07);
+  --danger-border: rgba(190, 60, 60, .28);
+  --danger-fg: #a34b4b;
+}
+
+* { box-sizing: border-box; }
+html, body { min-height: 100%; }
+
+body.fx-login {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: var(--ink);
+  font-family: var(--font-system);
+  font-variant-numeric: tabular-nums;
+  background-color: var(--canvas);
+  /* The engineering grid — a 32px surveying lattice behind every effect. */
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 32px 32px;
+  background-position: 0 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- login background effects (UCI: flux.global.login_effect) ---------
+   Every layer lives behind the auth card, is click-through, and is selected
+   by the server-rendered <body data-login-effect> attribute.  contour /
+   fiber / topology all share the one canvas below; aurora is pure CSS. */
+#flux-login-canvas,
+.fx-aurora {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  display: none;
+}
+body[data-login-effect="contour"] #flux-login-canvas,
+body[data-login-effect="fiber"] #flux-login-canvas,
+body[data-login-effect="topology"] #flux-login-canvas { display: block; }
+body[data-login-effect="aurora"] .fx-aurora { display: block; }
+body[data-login-effect="fiber"],
+body[data-login-effect="aurora"] { background-image: none; }
+
+/* Centre cut-out: the credential card sits on a quiet, low-contrast field. */
+body[data-login-effect="contour"] #flux-login-canvas,
+body[data-login-effect="fiber"] #flux-login-canvas,
+body[data-login-effect="topology"] #flux-login-canvas,
+.fx-aurora {
+  -webkit-mask-image: radial-gradient(ellipse 40% 46% at 50% 50%, transparent 0%, rgba(0, 0, 0, .18) 58%, #000 100%);
+  mask-image: radial-gradient(ellipse 40% 46% at 50% 50%, transparent 0%, rgba(0, 0, 0, .18) 58%, #000 100%);
+}
+
+
+/* aurora — 36px engineering grid + two drifting colour bands.  The bands
+   are composited layers (blur + transform + opacity only), no JS / RAF. */
+:root { --fx-aurora-grid: rgba(100, 116, 139, .10); }
+html[data-mode="dark"] { --fx-aurora-grid: rgba(148, 163, 184, .08); }
+.fx-aurora {
+  background-image:
+    linear-gradient(to right, var(--fx-aurora-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--fx-aurora-grid) 1px, transparent 1px);
+  background-size: 36px 36px;
+  overflow: hidden;
+}
+.fx-aurora-band {
+  position: absolute;
+  width: 55vw; height: 45vh;
+  border-radius: 50%;
+  filter: blur(75px);
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+.fx-aurora-band-a {
+  top: -10vh; left: -12vw;
+  background: var(--theme-primary, #0891B2);
+  opacity: .18;
+  animation: fx-aurora-drift-a 14s ease-in-out infinite alternate;
+}
+.fx-aurora-band-b {
+  top: 30vh; right: -10vw;
+  background: var(--theme-secondary, #4F46E5);
+  opacity: .16;
+  animation: fx-aurora-drift-b 18s ease-in-out infinite alternate;
+}
+html[data-mode="dark"] .fx-aurora-band-a { opacity: .32; }
+html[data-mode="dark"] .fx-aurora-band-b { opacity: .28; }
+@keyframes fx-aurora-drift-a {
+  0%   { transform: translate3d(0, 0, 0) rotate(-8deg) scale(1); }
+  50%  { transform: translate3d(28vw, 18vh, 0) rotate(4deg) scale(1.12); }
+  100% { transform: translate3d(52vw, 4vh, 0) rotate(12deg) scale(1.04); }
+}
+@keyframes fx-aurora-drift-b {
+  0%   { transform: translate3d(0, 0, 0) rotate(10deg) scale(1.06); }
+  50%  { transform: translate3d(-30vw, -16vh, 0) rotate(-4deg) scale(1); }
+  100% { transform: translate3d(-8vw, -30vh, 0) rotate(-12deg) scale(1.14); }
+}
+
+.fx-stage {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+/* ---- the 1px auth card -------------------------------------------------- */
+.fx-card {
+  width: 380px;
+  max-width: 100%;
+  padding: 26px 26px 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card-bg);
+  /* deliberately no heavy shadow */
+  box-shadow: none;
+}
+
+.fx-logo-box {
+  /* 56px rounded badge cradling a 36px Telemetry Crosshair — a clear
+     hero anchor above the hostname, with a soft theme-tinted halo. */
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 18px;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--theme-primary, #0891B2) 34%, transparent);
+  border-radius: 15px;
+  background:
+    radial-gradient(circle at 32% 24%,
+      color-mix(in srgb, var(--theme-primary, #0891B2) 16%, transparent),
+      color-mix(in srgb, var(--theme-secondary, #4F46E5) 9%, transparent) 70%,
+      transparent);
+  color: var(--theme-primary, #0891B2);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 14%, transparent),
+    0 6px 20px color-mix(in srgb, var(--theme-primary, #0891B2) 22%, transparent);
+}
+.fx-logo-box svg {
+  display: block;
+  width: 36px;
+  height: 36px;
+  /* Same-colour bloom makes the instrument mark read as lit glass in both
+     day and night modes; follows the active accent instantly. */
+  filter: drop-shadow(0 4px 12px color-mix(in srgb, var(--theme-primary, #0891B2) 28%, transparent));
+  transition: filter .25s ease;
+}
+
+.fx-host {
+  margin: 0;
+  text-align: center;
+  font-family: var(--font-system);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.fx-sub {
+  margin: 4px 0 0;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fx-sep {
+  height: 1px;
+  margin: 16px 0 18px;
+  background: var(--border);
+}
+
+/* ---- error bar (only when LuCI reports a failed login) ----------------- */
+.fx-error {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 16px;
+  padding: 9px 11px;
+  border: 1px solid var(--danger-border);
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.fx-error svg {
+  width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* ---- form --------------------------------------------------------------- */
+.fx-form { display: block; }
+.fx-field { margin-bottom: 14px; }
+/* Industrial telemetry field captions: mono uppercase with wide tracking,
+   matching the subtitle and the status rail.  Chinese text is unaffected by
+   text-transform, so both locales share one rigid visual rhythm. */
+.fx-label {
+  display: block;
+  margin: 0 0 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fx-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--field);
+  transition: border-color .15s ease;
+}
+.fx-input-wrap:focus-within { border-color: var(--theme-primary); }
+.fx-ico {
+  width: 16px; height: 16px; flex: none;
+  fill: none; stroke: var(--muted); stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.fx-input-wrap:focus-within .fx-ico { stroke: var(--theme-primary); }
+.fx-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  /* Force the same dark-rock surface as the username field in every state;
+     UA autofill/focus defaults otherwise paint a white input background. */
+  background-color: transparent !important;
+  background-image: none !important;
+  color: var(--ink) !important;
+  caret-color: var(--theme-primary, #0891B2);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  letter-spacing: .02em;
+}
+.fx-input::placeholder { color: var(--muted); opacity: .75; }
+
+/* --- Chrome / Safari / Edge autofill neutralisation ----------------------
+   The UA stylesheet forces a light background + dark text on autofilled
+   fields, which is glaring against the dark login card.  A 1000px inset
+   shadow of --field (the exact .fx-input-wrap fill) repaints the field with
+   the same colour as the username box, and --ink restores legible text. */
+.fx-input:-webkit-autofill,
+.fx-input:-webkit-autofill:hover,
+.fx-input:-webkit-autofill:focus,
+.fx-input:-webkit-autofill:active {
+  background-color: transparent !important;
+  background-image: none !important;
+  -webkit-text-fill-color: var(--ink) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--field) inset !important;
+  box-shadow: 0 0 0 1000px var(--field) inset !important;
+  transition: background-color 99999s ease-in-out 0s;
+}
+/* Explicit dark-mode guard: this theme keys mode off [data-mode], not
+   [data-theme].  Literal values match --ink / --field under dark mode so a
+   future token rename cannot reintroduce the white flash. */
+html[data-mode="dark"] .fx-input:-webkit-autofill,
+html[data-mode="dark"] .fx-input:-webkit-autofill:hover,
+html[data-mode="dark"] .fx-input:-webkit-autofill:focus,
+html[data-mode="dark"] .fx-input:-webkit-autofill:active {
+  -webkit-text-fill-color: #F1F5F9 !important;
+  -webkit-box-shadow: 0 0 0 1000px #0e1219 inset !important;
+  box-shadow: 0 0 0 1000px #0e1219 inset !important;
+}
+.fx-eye {
+  flex: none;
+  width: 26px; height: 26px;
+  display: grid; place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.fx-eye:hover { color: var(--theme-primary); }
+.fx-eye svg {
+  width: 16px; height: 16px;
+  fill: none; stroke: currentColor; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.fx-eye .ico-eye-off { display: none; }
+.fx-eye.is-shown .ico-eye { display: none; }
+.fx-eye.is-shown .ico-eye-off { display: block; }
+
+.fx-submit {
+  width: 100%;
+  height: 42px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--theme-primary);   /* flat, no gradient */
+  color: var(--accent-fg);
+  text-shadow: var(--accent-shadow);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  text-align: center;
+  cursor: pointer;
+  transition: filter .15s ease;
+}
+.fx-submit:hover { filter: brightness(1.1); }
+.fx-submit:active { filter: brightness(.94); }
+.fx-submit:focus-visible { outline: 2px solid var(--theme-secondary); outline-offset: 2px; }
+
+.fx-card-foot {
+  margin-top: 16px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ---- fixed footer ------------------------------------------------------- */
+.fx-footer {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  padding: 0 16px 18px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  letter-spacing: .02em;
+  color: var(--muted);
+}
+
+@media (max-width: 420px) {
+  .fx-card { padding: 22px 20px 18px; }
+  .fx-host { font-size: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-submit { transition: none; }
+  /* Static aurora bands — no animation, no canvas RAF. */
+  .fx-aurora-band { animation: none !important; }
+  .fx-aurora-band-a { transform: translate3d(18vw, 12vh, 0) rotate(2deg) scale(1.08); }
+  .fx-aurora-band-b { transform: translate3d(-16vw, -10vh, 0) rotate(-4deg) scale(1.06); }
+}
+
+/* Login effects master switch OFF — every layer and the engineering grid
+   disappear, leaving a clean static login page.  login.js also skips all
+   engines; this CSS is the belt-and-braces guard for any script order. */
+html[data-flux-login-pulse="0"] #flux-login-canvas,
+html[data-flux-login-pulse="0"] .fx-aurora {
+  display: none !important;
+  opacity: 0 !important;
+}
+html[data-flux-login-pulse="0"] body.fx-login {
+  background-image: none !important;
+}

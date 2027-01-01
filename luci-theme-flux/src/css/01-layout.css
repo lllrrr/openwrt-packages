@@ -1,0 +1,439 @@
+/* ============================================================
+   luci-theme-flux — Layout: sidebar / header / seamless grid
+   ============================================================ */
+
+.fl-shell { display: flex; height: 100vh; width: 100%; overflow: hidden; }
+
+/* ---------- sidebar ---------- */
+.fl-sidebar {
+  width: var(--sidebar-w); flex: none;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--grid-line);
+  display: flex; flex-direction: column;
+  /* v3.9.121 — 212px rail: 10px left breathing room + 6px right gutter.
+     The active tile bleeds to the 1px divider with zero right margin; the
+     canvas supplies the only 12px breathing gap before the first card. */
+  padding: 18px 6px 18px 10px;
+  overflow-y: auto;
+  /* Scroll restoration must be instantaneous: a smooth animation would make
+     the active item jump visibly after every plugin-page navigation. */
+  scroll-behavior: auto;
+  /* v3.9.120 — reserve ZERO track width.  `scrollbar-width: thin` uses a
+     ~12px gutter in modern Chrome and silently shrinks the nav rail, so
+     the active tile stopped short of the divider and created a black band.
+     Wheel / trackpad scrolling still works; the track is simply hidden. */
+  scrollbar-width: none;
+}
+.fl-sidebar::-webkit-scrollbar,
+.fl-sidebar::-webkit-scrollbar-track,
+.fl-sidebar::-webkit-scrollbar-thumb {
+  width: 0; height: 0; display: none;
+}
+.fl-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; }
+.fl-brand-logo { width: 24px; height: 24px; color: var(--theme-primary); display: inline-flex; flex: none; }
+.fl-brand-logo svg { width: 100%; height: 100%; }
+/* v3.8.5 calibrated mark: the SVG itself carries every stroke-width
+   (2.2 / 1.5 / 1.75 / 2) and var(--theme-*) colours inline.  Never
+   re-assert a blanket stroke-width here — it would flatten the layered
+   geometry that keeps the small favicon legible. */
+.fl-brand-name { font-size: 15px; font-family: var(--font-display), var(--font-cjk); font-weight: 600; letter-spacing: .03em; white-space: nowrap; }
+.fl-brand-ver-wrap { padding: 8px 6px 20px; }
+.fl-brand-ver {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10.5px; font-family: var(--font-mono), var(--font-cjk); color: var(--fwver-fg);
+  border: 1px solid var(--fwver-line);
+  background: var(--fwver-bg);
+  padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+}
+.fl-brand-ver svg { width: 12px; height: 12px; }
+/* Flat accordion tree — no cards, borders, fills or shadows anywhere. */
+.fl-nav { display: flex; flex-direction: column; gap: 0; }
+.fl-nav-group {
+  display: flex; align-items: center; gap: 9px;
+  width: 100%; min-height: 34px; margin: 0; padding: 6px 12px;
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  font-family: inherit; font-size: 14px; font-weight: 500; letter-spacing: 0;
+  color: var(--ink); text-transform: none; cursor: pointer; user-select: none;
+  transition: background .15s, color .15s;
+}
+.fl-nav-group:hover { background: var(--hover); }
+.fl-nav-group-ico { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.fl-nav-group-label { flex: 1; text-align: left; }
+.fl-nav-caret {
+  width: 10px; height: 10px; flex: none; color: #94a3b8;
+  transition: transform .15s ease;
+}
+.fl-nav-group.is-collapsed .fl-nav-caret { transform: rotate(-90deg); }
+.fl-nav-group-items { display: flex; flex-direction: column; gap: 0; }
+.fl-nav-group-items.is-collapsed { display: none; }
+/* Children indent visually under their category icon. */
+.fl-nav-group-items .fl-nav-item { padding-left: 30px; }
+.fl-nav-item {
+  display: flex; align-items: center; gap: 9px;
+  min-height: 34px; padding: 6px 12px; border-radius: 0;
+  margin-right: 0;
+  color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500;
+  transition: background .15s, color .15s;
+}
+.fl-nav-item svg { width: 15px; height: 15px; flex: none; }
+.fl-nav-item:hover { background: var(--hover); color: var(--ink); }
+/* Active: solid primary fill + on-primary label/icon (dark ink in night mode),
+   8px rounded tile. font-weight:600 keeps the label crisp on bright accent. */
+.fl-nav-item.is-active {
+  background: var(--theme-primary) !important;
+  color: var(--accent-fg) !important; font-weight: 600;
+  text-shadow: var(--accent-shadow);
+  /* Square off the right corners and drop the right margin so the active
+     tile ends exactly on the sidebar hairline; the canvas then needs only
+     its own 12–16px gutter, with no black rail in between. */
+  border-radius: 8px 0 0 8px; box-shadow: none;
+  margin: 2px 0 2px 10px; padding: 8px 12px;
+}
+.fl-nav-item.is-active svg { color: var(--accent-fg) !important; }
+
+/* ---------- main / header ---------- */
+.fl-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fl-header {
+  height: var(--header-h); flex: none;
+  /* v3.9.3 — header shares the unified L-frame chrome with the sidebar. */
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--grid-line);
+  background: var(--bg-chrome);
+}
+.fl-crumbs { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--muted); }
+.fl-crumbs strong { color: var(--ink); font-weight: 600; }
+.fl-crumb-sep { color: var(--faint); }
+.fl-header-tools { display: flex; align-items: center; gap: 10px; }
+
+.fl-mode-seg {
+  display: inline-flex; align-items: center; gap: 2px;
+  background: var(--surface-2); border: 1px solid var(--grid-line);
+  padding: 3px; border-radius: 999px;
+}
+.fl-mode-btn {
+  width: 30px; height: 26px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background .14s, color .14s;
+}
+.fl-mode-btn svg { width: 15px; height: 15px; }
+.fl-mode-btn.is-active { background: var(--theme-primary); color: var(--accent-fg); text-shadow: var(--accent-shadow); }
+.fl-mode-btn:hover:not(.is-active) { background: var(--hover); color: var(--ink); }
+/* Mobile (<=640px) swaps the 3-way segment for this single cycling button. */
+.fl-mode-cycle { display: none !important; }
+
+/* LuCI's global button padding would collapse these icon-only buttons
+   to a zero-width content box; reset it so inline SVGs actually render. */
+.fl-icon-btn {
+  width: 34px; height: 34px; min-width: 34px !important; min-height: 34px !important;
+  padding: 0 !important; box-sizing: border-box;
+  border: 1px solid var(--grid-line);
+  background: var(--surface); border-radius: var(--radius-sm);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--muted); transition: background .14s, color .14s;
+}
+.fl-icon-btn svg { width: 17px; height: 17px; flex: 0 0 auto; display: block; }
+.fl-icon-btn:hover { background: var(--hover); color: var(--theme-primary); }
+/* v3.9.155 — privacy toggle: mirrors the palette button chrome; when active
+   it takes the theme accent with a soft halo so the redacted state is obvious
+   at a glance without reading any label. */
+.fl-privacy-btn.is-active {
+  background: color-mix(in srgb, var(--theme-primary) 20%, var(--surface)) !important;
+  color: var(--theme-primary) !important;
+  border-color: var(--theme-primary) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary) 16%, transparent);
+}
+
+/* ---- Privacy redaction (public IP + client MAC, default on) -----------
+   Public IPv4/IPv6 (.fl-private-default, .fl-private) and client MACs
+   (.fl-private-mac) are blurred by default whenever privacy protection is
+   active — no per-browser option needed.  CSS filter is purely visual and
+   never changes the element's box width, so neither a reveal nor a 1s data
+   tick can shift the surrounding layout.  Hover peeks, click toggles
+   .is-revealed, and the header eye toggles reveal-all.  Copy keeps working
+   because the underlying text is never modified. */
+html:not(.fl-privacy-revealed) .fl-private-default:not(.is-revealed),
+html:not(.fl-privacy-revealed) .fl-private:not(.is-revealed),
+html:not(.fl-privacy-revealed) .fl-private-mac:not(.is-revealed) {
+  filter: blur(5px);
+  transition: filter .12s;
+  cursor: pointer;
+}
+html:not(.fl-privacy-revealed) .fl-private-default:hover,
+html:not(.fl-privacy-revealed) .fl-private:hover,
+html:not(.fl-privacy-revealed) .fl-private-mac:hover,
+html:not(.fl-privacy-revealed) .fl-private-default:focus-within,
+html:not(.fl-privacy-revealed) .fl-private:focus-within,
+html:not(.fl-privacy-revealed) .fl-private-mac:focus-within {
+  filter: none;
+  cursor: auto;
+}
+/* Redacted copy pills swap the copy glyph for a lock so copying is visibly
+   disabled until the value is revealed (F.copy also guards the click). */
+.fl-lock-ico { display: none; }
+html:not(.fl-privacy-revealed) .fl-copy-pill.fl-private-copy:not(.is-revealed):not(:has(.is-revealed)) .fl-copy-ico,
+html:not(.fl-privacy-revealed) .fl-mac-copy.fl-private-copy-mac:not(.is-revealed):not(:has(.is-revealed)) .fl-copy-ico {
+  display: none;
+}
+html:not(.fl-privacy-revealed) .fl-copy-pill.fl-private-copy:not(.is-revealed):not(:has(.is-revealed)) .fl-lock-ico,
+html:not(.fl-privacy-revealed) .fl-mac-copy.fl-private-copy-mac:not(.is-revealed):not(:has(.is-revealed)) .fl-lock-ico {
+  display: block;
+  opacity: .55;
+}
+html:not(.fl-privacy-revealed) .fl-copy-pill.fl-private-copy:not(.is-revealed):not(:has(.is-revealed)) {
+  cursor: pointer;
+}
+
+/* ---------- content canvas ----------
+   The main work area is edge-to-edge: it starts exactly at the sidebar's
+   1px right border and at the header's 1px bottom border, fills all remaining
+   viewport width/height and shares the panel surface. No outer margin,
+   border-radius or floating frame. Only the inner modules carry padding. */
+.fl-content, .main-content {
+  flex: 1; min-width: 0; min-height: 0;
+  margin: 0; padding: 0;
+  border: 0; border-radius: 0;
+  /* v3.9.140 — the work canvas paints in the KPI strip's cool grey (#f8f9fa
+     day / #0a0e16 night) instead of pure white, so the 12px breathing band
+     ABOVE the strip (the wrapper's padding-top) reads as the same canvas as
+     the strip itself. No white stripe under the header divider any more. */
+  background: var(--bg-strip);
+  overflow-y: auto;
+}
+
+/* v3.9.158 — 阻止移动端浏览器原生下拉刷新（整页重载）。
+   真机上承载页面滚动的是这个 MAIN 容器，overscroll 会从它传播到浏览器 UI
+   触发 pull-to-refresh。仅触摸设备(pointer:coarse)在该滚动容器边界截断；
+   桌面鼠标滚轮行为不变，列表容器自身的 overscroll:auto 也不变，
+   列表→页面的滚动链照常传播。 */
+@media (pointer: coarse) {
+  .fl-content, .main-content { overscroll-behavior-y: contain; }
+}
+
+/* ---- v3.9.123 · EDGE-TO-EDGE main content ------------------------------
+   No max-width, no outer margins and NO padding at all: the upper band and
+   the lower console both start on the sidebar divider and end on the shell's
+   right edge.  Each half owns its own inner padding instead. */
+.fl-content.main-content {
+  width: 100%; max-width: none;
+  margin-left: 0; margin-right: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* Upper half: floating KPI cards on a soft tinted band, with its own
+   16px 20px inset and one full-bleed 1px hairline separating it from the
+   edge-to-edge lower console.  The band paints in --bg-strip so the gap
+   under the cards reads identically in light and dark mode. */
+.fl-status-strip {
+  display: flex; align-items: stretch; gap: 10px;
+  margin: 0; padding: 16px 20px;
+  border-bottom: 1px solid var(--panel-seam);
+  background: var(--bg-strip);
+}
+/* All strip children are equal-width KPI cards; no trailing action button. */
+.fl-status-strip > * { flex: 1 1 0; min-width: 0; }
+
+/* ---- v3.9.123 · ONE EDGE-TO-EDGE, SQUARE-CORNERED CONSOLE ---------------
+   The five modules form one full-bleed face between the sidebar divider
+   and the viewport edge.  No side borders, no radius, no outer gutter:
+   only a single 1px top hairline caps the console. */
+.fl-dashboard-core {
+  /* Open Grid: rows sit flush on one continuous canvas, separated only by
+     1px hairlines (--panel-seam). No stacked gaps or floating card frames. */
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  border: 0;
+  border-top: 0;
+  border-radius: 0;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+/* grid blocks: sharp 1px cross dividers, no extra outer gaps */
+.fl-grid-block { margin-bottom: 0; }
+.fl-grid-telemetry, .fl-grid-bottom {
+  display: grid; gap: 0;
+  border: 0; border-radius: 0;
+  background: transparent;
+  overflow: hidden;
+}
+.fl-grid-telemetry {
+  /* v3.9.117: with the full-bleed gutter restored, traffic eases to ~47% and
+     the two right columns grow to ~26.5% each, so `DNS 服务器`, gateway
+     latency and interface IPs fit without clipping. */
+  /* Info column keeps enough room for the 12px +0.02em IPv6 pill (max 39
+     chars) at 1440 without truncation; traffic + interfaces absorb the ~30px. */
+  grid-template-columns: 1.78fr 1.17fr 1.05fr;
+  /* Stretch all three cells to the shared row height (set by the traffic
+     card with its legend/peak footer) so the panel border-left dividers run
+     unbroken from the top edge down to the bottom seam. */
+  align-items: stretch;
+  border-bottom: 0;
+}
+.fl-grid-telemetry > .fl-panel { height: auto; }
+.fl-grid-bottom { row-gap: 0; }
+/* Bottom stack: two peer hardware cards (physical ports | system load) then
+   the full-width client list directly beneath — one 1px seam, no strip in
+   between.  No aggregate heading or outer card around the pair. */
+.fl-grid-bottom { grid-template-columns: 1fr; align-items: stretch; }
+.fl-grid-bottom > .fl-hw-split { order: 1; }
+.fl-grid-bottom > .fl-clients { order: 2; }
+
+/* panels are cells of one continuous grid, separated only by hairlines */
+.fl-panel {
+  min-width: 0; border: 0; border-radius: 0;
+  padding: 16px;
+  background: transparent;
+}
+/* The single vertical rule between neighbouring cells in each row. */
+.fl-grid-telemetry > .fl-panel + .fl-panel { border-left: 1px solid var(--panel-seam); }
+.fl-grid-bottom > .fl-clients { border-top: 1px solid var(--panel-seam); }
+
+/* Night mode keeps the exact same seam geometry — only the face colour and
+   hairline token change (sampled from the dark design plate). */
+html[data-mode="dark"] .fl-dashboard-core {
+  background: var(--bg-card);
+}
+html[data-mode="dark"] .fl-grid-telemetry,
+html[data-mode="dark"] .fl-grid-bottom {
+  gap: 0; background: transparent; border: 0; overflow: hidden;
+}
+html[data-mode="dark"] .fl-panel { background: transparent; border: 0; border-radius: 0; }
+html[data-mode="dark"] .fl-grid-telemetry { border-bottom: 0; }
+html[data-mode="dark"] .fl-grid-telemetry > .fl-panel + .fl-panel {
+  border-left: 1px solid var(--panel-seam);
+}
+html[data-mode="dark"] .fl-grid-bottom > .fl-clients {
+  border-top: 1px solid var(--panel-seam);
+}
+
+/* ---- Large-card header baseline ---------------------------------------
+   All five dashboard cards share ONE structure and ONE metric ladder:
+     .fl-panel-head
+       .fl-panel-title   (icon + stack, icon centred on the TITLE line only)
+         svg.fl-title-ico   16×16
+         .fl-panel-title-stack
+           strong         14.5px / 600 / 20px / --text-primary
+           .fl-panel-sub  11.5px / 400 / 16px / --text-secondary / +2px
+   Title 20 + gap 2 + sub 16 = 38px == head min-height, so the title-top,
+   subtitle-bottom and the right-side capsule all land on one baseline. */
+.fl-panel-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 12px; margin-bottom: 10px; min-height: 38px;
+}
+.fl-panel-title { display: flex; align-items: flex-start; gap: 8px; flex-wrap: nowrap; min-width: 0; }
+.fl-panel-title strong,
+.fl-panel-title-stack strong {
+  min-width: 0; font-size: 14.5px; font-weight: 600; line-height: 20px;
+  color: var(--text-primary); letter-spacing: -.01em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* Cards with a right-hand capsule or control group: never squeeze or clip
+   the badge — the title flexes down and ellipsises instead. */
+.fl-panel-head > .fl-pill,
+.fl-panel-head > .kpi-d-badge,
+.fl-panel-head .fl-tools { flex-shrink: 0; }
+/* Long subtitles stay on ONE line and ellipsise instead of widening the
+   head; left edge is inherited from the stack (align-items:flex-start). */
+.fl-panel-sub {
+  font-size: 11.5px; font-weight: 400; line-height: 16px;
+  color: var(--text-secondary); font-family: var(--font-sans); letter-spacing: .01em;
+  margin-top: 2px;
+  display: inline-block; max-width: 260px; vertical-align: top;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+/* Trend-panel descriptor is longer than the 1280px tools row leaves room
+   for: cap it to its own flex stack so it ellipsises inside the title
+   instead of painting underneath the tool buttons. */
+.fl-traffic .fl-panel-title-stack { align-items: stretch; }
+.fl-traffic .fl-panel-sub { max-width: 100%; }
+/* The inline wrapper holding strong + .fl-panel-sub is an anonymous flex item;
+   give it a shrinkable floor so the subtitle can actually ellipsise. */
+.fl-panel-title > span:not([class]) { min-width: 0; overflow: hidden; }
+
+/* Two-line title: primary name above its descriptor. gap:0 — the 2px lead
+   comes from .fl-panel-sub margin-top, keeping the 20/2/16 ladder exact. */
+.fl-panel-title-stack {
+  display: flex; flex-direction: column; align-items: flex-start;
+  gap: 0; flex-wrap: nowrap; min-width: 0;
+}
+/* Module-title icon: 16×16, pinned to the TITLE line (not the two-line
+   block centre): flex-start + (20-16)/2 = 2px top offset. */
+.fl-title-ico {
+  width: 16px; height: 16px; flex: none;
+  align-self: flex-start; margin-top: 2px;
+  color: var(--theme-primary); stroke-width: 1.65;
+}
+/* Network-interfaces card: pin the icon to the FIRST (title) line only.
+   Some host CSS centres flex children across the full two-line stack on this
+   panel specifically; re-assert flex-start so it matches traffic/info cards. */
+.fl-ifaces .fl-title-ico { align-self: flex-start; margin-top: 2px; }
+
+.fl-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+/* v3.9.176 — desktop traffic head: keep the title on ONE line and pack all
+   three controls (1s refresh / filter / 15m-today-7d) into a single row.
+   English phrases are longer than Chinese, so without these the segment
+   wrapped to a second line.  The phone layout below overrides this with its
+   own 2-row grid (display:contents on .fl-tools), so mobile is unaffected. */
+.fl-traffic .fl-panel-title-stack strong,
+.fl-traffic .fl-panel-title > strong {
+  white-space: nowrap; flex-shrink: 1;
+}
+.fl-traffic .fl-panel-head .fl-tools { flex-wrap: nowrap; flex-shrink: 0; }
+
+@media (max-width: 1180px) {
+  .fl-dashboard-core { margin: 0; }
+  .fl-grid-telemetry { grid-template-columns: 1fr 1fr; }
+  .fl-grid-telemetry > .fl-panel.fl-ifaces {
+    grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--panel-seam);
+  }
+  .fl-grid-bottom { grid-template-columns: 1fr; }
+  /* Single column: no shared baseline to hold, so let the client list flow
+     normally (absolute positioning would collapse to zero height here). */
+  .fl-clients { height: auto !important; }
+  .fl-client-scroll-shell { flex: none; }
+  .fl-clients .fl-tbody {
+    position: relative; inset: auto;
+    max-height: 416px;
+  }
+  /* Single-column flow has no equal-height baseline: drop the desktop row
+     quantiser/snap so cards keep their natural two-line height. */
+  .fl-clients .fl-tbody.is-fitted { scroll-snap-type: none; }
+  .fl-clients .fl-tbody.is-fitted > .fl-tr,
+  .fl-clients .fl-tbody.is-fitted > .fl-client-divider,
+  .fl-clients .fl-tbody.is-fitted > .fl-client-tip {
+    height: auto !important; min-height: 0 !important; scroll-snap-align: none;
+  }
+  .fl-clients .fl-tbody.is-fitted > .fl-client-tip { margin: 10px 8px 4px; }
+}
+@media (max-width: 820px) {
+  /* The rail keeps its fixed width at every viewport: no collapsed/hidden
+     sidebar state, so deep plugin links never lose the active menu context. */
+  .fl-grid-telemetry { grid-template-columns: 1fr; }
+  .fl-grid-telemetry > .fl-panel + .fl-panel { border-left: 0; border-top: 1px solid var(--panel-seam); }
+  .fl-status-strip { flex-wrap: wrap; }
+  .fl-status-strip > * { flex: 1 1 30%; }
+}
+
+/* ---- >=1600px wide / 2K / 4K: full-bleed inside the 1680px shell -------
+   Neither the canvas nor #flux-dashboard adds an outer gutter or a width
+   cap: the upper band and lower console both meet the sidebar divider and
+   the shell's right edge.  Only the three-column track sizing is adapted. */
+@media (min-width: 1600px) {
+  .fl-content.main-content {
+    width: 100%; max-width: none;
+    margin: 0; padding: 0;
+    box-sizing: border-box;
+  }
+  .fl-grid-telemetry {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 360px) minmax(260px, 320px);
+  }
+  .fl-grid-bottom {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+}

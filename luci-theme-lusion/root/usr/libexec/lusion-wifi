@@ -1,0 +1,8 @@
+#!/bin/sh
+# Lusion WiFi probe — prints network.wireless status plus the UCI wireless
+# config so disabled SSIDs / radios can be reported accurately by the dashboard.
+_s=$(ubus call network.wireless status 2>/dev/null)
+[ -n "$_s" ] || _s='{}'
+_c=$(ubus call uci get '{"config":"wireless"}' 2>/dev/null)
+[ -n "$_c" ] || _c='{}'
+printf '{"status":%s,"config":%s}\n' "$_s" "$_c"

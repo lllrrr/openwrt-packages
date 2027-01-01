@@ -1,0 +1,117 @@
+#!/bin/sh
+# Lusion PON probe — prints one line of JSON describing the PON optical module.
+#
+# Data priority:
+#   1. /etc/lusion/pon-hook.sh (executable) — firmware specific script that
+#      prints the JSON itself (use this for ZTE / MediaTek PON CLI tools)
+#   2. /tmp/lusion/pon.json   — volatile data refreshed by the hook/daemon
+#   3. /etc/lusion/pon.json   — static data written by the user
+#   4. built-in probes       — zte-ponctl (ZTE) / ponctl or xpon sysfs (Airoha)
+#                              / RTL9617C platform sysfs (Realtek)
+#   5. auto detection         — netdev / sysfs PON nodes (presence only)
+#   6. UCI lusion.main.pon    — auto | 0 (disabled) | 1 (force present)
+#
+# JSON keys (all optional except present):
+#   present (bool), state ("O5"), mode ("XGS-PON"), rx (-18.6 dBm), tx (2.4 dBm),
+#   temp (46 °C), voltage (3.3 V), laser (bool, false = TX laser off), vendor, model
+
+FORCE=$(uci -q get lusion.main.pon 2>/dev/null)
+[ -z "$FORCE" ] && FORCE=auto
+
+case "$FORCE" in
+	0|off|false|no)
+		echo '{"present":false,"source":"disabled"}'
+		exit 0
+		;;
+esac
+
+# 1. firmware specific hook
+HOOK=/etc/lusion/pon-hook.sh
+if [ -x "$HOOK" ]; then
+	OUT=$("$HOOK" 2>/dev/null)
+	case "$OUT" in
+		*'"present"'*)
+			printf '%s\n' "$OUT"
+			exit 0
+			;;
+	esac
+fi
+
+# 2/3. JSON data files
+for f in /tmp/lusion/pon.json /etc/lusion/pon.json; do
+	if [ -s "$f" ] && grep -q '"present"' "$f" 2>/dev/null; then
+		tr -d '\r\n' < "$f"
+		echo
+		exit 0
+	fi
+done
+
+# 3b. built-in ZTE zte-ponctl probe (e.g. ZX279133 native PON)
+if command -v zte-ponctl >/dev/null 2>&1 && [ -x /usr/libexec/lusion-pon-zte ]; then
+	OUT=$(/usr/libexec/lusion-pon-zte 2>/dev/null)
+	case "$OUT" in
+		*'"present":true'*)
+			printf '%s\n' "$OUT"
+			exit 0
+			;;
+	esac
+fi
+
+# 3c. built-in Airoha xPON probe (PonWrt / QWRT / FiberHome AN7581 etc.)
+# Uses ponctl when available, then falls back to upstream net/xpon sysfs.
+if [ -x /usr/libexec/lusion-pon-airoha ]; then
+	OUT=$(/usr/libexec/lusion-pon-airoha 2>/dev/null)
+	case "$OUT" in
+		*'"present":true'*)
+			printf '%s\n' "$OUT"
+			exit 0
+			;;
+	esac
+fi
+
+# 3d. built-in Realtek RTL9617C PON probe (platform *.pon sysfs node)
+if [ -x /usr/libexec/lusion-pon-rtl9617c ]; then
+	OUT=$(/usr/libexec/lusion-pon-rtl9617c 2>/dev/null)
+	case "$OUT" in
+		*'"present":true'*)
+			printf '%s\n' "$OUT"
+			exit 0
+			;;
+	esac
+fi
+
+# 4. auto detection: PON netdev or sysfs class
+PRESENT=0
+for d in /sys/class/net/pon* /sys/class/net/gpon* /sys/class/net/epon* /sys/class/net/xpon* /sys/class/pon /sys/class/pon* /sys/class/xpon /sys/class/xpon/xpon* /sys/bus/platform/devices/*.pon; do
+	if [ -e "$d" ]; then
+		PRESENT=1
+		break
+	fi
+done
+
+[ "$FORCE" = "1" ] && PRESENT=1
+
+if [ "$PRESENT" = "0" ]; then
+	echo '{"present":false,"source":"auto"}'
+	exit 0
+fi
+
+# best effort: pick up a few common optical sysfs attributes when available
+MODE=""
+STATE=""
+for base in /sys/class/pon /sys/class/pon0 /sys/class/pon/pon0 /sys/class/net/pon0 /sys/class/net/gpon0; do
+	[ -d "$base" ] || continue
+	[ -r "$base/mode" ] && [ -z "$MODE" ] && MODE=$(cat "$base/mode" 2>/dev/null)
+	[ -r "$base/state" ] && [ -z "$STATE" ] && STATE=$(cat "$base/state" 2>/dev/null)
+	[ -r "$base/operstate" ] && [ -z "$STATE" ] && STATE=$(cat "$base/operstate" 2>/dev/null)
+done
+
+# sanitize (keep JSON valid)
+MODE=$(printf '%s' "$MODE" | tr -cd 'A-Za-z0-9._+- ' | cut -c1-24)
+STATE=$(printf '%s' "$STATE" | tr -cd 'A-Za-z0-9._ -' | cut -c1-24)
+[ -z "$STATE" ] && STATE="已连接"
+
+printf '{"present":true,"source":"auto","state":"%s"' "$STATE"
+[ -n "$MODE" ] && printf ',"mode":"%s"' "$MODE"
+printf '}\n'
+exit 0

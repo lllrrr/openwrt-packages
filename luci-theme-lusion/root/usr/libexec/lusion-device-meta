@@ -1,0 +1,45 @@
+#!/usr/bin/ucode
+'use strict';
+import * as fs from 'fs';
+import * as device_meta from '/usr/share/lusion/ucode/device_meta.uc';
+import { respond } from '/usr/share/lusion/ucode/util.uc';
+
+function read_json() {
+	if (ARGV[1] && length(trim(ARGV[1]))) {
+		try { return json(ARGV[1]); } catch (e) {}
+	}
+	try {
+		if (fs.stdin && !fs.stdin.isatty()) {
+			let raw = fs.stdin.read(65536);
+			if (raw && length(trim(raw))) {
+				try { return json(raw); } catch (e) {}
+			}
+		}
+	} catch (e) {}
+	return null;
+}
+
+let mode = ARGV[0] ?? 'get';
+if (mode == 'get') {
+	if (ARGV[1] && length(trim(ARGV[1]))) {
+		let one = device_meta.get_one(ARGV[1]);
+		respond(one ?? { name: '', icon: 'auto', access: 'auto' });
+	}
+	respond(device_meta.get_all());
+} else if (mode == 'set') {
+	let req = { mac: ARGV[1] ?? '' };
+	let field = ARGV[2] ?? '';
+	if (field != 'name' && field != 'icon' && field != 'access')
+		respond({ ok: false, error: 'field must be name, icon or access' });
+	req[field] = ARGV[3] ?? '';
+	respond(device_meta.save(req));
+} else if (mode == 'set-json' || mode == 'save') {
+	let req = read_json();
+	if (type(req) != 'object')
+		respond({ ok: false, error: 'invalid JSON' });
+	respond(device_meta.save(req));
+} else if (mode == 'del' || mode == 'delete') {
+	respond(device_meta.save({ mac: ARGV[1] ?? '', name: '', icon: 'auto', access: 'auto' }));
+} else {
+	respond({ ok: false, error: 'Usage: lusion-device-meta get [MAC] | set <MAC> <field> <value> | set-json <json> | del <MAC>' });
+}

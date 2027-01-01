@@ -1,0 +1,3570 @@
+/* ============================================================
+   luci-theme-flux — LuCI bridge (v2)
+   flux.css owns the shell; flux-widgets.css supplies the stock LuCI
+   widget rules.  This file overrides both with the flux layout language
+   so tables, forms, CBI widgets, tabs and modals follow the same theme
+   engine (mode + 6 palettes) automatically.
+   ============================================================ */
+
+/* v3.9.158 — 阻止移动端浏览器原生「下拉刷新」导致的整页重载。
+   真机承载页面滚动的是 MAIN(.fl-content/.main-content/#maincontent)，
+   overscroll 从它传播到浏览器 UI 才会触发 pull-to-refresh。上一版加在
+   html/body 上无效（body 是 overflow:hidden 的壳，并非滚动容器）。
+   这里在真正的滚动容器边界截断，且仅触摸设备(pointer:coarse)生效：
+   桌面鼠标行为不变，列表容器 overscroll:auto 不变，列表→页面滚动链照常。 */
+@media (pointer: coarse) {
+  body.flux-luci .fl-content,
+  body.flux-luci .main-content,
+  body.flux-luci .fl-content#maincontent,
+  body.flux-luci .main-content#maincontent { overscroll-behavior-y: contain !important; }
+}
+
+body.flux-luci {
+  font-family: var(--font-sans);
+  background: var(--canvas);
+  color: var(--ink);
+}
+html[data-mode="dark"] body.flux-luci { color-scheme: dark; }
+html[data-mode="light"] body.flux-luci { color-scheme: light; }
+
+/* v4.0.1 — the official cascade.css base layer hard-codes a bare element rule
+   `header { color:#BFBFBF }` for LuCI's stock dark title bar.  Flux's top bar
+   is ALSO a <header>, so the hostname <strong> inherited that grey and washed
+   out in light mode.  Re-point ONLY Flux's own header ink back to --ink in
+   both modes (colour only — no display/position/layout is touched). */
+body.flux-luci header.fl-header,
+body.flux-luci header.fl-topbar { color: var(--ink); }
+body.flux-luci header.fl-header a,
+body.flux-luci header.fl-topbar a { color: inherit; }
+
+/* ---- flux shell adjustments for LuCI content ---------------------------- */
+body.flux-luci .fl-shell { background: var(--canvas); }
+
+body.flux-luci .fl-sidebar {
+  background: var(--bg-chrome);
+  border-right: 1px solid var(--grid-line);
+  /* v3.9.121 — 212px rail = 10px left breathing + 6px right gutter.
+     The 14px/10px double gutter and the 12px scrollbar track are gone;
+     only the canvas's 12px left padding remains before the first card. */
+  width: 212px !important;
+  padding-left: 10px !important;
+  padding-right: 6px !important;
+}
+body.flux-luci .fl-brand-ver {
+  font-family: var(--font-mono);
+  background: var(--fwver-bg);
+  border-color: var(--fwver-line);
+  color: var(--fwver-fg);
+}
+body.flux-luci .fl-nav { padding-bottom: 0; }
+
+/* ---- sidebar scrollbar: ZERO reserved width -----------------------------
+   v3.9.120 — `scrollbar-width: thin` reserves ~12px in Chromium, shrinking
+   the nav rail and leaving a dark strip between the active tile and the
+   divider.  Hide the track completely; wheel / trackpad scrolling remains. */
+body.flux-luci .fl-sidebar { scrollbar-width: none !important; scrollbar-color: transparent transparent !important; }
+body.flux-luci .fl-sidebar::-webkit-scrollbar,
+body.flux-luci .fl-sidebar::-webkit-scrollbar-track,
+body.flux-luci .fl-sidebar::-webkit-scrollbar-thumb {
+  width: 0 !important; height: 0 !important; display: none !important;
+}
+
+/* ---- flat accordion tree: no cards, borders, fills or shadows ---------- */
+body.flux-luci .fl-nav-group {
+  display: flex; align-items: center; gap: 9px;
+  width: 100%; min-height: 34px; margin: 0; padding: 6px 12px;
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  font-family: var(--font-sans); font-size: 14px; font-weight: 500;
+  letter-spacing: 0; color: var(--ink); text-transform: none;
+  cursor: pointer; user-select: none; transition: background .15s, color .15s;
+}
+body.flux-luci .fl-nav-group:hover { background: var(--hover); }
+body.flux-luci .fl-nav-group-ico { width: 16px; height: 16px; flex: none; color: var(--muted); }
+body.flux-luci .fl-nav-group-label { flex: 1; text-align: left; }
+body.flux-luci .fl-nav-caret {
+  width: 10px; height: 10px; flex: none; color: #94a3b8;
+  transition: transform .15s ease;
+}
+body.flux-luci .fl-nav-group.is-collapsed .fl-nav-caret { transform: rotate(-90deg); }
+body.flux-luci .fl-nav-group-items { display: flex; flex-direction: column; gap: 0; }
+body.flux-luci .fl-nav-group-items.is-collapsed { display: none; }
+body.flux-luci .fl-nav-group-items .fl-nav-item { padding-left: 30px; }
+
+/* ---- nav items: rounded solid-primary active tile, ghost hover -------- */
+body.flux-luci .fl-nav-item {
+  display: flex; align-items: center; gap: 9px;
+  min-height: 34px; padding: 6px 12px; border-radius: 0;
+  margin-right: 0 !important;
+  font-family: var(--font-sans); font-size: 14px; font-weight: 500;
+  color: var(--muted); transition: background .15s ease, color .15s ease;
+}
+body.flux-luci .fl-nav-item:hover { background: var(--hover); color: var(--ink); }
+body.flux-luci .fl-nav-item.is-active {
+  background: var(--theme-primary) !important;
+  color: var(--accent-fg) !important;
+  text-shadow: var(--accent-shadow);
+  font-weight: 600;
+  border-radius: 8px 0 0 8px !important;
+  box-shadow: none;
+  /* Bleed the highlight to the sidebar hairline; the canvas supplies the
+     single 12–16px breathing gap, so no dark column appears between them. */
+  margin: 2px 0 2px 10px !important; padding: 8px 12px;
+}
+body.flux-luci .fl-nav-item svg { width: 15px; height: 15px; flex: none; }
+body.flux-luci .fl-nav-item.is-active svg { color: var(--accent-fg) !important; }
+
+/* sidebar bottom stays clean — logout is in the top bar only */
+body.flux-luci .fl-sidebar-foot { display: none; }
+
+body.flux-luci .fl-header {
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--grid-line);
+}
+body.flux-luci .fl-crumbs { font-family: var(--font-mono); font-size: 12px; }
+body.flux-luci .fl-crumbs strong { color: var(--ink); }
+body.flux-luci .fl-crumb-sep { color: var(--faint); }
+
+/* LuCI indicators (apply/rollback, media errors) live in the flux header */
+body.flux-luci .fl-indicators {
+  margin-left: 0;
+  margin-right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+body.flux-luci .fl-header-tools { flex: none; margin-left: auto; }
+
+/* Keep header tool icons from being squeezed by the flex row: without this
+   the SVGs collapse to 0-2px and the palette / mode buttons look empty. */
+body.flux-luci .fl-header-tools > *,
+body.flux-luci .fl-header-tools .fl-mode-btn,
+body.flux-luci .fl-header-tools svg { flex: none; }
+body.flux-luci .fl-header-tools .fl-icon-btn svg {
+  width: 17px !important;
+  height: 17px !important;
+}
+body.flux-luci .fl-header-tools .fl-mode-btn svg {
+  width: 15px !important;
+  height: 15px !important;
+}
+
+/* ---- the LuCI view area ------------------------------------------------- */
+body.flux-luci .fl-content#maincontent,
+body.flux-luci .main-content#maincontent {
+  max-width: none;
+  width: 100%; height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--panel-bg);
+}
+/* flux header already shows the breadcrumb; hide LuCI's duplicate h2 */
+body.flux-luci h2[name="content"],
+body.flux-luci #maincontent > h2 { display: none !important; }
+
+body.flux-luci #view { color: var(--ink); }
+body.flux-luci #tabmenu:not(:empty) {
+  display: block !important;
+  margin: 0 0 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--grid-line);
+}
+
+/* ---- LuCI widgets: flux typography + edges ------------------------------ */
+body.flux-luci table.table,
+body.flux-luci .cbi-map,
+body.flux-luci .cbi-section,
+body.flux-luci .panel {
+  border-radius: var(--radius);
+  border: 1px solid var(--grid-line);
+  background: var(--surface);
+  color: var(--ink);
+}
+body.flux-luci .cbi-section,
+body.flux-luci .cbi-map { box-shadow: 0 2px 14px -10px rgba(0, 0, 0, .5); }
+
+body.flux-luci .cbi-value-title,
+body.flux-luci .cbi-section-head,
+body.flux-luci table.table th,
+body.flux-luci .th {
+  font-family: var(--font-mono);
+  letter-spacing: -.01em;
+  color: var(--ink);
+}
+body.flux-luci table.table td,
+body.flux-luci .td { font-variant-numeric: tabular-nums; }
+
+body.flux-luci input[type="text"],
+body.flux-luci input[type="password"],
+body.flux-luci input[type="number"],
+body.flux-luci select,
+body.flux-luci textarea {
+  background: var(--surface-2);
+  color: var(--ink);
+  border: 1px solid var(--grid-line);
+  border-radius: var(--radius-sm);
+}
+body.flux-luci input:focus,
+body.flux-luci select:focus,
+body.flux-luci textarea:focus {
+  outline: 2px solid var(--primary-soft-2);
+  outline-offset: 1px;
+  border-color: var(--theme-primary);
+}
+
+body.flux-luci .btn,
+body.flux-luci .cbi-button {
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+}
+body.flux-luci .cbi-button-apply,
+body.flux-luci .cbi-button-save,
+body.flux-luci .btn.primary,
+body.flux-luci .cbi-button-add {
+  background: var(--theme-primary);   /* flat primary, no gradient */
+  color: var(--accent-fg);
+  text-shadow: var(--accent-shadow);
+  border-color: var(--theme-primary);
+}
+
+body.flux-luci .alert-message {
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--grid-line);
+  color: var(--ink);
+}
+/* Tab typography is owned by the canonical segmented-control block below. */
+
+/* ---- flux telemetry cards mounted on the dashboard --------------------- */
+body.flux-luci #flux-dashboard {
+  display: block;
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  /* ZERO outer gutter.  The KPI band owns its own 16px 20px inset and the
+     core panel spans edge-to-edge from the sidebar divider to the shell edge. */
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding: 0 !important;
+  color: var(--ink);
+}
+/* v3.9.118 — belt-and-suspenders: every wrapper from the sidebar hairline
+   to the dashboard root stays full-bleed.  No max-width, no auto margins,
+   no left padding that could reopen a black column. */
+body.flux-luci[data-page="admin-dashboard"] .fl-body,
+body.flux-luci[data-page="admin-dashboard"] .fl-main,
+body.flux-luci[data-page="admin-dashboard"] #maincontent,
+body.flux-luci[data-page="admin-dashboard"] .fl-content,
+body.flux-luci[data-page="admin-dashboard"] #view {
+  width: 100% !important;
+  max-width: none !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+/* #flux-dashboard alone supplies the uniform 14px 16px gutter (see above). */
+body.flux-luci #flux-dashboard .fl-grid-block { margin-bottom: 0; }
+
+/* ============================================================
+   v2.1 — full-width top bar
+   The bar spans the entire viewport; brand sits at the far left,
+   tools at the far right.  Sidebar + content live in a row below.
+   ============================================================ */
+body.flux-luci .fl-shell { flex-direction: column; }
+
+/* v3.9.3 — the full-width top bar shares the SAME cool-slate chrome as the
+   sidebar (#F3F6F9 day / #0D1017 night), forming one continuous L frame.
+   The pure-white canvas is nested inside, below the 1px hairline. */
+body.flux-luci .fl-header.fl-topbar {
+  position: relative;
+  z-index: 30;
+  width: 100%;
+  height: 46px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 0 18px 0 20px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--grid-line);
+}
+
+body.flux-luci .fl-topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  min-width: 0;
+}
+/* Brand row is a real dashboard shortcut: keep the existing chrome colours
+   instead of inheriting LuCI's default link blue/underline. */
+body.flux-luci a.fl-topbar-brand {
+  color: inherit;
+  text-decoration: none;
+  border-radius: 8px;
+  transition: opacity .15s ease;
+}
+body.flux-luci a.fl-topbar-brand:hover { opacity: .82; }
+body.flux-luci a.fl-topbar-brand:focus-visible {
+  outline: 2px solid var(--theme-primary);
+  outline-offset: 2px;
+}
+body.flux-luci .fl-topbar .fl-brand-logo {
+  width: 24px; height: 24px;
+  color: var(--theme-primary);
+}
+body.flux-luci .fl-topbar .fl-brand-name {
+  font-size: 15px;
+  font-family: var(--hostname-font, var(--font-sans));
+  font-weight: 700;
+  letter-spacing: -.01em;
+  white-space: nowrap;
+}
+body.flux-luci .fl-topbar .fl-brand-ver {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--fwver-line);
+  background: var(--fwver-bg);
+  color: var(--fwver-fg);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+body.flux-luci .fl-topbar .fl-brand-ver svg { width: 12px; height: 12px; flex: none; }
+/* Optical vertical centring between the 15px hostname and the 10.5px model
+   pill: line-height:1 removes the font-metric drift between the two sizes
+   (Orbitron / JetBrains Mono / Silkscreen / system all settle on the same
+   glyph centre), while the 5px padding keeps the pill's original ~24px height
+   and the 0.5px nudge offsets its 1px border + icon ascent. */
+body.flux-luci .fl-topbar-brand .fl-brand-name {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1 !important;
+}
+body.flux-luci .fl-topbar #fl-brand-ver {
+  line-height: 1 !important;
+  padding: 5px 10px !important;
+  transform: translateY(0.5px);
+}
+
+body.flux-luci .fl-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+}
+body.flux-luci .fl-sidebar {
+  height: 100%;
+  padding-top: 14px;
+  border-top: none;
+}
+body.flux-luci .fl-main { flex: 1; min-width: 0; }
+/* Content starts flush at the header's bottom border — no top gutter. */
+body.flux-luci .fl-content#maincontent { padding-top: 0; }
+
+/* Breadcrumbs sit inside the flat content surface; no extra divider row. */
+body.flux-luci .fl-page-head {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 10px 24px 0;
+  border-bottom: 0;
+}
+body.flux-luci .fl-crumbs {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: .04em;
+}
+
+/* ============================================================
+   v3.2 — unify every native LuCI page with the Flux dashboard.
+   Native CBI pages ship with oversized cards, text and rows.  Re-map
+   every CBI widget onto the same flat / hairline / 13px language the
+   dashboard already uses.  Loaded after flux-widgets.css; the
+   body.flux-luci prefix raises specificity.
+   ============================================================ */
+
+/* ---- containers: one continuous flat surface, no cards ----------- */
+body.flux-luci .cbi-map,
+body.flux-luci .cbi-section,
+body.flux-luci .cbi-tblsection,
+body.flux-luci .cbi-section-node,
+body.flux-luci .cbi-section-node-tabbed,
+body.flux-luci #view > .table,
+body.flux-luci table.table,
+body.flux-luci .cbi-section-table,
+body.flux-luci .panel {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+body.flux-luci .cbi-map,
+body.flux-luci .cbi-section { margin-bottom: 18px; }
+body.flux-luci .cbi-section-node { padding: 4px 0; }
+
+/* ---- headings & descriptions: dashboard-scale typography -------- */
+body.flux-luci .cbi-map-descr,
+body.flux-luci .cbi-section-descr,
+body.flux-luci .cbi-tab-descr {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 0 0 14px;
+  max-width: none;
+}
+body.flux-luci .cbi-section > h3,
+body.flux-luci .cbi-section > legend,
+body.flux-luci .cbi-tblsection > h3 {
+  font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  color: var(--ink); text-transform: none;
+  margin: 0 0 8px; padding: 0;
+  border: 0;
+}
+body.flux-luci .cbi-section > h3:empty,
+body.flux-luci .cbi-section > legend:empty { display: none; }
+
+/* ---- field rows: 13px labels, hairline separators, 34px rows ----- */
+body.flux-luci .cbi-value {
+  display: flex; align-items: center; flex-wrap: wrap;
+  gap: 6px 20px; padding: 9px 0;
+  border-top: 1px solid var(--row-line);
+}
+body.flux-luci .cbi-value-title,
+body.flux-luci .cbi-value label.cbi-value-title {
+  flex: 0 0 190px; font-size: 13px; font-weight: 500;
+  color: var(--muted); line-height: 1.4; padding: 0;
+}
+body.flux-luci .cbi-value-field { flex: 1 1 280px; font-size: 13px; line-height: 1.4; }
+body.flux-luci .cbi-value-description { font-size: 11px; color: var(--faint); margin-top: 4px; }
+body.flux-luci .cbi-section-node > .cbi-value:first-child,
+body.flux-luci .cbi-section-node > [data-tab] > .cbi-value:first-child { border-top: 0; }
+
+/* ---- inputs: 13px, 4px radius, flux border ---------------------- */
+body.flux-luci input:where(:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image])),
+body.flux-luci textarea,
+body.flux-luci select,
+body.flux-luci .cbi-input-text,
+body.flux-luci .cbi-input-select,
+body.flux-luci .cbi-input-textarea,
+body.flux-luci .cbi-dropdown:not(.btn):not(.cbi-button) {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--control-line);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--ink);
+  box-shadow: none;
+}
+body.flux-luci input:where(:not([type=checkbox]):not([type=radio])):focus,
+body.flux-luci textarea:focus,
+body.flux-luci select:focus {
+  border-color: var(--theme-primary);
+  outline: 2px solid var(--primary-soft-2);
+  outline-offset: 0;
+  box-shadow: none;
+}
+
+/* ---- tabs -------------------------------------------------------------
+   The former flat-underline pass lived here.  All tab presentation now has
+   ONE owner: the segmented-control block below (v4.1).  Keeping a single
+   source avoids the old underline/capsule collision on HomeProxy. */
+
+/* ---- tables: flat, hairline rows, no zebra/card ----------------- */
+body.flux-luci table.table,
+body.flux-luci .cbi-section-table,
+body.flux-luci .cbi-section-table-row { font-size: 13px; }
+body.flux-luci table.table th,
+body.flux-luci .cbi-section-table-titles th,
+body.flux-luci .cbi-section-table-titles.named:before {
+  padding: 9px 12px; font-size: 12px; font-weight: 600;
+  color: var(--muted); background: transparent;
+  border: 0; border-bottom: 1px solid var(--row-line);
+  line-height: 1.4;
+}
+body.flux-luci table.table td,
+body.flux-luci .cbi-section-table-row > * {
+  padding: 9px 12px; font-size: 13px; line-height: 1.4;
+  border: 0; border-bottom: 1px solid var(--row-line);
+  background: transparent;
+}
+body.flux-luci .cbi-rowstyle-1,
+body.flux-luci .cbi-rowstyle-2,
+body.flux-luci .cbi-section-table-row:nth-child(even) { background: transparent; }
+body.flux-luci table.table tbody tr:hover td,
+body.flux-luci .cbi-section-table-row:hover > * { background: var(--hover); }
+
+/* ---- buttons & action bar: flat, no glossy shadow/float ---------- */
+body.flux-luci .cbi-page-actions {
+  background: transparent; border: 0;
+  border-top: 1px solid var(--grid-line);
+  border-radius: 0; box-shadow: none;
+  padding: 14px 0 0; margin: 18px 0 0;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+body.flux-luci .cbi-button,
+body.flux-luci .btn {
+  font-family: var(--font-sans);
+  font-size: 13px; border-radius: 4px; box-shadow: none;
+}
+body.flux-luci .cbi-button-apply,
+body.flux-luci .cbi-button-save,
+body.flux-luci .cbi-button-add,
+body.flux-luci .btn.primary { box-shadow: none; }
+
+/* ---- alerts: flat ------------------------------------------------ */
+body.flux-luci .alert-message {
+  border-radius: 4px; box-shadow: none; font-size: 13px;
+}
+
+/* ---- v3.2.1 specificity patches ---------------------------------- */
+/* The overview table sits at .cbi-section>table; match the widget rule's
+   specificity so the flat override below wins. */
+body.flux-luci .cbi-section > table.table,
+body.flux-luci #view > .cbi-section > table.table,
+body.flux-luci .cbi-section > .table,
+body.flux-luci .cbi-section div:not([class]) > table.table,
+body.flux-luci .cbi-section table.table {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+/* Radius: the earlier v2 input rule (body.flux-luci input[type=text])
+   sets --radius-sm = 8px and outranks the generic 13px rule. Pin it flat. */
+body.flux-luci .cbi-value-field input:not([type=checkbox]):not([type=radio]),
+body.flux-luci input[type=text],
+body.flux-luci input[type=password],
+body.flux-luci input[type=number],
+body.flux-luci select,
+body.flux-luci textarea {
+  border-radius: 4px !important;
+}
+
+/* ============================================================
+   v3.3 — GLOBAL EDGE-TO-EDGE LOCK (enforced on EVERY page)
+   ------------------------------------------------------------
+   The content canvas must butt directly against the sidebar's 1px
+   right border on all views — the dashboard AND every native LuCI
+   sub-page (system / network / status / services ...).  No outer
+   frame, no rounded card, no gray gutter, no left margin, no gap.
+   These rules are intentionally high-specificity + !important so a
+   late-injected LuCI view stylesheet or a legacy .container wrapper
+   can never re-introduce the white framed "floating panel" look.
+   ============================================================ */
+
+/* The shell row: sidebar and main are glued with a zero-width seam.
+   Only the sidebar's own 1px right border remains as the divider. */
+body.flux-luci .fl-body {
+  gap: 0 !important;
+  column-gap: 0 !important;
+}
+/* v3.9.120 — layout contract: .fl-body is a two-column row containing
+   ONLY aside.fl-sidebar and div.fl-main.  If a legacy LuCI sidebar
+   collapse handle / resizer is ever injected into this row, pin it out of
+   document flow so it can never occupy a fixed-width rail again.  The
+   real mobile hamburger lives inside .fl-header and is unaffected. */
+body.flux-luci .fl-body > :not(.fl-sidebar):not(.fl-main):not(.fl-nav-backdrop) {
+  position: absolute !important;
+  flex: 0 0 0 !important;
+  width: 0 !important; min-width: 0 !important; max-width: 0 !important;
+  height: 0 !important; min-height: 0 !important;
+  margin: 0 !important; padding: 0 !important;
+  border: 0 !important; overflow: hidden !important;
+  visibility: hidden !important; pointer-events: none !important;
+}
+
+/* Every known main-content alias: kill outer margin / padding / border /
+   radius / shadow / background frame, and pin it flush to the flex row.
+   Works for #maincontent, .main-content, .fl-content and a legacy
+   .container wrapper alike. */
+body.flux-luci .fl-main,
+body.flux-luci #maincontent,
+body.flux-luci .main-content,
+body.flux-luci .fl-content,
+body.flux-luci #maincontent.container,
+body.flux-luci .main-content.container,
+body.flux-luci #maincontent > .container,
+body.flux-luci #view.container,
+body.flux-luci .container#maincontent {
+  margin: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-top: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  max-width: none !important;
+  width: 100% !important;
+  background: var(--panel-bg) !important;
+  background-clip: border-box !important;
+}
+
+/* The view root inherits the same continuous surface — no inset canvas. */
+body.flux-luci #view {
+  margin: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  max-width: none !important;
+  width: 100% !important;
+}
+
+/* Defensive: any generic .container nested inside the view (some legacy
+   LuCI views wrap their body in one) must not create a gray gutter. */
+body.flux-luci #view .container,
+body.flux-luci #maincontent .container {
+  max-width: none !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* ============================================================
+   v3.4 — NATIVE CBI PAGES: single divider, padded canvas, compact rows
+   ------------------------------------------------------------
+   Only ONE vertical hairline exists in the whole layout: the sidebar's
+   own right border.  The native LuCI views used to draw a SECOND line —
+   a 2px themed border-left on .cbi-section>h3 — plus left/right borders
+   on the map/section/value wrappers, which read as a floating framed
+   panel with a gray gutter.  Here we strip every one of those and move
+   the breathing room into a single padded canvas (#view padding), so
+   "此处配置设备的基础信息" floats on clean space, never against a rule.
+   The Flux dashboard is untouched: on that route #view is display:none.
+   ============================================================ */
+
+/* Alias the hairline token to the existing row divider (day/night aware). */
+body.flux-luci { --border-hairline: var(--row-line); }
+
+/* NOTE (v3.5): padding now lives on #maincontent, the ONE canvas node
+   every page shares.  Plugin views (diskman / OpenClash / Passwall ...)
+   render their .cbi-map straight under #maincontent with NO #view node,
+   so padding here never reached them.  Keep #view itself unpadded. */
+body.flux-luci #view {
+  padding: 0 !important;
+  border-left: 0 !important;
+  border-right: 0 !important;
+}
+
+/* Nuke EVERY left/right border on the native view wrappers — only the
+   sidebar keeps a vertical line.  Scoped to #view (native pages only);
+   the dashboard lives in #flux-dashboard and is left untouched. */
+body.flux-luci #maincontent,
+body.flux-luci #view,
+body.flux-luci #view .cbi-map,
+body.flux-luci #view .cbi-section,
+body.flux-luci #view .cbi-section-node,
+body.flux-luci #view .cbi-value,
+body.flux-luci #view .cbi-tblsection,
+body.flux-luci #view .container,
+body.flux-luci #view table.table {
+  border-left-width: 0 !important;
+  border-right-width: 0 !important;
+}
+
+/* Re-assert the sidebar as the sole vertical divider (in case a generic
+   rule above ever broadens). */
+body.flux-luci .fl-sidebar { border-right: 1px solid var(--grid-line) !important; }
+
+/* Section headings: no themed rail, just compact bold text. */
+body.flux-luci .cbi-section > h3,
+body.flux-luci .cbi-section > legend,
+body.flux-luci .cbi-tblsection > h3,
+body.flux-luci .cbi-section-node h3,
+body.flux-luci .cbi-title h3 {
+  border: 0 !important;
+  border-left: 0 !important;
+  padding-left: 0 !important;
+}
+
+/* Compact config rows: 10px vertical padding, ONE bottom hairline only. */
+body.flux-luci .cbi-value {
+  padding: 10px 0 !important;
+  border-top: 0 !important;
+  border-bottom: 1px solid var(--border-hairline) !important;
+  border-left: 0 !important;
+  border-right: 0 !important;
+}
+body.flux-luci .cbi-section-node > .cbi-value:last-child,
+body.flux-luci .cbi-section-node > [data-tab] > .cbi-value:last-child {
+  border-bottom: 0 !important;
+}
+
+/* Uniform 32px controls (inputs / selects / textareas), flat 4px radius. */
+body.flux-luci input:where(:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image])),
+body.flux-luci select,
+body.flux-luci textarea,
+body.flux-luci .cbi-input-text,
+body.flux-luci .cbi-input-select,
+body.flux-luci .cbi-input-textarea,
+body.flux-luci .cbi-dropdown:not(.btn):not(.cbi-button) {
+  height: 32px !important;
+  min-height: 32px !important;
+  line-height: 30px !important;
+  padding: 0 10px !important;
+}
+body.flux-luci textarea,
+body.flux-luci .cbi-input-textarea {
+  height: auto !important;
+  min-height: 32px !important;
+  line-height: 1.5 !important;
+  padding: 6px 10px !important;
+}
+
+/* Primary buttons: solid theme color, no gradient. */
+body.flux-luci .cbi-button-apply,
+body.flux-luci .cbi-button-save,
+body.flux-luci .cbi-button-add,
+body.flux-luci .btn.primary {
+  background: var(--theme-primary) !important;
+  background-image: none !important;
+  color: var(--accent-fg) !important;
+  text-shadow: var(--accent-shadow);
+  border-color: var(--theme-primary) !important;
+}
+
+/* ============================================================
+   v4.1 — GLOBAL LuCI TABS AS FLOATING SEGMENTED CAPSULES
+   ------------------------------------------------------------
+   ONE owner for .cbi-tabmenu / ul.tabs presentation.
+
+   Native Bootstrap paints TWO stacked frames: the outer <li> carries
+   margin-bottom:-1px + a bottom border, the inner <a> carries its own
+   1px outset frame, and the active item is nudged with top:1px.  That is
+   the "double border" seen on Network / System / HomeProxy.  Here the
+   <li> is reduced to a transparent, borderless wrapper and ONLY the
+   inner <a> renders a raised capsule inside a single track.
+
+   Scope stays on the navigation row: nothing here targets [data-tab]
+   content containers, so LuCI's own tab-show/hide state machine is
+   untouched.
+   ============================================================ */
+
+/* 1) Track: 34px precision rail with a 3px even liner.
+      :where() keeps this primary layer deliberately low-specificity so the
+      nested/secondary treatment below can always win without extra hacks. */
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) {
+  display: inline-flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 2px !important;
+  padding: 3px !important;
+  min-height: 34px !important;
+  border-radius: 999px !important;
+  margin: 0 0 16px 0 !important;
+  list-style: none !important;
+  background: #eef2f6 !important;
+  border: 1px solid rgba(15, 23, 42, .08) !important;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, .04) !important;
+  max-width: 100% !important;
+  width: auto !important;
+  float: none !important;
+  box-sizing: border-box !important;
+}
+html[data-mode="dark"] body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) {
+  background: rgba(15, 23, 42, .72) !important;
+  border-color: rgba(255, 255, 255, .08) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35) !important;
+}
+/* Dense plugin rows (7+ items) lose the fully-rounded rail: a 12px radius
+   reads as intentional when the track wraps onto several lines. */
+@supports selector(:has(*)) {
+  body.flux-luci :where(ul.cbi-tabmenu, ul.tabs):has(> li:nth-child(n+7)) {
+    border-radius: 12px !important;
+  }
+}
+@media (max-width: 1180px) {
+  body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) { border-radius: 12px !important; }
+}
+
+/* 2) Wrapper <li>: no frame, no inset, exactly the height of its <a>. */
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex: none !important;
+  float: none !important;
+  margin: 0 !important;
+  margin-bottom: 0 !important;
+  padding: 0 !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  line-height: 26px !important;
+  border: 0 !important;
+  border-bottom: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  list-style: none !important;
+  box-sizing: border-box !important;
+}
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li::before,
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li::after {
+  display: none !important;
+  content: none !important;
+}
+
+/* 3) Segment <a>: the ONLY framed element in the row. */
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li > a {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  position: relative !important;
+  top: 0 !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  line-height: 26px !important;
+  padding: 0 14px !important;
+  margin: 0 !important;
+  border: 1px solid transparent !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  font-family: var(--font-sans) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  letter-spacing: .01em !important;
+  color: var(--text-muted) !important;
+  text-decoration: none !important;
+  white-space: nowrap !important;
+  box-sizing: border-box !important;
+  transition: all .16s cubic-bezier(.4, 0, .2, 1) !important;
+}
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li:not(.cbi-tab):not(.active):not(.cbi-tab-disabled) > a:hover {
+  color: var(--text-primary) !important;
+}
+
+/* 4) Active capsule: concentric 999px slider inside the 3px liner. */
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li.cbi-tab > a,
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li.active > a,
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li > a.active {
+  background: #ffffff !important;
+  color: var(--accent) !important;
+  font-weight: 600 !important;
+  border: 1px solid rgba(15, 23, 42, .08) !important;
+  border-radius: 999px !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .1), 0 1px 1px rgba(15, 23, 42, .06) !important;
+}
+html[data-mode="dark"] body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li.cbi-tab > a,
+html[data-mode="dark"] body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li.active > a,
+html[data-mode="dark"] body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li > a.active {
+  background: var(--bg-card) !important;
+  color: var(--accent) !important;
+  font-weight: 600 !important;
+  border: 1px solid rgba(255, 255, 255, .08) !important;
+  border-color: color-mix(in srgb, var(--accent) 35%, rgba(255, 255, 255, .08)) !important;
+  border-radius: 999px !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .35) !important;
+}
+
+/* 5) Disabled items keep their slot but never draw an active-looking frame. */
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li.cbi-tab-disabled > a,
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li.disabled > a,
+body.flux-luci :where(ul.cbi-tabmenu, ul.tabs) > li > a.cbi-tab-disabled {
+  background: transparent !important;
+  color: var(--text-muted) !important;
+  opacity: .45 !important;
+  cursor: default !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 6) Nested / secondary tab rows (HomeProxy): no track inside a track.
+      Degrade to light text + a hairline underline so the hierarchy reads
+      as "section tabs", not "big capsule holding small capsules". */
+body.flux-luci :is(.cbi-tabmenu, .tabs) :is(.cbi-tabmenu, .tabs),
+body.flux-luci [data-tab] :is(.cbi-tabmenu, .tabs) {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 2px 14px !important;
+  width: 100% !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  margin: 0 0 8px !important;
+  padding: 0 0 6px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--border-subtle, var(--border-color, #cbd5e1)) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  float: none !important;
+}
+body.flux-luci :is(.cbi-tabmenu, .tabs) :is(.cbi-tabmenu, .tabs) > li,
+body.flux-luci [data-tab] :is(.cbi-tabmenu, .tabs) > li {
+  display: inline-flex !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  line-height: normal !important;
+  border: 0 !important;
+  border-bottom: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+body.flux-luci :is(.cbi-tabmenu, .tabs) :is(.cbi-tabmenu, .tabs) > li > a,
+body.flux-luci [data-tab] :is(.cbi-tabmenu, .tabs) > li > a {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 4px 2px !important;
+  margin: 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  border: 0 !important;
+  border-bottom: 2px solid transparent !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text-muted) !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  letter-spacing: normal !important;
+  line-height: 1.4 !important;
+  white-space: nowrap !important;
+  transition: color .15s ease, border-color .15s ease !important;
+}
+body.flux-luci :is(.cbi-tabmenu, .tabs) :is(.cbi-tabmenu, .tabs) > li.cbi-tab > a,
+body.flux-luci :is(.cbi-tabmenu, .tabs) :is(.cbi-tabmenu, .tabs) > li.active > a,
+body.flux-luci :is(.cbi-tabmenu, .tabs) :is(.cbi-tabmenu, .tabs) > li > a.active,
+body.flux-luci [data-tab] :is(.cbi-tabmenu, .tabs) > li.cbi-tab > a,
+body.flux-luci [data-tab] :is(.cbi-tabmenu, .tabs) > li.active > a,
+body.flux-luci [data-tab] :is(.cbi-tabmenu, .tabs) > li > a.active {
+  color: var(--accent) !important;
+  font-weight: 600 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 2px solid var(--accent) !important;
+  box-shadow: none !important;
+}
+
+/* ============================================================
+   v3.5 — ROOT-LEVEL FIX for EVERY non-dashboard page
+   ------------------------------------------------------------
+   WHY THE PREVIOUS TWO ATTEMPTS FAILED:
+   v3.3/v3.4 put the canvas padding on #view.  Standard CBI pages do
+   have a #view node, but PLUGIN pages (diskman, OpenClash, Passwall,
+   ttyd, ...) render their .cbi-map / custom cards STRAIGHT under
+   #maincontent — there is NO #view node on those routes.  So:
+     - the padding never applied  -> content sat flush on the sidebar
+     - body canvas (#f8fafc light / #090a0f dark) showed through
+     - plugin cards (.main-card, .sub-card, ...) with border-left:1px
+       at x=244 read as a SECOND vertical line / gray-white gutter.
+   THE FIX: #maincontent is the ONE node every page shares.  Put the
+   canvas + padding THERE, once, and exempt only the Flux dashboard
+   (data-page="admin-dashboard", where #flux-dashboard is visible).
+   ============================================================ */
+
+/* 1) Flex/grid parents: zero gap, zero left inset — the sidebar's own
+   1px right border is the ONLY seam in the entire layout. */
+body.flux-luci .fl-body,
+body.flux-luci .fl-main,
+body.flux-luci .fl-main > * {
+  gap: 0 !important;
+  column-gap: 0 !important;
+  padding-left: 0 !important;
+  margin-left: 0 !important;
+}
+
+/* 2) THE shared canvas.  White (#FFFFFF light / #090A0F dark) starts
+   exactly at the sidebar hairline and fills the whole right side.
+   All breathing room is padding, never a border or a gutter. */
+body.flux-luci:not([data-page="admin-dashboard"]) #maincontent {
+  margin: 0 !important;
+  margin-left: 0 !important;
+  padding: 20px 28px !important;
+  border: 0 !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: var(--panel-bg) !important;
+  max-width: none !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+/* 3) Dashboard exemption: keep its edge-to-edge 1px cross grid.
+   (On the dashboard #view is display:none and #flux-dashboard is the
+   visible content root, which must keep touching the sidebar.)
+   v3.9.118 — kill the 8px scrollbar track: overflow-x:auto on this node
+   used to reserve an 8px gutter on the RIGHT, so #flux-dashboard measured
+   1188 instead of 1196 and the panel looked clipped with a black band.
+   Vertical scrolling still works (wheel / keyboard); only the track is
+   removed, so the work area spans the full 100% width. */
+body.flux-luci[data-page="admin-dashboard"] #maincontent {
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  scrollbar-width: none !important;               /* Firefox: no track */
+}
+body.flux-luci[data-page="admin-dashboard"] #maincontent::-webkit-scrollbar,
+body.flux-luci[data-page="admin-dashboard"] #maincontent::-webkit-scrollbar-track,
+body.flux-luci[data-page="admin-dashboard"] #maincontent::-webkit-scrollbar-thumb {
+  width: 0 !important; height: 0 !important; display: none !important;
+}
+
+/* 4) The breadcrumb row must not add a second horizontal inset — the
+   28px canvas padding is the single source of left breathing room. */
+body.flux-luci:not([data-page="admin-dashboard"]) .fl-page-head {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+
+/* 5) Strip EVERY outer wrapper's left/right border, radius and shadow —
+   this includes CBI shells, legacy .container / .main-right /
+   .page-wrapper / .content-box and the plugin outer frames that used
+   to draw the duplicate vertical line (:where keeps specificity 0 so
+   plugin-specific rules can still style the inside of their widgets). */
+body.flux-luci:not([data-page="admin-dashboard"]) #maincontent
+  :where(#view, form, fieldset, .cbi-map, .cbi-section, .cbi-tblsection,
+         .cbi-section-node, .container, .panel, table.table, .table,
+         .main-right, .page-wrapper, .content-box, .oc,
+         .main-cards-container, .announcement-card, .main-card,
+         .sub-card, .version-display) {
+  border-left: none !important;
+  border-right: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
+/* 6) Re-assert the SINGLE divider.  No other vertical rule may exist
+   between the sidebar and the content on any non-dashboard page. */
+body.flux-luci .fl-sidebar {
+  border-right: 1px solid var(--grid-line) !important;
+  border-left: 0 !important;
+}
+body.flux-luci:not([data-page="admin-dashboard"]) #maincontent > * {
+  border-left: none !important;
+  border-right: none !important;
+}
+
+/* ============================================================
+   v3.7 — Full-bleed "Page Header Strip" for every non-dashboard page.
+   A 52px telemetry header whose single 1px hairline spans the whole
+   content width, a bold 17px current-page title and a monospaced route
+   badge.  The dashboard keeps its original edge-to-edge 1px grid.
+   ============================================================ */
+
+/* #maincontent carries the shared 20px 28px canvas padding.  Cancel it
+   with equal negative margins so the strip touches the sidebar's 1px
+   right border and the viewport edge; margin-bottom supplies the 20px
+   breathing gap above the first section heading (equivalent to a
+   padding-top on the body, but works for plugin views with no #view). */
+body.flux-luci:not([data-page="admin-dashboard"]) .fl-page-head {
+  height: 52px !important;
+  min-height: 52px !important;
+  box-sizing: border-box !important;
+  margin: -20px -28px 20px !important;
+  padding: 0 28px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--border-hairline) !important;
+  border-radius: 0 !important;
+  background: var(--panel-bg) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 16px;
+}
+
+/* Breadcrumb hierarchy: 14px muted parent / monospace slash / 17px title. */
+body.flux-luci:not([data-page="admin-dashboard"]) #fl-crumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex !important;
+  align-items: center;
+  font-family: var(--font-sans) !important;
+  letter-spacing: 0 !important;
+}
+body.flux-luci:not([data-page="admin-dashboard"]) #fl-crumbs > span:first-child {
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  color: var(--muted) !important;
+}
+body.flux-luci:not([data-page="admin-dashboard"]) #fl-crumbs .fl-crumb-sep {
+  font-family: var(--font-mono) !important;
+  font-size: 14px !important;
+  font-weight: 400 !important;
+  color: var(--faint) !important;
+  margin: 0 8px !important;
+}
+body.flux-luci:not([data-page="admin-dashboard"]) #fl-crumbs strong {
+  font-size: 17px !important;
+  font-weight: 600 !important;
+  color: var(--ink) !important;
+  letter-spacing: -.01em;
+}
+
+/* Right-aligned monospaced route badge (e.g. STATUS / OVERVIEW). */
+body.flux-luci:not([data-page="admin-dashboard"]) #fl-crumbs .fl-page-badge {
+  margin-left: auto;
+  flex: none;
+  font-family: var(--font-mono) !important;
+  font-size: 11px !important;
+  font-weight: 500;
+  letter-spacing: .06em;
+  color: var(--muted) !important;
+  padding: 3px 10px;
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--muted) 8%, transparent);
+  white-space: nowrap;
+}
+
+/* Kill the duplicated oversized native page title.  Some views render it
+   asynchronously straight under #view (Startup = 25px "启动管理"), classic
+   pages wrap it in .container or tag it name="content".  .cbi-map > h2 is
+   a section heading, NOT a page title, and is styled below instead. */
+body.flux-luci:not([data-page="admin-dashboard"]) #maincontent > h2,
+body.flux-luci:not([data-page="admin-dashboard"]) #maincontent > .container > h2:first-of-type,
+body.flux-luci:not([data-page="admin-dashboard"]) #view > h2:first-of-type,
+body.flux-luci:not([data-page="admin-dashboard"]) #view > div > h2:first-of-type,
+body.flux-luci:not([data-page="admin-dashboard"]) #view > form > h2:first-of-type,
+body.flux-luci:not([data-page="admin-dashboard"]) #view .cbi-map > h2:first-of-type,
+body.flux-luci:not([data-page="admin-dashboard"]) #view h2:first-of-type,
+body.flux-luci:not([data-page="admin-dashboard"]) #view h2[name="content"],
+body.flux-luci:not([data-page="admin-dashboard"]) h2[name="content"] {
+  display: none !important;
+}
+
+/* Section headings: 14px bold with a 3px x 14px rounded primary rail.
+   ::before keeps it a SHORT decorative bar (never a full-height vertical
+   rule against the sidebar) and survives the v3.5 border reset. */
+body.flux-luci:not([data-page="admin-dashboard"]) :is(
+  .cbi-section > h3,
+  .cbi-section > .cbi-title > h3,
+  .cbi-title h3,
+  .cbi-tblsection > h3,
+  .cbi-section > legend,
+  .cbi-section-node h3
+) {
+  display: flex !important;
+  align-items: center;
+  /* LuCI writes an inline justify-content:space-between on cbi-title h3.
+     Force the rail + heading together on the left instead of centering
+     the heading and stranding the rail at the far edge. */
+  justify-content: flex-start !important;
+  gap: 0;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0 !important;
+  color: var(--ink) !important;
+  margin: 0 0 12px 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+body.flux-luci:not([data-page="admin-dashboard"]) :is(
+  .cbi-section > h3,
+  .cbi-section > .cbi-title > h3,
+  .cbi-title h3,
+  .cbi-tblsection > h3,
+  .cbi-section > legend,
+  .cbi-section-node h3
+)::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--theme-primary);
+  margin-right: 9px;
+}
+/* Empty placeholders stay hidden even though the rule above sets flex. */
+body.flux-luci:not([data-page="admin-dashboard"]) :is(
+  .cbi-section > h3:empty,
+  .cbi-title h3:empty,
+  .cbi-section > legend:empty
+) { display: none !important; }
+
+/* The "隐藏 / Show" fold control keeps its far-right position even though
+   the heading row is now flex-start. */
+body.flux-luci:not([data-page="admin-dashboard"]) .cbi-title h3 > .label,
+body.flux-luci:not([data-page="admin-dashboard"]) .cbi-title h3 > span.label {
+  margin-left: auto !important;
+}
+
+/* ============================================================
+   v3.8 — Theme Settings bridge
+   ------------------------------------------------------------
+   05-settings.css (bundled into flux.css) carries the universal
+   three-tier font-scale rules.  This block re-asserts them against
+   the higher-specificity !important rules above (v3.5 tabs, v3.7
+   page header + section headings), reveals the low-key sidebar
+   footer entry, and protects the drawer's own form controls from
+   the global LuCI input reset.
+   ============================================================ */
+
+/* The sidebar footer holds the secondary "主题设置" entry.  v2 hid it
+   because logout used to live there; now it is a real control again. */
+body.flux-luci .fl-sidebar-foot {
+  display: block !important;
+  flex: none !important;
+  margin-top: auto !important;
+  padding: 12px 0 0 !important;
+}
+
+/* LuCI's global input reset (min-height / padding / border) would deform
+   the drawer's color swatches.  Exclude drawer controls explicitly.
+   v3.8.1: the HEX picker is now a 14px round dot with a transparent
+   native color input layered over it, so keep it full-bleed inside the
+   dot instead of forcing the old 26px square swatch. */
+body.flux-luci .fl-set-drawer input[type="color"] {
+  min-height: 0 !important; padding: 0 !important;
+  border: 0 !important; box-shadow: none !important;
+  background: none !important;
+}
+body.flux-luci .fl-set-drawer .fl-set-hex-dot-input[type="color"] {
+  width: 100% !important; height: 100% !important;
+  inset: 0 !important; margin: 0 !important;
+  border-radius: 50% !important; opacity: 0 !important;
+}
+/* The LuCI "uniform 32px controls" reset above also targets text inputs
+   inside the drawer.  Strip it from the HEX field so the 36px box keeps
+   exactly one hairline and the monospace value stays flush. */
+body.flux-luci .fl-set-drawer .fl-set-hex-input,
+body.flux-luci .fl-set-drawer .fl-set-hex-input:focus {
+  height: auto !important; min-height: 0 !important;
+  line-height: normal !important;
+  padding: 0 !important; margin: 0 !important;
+  border: 0 !important; border-radius: 0 !important;
+  outline: 0 !important; box-shadow: none !important;
+  background: transparent !important;
+  font-family: var(--font-mono) !important;
+  font-size: 13px !important;
+}
+body.flux-luci .fl-set-drawer .fl-set-hex-input:focus {
+  color: var(--theme-primary) !important;
+}
+body.flux-luci .fl-set-drawer input[type="checkbox"] {
+  min-height: 0 !important; padding: 0 !important;
+  border: 0 !important; box-shadow: none !important;
+}
+/* v3.9.127 — card visibility checkboxes: replace the off-centre native
+   accent-color glyph with a custom box whose check is flex-centred.  The
+   generic `border:0 !important` above is overridden here on purpose. */
+body.flux-luci .fl-set-drawer .fl-set-card-cb {
+  -webkit-appearance: none !important; appearance: none !important;
+  width: 16px !important; height: 16px !important; min-width: 16px !important;
+  box-sizing: border-box !important;
+  margin: 0 !important; padding: 0 !important;
+  border: 0 !important; outline: 0 !important;
+  border-radius: 4px !important;
+  background: var(--bg-elevated, #1E293B) !important;
+  box-shadow: none !important;
+  display: flex !important; align-items: center !important; justify-content: center !important;
+  cursor: pointer !important;
+  accent-color: auto !important;
+}
+body.flux-luci .fl-set-drawer .fl-set-card-cb::before {
+  content: none !important; display: none !important;
+}
+body.flux-luci .fl-set-drawer .fl-set-card-cb::after {
+  content: '' !important;
+  width: 12px !important; height: 12px !important; flex: none !important;
+  position: static !important; /* defeat LuCI's global position:relative ::after */
+  border: 0 !important; box-shadow: none !important;
+  /* Luminance-masked check follows --accent-fg (src/css/05-settings.css). */
+  background-color: var(--accent-fg) !important;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.25L6.5 11.75L13 3.75' fill='none' stroke='%23000000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat !important;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.25L6.5 11.75L13 3.75' fill='none' stroke='%23000000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat !important;
+  transform: none !important;
+  opacity: 0 !important;
+}
+body.flux-luci .fl-set-drawer .fl-set-card-cb:checked {
+  background: var(--theme-primary) !important;
+  border-color: var(--theme-primary) !important;
+}
+body.flux-luci .fl-set-drawer .fl-set-card-cb:checked::after { opacity: 1 !important; }
+/* Aggregate mode locks every visibility checkbox and ↑↓ arrow: outrank the
+   native `cursor:pointer` above while keeping hover titles reachable. */
+body.flux-luci .fl-set-drawer .fl-set-card-grid.is-aggregate .fl-set-card-name {
+  color: var(--faint) !important;
+}
+body.flux-luci .fl-set-drawer .fl-set-card-grid.is-aggregate .fl-set-card-cb:disabled {
+  cursor: not-allowed !important;
+  opacity: .42 !important;
+}
+body.flux-luci .fl-set-drawer .fl-set-card-grid.is-aggregate .fl-set-card-move:disabled {
+  pointer-events: auto !important;
+  cursor: not-allowed !important;
+  opacity: .32 !important;
+}
+body.flux-luci .fl-set-drawer button { font-family: var(--font-sans) !important; }
+/* The stock LuCI button rule injects `padding: 6px 15px`, which collapses
+   the 30px close button's content box to zero and flattens its SVG.
+   Re-assert the geometry with a higher-specificity override. */
+body.flux-luci .fl-set-drawer .fl-set-close {
+  width: 30px !important; min-width: 30px !important;
+  height: 30px !important; padding: 0 !important; flex: none !important;
+}
+body.flux-luci .fl-set-drawer .fl-set-close svg {
+  width: 15px !important; height: 15px !important; flex: none !important;
+}
+
+/* ---- Tier 1: 1:1 core values / body copy / CBI labels & inputs ------- */
+body.flux-luci:not([data-page="admin-dashboard"]) #fl-crumbs > span:first-child {
+  font-size: calc(14px * var(--font-scale)) !important;
+}
+body.flux-luci:not([data-page="admin-dashboard"]) #fl-crumbs strong {
+  font-size: calc(17px * var(--font-scale)) !important;
+}
+body.flux-luci:not([data-page="admin-dashboard"]) :is(
+  .cbi-section > h3,
+  .cbi-section > .cbi-title > h3,
+  .cbi-title h3,
+  .cbi-tblsection > h3,
+  .cbi-section > legend,
+  .cbi-section-node h3
+) { font-size: calc(14px * var(--font-scale)) !important; }
+
+body.flux-luci #maincontent .cbi-value-title,
+body.flux-luci #maincontent label.cbi-value-title,
+body.flux-luci #maincontent .cbi-value-field,
+body.flux-luci #maincontent input,
+body.flux-luci #maincontent select,
+body.flux-luci #maincontent textarea,
+body.flux-luci #maincontent .cbi-input-text,
+body.flux-luci #maincontent .cbi-input-select,
+body.flux-luci #maincontent .cbi-input-textarea,
+body.flux-luci #maincontent .cbi-dropdown,
+body.flux-luci #maincontent .cbi-button,
+body.flux-luci #maincontent .btn,
+body.flux-luci #maincontent .alert-message,
+body.flux-luci #maincontent table.table,
+body.flux-luci #maincontent .cbi-section-table,
+body.flux-luci #maincontent .cbi-section-table-row,
+body.flux-luci #maincontent .cbi-section-table-row > *,
+body.flux-luci #maincontent table.table td {
+  font-size: calc(13px * var(--font-scale)) !important;
+}
+body.flux-luci #maincontent table.table th,
+body.flux-luci #maincontent .cbi-section-table-titles th {
+  font-size: calc(12px * var(--font-scale)) !important;
+}
+
+/* ---- Tier 2: damped sidebar menu only -------------------------------
+   LuCI tab labels are fixed at 13.5px by the v4.1 segmented block; they are
+   intentionally excluded from the master font scale so dense plugin tab
+   rows keep their measured capsule geometry. */
+body.flux-luci .fl-nav-group,
+body.flux-luci .fl-nav-item {
+  font-size: calc(14px + (var(--font-scale) - 1) * 6px) !important;
+}
+
+/* ---- Tier 3: fixed 10~11px chrome — never scales -------------------- */
+body.flux-luci #fl-crumbs .fl-crumb-sep { font-size: 14px !important; }
+body.flux-luci #fl-crumbs .fl-page-badge { font-size: 11px !important; }
+/* Chart ticks: the squashed SVG viewBox renders glyphs at ~0.838 scale, so
+   13px in viewBox units paints as a true ~11px on screen. */
+body.flux-luci .fl-chart-xaxis text,
+body.flux-luci .fl-grid-label { font-size: 13px !important; }
+body.flux-luci .cbi-value-description { font-size: 11px !important; }
+body.flux-luci .fl-brand-ver { font-size: 10.5px !important; }
+body.flux-luci .fl-brand-name { font-size: 15px !important; font-family: var(--hostname-font, var(--font-sans)) !important; }
+
+/* ---- Compact density: CBI rows are padded in this file, so re-assert - */
+html[data-flux-density="compact"] body.flux-luci #maincontent .cbi-value {
+  padding-top: 2px !important; padding-bottom: 2px !important;
+}
+html[data-flux-density="compact"] body.flux-luci #maincontent .cbi-section-table-row > *,
+html[data-flux-density="compact"] body.flux-luci #maincontent table.table td {
+  padding-top: 4px !important; padding-bottom: 4px !important;
+}
+
+/* ============================================================
+   v3.9.2 — LIGHT MODE CONTRAST CALIBRATION (high-specificity lock)
+   ------------------------------------------------------------
+   Day-mode neutral ladder is re-asserted here so no late-injected
+   LuCI / plugin stylesheet can wash the instrument edges back out.
+   Night mode is intentionally untouched (all rules are :not(dark)).
+   ============================================================ */
+/* data-mode lives on <html>; scoping there keeps night mode untouched. */
+html:not([data-mode="dark"]) body.flux-luci {
+  --sidebar-bg: #f1f5f9;
+  --bg-sidebar: #f1f5f9;
+  --ink: #0f172a;
+  --text-primary: #0f172a;
+  --muted: #334155;
+  --text-secondary: #334155;
+  --faint: #475569;
+  --text-muted: #475569;
+  --grid-line: #cbd5e1;
+  --row-line: #cbd5e1;
+  --border-hairline: #cbd5e1;
+  --border-color: #cbd5e1;
+  --control-line: #cbd5e1;
+  --chart-grid-line: #e2e8f0;
+}
+
+/* ---- Dashboard top: compact breadcrumb + first card row hugs the top ---- */
+body.flux-luci[data-page="admin-dashboard"] .fl-page-head {
+  padding: 8px 24px 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+}
+body.flux-luci[data-page="admin-dashboard"] #fl-crumbs,
+body.flux-luci[data-page="admin-dashboard"] .fl-crumbs {
+  font-family: var(--font-mono) !important;
+  font-size: 12px !important;
+  line-height: 1.4 !important;
+  color: var(--muted) !important;
+  letter-spacing: .02em !important;
+  margin: 0 0 12px !important;
+}
+body.flux-luci[data-page="admin-dashboard"] #fl-crumbs strong { font-size: 12px !important; }
+/* v3.9.5 — Overview needs no breadcrumb; the top status strip is the page
+   identity. Hide the whole page-head on the dashboard ONLY; every other
+   page keeps its breadcrumb row untouched. */
+body.flux-luci[data-page="admin-dashboard"] .fl-page-head,
+body.flux-luci[data-page="admin-dashboard"] #fl-crumbs,
+body.flux-luci[data-page="admin-dashboard"] .fl-crumbs {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+/* Upper half: the KPI band owns its 16px 20px inset and a full-bleed 1px
+   hairline; the lower console below stays edge-to-edge with no outer gutter. */
+body.flux-luci[data-page="admin-dashboard"] .fl-status-strip {
+  padding: 16px 20px !important;
+  border-bottom: 1px solid var(--panel-seam) !important;
+}
+
+/* ---- Status-card head colour dot + title stay on ONE line ------------- */
+body.flux-luci .fl-sc-head,
+body.flux-luci .fl-status-card .fl-card-title {
+  flex-wrap: nowrap !important;
+  white-space: nowrap !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+
+/* ---- Chart ticks: true ~11px on screen (16.5px in the squashed viewBox),
+   JetBrains Mono.  Ink pins to --chart-tick: #64748B day / #94A3B8 night,
+   so labels stay crisp in both modes. --- */
+html:not([data-mode="dark"]) body.flux-luci .fl-chart-xaxis text,
+html:not([data-mode="dark"]) body.flux-luci .fl-grid-label {
+  fill: var(--chart-tick) !important;
+  font-family: var(--font-mono) !important;
+  font-size: 13px !important;
+  font-variant-numeric: tabular-nums !important;
+}
+html[data-mode="dark"] body.flux-luci .fl-chart-xaxis text,
+html[data-mode="dark"] body.flux-luci .fl-grid-label {
+  fill: var(--chart-tick) !important;
+}
+html:not([data-mode="dark"]) body.flux-luci .fl-grid-line {
+  stroke: #e2e8f0 !important;
+}
+
+/* ---- Restrained hairline controls: ONE fine line, day/night dual-mode --
+   Dark idle text; a single low-contrast 1px edge replaces the old heavier
+   #CBD5E1 line. Selected = solid theme primary, borderless. No gradient. */
+body.flux-luci .fl-chip,
+body.flux-luci .fl-segment {
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: none !important;
+}
+html[data-mode="dark"] body.flux-luci .fl-chip {
+  background: var(--bg-elevated) !important;
+  border-color: var(--kpi-line) !important;
+}
+html[data-mode="dark"] body.flux-luci .fl-segment {
+  background: var(--bg-elevated) !important;
+  border-color: var(--kpi-line) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18) !important;
+}
+body.flux-luci .fl-chip:not(.is-on),
+body.flux-luci .fl-seg:not(.is-active) {
+  color: #64748b !important;
+}
+html[data-mode="dark"] body.flux-luci .fl-chip:not(.is-on),
+html[data-mode="dark"] body.flux-luci .fl-seg:not(.is-active) {
+  color: #94a3b8 !important;
+}
+body.flux-luci .fl-chip.is-on,
+body.flux-luci .fl-seg.is-active,
+html:not([data-mode="dark"]) body.flux-luci .fl-set-seg > button.is-active {
+  background: var(--theme-primary) !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  color: var(--accent-fg) !important;
+  text-shadow: var(--accent-shadow);
+}
+/* Dark-mode set-segment active tile: same dark-ink treatment as .fl-seg. */
+html[data-mode="dark"] body.flux-luci .fl-set-seg > button.is-active {
+  color: var(--accent-fg) !important;
+  text-shadow: var(--accent-shadow);
+}
+html[data-mode="dark"] body.flux-luci .fl-seg.is-active {
+  border-color: transparent !important;
+}
+
+/* ============================================================
+   UNIFIED L-FRAME CHROME + RAISED KPI CARDS
+   ------------------------------------------------------------
+   Header and sidebar share pure white so the top-left L corner reads
+   as one continuous frame. Main canvas stays pure white (day) with a
+   neutral #F8F9FA band cradling pure-white KPI cards on dashboard.
+   data-mode lives on <html>; night values sit in their own block.
+   (The v3.9.90 block below restates these day values verbatim.)
+   ============================================================ */
+html:not([data-mode="dark"]) body.flux-luci {
+  --bg-chrome: #ffffff;
+  --sidebar-bg: #ffffff;
+  --bg-sidebar: #ffffff;
+  --card-bg: #ffffff;
+  --card-line: #e5e7eb;
+}
+/* Deep Navy Slate ladder: the semantic steps are declared on
+   html[data-mode="dark"] in flux.css and inherited here.  Only re-map the
+   legacy aliases that this LuCI layer consumes; NEVER redeclare --bg-sidebar
+   itself (it is the authoritative step value and a self-reference would
+   resolve to invalid). */
+html[data-mode="dark"] body.flux-luci {
+  --bg-chrome: var(--bg-topbar);
+  --sidebar-bg: var(--bg-sidebar);
+  --card-bg: var(--bg-card);
+  --card-line: rgba(148, 163, 184, 0.13);
+}
+
+/* Header + sidebar: ONE chrome colour, divider is a single 1px hairline. */
+body.flux-luci .fl-header,
+body.flux-luci .fl-header.fl-topbar {
+  background: var(--bg-chrome) !important;
+  border-bottom: 1px solid var(--grid-line) !important;
+}
+body.flux-luci .fl-sidebar {
+  background: var(--bg-chrome) !important;
+  border-right: 1px solid var(--grid-line) !important;
+}
+/* v3.9.140 — main work canvas paints in the KPI strip's cool grey
+   (#f8f9fa day / #0a0e16 night) instead of pure white, so the 12px wrapper
+   padding-top band above the strip matches the strip itself: no white
+   stripe under the header divider in light mode. The core panel still
+   switches back to pure white below the strip. */
+body.flux-luci .fl-content,
+body.flux-luci .fl-content#maincontent {
+  background: var(--bg-strip) !important;
+}
+
+/* Dashboard status band: neutral paper-grey chrome, fine 1px divider
+   separating it from the white traffic-chart grid below. */
+body.flux-luci[data-page="admin-dashboard"] .fl-status-strip {
+  background: var(--bg-strip) !important;
+  border-bottom: 1px solid var(--panel-seam) !important;
+}
+html[data-mode="dark"] body.flux-luci[data-page="admin-dashboard"] .fl-status-strip {
+  border-bottom: 1px solid var(--panel-seam) !important;
+}
+
+/* v3.9.139 — light-mode KPI micro-polish (mirrored here because this layer
+   loads after flux.css): clip sparkline caps, lock uptime digits, and keep a
+   6px floor on the connections fill (set inline in JS only when pct > 0). */
+body.flux-luci .fl-spark { overflow: hidden !important; }
+body.flux-luci .fl-uptime,
+body.flux-luci .fl-uptime .fl-up-num { font-variant-numeric: tabular-nums !important; }
+body.flux-luci .fl-bar-fill { border-radius: 999px !important; }
+
+/* Raised KPI cards: pure white / --bg-card (#162033 night) on the chrome
+   band, 1px hairline and 10px radius so they float clear of the strip. */
+body.flux-luci[data-page="admin-dashboard"] .fl-status-card,
+body.flux-luci[data-page="admin-dashboard"] .kpi-card,
+body.flux-luci[data-page="admin-dashboard"] .stat-card {
+  background: var(--card-bg) !important;
+  border: 1px solid var(--card-line) !important;
+  border-radius: 10px !important;
+}
+html:not([data-mode="dark"]) body.flux-luci[data-page="admin-dashboard"] .fl-status-card,
+html:not([data-mode="dark"]) body.flux-luci[data-page="admin-dashboard"] .kpi-card,
+html:not([data-mode="dark"]) body.flux-luci[data-page="admin-dashboard"] .stat-card {
+  border-color: #e5e7eb !important;
+  background: #ffffff !important;
+}
+html[data-mode="dark"] body.flux-luci[data-page="admin-dashboard"] .fl-status-card,
+html[data-mode="dark"] body.flux-luci[data-page="admin-dashboard"] .kpi-card,
+html[data-mode="dark"] body.flux-luci[data-page="admin-dashboard"] .stat-card {
+  background: var(--bg-elevated) !important;
+  border-color: var(--kpi-line) !important;
+}
+
+/* ============================================================
+   v3.9.4 — ALL-WHITE PRECISION INSTRUMENT (light mode, design ref)
+   ------------------------------------------------------------
+   Reverts the v3.9.3 grey L-frame. Light: header + sidebar + main
+   canvas are pure #FFFFFF; the ONLY tinted band is the dashboard KPI
+   strip (#F8F9FA); every structural divider returns to a fine #E2E8F0;
+   KPI cards stay pure white with a 1px #E5E7EB hairline. Night mode is
+   unchanged from v3.9.3. data-mode lives on <html>.
+   ============================================================ */
+html:not([data-mode="dark"]) body.flux-luci {
+  --bg-chrome: #ffffff;
+  --bg-strip: #f8f9fa;
+  --sidebar-bg: #ffffff;
+  --bg-sidebar: #ffffff;
+  --card-bg: #ffffff;
+  --card-line: #e5e7eb;
+  --grid-line: #e2e8f0;
+  --row-line: #e2e8f0;
+  --border-hairline: #e2e8f0;
+  --border-color: #e2e8f0;
+}
+html[data-mode="dark"] body.flux-luci {
+  --bg-chrome: var(--bg-topbar);
+  --bg-strip: var(--bg-canvas);
+  --sidebar-bg: var(--bg-sidebar);
+  --card-bg: var(--bg-card);
+  --card-line: rgba(148, 163, 184, 0.13);
+}
+
+/* Header + sidebar: pure white in day, separated by one fine hairline. */
+html:not([data-mode="dark"]) body.flux-luci .fl-header,
+html:not([data-mode="dark"]) body.flux-luci .fl-header.fl-topbar {
+  background: #ffffff !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+html:not([data-mode="dark"]) body.flux-luci .fl-sidebar {
+  background: #ffffff !important;
+  border-right: 1px solid #e2e8f0 !important;
+}
+html[data-mode="dark"] body.flux-luci .fl-header,
+html[data-mode="dark"] body.flux-luci .fl-header.fl-topbar {
+  background: var(--bg-topbar) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+}
+html[data-mode="dark"] body.flux-luci .fl-sidebar {
+  background: var(--bg-sidebar) !important;
+  border-right: 1px solid var(--border-subtle) !important;
+}
+
+/* v3.9.140 — the main work CANVAS now carries the KPI strip's cool grey so
+   the 12px band above the cards never reads as a white stripe under the
+   header divider. Only the actual panels / grids stay pure white. */
+html:not([data-mode="dark"]) body.flux-luci .fl-grid-telemetry,
+html:not([data-mode="dark"]) body.flux-luci .fl-grid-bottom,
+html:not([data-mode="dark"]) body.flux-luci .fl-panel {
+  background: #ffffff !important;
+}
+
+/* Dashboard KPI strip: the single tinted band, fine 1px bottom divider
+   running unbroken from the sidebar divider to the shell's right edge. */
+html:not([data-mode="dark"]) body.flux-luci[data-page="admin-dashboard"] .fl-status-strip,
+html:not([data-mode="dark"]) body.flux-luci[data-page="admin-dashboard"] .kpi-strip {
+  background: #f8f9fa !important;
+  border-bottom: 1px solid var(--panel-seam) !important;
+}
+html[data-mode="dark"] body.flux-luci[data-page="admin-dashboard"] .fl-status-strip,
+html[data-mode="dark"] body.flux-luci[data-page="admin-dashboard"] .kpi-strip {
+  background: var(--bg-canvas) !important;
+  border-bottom: 1px solid var(--panel-seam) !important;
+}
+
+/* Raised KPI cards: pure white / --bg-card (#162033 night) + fine hairline +
+   10px radius + a barely-there 1px cast shadow. Hover lifts 2px and picks up
+   primary; no heavy drop shadow in either density. */
+html:not([data-mode="dark"]) body.flux-luci[data-page="admin-dashboard"] .fl-status-card,
+html:not([data-mode="dark"]) body.flux-luci[data-page="admin-dashboard"] .kpi-card,
+html:not([data-mode="dark"]) body.flux-luci[data-page="admin-dashboard"] .stat-card {
+  background: #ffffff !important;
+  border: 1px solid #e5e7eb !important;
+  border-radius: 10px !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+}
+html[data-mode="dark"] body.flux-luci[data-page="admin-dashboard"] .fl-status-card,
+html[data-mode="dark"] body.flux-luci[data-page="admin-dashboard"] .kpi-card,
+html[data-mode="dark"] body.flux-luci[data-page="admin-dashboard"] .stat-card {
+  background: var(--bg-elevated) !important;
+  border: 1px solid var(--kpi-line) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 4px 10px -3px rgba(2, 6, 23, 0.55) !important;
+}
+body.flux-luci[data-page="admin-dashboard"] .kpi-strip[data-card-style] .fl-status-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--theme-primary) !important;
+}
+
+/* Module grid dividers stay a fine #E2E8F0 in day mode. */
+html:not([data-mode="dark"]) body.flux-luci .fl-grid-telemetry,
+html:not([data-mode="dark"]) body.flux-luci .fl-grid-bottom {
+  border-bottom-color: #e2e8f0 !important;
+}
+html:not([data-mode="dark"]) body.flux-luci .fl-grid-telemetry > .fl-panel + .fl-panel {
+  border-left: 1px solid #e2e8f0 !important;
+}
+html:not([data-mode="dark"]) body.flux-luci .fl-grid-bottom > .fl-panel + .fl-panel {
+  border-left: 0 !important; border-top: 1px solid #e2e8f0 !important;
+}
+
+/* ============================================================
+   v3.9.116 — SEARCH CAPSULE: centred glyph + full hover ring
+   ------------------------------------------------------------
+   LuCI's global button CSS forces min-height:34px and a 1px inset
+   box-shadow on every <button>.  The 30px capsule clips that with
+   overflow:hidden, so the magnifier sat ~2px low and the themed
+   hover shadow showed only its top half.  Pin the inner button to
+   the capsule box, drop the inset shadow, and put the hover ring
+   on the capsule's own border (all four sides).  This layer loads
+   last, so these need !important to win on the router.
+   ============================================================ */
+body.flux-luci .fl-client-search {
+  overflow: hidden !important;
+}
+body.flux-luci .fl-client-search:hover,
+body.flux-luci .fl-client-search.is-open {
+  border-color: var(--theme-primary) !important;
+}
+body.flux-luci .fl-client-search-btn {
+  position: absolute !important; inset: 0 !important;
+  width: 100% !important; height: 100% !important;
+  min-width: 0 !important; min-height: 0 !important;
+  display: flex !important; align-items: center !important; justify-content: center !important;
+  padding: 0 !important; border: 0 !important;
+  background: none !important; box-shadow: none !important;
+}
+body.flux-luci .fl-client-search-btn .fl-client-search-ico {
+  width: 14px !important; height: 14px !important; flex: none !important;
+}
+body.flux-luci .fl-client-search-inputwrap {
+  padding: 0 7px 0 9px !important;
+}
+body.flux-luci .fl-client-search-input {
+  height: 100% !important; min-height: 0 !important;
+  line-height: normal !important; padding: 0 !important;
+  background: none !important; border: 0 !important; border-radius: 0 !important;
+  outline: 0 !important; box-shadow: none !important;
+  font-size: 12.5px !important;
+}
+body.flux-luci .fl-client-search-clear {
+  min-width: 16px !important; min-height: 16px !important;
+  box-shadow: none !important; border: 0 !important;
+}
+
+/* ============================================================
+   v3.9.123 — EDGE-TO-EDGE SQUARE CONSOLE
+   ------------------------------------------------------------
+   Upper row traffic/info/interfaces = 1.78fr : 1.17fr : 1.05fr.
+   Lower row clients/hardware        = 1.85fr : 1fr.
+   The console spans from the sidebar divider to the viewport's right
+   edge: zero horizontal padding/margin, all four corners square, no
+   side borders.  Only a 1px top hairline caps the surface.  Re-asserted
+   here because this layer loads after flux.css.
+   ============================================================ */
+body.flux-luci .fl-dashboard-core {
+  /* v3.9.138 — the gap below the KPI strip now lives in the strip's own
+     padding-bottom (painted in the strip colour, visible in both modes).
+     Zero margin here avoids stacking a second colourless gap on top. */
+  margin: 0 !important;
+  border: 0 !important;
+  border-top: 0 !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-radius: 0 !important;
+  background: var(--bg-card) !important;
+  overflow: hidden !important;
+}
+/* Light mode has no --bg-card token, so `background: var(--bg-card)` resolves
+   to transparent and the panel blends with the white canvas. Pin an explicit
+   white so the strip-coloured gap reads as a distinct band above the panel. */
+html:not([data-mode="dark"]) body.flux-luci .fl-dashboard-core {
+  background: #ffffff !important;
+}
+body.flux-luci .fl-grid-telemetry {
+  grid-template-columns: 1.78fr 1.17fr 1.05fr !important;
+}
+/* Keep every 上网信息 label unbroken (DNS 服务器 / 网关延迟 / IPv6 …). */
+body.flux-luci .fl-info-label { white-space: nowrap !important; }
+/* Info panel stretches to the shared telemetry row height; its six rows
+   divide that height evenly and the last row aligns with the adjacent
+   columns (stretch also keeps the vertical dividers unbroken). */
+body.flux-luci .fl-panel.fl-info {
+  display: flex !important; flex-direction: column !important;
+  height: 100% !important; min-height: 0 !important;
+}
+body.flux-luci .fl-info-rows {
+  height: auto !important; min-height: 0 !important; flex: 1 1 auto !important;
+}
+body.flux-luci .fl-info-row { flex: 1 1 0 !important; }
+body.flux-luci .fl-grid-bottom {
+  grid-template-columns: 1fr !important;
+}
+body.flux-luci .fl-dashboard-core .fl-grid-telemetry,
+body.flux-luci .fl-dashboard-core .fl-grid-bottom {
+  gap: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  overflow: hidden !important;
+}
+/* Open Grid: rows sit flush on the shared canvas, divided only by 1px
+   --panel-seam hairlines — no stacked gaps or floating card frames. */
+body.flux-luci .fl-dashboard-core .fl-grid-bottom {
+  row-gap: 0 !important;
+}
+body.flux-luci .fl-dashboard-core {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-grid-telemetry {
+  align-items: stretch !important;
+  border-bottom: 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-panel {
+  min-width: 0 !important;
+  padding: 16px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+body.flux-luci .fl-dashboard-core .fl-grid-telemetry > .fl-panel {
+  height: auto !important;
+}
+/* Open Grid hardware row: same unbounded canvas and 1px cross seams as the
+   telemetry row above. No border-radius, shadow, tinted background or gap. */
+body.flux-luci .fl-dashboard-core .fl-hw-split {
+  margin: 0 !important;
+  gap: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-top: 1px solid var(--panel-seam, #e2e8f0) !important;
+  border-bottom: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+body.flux-luci .fl-dashboard-core .fl-hw-minimal-card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 16px !important;
+}
+body.flux-luci .fl-dashboard-core .fl-panel-head { margin-bottom: 10px !important; }
+body.flux-luci .fl-dashboard-core .fl-grid-telemetry > .fl-panel + .fl-panel {
+  border-left: 1px solid var(--panel-seam, #e2e8f0) !important;
+  border-top: 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-grid-bottom > .fl-panel + .fl-panel {
+  border-left: 0 !important;
+  border-top: 1px solid var(--panel-seam, #e2e8f0) !important;
+}
+@media (min-width: 1200px) {
+  body.flux-luci .fl-dashboard-core .fl-hw-split > .fl-hw-minimal-card + .fl-hw-minimal-card {
+    border-left: 1px solid var(--panel-seam, #e2e8f0) !important;
+    border-top: 0 !important;
+  }
+}
+@media (max-width: 1199px) {
+  body.flux-luci .fl-dashboard-core .fl-hw-split > .fl-hw-minimal-card + .fl-hw-minimal-card {
+    border-left: 0 !important;
+    border-top: 1px solid var(--panel-seam, #e2e8f0) !important;
+  }
+}
+html[data-mode="dark"] body.flux-luci .fl-dashboard-core {
+  background: var(--bg-card) !important;
+}
+html[data-mode="dark"] body.flux-luci .fl-dashboard-core .fl-grid-telemetry {
+  border-bottom-color: rgba(255, 255, 255, 0.06) !important;
+}
+html[data-mode="dark"] body.flux-luci .fl-dashboard-core .fl-grid-telemetry > .fl-panel + .fl-panel,
+html[data-mode="dark"] body.flux-luci .fl-dashboard-core .fl-grid-bottom > .fl-panel + .fl-panel,
+html[data-mode="dark"] body.flux-luci .fl-dashboard-core .fl-hw-split,
+html[data-mode="dark"] body.flux-luci .fl-dashboard-core .fl-hw-split > .fl-hw-minimal-card + .fl-hw-minimal-card {
+  border-color: rgba(255, 255, 255, 0.06) !important;
+}
+@media (max-width: 1180px) {
+  body.flux-luci .fl-dashboard-core { margin: 0 !important; }
+}
+
+/* Large-card header baseline: title 14.5/600/20 in --text-primary, subtitle
+   11.5/400/16 in --text-muted with +2px lead; 20+2+16=38 == head min-height.
+   Re-asserted here because this file loads AFTER flux.css on the router. */
+body.flux-luci .fl-panel-head {
+  min-height: 38px !important;
+  align-items: flex-start !important;
+  justify-content: space-between !important;
+  margin-bottom: 12px !important;
+}
+/* Head overflow guard: right-side capsules/controls never shrink or clip;
+   the title area flexes down and ellipsises on long English labels. */
+body.flux-luci .fl-panel-head > .fl-pill,
+body.flux-luci .fl-panel-head > .kpi-d-badge,
+body.flux-luci .fl-panel-head .fl-tools { flex-shrink: 0 !important; }
+body.flux-luci .fl-pill,
+body.flux-luci .kpi-d-badge { flex-shrink: 0 !important; max-width: none !important; overflow: visible !important; }
+body.flux-luci .fl-traffic .fl-panel-title-stack strong,
+body.flux-luci .fl-traffic .fl-panel-title > strong { flex-shrink: 1 !important; }
+body.flux-luci .fl-panel-title strong,
+body.flux-luci .fl-panel-title-stack strong {
+  min-width: 0 !important;
+  font-size: 14.5px !important; font-weight: 600 !important;
+  line-height: 20px !important; color: var(--text-primary) !important;
+  white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
+}
+body.flux-luci .fl-panel-title-stack .fl-panel-sub {
+  font-size: 11.5px !important; font-weight: 400 !important;
+  line-height: 16px !important; color: var(--text-secondary) !important;
+  margin-top: 2px !important;
+}
+body.flux-luci .fl-title-ico {
+  width: 16px !important; height: 16px !important;
+  align-self: flex-start !important; margin-top: 2px !important;
+}
+/* Network-interfaces card: keep the title row's cross-axis at flex-start and
+   pin this panel's icon to the FIRST (title) line only, never the two-line
+   block centre. Matches the traffic/info card icon baseline exactly. */
+body.flux-luci .fl-panel-title { align-items: flex-start !important; }
+body.flux-luci .fl-ifaces .fl-title-ico {
+  align-self: flex-start !important; margin-top: 2px !important;
+}
+/* Hardware card headers: one hard-locked 24px baseline across both columns,
+   identical 16px card padding-top, 16px block SVG icons (no baseline sink),
+   zero-padding title/status text. */
+body.flux-luci .fl-dashboard-core .fl-hw-minimal-card {
+  padding: 16px !important; margin-top: 0 !important; gap: 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-hw-card-head {
+  height: 24px !important; min-height: 24px !important; flex: 0 0 24px !important;
+  line-height: 24px !important; box-sizing: border-box !important;
+  display: flex !important; align-items: center !important; justify-content: space-between !important;
+  padding: 0 !important; margin: 0 0 12px 0 !important; border: 0 !important;
+}
+/* Physical ports only: 8px head-to-array gap keeps the larger 54x50 RJ45
+   row visually centred without moving the 系统负载 header baseline. */
+body.flux-luci .fl-dashboard-core .fl-hw-ports-card .fl-hw-card-head {
+  margin: 0 0 8px 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-hw-card-title {
+  display: inline-flex !important; align-items: center !important; gap: 6px !important;
+  margin: 0 !important; padding: 0 !important; line-height: 1 !important;
+  flex: 0 1 auto !important; min-width: 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-hw-card-title strong {
+  display: inline-flex !important; align-items: center !important;
+  margin: 0 !important; padding: 0 !important; line-height: 1 !important;
+  font-size: 14.5px !important; font-weight: 600 !important;
+  color: var(--text-primary) !important;
+  min-width: 0 !important; white-space: nowrap !important;
+  overflow: hidden !important; text-overflow: ellipsis !important;
+}
+body.flux-luci .fl-dashboard-core .fl-hw-title-ico {
+  display: block !important; width: 16px !important; height: 16px !important;
+  flex-shrink: 0 !important; align-self: center !important; margin: 0 !important;
+  color: var(--theme-primary) !important; stroke-width: 1.5 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-hw-card-meta {
+  display: inline-flex !important; align-items: center !important;
+  margin: 0 !important; padding: 0 !important; line-height: 1 !important;
+  font-size: 10px !important; font-weight: 600 !important; color: var(--cs-green) !important;
+  flex: 0 0 auto !important; flex-shrink: 0 !important;
+}
+/* ---- Memory & Storage (plan A: single waffle + thin storage tiles) ------ */
+body.flux-luci .fl-dashboard-core .fl-hw-load-card {
+  padding-bottom: 14px !important;
+  container-type: inline-size !important; container-name: mscard !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-head {
+  height: 24px !important; min-height: 24px !important; flex: 0 0 24px !important;
+  margin: 0 0 7px 0 !important; align-items: center !important;
+  position: relative !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-head::after {
+  content: '' !important; position: absolute !important;
+  left: 0 !important; right: 0 !important; bottom: -4px !important;
+  height: 1px !important; background: var(--ms-divider) !important;
+  pointer-events: none !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-title-line {
+  display: inline-flex !important; align-items: center !important;
+  gap: 6px !important; height: 16px !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-title-line strong {
+  font-size: 14.5px !important; font-weight: 650 !important;
+  color: var(--text-primary) !important; line-height: 1 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-head-ico {
+  display: block !important; width: 16px !important; height: 16px !important;
+  flex: none !important; color: var(--ms-head-ico) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-badge-slot {
+  display: inline-flex !important; align-items: center !important; flex: none !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-part-pill {
+  display: inline-flex !important; align-items: center !important; flex: none !important;
+  padding: 1px 7px !important; border-radius: 999px !important;
+  background: var(--ms-pill-bg) !important; color: var(--ms-pill-fg) !important;
+  font-size: 10px !important; font-weight: 600 !important; line-height: 14px !important;
+  white-space: nowrap !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-part-pill.is-btn {
+  border: 0 !important; cursor: pointer !important; font-family: inherit !important;
+  gap: 3px !important; transition: background-color .15s ease, color .15s ease !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-part-pill.is-btn:hover {
+  background: color-mix(in srgb, var(--ms-pill-fg) 12%, var(--ms-pill-bg)) !important;
+  color: var(--text-primary) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-part-pill.is-btn[data-alert="warn"] {
+  background: color-mix(in srgb, var(--ms-warn) 16%, var(--ms-pill-bg)) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-part-pill.is-btn[data-alert="alert"] {
+  background: color-mix(in srgb, var(--ms-danger) 15%, var(--ms-pill-bg)) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pill-dot {
+  display: block !important; width: 5px !important; height: 5px !important;
+  border-radius: 50% !important; flex: none !important;
+  background: var(--ms-warn) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-part-pill.is-btn[data-alert="alert"] .fl-ms-pill-dot {
+  background: var(--ms-danger) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pill-chev {
+  display: block !important; width: 8px !important; height: 8px !important;
+  flex: none !important; opacity: .75 !important;
+}
+/* section headers */
+body.flux-luci .fl-dashboard-core .fl-ms-mem,
+body.flux-luci .fl-dashboard-core .fl-ms-storage {
+  display: flex !important; flex-direction: column !important; min-width: 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-storage { gap: 2px !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-sec-head {
+  display: flex !important; align-items: center !important;
+  justify-content: space-between !important; gap: 8px !important;
+  height: 16px !important; min-width: 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-sec-left {
+  display: inline-flex !important; align-items: center !important;
+  gap: 6px !important; min-width: 0 !important; flex: none !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-sec-meta {
+  display: inline-flex !important; align-items: center !important;
+  justify-content: flex-end !important; gap: 8px !important;
+  min-width: 0 !important; flex: 0 1 auto !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-swap {
+  font-size: 10px !important; line-height: 1 !important; color: var(--ms-sub) !important;
+  white-space: nowrap !important; flex: none !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-sec-title {
+  font-size: 12px !important; font-weight: 650 !important;
+  color: var(--text-primary) !important; line-height: 1 !important;
+  white-space: nowrap !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pct-pill {
+  display: inline-flex !important; align-items: center !important; flex: none !important;
+  padding: 1px 6px !important; border-radius: 999px !important;
+  background: var(--ms-pct-bg) !important; color: var(--ms-pct-fg) !important;
+  font-size: 10px !important; font-weight: 700 !important; line-height: 13px !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-sec-right {
+  font-size: 11px !important; line-height: 1 !important; color: var(--ms-sub) !important;
+  white-space: nowrap !important; overflow: hidden !important;
+  text-overflow: ellipsis !important; min-width: 0 !important;
+}
+/* memory waffle + 2x2 metrics */
+body.flux-luci .fl-dashboard-core .fl-ms-membody {
+  display: flex !important; flex-direction: row !important; align-items: center !important;
+  gap: 16px !important; width: 100% !important; min-width: 0 !important;
+  margin-top: 3px !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-waffle {
+  display: grid !important;
+  grid-template-rows: repeat(5, 9px) !important;
+  grid-template-columns: repeat(20, 9px) !important;
+  grid-auto-flow: column !important;
+  gap: 2.5px !important; flex: 0 0 auto !important; min-width: 0 !important;
+  margin: 0 !important; padding: 6px !important; border-radius: 8px !important;
+  background: var(--ms-well-bg) !important; border: 1px solid var(--ms-well-border) !important;
+  box-sizing: border-box !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-cell {
+  display: block !important;
+  width: 9px !important; height: 9px !important; border-radius: 2px !important;
+  background: var(--ms-idle) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-cell.is-used { background: var(--ms-ink) !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-cell.is-buf { background: var(--ms-violet) !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-cell.is-cache { background: var(--ms-cache) !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-cell.is-free { background: var(--ms-idle) !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-metrics {
+  display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  grid-template-rows: repeat(2, auto) !important;
+  flex: 1 1 auto !important; min-width: 0 !important; width: 100% !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-metric {
+  display: flex !important; flex-direction: column !important;
+  justify-content: center !important; gap: 2px !important;
+  min-width: 0 !important; padding: 3px 8px !important; white-space: nowrap !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-metric:nth-child(odd) {
+  border-right: 1px solid var(--ms-divider) !important; padding-left: 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-metric:nth-child(even) { padding-right: 0 !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-metric:nth-child(-n+2) {
+  border-bottom: 1px solid var(--ms-divider) !important; padding-bottom: 2px !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-metric:nth-child(n+3) { padding-top: 3px !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-metric-line {
+  display: inline-flex !important; align-items: center !important;
+  gap: 4px !important; height: 12px !important; flex: none !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-dot {
+  display: block !important; width: 5px !important; height: 5px !important;
+  border-radius: 50% !important; flex: none !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-dot.is-used { background: var(--ms-ink) !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-dot.is-buf { background: var(--ms-violet) !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-dot.is-cache { background: var(--ms-cache) !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-dot.is-free { background: var(--ms-dot-free) !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-metric-label {
+  font-size: 10.5px !important; line-height: 1 !important; color: var(--ms-sub) !important;
+  white-space: nowrap !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-metric-row {
+  display: flex !important; align-items: baseline !important; gap: 4px !important;
+  height: 14px !important; min-width: 0 !important; white-space: nowrap !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-metric-val {
+  display: block !important; min-width: 0 !important;
+  font-size: 11.5px !important; font-weight: 650 !important; line-height: 14px !important;
+  color: var(--text-primary) !important; white-space: nowrap !important;
+  overflow: hidden !important; text-overflow: ellipsis !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-metric-pct {
+  flex: none !important; font-style: normal !important;
+  font-size: 10px !important; line-height: 14px !important; color: var(--ms-sub) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-divider {
+  height: 1px !important; flex: 0 0 1px !important;
+  background: var(--ms-divider) !important; margin: 4px 0 !important;
+}
+/* plan-A storage tiles */
+body.flux-luci .fl-dashboard-core .fl-ms-part-grid {
+  display: grid !important;
+  grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)) !important;
+  gap: 9px !important; min-width: 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-tile {
+  position: relative !important; box-sizing: border-box !important; min-width: 0 !important;
+  background: var(--ms-well-bg) !important;
+  border: 1px solid var(--ms-well-border) !important;
+  border-radius: 9px !important;
+  container: mstile / inline-size !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-partcard { padding: 9px 10px 11px !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-pc-head {
+  display: flex !important; align-items: center !important;
+  justify-content: space-between !important; gap: 4px !important;
+  height: 15px !important; min-width: 0 !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pc-left {
+  display: inline-flex !important; align-items: baseline !important;
+  gap: 5px !important; flex: 0 1 auto !important;
+  min-width: 0 !important; height: 15px !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pc-name {
+  flex: none !important; font-size: 11px !important; font-weight: 650 !important;
+  line-height: 15px !important; color: var(--text-primary) !important;
+  white-space: nowrap !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pc-path {
+  flex: 0 1 auto !important; min-width: 0 !important;
+  overflow: hidden !important; text-overflow: ellipsis !important;
+  font-size: 10px !important; line-height: 15px !important;
+  color: var(--ms-sub) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pc-pct {
+  display: inline-flex !important; align-items: center !important; flex: none !important;
+  padding: 1px 6px !important; border-radius: 999px !important;
+  background: var(--ms-pct-bg) !important; color: var(--ms-pct-fg) !important;
+  font-size: 10px !important; font-weight: 700 !important; line-height: 13px !important;
+  white-space: nowrap !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pc-main {
+  display: flex !important; align-items: baseline !important; gap: 3px !important;
+  height: 19px !important; margin-top: 3px !important; min-width: 0 !important;
+  white-space: nowrap !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pc-free {
+  font-size: 17px !important; font-weight: 700 !important; line-height: 19px !important;
+  color: var(--text-primary) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pc-unit {
+  font-size: 11px !important; line-height: 19px !important;
+  color: var(--ms-sub) !important; white-space: nowrap !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pc-foot {
+  display: flex !important; align-items: center !important; gap: 4px !important;
+  height: 13px !important; margin-top: 2px !important; min-width: 0 !important;
+  white-space: nowrap !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-pc-cap {
+  flex: 0 1 auto !important; min-width: 0 !important;
+  overflow: hidden !important; text-overflow: ellipsis !important;
+  font-size: 10.5px !important; line-height: 13px !important; color: var(--ms-sub) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-bar {
+  position: absolute !important; left: 10px !important; right: 10px !important;
+  bottom: 6px !important; height: 2px !important; border-radius: 999px !important;
+  overflow: hidden !important; background: var(--ms-idle) !important;
+  pointer-events: none !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-fill {
+  display: block !important; height: 100% !important; min-width: 0 !important;
+  border-radius: 999px !important; background: var(--ms-ink) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-tile[data-sev="warn"] .fl-ms-fill {
+  background: var(--ms-warn) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-tile[data-sev="alert"] .fl-ms-fill {
+  background: var(--ms-danger) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-tile[data-sev="warn"] .fl-ms-pc-pct {
+  background: var(--ms-warn-soft) !important; color: var(--ms-warn) !important;
+}
+body.flux-luci .fl-dashboard-core .fl-ms-tile[data-sev="alert"] .fl-ms-pc-pct {
+  background: var(--ms-danger-soft) !important; color: var(--ms-danger) !important;
+}
+@container mstile (max-width: 169px) {
+  body.flux-luci .fl-dashboard-core .fl-ms-pc-path { display: none !important; }
+}
+@container mstile (max-width: 102px) {
+  body.flux-luci .fl-dashboard-core .fl-ms-pc-free { font-size: 15px !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-pc-unit { font-size: 10px !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-pc-cap { font-size: 9px !important; }
+}
+@container mscard (max-width: 500px) {
+  body.flux-luci .fl-dashboard-core .fl-ms-membody { gap: 10px !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-metric { padding: 3px 6px !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-metric:nth-child(odd) { padding-left: 0 !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-metric:nth-child(even) { padding-right: 0 !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-metric-label { font-size: 10px !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-metric-val { font-size: 11px !important; }
+}
+@container mscard (max-width: 430px) {
+  body.flux-luci .fl-dashboard-core .fl-ms-membody {
+    flex-direction: column !important; align-items: stretch !important; gap: 8px !important;
+  }
+  body.flux-luci .fl-dashboard-core .fl-ms-waffle { align-self: flex-start !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-metrics { width: 100% !important; }
+}
+@media (max-width: 640px) {
+  body.flux-luci .fl-dashboard-core .fl-ms-membody { gap: 8px !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-divider { margin: 4px 0 !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-part-grid { gap: 7px !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-partcard { padding: 9px 7px 11px !important; }
+  body.flux-luci .fl-dashboard-core .fl-ms-partcard > .fl-ms-bar { left: 7px !important; right: 7px !important; }
+}
+/* Middle row equal-height lock: stretch all three cells to the row height
+   set by the traffic card (including its upload sub-scale + legend footer),
+   so both border-left dividers run continuously down to the bottom seam
+   instead of stopping above the legend. Re-asserted here because this file
+   loads after flux.css. */
+body.flux-luci .fl-grid-telemetry { align-items: stretch !important; }
+body.flux-luci .fl-ifaces {
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100% !important;
+  min-height: 0 !important;
+}
+/* Up to five rows divide the shared row height evenly so the last interface
+   lines up with the info card's IPv6 row. Only the >5 state
+   (data-scroll="1") caps height and scrolls internally. */
+body.flux-luci .fl-iface-rows {
+  flex: 1 1 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+  overscroll-behavior: auto !important;
+}
+body.flux-luci .fl-iface-rows[data-more="1"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%) !important;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent 100%) !important;
+}
+body.flux-luci .fl-iface-rows[data-more="1"].at-end {
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+body.flux-luci .fl-iface-row { padding: 8px 0 !important; }
+/* ≤5 rows share the column height evenly; >5 rows fix 46px and scroll inside 236px. */
+body.flux-luci .fl-iface-row > .fl-pill { padding: 2px 8px !important; }
+body.flux-luci .fl-iface-rows:not([data-scroll="1"]) .fl-iface-row { flex: 1 1 0 !important; min-height: 0 !important; }
+body.flux-luci .fl-iface-rows[data-scroll="1"] {
+  max-height: 236px !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior: auto !important;
+}
+body.flux-luci .fl-iface-rows[data-scroll="1"] .fl-iface-row { flex: 0 0 auto !important; min-height: 46px !important; }
+body.flux-luci .fl-iface-left { gap: 0 !important; }
+body.flux-luci .fl-iface-left strong { line-height: 1.3 !important; }
+body.flux-luci .fl-iface-sub { line-height: 1.3 !important; margin-top: 2px !important; }
+/* 上网信息 IPv6 row: 12px label gap + space-between; the pill hugs its
+   content (fit-content) and stays flush right like the DNS pills above;
+   the copy icon follows the address with an 8px gap.  Normal-width
+   Arial at 12px with +0.02em tracking keeps hex digits and colons clear;
+   the info column is widened slightly on desktop so the full 39-char
+   address expands the pill naturally at 1440/1680. */
+body.flux-luci .fl-info-row.fl-info-row-v6 {
+  justify-content: space-between !important;
+  gap: 12px !important;
+}
+body.flux-luci .fl-info-row.fl-info-row-v6 > .fl-info-label {
+  flex: 0 0 auto !important;
+  white-space: nowrap !important;
+}
+body.flux-luci .fl-copy-pill.fl-v6-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 8px !important;
+  flex: 0 1 auto !important;
+  width: fit-content !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  padding: 4px 10px !important;
+  border-radius: 6px !important;
+  line-height: 1.45 !important;
+  overflow: hidden !important;
+}
+body.flux-luci .fl-copy-pill.fl-v6-pill svg {
+  flex: 0 0 auto !important;
+  width: 12px !important; height: 12px !important;
+}
+body.flux-luci .fl-copy-pill.fl-v6-pill > span {
+  font-family: Arial, "Helvetica Neue", Helvetica, "Liberation Sans", "Nimbus Sans", Roboto, sans-serif !important;
+  font-size: 12px !important;
+  letter-spacing: 0.02em !important;
+  font-variant-numeric: tabular-nums !important;
+  flex: 0 1 auto !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+/* v3.9.146 — scheme B: wireless radios rendered as interface rows.
+   Mirror the source styles with body.flux-luci + !important so the router's
+   override layer paints them identically to logical interface rows. */
+body.flux-luci .fl-radio-iface-name {
+  display: flex !important; align-items: center !important; gap: 6px !important;
+  min-width: 0 !important; font-size: 13px !important; font-weight: 650 !important;
+  color: var(--text-primary) !important;
+}
+body.flux-luci .fl-radio-iface-name > span {
+  min-width: 0 !important; overflow: hidden !important;
+  text-overflow: ellipsis !important; white-space: nowrap !important;
+}
+body.flux-luci .fl-radio-iface-ico {
+  width: 14px !important; height: 14px !important; flex: none !important;
+  color: var(--theme-primary) !important;
+}
+body.flux-luci .fl-radio-iface.is-off .fl-radio-iface-ico { color: var(--faint) !important; }
+body.flux-luci .fl-radio-iface-sub { font-variant-numeric: tabular-nums !important; }
+body.flux-luci .fl-radio-iface > .fl-pill { flex: none !important; }
+/* 4px hairline scrollbar — transparent until the list is hovered. */
+body.flux-luci .fl-iface-rows::-webkit-scrollbar { width: 4px; height: 4px; }
+body.flux-luci .fl-iface-rows::-webkit-scrollbar-track { background: transparent; }
+body.flux-luci .fl-iface-rows::-webkit-scrollbar-thumb {
+  background: transparent; border-radius: 4px;
+}
+body.flux-luci .fl-iface-rows:hover::-webkit-scrollbar-thumb {
+  background: var(--grid-line-strong);
+}
+/* Header trigger capsule: neutral by default, accent hairline + ink on hover. */
+body.flux-luci .fl-iface-filter {
+  display: inline-flex !important; align-items: center !important; gap: 3px !important;
+  cursor: pointer !important; min-height: 0 !important;
+  box-shadow: none !important;
+}
+body.flux-luci .fl-iface-filter:hover {
+  color: var(--accent) !important;
+  border-color: var(--accent) !important;
+  filter: none !important;
+}
+/* Right-hand interface details drawer — bridge-layer mirror (loads after flux.css). */
+body.flux-luci .fl-iface-drawer-mask {
+  position: fixed !important; inset: 0 !important; z-index: 999 !important;
+  background: var(--ifdraw-mask) !important;
+  backdrop-filter: blur(2px) !important; -webkit-backdrop-filter: blur(2px) !important;
+  opacity: 0 !important; transition: opacity .24s ease !important;
+}
+body.flux-luci .fl-iface-drawer-mask.is-open { opacity: 1 !important; }
+body.flux-luci .fl-iface-drawer-mask[hidden],
+body.flux-luci .fl-iface-drawer[hidden] { display: none !important; }
+body.flux-luci .fl-iface-drawer {
+  position: fixed !important; top: 0 !important; right: 0 !important;
+  height: 100vh !important; height: 100dvh !important;
+  width: min(440px, 92vw) !important; z-index: 1000 !important;
+  display: flex !important; flex-direction: column !important;
+  box-sizing: border-box !important;
+  background: var(--ifdraw-bg) !important;
+  border: 0 !important; border-left: 1px solid var(--ifdraw-border) !important;
+  border-radius: 0 !important;
+  box-shadow: var(--ifdraw-shadow) !important;
+  color: var(--text-primary) !important;
+  transform: translateX(100%) !important;
+  transition: transform .26s cubic-bezier(.22, .8, .24, 1) !important;
+}
+body.flux-luci .fl-iface-drawer.is-open { transform: translateX(0) !important; }
+body.flux-luci .fl-iface-drawer-head {
+  flex: none !important; display: flex !important; align-items: center !important;
+  gap: 10px !important; min-height: 58px !important;
+  padding: 0 16px 0 20px !important;
+  border-bottom: 1px solid var(--ifdraw-border) !important;
+}
+body.flux-luci .fl-iface-drawer-title {
+  display: inline-flex !important; align-items: center !important;
+  gap: 8px !important; flex: 1 1 auto !important; min-width: 0 !important;
+}
+body.flux-luci .fl-iface-drawer-title strong {
+  font-size: 14px !important; font-weight: 650 !important;
+  color: var(--text-primary) !important; white-space: nowrap !important;
+}
+body.flux-luci .fl-iface-drawer-ico {
+  width: 16px !important; height: 16px !important; flex: none !important;
+  color: var(--accent) !important;
+}
+body.flux-luci .fl-iface-drawer-badge { flex: none !important; }
+body.flux-luci .fl-iface-drawer-close {
+  flex: none !important; display: inline-flex !important;
+  align-items: center !important; justify-content: center !important;
+  width: 28px !important; height: 28px !important;
+  border: 1px solid transparent !important; border-radius: 8px !important;
+  background: transparent !important; color: var(--ifdraw-sub) !important;
+  font-size: 20px !important; line-height: 1 !important;
+  cursor: pointer !important; box-shadow: none !important; min-height: 0 !important;
+  transition: background .16s ease, color .16s ease !important;
+}
+body.flux-luci .fl-iface-drawer-close:hover {
+  background: var(--ifdraw-close-hover) !important;
+  color: var(--text-primary) !important;
+}
+body.flux-luci .fl-iface-drawer-body {
+  flex: 1 1 auto !important; min-height: 0 !important;
+  overflow-x: hidden !important; overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  padding: 12px 16px 28px !important;
+}
+body.flux-luci .fl-iface-drawer-item {
+  padding: 12px 14px !important; margin-bottom: 10px !important;
+  border-radius: 10px !important;
+  background: var(--ifdraw-card) !important;
+  border: 1px solid var(--ifdraw-line) !important;
+}
+body.flux-luci .fl-iface-drawer-item-top {
+  display: flex !important; align-items: center !important;
+  justify-content: space-between !important; gap: 8px !important;
+}
+body.flux-luci .fl-iface-drawer-name {
+  display: inline-flex !important; align-items: center !important;
+  gap: 6px !important; min-width: 0 !important;
+  font-size: 13px !important; font-weight: 650 !important;
+  color: var(--text-primary) !important;
+}
+body.flux-luci .fl-iface-drawer-item-top > .fl-pill { flex: none !important; padding: 2px 8px !important; }
+body.flux-luci .fl-iface-drawer-meta {
+  margin-top: 4px !important; font-size: 11px !important;
+  color: var(--ifdraw-sub) !important; font-variant-numeric: tabular-nums !important;
+  white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
+}
+body.flux-luci .fl-iface-drawer-addrs {
+  display: flex !important; flex-direction: column !important; gap: 6px !important;
+  margin-top: 10px !important;
+}
+body.flux-luci .fl-iface-drawer-addr {
+  display: flex !important; align-items: center !important; gap: 8px !important;
+  min-width: 0 !important;
+}
+body.flux-luci .fl-iface-drawer-addr-tag {
+  flex: none !important; width: 34px !important;
+  font-size: 10px !important; color: var(--ifdraw-sub) !important;
+}
+body.flux-luci .fl-iface-drawer-addr .fl-copy-pill { font-size: 11.5px !important; }
+body.flux-luci .fl-iface-drawer-extra {
+  display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 6px 12px !important; margin-top: 10px !important; padding-top: 8px !important;
+  border-top: 1px solid var(--ifdraw-line) !important;
+}
+body.flux-luci .fl-iface-drawer-kv {
+  display: flex !important; align-items: baseline !important;
+  gap: 6px !important; min-width: 0 !important; font-size: 11px !important;
+}
+body.flux-luci .fl-iface-drawer-kv-label { flex: none !important; color: var(--ifdraw-sub) !important; }
+body.flux-luci .fl-iface-drawer-kv-val {
+  min-width: 0 !important; color: var(--text-primary) !important;
+  font-variant-numeric: tabular-nums !important;
+  white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
+}
+/* Long subtitles: single line + ellipsis, never widen the head. */
+body.flux-luci .fl-panel-sub {
+  display: inline-block;
+  max-width: 260px;
+  vertical-align: top;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+body.flux-luci .fl-panel-title > span:not([class]) { min-width: 0; overflow: hidden; }
+
+/* ============================================================
+   v3.9.53 — MOBILE DRAWER (LuCI path)
+   ------------------------------------------------------------
+   This file loads AFTER flux.css, so the off-canvas rules there are
+   re-asserted here with body.flux-luci specificity + !important to
+   win over the chrome/sidebar rules above. Driven by the same
+   <body class="fl-nav-open"> toggle injected from flux.js (11-mobile).
+   ============================================================ */
+@media (max-width: 768px) {
+  body.flux-luci .fl-nav-toggle { display: inline-flex !important; }
+  body.flux-luci .fl-nav-toggle svg { width: 19px !important; height: 19px !important; }
+
+  body.flux-luci .fl-sidebar {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    bottom: 0 !important;
+    width: 260px !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    z-index: 810 !important;
+    transform: translateX(-100%) !important;
+    transition: transform .24s cubic-bezier(.4, 0, .2, 1) !important;
+    box-shadow: 10px 0 34px rgba(2, 6, 23, .22) !important;
+    padding-top: max(14px, env(safe-area-inset-top, 0px)) !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+  body.flux-luci.fl-nav-open .fl-sidebar { transform: translateX(0) !important; }
+
+  body.flux-luci .fl-nav-backdrop {
+    display: block !important;
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 800 !important;
+    background: rgba(2, 6, 23, .46) !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
+    transition: opacity .24s ease, visibility .24s ease !important;
+  }
+  body.flux-luci.fl-nav-open .fl-nav-backdrop {
+    opacity: 1 !important;
+    visibility: visible !important;
+  }
+
+  body.flux-luci .fl-body,
+  body.flux-luci .fl-main { width: 100% !important; }
+  body.flux-luci .fl-main { flex: 1 1 100% !important; }
+
+  body.flux-luci .fl-nav-group,
+  body.flux-luci .fl-nav-item { min-height: 44px !important; }
+
+  /* ---- v3.9.143 mobile mirror (LuCI path) --------------------------- */
+  /* Topbar 52px, brand + tools on one line. */
+  body.flux-luci .fl-header,
+  body.flux-luci .fl-header.fl-topbar {
+    height: 52px !important; min-height: 52px !important;
+    padding-left: max(12px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(12px, env(safe-area-inset-right, 0px)) !important;
+    gap: 8px !important; flex-wrap: nowrap !important;
+  }
+  body.flux-luci .fl-topbar-brand {
+    display: inline-flex !important; align-items: center !important;
+    gap: 7px !important; min-width: 0 !important; flex: 0 1 auto !important;
+  }
+  body.flux-luci .fl-topbar .fl-brand-logo { width: 22px !important; height: 22px !important; flex: none !important; }
+  body.flux-luci .fl-topbar .fl-brand-logo svg { width: 100% !important; height: 100% !important; }
+  body.flux-luci .fl-topbar-brand .fl-brand-name {
+    font-size: 14px !important; line-height: 1.15 !important;
+    max-width: 34vw !important; overflow: hidden !important;
+    text-overflow: ellipsis !important; white-space: nowrap !important;
+  }
+  body.flux-luci .fl-header .fl-crumbs { display: none !important; }
+  body.flux-luci .fl-header-tools { flex: none !important; flex-wrap: nowrap !important; margin-left: auto !important; gap: 6px !important; }
+  body.flux-luci .fl-header-tools .fl-icon-btn,
+  body.flux-luci .fl-header-tools .fl-mode-btn,
+  body.flux-luci .fl-header-tools .fl-palette-btn {
+    width: 34px !important; height: 34px !important; min-width: 34px !important; min-height: 34px !important;
+  }
+
+  /* Status strip: 2 columns, tighter cards. */
+  body.flux-luci[data-page="admin-dashboard"] .kpi-strip,
+  body.flux-luci[data-page="admin-dashboard"] .fl-status-strip { gap: 8px !important; padding-left: 12px !important; padding-right: 12px !important; }
+  body.flux-luci[data-page="admin-dashboard"] .kpi-strip:not([data-card-style="aggregate"]) .kpi-row {
+    display: flex !important; flex-wrap: wrap !important; gap: 8px !important;
+  }
+  body.flux-luci[data-page="admin-dashboard"] .kpi-strip:not([data-card-style="aggregate"]) .kpi-row > * {
+    flex: 1 1 calc((100% - 9px) / 2) !important;
+  }
+  body.flux-luci[data-page="admin-dashboard"] .fl-status-card { padding: 10px 12px !important; border-radius: 10px !important; }
+  body.flux-luci[data-page="admin-dashboard"] .fl-status-card .kpi-c-strong { font-size: 14.5px !important; }
+  body.flux-luci[data-page="admin-dashboard"] .fl-status-card .kpi-d-main { font-size: 15px !important; }
+  body.flux-luci[data-page="admin-dashboard"] .fl-status-card .fl-spark { max-width: 46% !important; min-width: 0 !important; }
+  /* KPI rate cards (download/upload): mini sparkline spans full card width. */
+  body.flux-luci[data-page="admin-dashboard"] .fl-status-card .kpi-c-spark .fl-spark,
+  body.flux-luci[data-page="admin-dashboard"] .fl-status-card .kpi-c-spark > svg {
+    width: 100% !important; max-width: 100% !important; min-width: 0 !important; flex: 1 1 auto !important;
+  }
+
+  /* Traffic head: two rows on phones (title..refresh / filter..segment). */
+  body.flux-luci .fl-traffic .fl-panel-head {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    grid-template-areas: "title refresh" "filter seg" !important;
+    align-items: center !important;
+    gap: 8px 6px !important;
+    min-height: 0 !important;
+  }
+  body.flux-luci .fl-traffic .fl-panel-head .fl-panel-title { grid-area: title !important; }
+  body.flux-luci .fl-traffic .fl-panel-sub { display: none !important; }
+  body.flux-luci .fl-traffic .fl-panel-head .fl-tools { display: contents !important; }
+  body.flux-luci .fl-traffic .fl-traffic-refresh { grid-area: refresh !important; justify-self: end !important; }
+  body.flux-luci .fl-traffic .fl-traffic-filter { grid-area: filter !important; justify-self: start !important; }
+  body.flux-luci .fl-traffic .fl-panel-head .fl-segment { grid-area: seg !important; justify-self: end !important; }
+  body.flux-luci .fl-traffic .fl-chip,
+  body.flux-luci .fl-traffic .fl-seg { font-size: 12px !important; padding: 4px 8px !important; gap: 6px !important; }
+  body.flux-luci .fl-traffic .fl-chip { height: auto !important; min-height: 0 !important; }
+  body.flux-luci .fl-traffic .fl-segment { gap: 6px !important; padding: 2px !important; }
+  /* Axis ticks: JS counter-scales X glyphs; keep authored 14px. */
+  body.flux-luci .fl-chart-xaxis text,
+  body.flux-luci .fl-grid-label { font-size: 14px !important; font-variant-numeric: tabular-nums !important; }
+  /* Peaks: one compact row. */
+  body.flux-luci .fl-peaks { gap: 6px !important; flex-wrap: nowrap !important; justify-content: space-between !important; }
+  body.flux-luci .fl-peaks .fl-peak-label { margin-right: 4px !important; }
+  body.flux-luci .fl-peaks .fl-peak-sep { display: none !important; }
+  /* Theme capsule 28px + title room. */
+  body.flux-luci .fl-header-tools .fl-mode-seg { gap: 1px !important; padding: 2px !important; }
+  body.flux-luci .fl-header-tools .fl-mode-btn {
+    width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important;
+  }
+  body.flux-luci .fl-header-tools .fl-mode-btn svg { width: 14px !important; height: 14px !important; }
+  body.flux-luci .fl-header .fl-topbar-brand .fl-brand-name,
+  body.flux-luci .fl-header .fl-brand-name { max-width: 42vw !important; }
+
+  /* Single-column console with 12px gutters + 10px cards. */
+  body.flux-luci .fl-dashboard-core { margin: 0 !important; gap: 0 !important; }
+  body.flux-luci .fl-grid-telemetry,
+  body.flux-luci .fl-grid-bottom {
+    grid-template-columns: 1fr !important; gap: 12px !important;
+    padding: 12px !important; overflow: visible !important;
+  }
+  body.flux-luci .fl-grid-telemetry > .fl-panel + .fl-panel,
+  body.flux-luci .fl-grid-bottom > .fl-panel + .fl-panel { border-left: 0 !important; border-top: 0 !important; }
+  body.flux-luci .fl-dashboard-core .fl-panel {
+    border: 1px solid var(--grid-line) !important; border-radius: 10px !important;
+    padding: 14px !important; background: var(--card-bg, var(--surface)) !important;
+  }
+  html[data-mode="dark"] body.flux-luci .fl-dashboard-core .fl-panel { background: var(--bg-elevated) !important; }
+  body.flux-luci .fl-panel-head { flex-wrap: wrap !important; }
+  body.flux-luci .fl-tools { justify-content: flex-start !important; }
+  body.flux-luci .fl-chart-wrap { min-height: 0 !important; height: auto !important; }
+
+  /* Busbar topology on phones: each row is laid out by --bus-cols (JS picks
+     2 on narrow screens), with a single SVG bus spanning the row. */
+  body.flux-luci .fl-ports-grid { display: flex !important; flex-direction: column !important; }
+  body.flux-luci .fl-ports-row {
+    grid-template-columns: repeat(var(--bus-cols, 2), minmax(0, 1fr)) !important;
+  }
+
+  /* Info / iface rows end-aligned, values ellipsised. */
+  body.flux-luci .fl-info-row,
+  body.flux-luci .fl-iface-row { display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 10px !important; flex: 0 0 auto !important; }
+  body.flux-luci .fl-info-row .fl-info-val,
+  body.flux-luci .fl-info-val.fl-public-wrap { min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+  /* Undo the desktop equal-height fitter on phones: single column has no
+     shared grid row height, so flex:1 1 0 + min-height:0 squashed each
+     two-line interface row to ~17px and overlapped names, subtexts & pills. */
+  body.flux-luci .fl-ifaces { height: auto !important; }
+  body.flux-luci .fl-iface-rows,
+  body.flux-luci .fl-iface-rows:not([data-scroll="1"]),
+  body.flux-luci .fl-iface-rows[data-scroll="1"] {
+    flex: 0 0 auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    padding-bottom: 0 !important;
+  }
+  body.flux-luci .fl-iface-rows[data-scroll="1"] { max-height: 286px !important; overflow-y: auto !important; }
+  body.flux-luci .fl-iface-row,
+  body.flux-luci .fl-iface-rows:not([data-scroll="1"]) .fl-iface-row,
+  body.flux-luci .fl-iface-rows[data-scroll="1"] .fl-iface-row {
+    flex: 0 0 auto !important;
+    min-height: 52px !important;
+    padding: 9px 0 !important;
+    gap: 10px !important;
+  }
+  body.flux-luci .fl-iface-left { min-width: 0 !important; overflow: hidden !important; }
+  body.flux-luci .fl-iface-left strong { line-height: 1.4 !important; }
+  body.flux-luci .fl-iface-sub,
+  body.flux-luci .fl-radio-iface-sub { line-height: 1.45 !important; margin-top: 3px !important; }
+  body.flux-luci .fl-iface-row > .fl-pill {
+    flex: 0 0 auto !important; white-space: nowrap !important;
+    overflow: visible !important; text-overflow: clip !important;
+  }
+  /* IPv6 row keeps its 12px label gap; the pill hugs its content and stays
+     flush right on phones too. */
+  body.flux-luci .fl-info-row.fl-info-row-v6 { gap: 12px !important; }
+  body.flux-luci .fl-info-row.fl-info-row-v6 > .fl-copy-pill.fl-v6-pill {
+    flex: 0 1 auto !important; width: fit-content !important;
+    min-width: 0 !important; max-width: 100% !important;
+  }
+
+  /* Client list: flow layout + headerless two-line cards. */
+  body.flux-luci .fl-clients { height: auto !important; }
+  body.flux-luci .fl-client-scroll-shell { flex: none !important; height: auto !important; }
+  body.flux-luci .fl-clients .fl-tbody { position: relative !important; inset: auto !important; height: auto !important; max-height: none !important; overflow: visible !important; }
+  body.flux-luci .fl-clients .fl-table { flex: none !important; height: auto !important; }
+  body.flux-luci .fl-clients .fl-th { display: none !important; }
+  body.flux-luci .fl-client-row {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto auto !important;
+    grid-template-areas: "dev dev access" "rx tx total" !important;
+    align-items: center !important; column-gap: 8px !important; row-gap: 5px !important; padding: 9px 8px !important;
+  }
+  body.flux-luci .fl-client-row > .fl-dev-cell { grid-area: dev !important; }
+  /* MAC + uptime are desktop-only and collapse on phone cards; the fused
+     access badge (Wi-Fi/有线 + micro pill) carries all link context. */
+  body.flux-luci .fl-client-row > .fl-mac-cell,
+  body.flux-luci .fl-client-row > .fl-uptime-cell { display: none !important; }
+  body.flux-luci .fl-client-row > .fl-access-cell { grid-area: access !important; justify-self: end !important; }
+  body.flux-luci .fl-client-row > .fl-rate-cell.fl-rx-cell { grid-area: rx !important; justify-self: end !important; }
+  body.flux-luci .fl-client-row > .fl-rate-cell.fl-tx-cell { grid-area: tx !important; justify-self: end !important; }
+  body.flux-luci .fl-client-row > .fl-today { grid-area: total !important; justify-self: end !important; }
+  body.flux-luci .fl-client-row .fl-rate-cell .fl-spark { display: none !important; }
+  body.flux-luci .fl-client-row > .fl-rate-cell.fl-rx-cell::before { content: "↓ " !important; color: var(--rate-rx, #06b6d4) !important; }
+  body.flux-luci .fl-client-row > .fl-rate-cell.fl-tx-cell::before { content: "↑ " !important; color: var(--rate-tx, #8b5cf6) !important; }
+  body.flux-luci .fl-client-row > .fl-rate-cell.is-idle.fl-rx-cell::before,
+  body.flux-luci .fl-client-row > .fl-rate-cell.is-idle.fl-tx-cell::before { color: var(--offline-ink) !important; }
+  body.flux-luci .fl-client-row .fl-rate-cell span,
+  body.flux-luci .fl-client-row .fl-today { font-size: 11px !important; }
+  body.flux-luci .fl-dev-docker-tag {
+    font-size: 9px !important; line-height: 14px !important; font-weight: 600 !important;
+    padding: 0 5px !important; border-radius: 4px !important; letter-spacing: .02em !important;
+    color: var(--pill-neutral-fg) !important; background: var(--pill-neutral-bg) !important;
+    border: 1px solid rgba(100, 116, 139, .28) !important;
+  }
+  html[data-mode="dark"] body.flux-luci .fl-dev-docker-tag { border-color: rgba(148, 163, 184, .26) !important; }
+
+  /* Bottom sheets: client detail + settings drawer. */
+  body.flux-luci .fl-drawer {
+    top: auto !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+    width: 100% !important; max-width: 100% !important; height: auto !important; max-height: 85vh !important;
+    border-left: 0 !important; border-right: 0 !important; border-bottom: 0 !important;
+    border-top: 1px solid var(--grid-line-strong) !important; border-radius: 18px 18px 0 0 !important;
+    transform: translateY(100%) !important; box-shadow: 0 -18px 48px rgba(0,0,0,.22) !important;
+  }
+  body.flux-luci.fl-drawer-open .fl-drawer,
+  body.flux-luci .fl-drawer-wrap.is-open .fl-drawer { transform: translateY(0) !important; }
+  body.flux-luci .fl-drawer::before {
+    content: "" !important; position: absolute !important; top: 8px !important; left: 50% !important;
+    transform: translateX(-50%) !important; width: 40px !important; height: 4px !important;
+    border-radius: 999px !important; background: var(--grid-line-strong, rgba(148,163,184,.5)) !important;
+  }
+  body.flux-luci .fl-drawer-head { padding-top: 20px !important; }
+  body.flux-luci .fl-drawer-scroll { width: 100% !important; box-sizing: border-box !important; overflow-x: hidden !important; }
+  body.flux-luci .fl-drawer-scroll .fl-id-sec { max-width: 100% !important; flex-wrap: wrap !important; }
+  body.flux-luci .fl-drawer-scroll .fl-icon-picker { max-width: 100% !important; }
+  body.flux-luci .fl-drawer-scroll .fl-icon-picker-grid { grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)) !important; }
+  body.flux-luci .fl-drawer-foot { position: sticky !important; bottom: 0 !important; z-index: 2 !important; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important; }
+  /* v4.3 — dynamic-viewport, three-band sheet: sticky head + scrolling body. */
+  body.flux-luci .fl-set-wrap {
+    height: 100dvh !important; max-height: 100dvh !important;
+    overscroll-behavior: contain !important;
+  }
+  body.flux-luci .fl-set-drawer {
+    top: auto !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+    width: 100% !important; max-width: 100% !important;
+    height: 100dvh !important; max-height: 100dvh !important;
+    display: flex !important; flex-direction: column !important; overflow: hidden !important;
+    overscroll-behavior: contain !important;
+    border-left: 0 !important; border-right: 0 !important; border-bottom: 0 !important;
+    border-top: 1px solid var(--grid-line-strong) !important; border-radius: 18px 18px 0 0 !important;
+    transform: translateY(100%) !important; box-shadow: 0 -18px 48px rgba(0,0,0,.22) !important;
+  }
+  body.flux-luci .fl-set-wrap.is-open .fl-set-drawer { transform: translateY(0) !important; }
+  body.flux-luci .fl-set-drawer::before {
+    content: "" !important; position: absolute !important; top: 8px !important; left: 50% !important;
+    transform: translateX(-50%) !important; width: 40px !important; height: 4px !important;
+    border-radius: 999px !important; background: var(--grid-line-strong, rgba(148,163,184,.5)) !important; z-index: 11 !important;
+  }
+  body.flux-luci .fl-set-head {
+    padding-top: 20px !important;
+    flex: 0 0 auto !important; flex-shrink: 0 !important;
+    position: sticky !important; top: 0 !important; z-index: 10 !important;
+    border-bottom: 1px solid var(--grid-line) !important;
+    background: var(--surface) !important;
+  }
+  body.flux-luci .fl-set-scroll {
+    flex: 1 1 auto !important; min-height: 0 !important;
+    overflow-y: auto !important; overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch !important;
+    overscroll-behavior: contain !important;
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+    box-sizing: border-box !important;
+  }
+}
+@media (max-width: 560px) {
+  body.flux-luci .fl-topbar .fl-brand-ver { display: none !important; }
+  body.flux-luci .fl-topbar-brand .fl-brand-name { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; }
+  body.flux-luci .fl-panel { padding: 16px 14px !important; }
+  body.flux-luci .fl-status-strip { padding: 0 14px 14px !important; }
+}
+@media (max-width: 380px) {
+  body.flux-luci .fl-header-tools .fl-mode-seg { display: none !important; }
+}
+/* v4.2 — LuCI bridge of the <=640px one-line topbar.  Mirrors 07-mobile.css
+   with body.flux-luci weight so the 768px/560px rules above cannot reintroduce
+   the 38vw hostname ceiling or the 3-pill tool cluster. */
+@media (max-width: 640px) {
+  body.flux-luci .fl-header,
+  body.flux-luci .fl-header.fl-topbar {
+    padding-left: max(10px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(10px, env(safe-area-inset-right, 0px)) !important;
+    gap: 4px !important;
+    flex-wrap: nowrap !important;
+  }
+  body.flux-luci .fl-nav-toggle {
+    width: 30px !important; height: 30px !important;
+    min-width: 30px !important; min-height: 30px !important;
+  }
+  body.flux-luci .fl-nav-toggle svg { width: 16px !important; height: 16px !important; }
+  body.flux-luci .fl-topbar-brand { gap: 5px !important; }
+  body.flux-luci .fl-topbar .fl-brand-logo {
+    width: 30px !important; height: 30px !important;
+    align-items: center !important; justify-content: center !important;
+  }
+  body.flux-luci .fl-topbar .fl-brand-logo svg { width: 22px !important; height: 22px !important; }
+  body.flux-luci .fl-header .fl-topbar-brand .fl-brand-name,
+  body.flux-luci .fl-header .fl-brand-name {
+    max-width: none !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    letter-spacing: -.01em !important;
+    white-space: nowrap !important;
+  }
+  body.flux-luci .fl-header-tools { gap: 4px !important; }
+  body.flux-luci .fl-header-tools .fl-icon-btn,
+  body.flux-luci .fl-header-tools .fl-palette-btn,
+  body.flux-luci .fl-header-tools .fl-mode-cycle {
+    width: 30px !important; height: 30px !important;
+    min-width: 30px !important; min-height: 30px !important;
+  }
+  body.flux-luci .fl-header-tools .fl-mode-seg { display: none !important; }
+  body.flux-luci .fl-header-tools .fl-mode-cycle { display: inline-flex !important; }
+  body.flux-luci .fl-header-tools .fl-mode-cycle svg { width: 15px !important; height: 15px !important; }
+}
+@media (max-width: 768px) and (max-height: 480px) {
+  body.flux-luci .fl-sidebar { width: min(72vw, 280px) !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.flux-luci .fl-sidebar { transition: none !important; }
+}
+
+/* ============================================================
+   BOTTOM ROW — hardware above, clients full-width below
+   ------------------------------------------------------------
+   Hardware (RJ45 face + 4 segmented load rows) owns the UPPER row; clients
+   flows naturally BELOW at full width, divided by one 1px seam. No fixed height,
+   no flex:1/min-height:0 shell and no absolute scrollport: every device row
+   contributes to intrinsic height, so the list can never collapse. */
+body.flux-luci .fl-grid-bottom { align-items: stretch !important; }
+body.flux-luci .fl-grid-bottom > .fl-hw-split { order: 1 !important; }
+body.flux-luci .fl-grid-bottom > .fl-clients { order: 2 !important; }
+body.flux-luci .fl-clients {
+  display: flex !important;
+  flex-direction: column !important;
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+}
+body.flux-luci .fl-clients .fl-table {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: none !important;
+  height: auto !important;
+  min-height: 0 !important;
+  width: 100% !important;
+}
+body.flux-luci .fl-client-scroll-shell {
+  position: relative !important;
+  flex: none !important;
+  height: auto !important;
+  min-height: 0 !important;
+}
+body.flux-luci .fl-clients .fl-tbody {
+  position: relative !important;
+  inset: auto !important;
+  height: auto !important;
+  max-height: none !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+  overscroll-behavior: auto !important;
+}
+body.flux-luci .fl-clients .fl-tbody.is-fitted { scroll-snap-type: none !important; }
+body.flux-luci .fl-clients .fl-tbody.is-fitted > .fl-tr,
+body.flux-luci .fl-clients .fl-tbody.is-fitted > .fl-client-divider,
+body.flux-luci .fl-clients .fl-tbody.is-fitted > .fl-client-tip {
+  height: auto !important; min-height: 0 !important; scroll-snap-align: none !important;
+}
+/* Open Grid: single 1px seam between the hardware pair and the client list. */
+body.flux-luci .fl-grid-bottom > .fl-clients {
+  border-top: 1px solid var(--panel-seam, #e2e8f0) !important;
+  margin-top: 0 !important;
+}
+/* Phones: hardware pair matches the rounded telemetry cells; Open Grid seams
+   are a desktop treatment only. */
+@media (max-width: 768px) {
+  body.flux-luci .fl-dashboard-core .fl-hw-split {
+    border-top: 0 !important; border-bottom: 0 !important;
+    gap: 12px !important;
+  }
+  body.flux-luci .fl-dashboard-core .fl-hw-split > .fl-hw-minimal-card + .fl-hw-minimal-card {
+    border-left: 0 !important; border-top: 0 !important;
+  }
+  body.flux-luci .fl-dashboard-core .fl-hw-minimal-card {
+    border: 1px solid var(--grid-line) !important;
+    border-radius: 10px !important;
+    padding: 16px !important;
+    background: var(--card-bg, var(--surface)) !important;
+  }
+  html[data-mode="dark"] body.flux-luci .fl-dashboard-core .fl-hw-minimal-card {
+    background: var(--bg-elevated) !important;
+  }
+}
+
+/* ---- v3.9.101 hardware load bars: unified theme accent -----------------
+   4 load rows only (CPU/mem/disk/temp): bar always --theme-primary for a
+   unified card; only a genuine overload tints the numeric value + discreet
+   marker. Re-asserted here because this layer loads last and wins on router. */
+body.flux-luci .fl-load-row .fl-bar-fill {
+  background: var(--theme-primary) !important;
+}
+body.flux-luci .fl-load-row .fl-load-val[data-alert="true"] {
+  color: var(--hw-alert, #ef4444) !important;
+}
+body.flux-luci .fl-load-row .fl-load-val[data-alert="true"]::after {
+  content: '\25B2' !important;
+  font-size: 8px !important;
+  margin-left: 3px !important;
+  vertical-align: 1px !important;
+}
+
+/* ============================================================
+   v3.9.154 OFFLINE CLIENT ROWS — selective de-noise (loaded last).
+   Disconnected devices keep a coloured Wi-Fi capsule + 0 bps red/amber
+   rate, which reads as an error. De-noise ONLY the live signals to neutral
+   slate; device identity + historical traffic stay dark and readable.
+   This layer loads last on the router, so every rule is !important.
+   ============================================================ */
+/* access column: icon + text + micro pill -> neutral, no theme accent */
+body.flux-luci .fl-client-row.is-offline .fl-access-ico { color: var(--offline-ink) !important; }
+body.flux-luci .fl-client-row.is-offline .fl-access-tag { color: var(--offline-ink) !important; }
+body.flux-luci .fl-client-row.is-offline .fl-access-pill {
+  background: color-mix(in srgb, var(--offline-ink) 12%, transparent) !important;
+  color: var(--offline-ink) !important;
+}
+/* live rate: 0 bps ink muted + sparkline flat track low-contrast.
+   is-idle applies to ANY device whose direction rate is 0 bps (online tab
+   included); only >0 bps keeps the download accent / upload blue. */
+body.flux-luci .fl-client-row.is-offline .fl-rate-cell .rx,
+body.flux-luci .fl-client-row.is-offline .fl-rate-cell .tx,
+body.flux-luci .fl-client-row .fl-rate-cell.is-idle .rx,
+body.flux-luci .fl-client-row .fl-rate-cell.is-idle .tx { color: var(--offline-ink) !important; }
+body.flux-luci .fl-client-row.is-offline > .fl-rate-cell.fl-rx-cell::before,
+body.flux-luci .fl-client-row.is-offline > .fl-rate-cell.fl-tx-cell::before { color: var(--offline-ink) !important; }
+body.flux-luci .fl-client-row.is-offline .fl-spark.is-flat,
+body.flux-luci .fl-client-row .fl-rate-cell.is-idle .fl-spark.is-flat { opacity: 1 !important; }
+body.flux-luci .fl-client-row.is-offline .fl-spark:not(.is-flat) path {
+  stroke: var(--offline-track) !important;
+  stroke-opacity: 1 !important;
+}
+/* Flat 0 bps baselines (offline or online-idle) share neutral slate ink. */
+body.flux-luci .fl-client-row.is-offline .fl-spark.is-flat path,
+body.flux-luci .fl-client-row .fl-rate-cell.is-idle .fl-spark path {
+  stroke: var(--offline-ink) !important;
+  stroke-opacity: 1 !important;
+}
+/* identity + history readable: icon tile softens only */
+body.flux-luci .fl-client-row.is-offline .fl-dev-icon { opacity: .65 !important; }
+body.flux-luci .fl-client-row.is-offline .fl-dev-meta strong { color: var(--offline-name) !important; }
+body.flux-luci .fl-client-row.is-offline .fl-today { color: var(--offline-name) !important; }
+/* top tab: 在线 keeps theme accent, 离线 -> neutral slate capsule */
+body.flux-luci .fl-clients-tabs .fl-seg[data-f="offline"].is-active {
+  background: var(--offline-seg-bg) !important;
+  color: var(--offline-seg-fg) !important;
+}
+
+/* Wide-screen column 2: full-MAC copy button.  LuCI's global button rule
+   forces min-height:34px + a 1px inset shadow, so reset all of it to keep
+   the quiet mono text row-height neutral. */
+body.flux-luci .fl-mac-copy {
+  border: 0 !important; background: transparent !important;
+  box-shadow: none !important; min-height: 0 !important; height: auto !important;
+  padding: 2px 5px !important; border-radius: 5px !important;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace) !important;
+  line-height: 1.3 !important; text-shadow: none !important;
+  white-space: nowrap !important; font-variant-numeric: tabular-nums !important;
+}
+body.flux-luci .fl-mac-copy:hover { background: rgba(15, 23, 42, .045) !important; }
+html[data-mode="dark"] body.flux-luci .fl-mac-copy:hover { background: rgba(255, 255, 255, .07) !important; }
+/* MAC is permanent on desktop/laptop; keep the phone-card collapse intact by
+   scoping this !important reset above the 768px breakpoint. */
+@media (min-width: 769px) {
+  body.flux-luci .fl-clients .fl-tr > .fl-mac-cell { display: block !important; white-space: nowrap !important; font-variant-numeric: tabular-nums !important; }
+}
+body.flux-luci .fl-uptime-cell { text-align: right !important; font-variant-numeric: tabular-nums !important; white-space: nowrap !important; }
+body.flux-luci .fl-th .fl-uptime-cell { text-align: right !important; }
+
+/* ============================================================
+   v3.9.160 FEW-DEVICE SMART-FILL (loaded last, wins on router) --
+   Compact 近期离线 divider + bottom hint bar used only when the
+   online count is tiny.  Real content fills the card instead of a
+   forced min-height, so no dead space beside the hardware card.
+   ============================================================ */
+body.flux-luci .fl-client-divider {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px; padding: 10px 8px 6px;
+  border-top: 1px dashed var(--grid-line-strong) !important;
+  margin-top: 3px;
+}
+body.flux-luci .fl-client-divider-label {
+  display: inline-flex !important; align-items: center !important; gap: 6px;
+  font-size: 11px; font-weight: 600; color: var(--text-secondary) !important;
+}
+body.flux-luci .fl-client-divider-ico { width: 13px; height: 13px; color: var(--text-muted) !important; }
+/* LuCI global button chrome forces 34px + inset shadow — reset both. */
+body.flux-luci .fl-client-divider-more {
+  border: 0 !important; background: none !important;
+  box-shadow: none !important; min-height: 0 !important; height: auto !important;
+  padding: 2px 0 !important; line-height: 1.4 !important;
+  display: inline-flex !important; align-items: center !important; gap: 2px;
+  font-size: 11px; font-weight: 600; color: var(--theme-primary) !important;
+}
+body.flux-luci .fl-client-divider-arrow { width: 12px; height: 12px; }
+
+body.flux-luci .fl-client-tip {
+  display: flex !important; align-items: center !important; justify-content: space-between !important;
+  gap: 10px; margin: 10px 8px 4px; padding: 9px 11px;
+  border: 1px dashed var(--grid-line-strong) !important; border-radius: 8px;
+  background: #F8FAFC !important;
+  font-size: 11px; color: var(--text-secondary) !important;
+}
+html[data-mode="dark"] body.flux-luci .fl-client-tip { background: rgba(255, 255, 255, 0.02) !important; }
+body.flux-luci .fl-client-tip-msg {
+  display: inline-flex !important; align-items: center !important; gap: 6px; min-width: 0;
+}
+body.flux-luci .fl-client-tip-ico { width: 13px; height: 13px; color: var(--theme-primary) !important; }
+body.flux-luci .fl-client-tip-link {
+  display: inline-flex !important; align-items: center !important; gap: 2px;
+  font-size: 11px; font-weight: 600; color: var(--theme-primary) !important;
+  text-decoration: none !important; white-space: nowrap;
+}
+body.flux-luci .fl-client-tip-link:hover { text-decoration: underline !important; }
+body.flux-luci .fl-client-tip-arrow { width: 12px; height: 12px; }
+
+/* Narrow screens: let the hint copy wrap, push its link to its own line. */
+@media (max-width: 480px) {
+  body.flux-luci .fl-client-tip { flex-wrap: wrap !important; row-gap: 6px; }
+  body.flux-luci .fl-client-tip-msg { flex: 1 1 100%; }
+  body.flux-luci .fl-client-tip-link { margin-left: auto; }
+  body.flux-luci .fl-client-divider-more { font-size: 11px; }
+}
+
+/* Embedded hairline page control + single closing hairline (LuCI chrome reset). */
+body.flux-luci .fl-client-more-wrap {
+  display: flex !important; align-items: center !important; justify-content: center !important;
+  margin: 12px 0 4px !important; padding: 0 !important;
+}
+body.flux-luci .fl-client-more-wrap::before,
+body.flux-luci .fl-client-more-wrap::after {
+  content: '' !important; display: block !important; flex: 1 1 auto !important;
+  height: 1px !important; margin: 0 !important; padding: 0 !important;
+  background: var(--grid-line) !important; border: 0 !important;
+}
+body.flux-luci .fl-client-more-wrap.is-hidden { display: none !important; }
+body.flux-luci .fl-client-more-btn {
+  display: inline-flex !important; align-items: center !important; justify-content: center !important;
+  flex: none !important; gap: 5px !important;
+  font-size: 11px !important; font-weight: 500 !important; line-height: 1.4 !important;
+  color: #64748b !important; padding: 4px 14px !important; margin: 0 !important;
+  border: none !important; border-radius: 0 !important;
+  background: transparent !important; box-shadow: none !important;
+  min-height: 0 !important; height: auto !important; cursor: pointer !important;
+  transition: color .18s ease !important;
+}
+body.flux-luci .fl-client-more-ico {
+  display: block !important; flex: none !important;
+  width: 12px !important; height: 12px !important;
+  transition: transform .18s ease !important;
+}
+body.flux-luci .fl-client-more-btn.is-expanded .fl-client-more-ico {
+  transform: rotate(180deg) !important;
+}
+body.flux-luci .fl-client-more-btn:hover { color: var(--accent) !important; }
+body.flux-luci .fl-client-more-btn:hover .fl-client-more-ico {
+  transform: translateY(1px) !important;
+}
+body.flux-luci .fl-client-more-btn.is-expanded:hover .fl-client-more-ico {
+  transform: rotate(180deg) translateY(1px) !important;
+}
+body.flux-luci .flux-dashboard-footer {
+  border-top: 1px solid var(--grid-line) !important;
+}
+/* Single seam: when the embedded expand bar is shown, its flanking 1px line
+   replaces the footer's own border-top (<=10 devices keeps this one line). */
+body.flux-luci .flux-dashboard-footer.is-seamless {
+  border-top: 0 !important;
+}
+body.flux-luci .fl-clients .fl-tbody > :last-child { border-bottom: 0 !important; }
+body.flux-luci .fl-clients .fl-tbody > .fl-client-divider:last-child { border-top: 0 !important; }
+/* Only the dashed divider seam above 近期离线终端 — no solid row border under
+   the preceding online row. */
+body.flux-luci .fl-clients .fl-tbody > .fl-tr.fl-before-seam { border-bottom: 0 !important; }
+
+/* ==========================================================================
+   v3.9.161 — Third-party plugin page isolation
+   OpenClash / PassWall / SSR Plus+ / Docker / iStore and friends ship dense,
+   self-styled panels.  Their pages are tagged `body.fl-plugin-page` at
+   runtime by flux-menu.js.  Here we relax the theme's most aggressive global
+   overrides INSIDE those pages so plugin widgets keep their own look, while
+   the flux chrome (top bar + sidebar) stays fully themed.  No double sidebar
+   and no doubled scrollbars: the single scroll owner is #maincontent.
+   ========================================================================== */
+body.fl-plugin-page #maincontent {
+  overflow-y: auto !important;
+  overscroll-behavior-y: contain !important;
+}
+/* Only ONE scrollbar: plugin must not create a nested page-height scroller. */
+body.fl-plugin-page #maincontent > .cbi-map,
+body.fl-plugin-page #maincontent > .cbi-section {
+  max-height: none !important;
+  overflow: visible !important;
+}
+/* Let plugin panels keep their native surface/border instead of the theme's
+   flat card treatment — complex nested tables align correctly again. */
+body.fl-plugin-page .cbi-map,
+body.fl-plugin-page .cbi-section,
+body.fl-plugin-page .cbi-tblsection {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+/* Plugin tables: restore cell padding/alignment the theme collapsed, but keep
+   theme colours so dark mode stays legible. */
+body.fl-plugin-page table.table td,
+body.fl-plugin-page table.table th {
+  white-space: normal !important;
+  vertical-align: middle !important;
+}
+/* Keep the save/apply floating bar above plugin content without covering it:
+   the plugin's own sticky headers sit one layer below. */
+body.fl-plugin-page .cbi-page-actions {
+  position: relative !important;
+  z-index: 5 !important;
+  background: var(--bg-chrome, var(--surface)) !important;
+}
+/* Modal dialogs (cbi-modal / .modal) must always outrank the theme chrome,
+   the 810-level drawer and the save bar, in light AND dark mode. */
+.modal, .cbi-modal, .modal.ajax-modal,
+body.flux-luci .modal, body.flux-luci .cbi-modal {
+  z-index: 2000 !important;
+}
+body.flux-luci .modal-backdrop,
+body.flux-luci .modal .modal-header,
+body.flux-luci .modal .modal-content,
+body.flux-luci .modal .modal-footer {
+  background: var(--surface) !important;
+  color: var(--text-primary) !important;
+}
+html[data-mode="dark"] body.flux-luci .modal,
+html[data-mode="dark"] body.flux-luci .cbi-modal {
+  background: var(--bg-elevated, var(--surface)) !important;
+  color: var(--text-primary, #F8FAFC) !important;
+}
+
+/* ==== >=1600px wide / 2K / 4K dashboard: fill the 1680px shell ===========
+   This bridge loads last and carries many dashboard !important rules, so the
+   wide-screen layout must be mirrored here with equal-or-higher specificity.
+   No outer gutter on the canvas or #flux-dashboard: the upper KPI band owns
+   its 16px 20px inset and the lower console meets both shell edges flush. */
+/* Narrow desktop/laptop (769-1279px): 6 visible tracks with horizontal
+   scroll rather than clipping the full MAC; MAC collapses <=1023px. */
+@media (min-width: 769px) and (max-width: 1279px) {
+  body.flux-luci .fl-clients .fl-table { overflow-x: auto !important; }
+  body.flux-luci .fl-clients .fl-tr {
+    min-width: 858px !important;
+    grid-template-columns:
+      minmax(190px, 2.1fr) minmax(142px, .95fr) minmax(122px, .95fr)
+      minmax(130px, 1fr) minmax(130px, 1fr) 88px !important;
+    gap: 8px !important;
+  }
+  body.flux-luci .fl-clients .fl-tr > .fl-uptime-cell { display: none !important; }
+}
+@media (min-width: 769px) and (max-width: 1023px) {
+  body.flux-luci .fl-clients .fl-tr {
+    min-width: 680px !important;
+    grid-template-columns:
+      minmax(170px, 2fr) minmax(122px, .95fr)
+      minmax(120px, 1fr) minmax(120px, 1fr) 82px !important;
+  }
+  body.flux-luci .fl-clients .fl-tr > .fl-mac-cell { display: none !important; }
+}
+
+/* 1280-1599px desktop: exact 7-track allocation matching the standalone
+   bundle, device (2.2fr) absorbing surplus, download/upload symmetric. */
+@media (min-width: 1280px) and (max-width: 1599px) {
+  body.flux-luci .fl-clients .fl-tr {
+    grid-template-columns:
+      minmax(260px, 2.2fr) minmax(142px, .95fr) minmax(122px, .95fr)
+      minmax(135px, 1fr) minmax(135px, 1fr) 88px 78px !important;
+    justify-content: stretch !important;
+    gap: 8px !important;
+  }
+  body.flux-luci .fl-clients .fl-tr > .fl-uptime-cell { display: block !important; }
+  body.flux-luci .fl-clients .fl-tr > .fl-td {
+    padding-left: 4px !important; padding-right: 4px !important;
+  }
+  body.flux-luci .fl-clients .fl-rate-cell { gap: 6px !important; }
+  body.flux-luci .fl-clients .fl-rate-cell .fl-spark {
+    width: 56px !important; flex: 0 1 56px !important; min-width: 40px !important; max-width: 56px !important;
+  }
+}
+
+@media (min-width: 1600px) {
+  body.flux-luci[data-page="admin-dashboard"] #maincontent.fl-content.main-content {
+    width: 100% !important;
+    max-width: none !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    padding: 0 !important;
+  }
+  body.flux-luci[data-page="admin-dashboard"] #flux-dashboard {
+    max-width: none !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    padding: 0 !important;
+  }
+  body.flux-luci[data-page="admin-dashboard"] .fl-status-strip,
+  body.flux-luci[data-page="admin-dashboard"] .kpi-strip {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+    padding: 16px 20px !important;
+  }
+  /* KPI rows: independent Flex rows (compact / detailed ONLY), so removing
+     any card stretches the remaining ones evenly with no trailing gap.
+     Aggregate mode is explicitly excluded — it owns .fl-agg-* layout. */
+  body.flux-luci[data-page="admin-dashboard"] .kpi-strip:not([data-card-style="aggregate"]) .kpi-row-top,
+  body.flux-luci[data-page="admin-dashboard"] .kpi-strip:not([data-card-style="aggregate"])[data-rows="2"] .kpi-row-bottom {
+    display: flex !important;
+    gap: 12px !important;
+    align-items: stretch !important;
+  }
+  body.flux-luci[data-page="admin-dashboard"] .kpi-strip:not([data-card-style="aggregate"]) .kpi-row > * {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+  }
+  /* Middle row: traffic curve takes all remaining width; info column keeps
+     room for the full 12px +0.02em IPv6 pill (39 chars), interfaces stay 320. */
+  body.flux-luci[data-page="admin-dashboard"] .fl-grid-telemetry {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 360px) minmax(260px, 320px) !important;
+  }
+  body.flux-luci[data-page="admin-dashboard"] .fl-grid-bottom {
+    grid-template-columns: 1fr !important;
+    align-items: stretch !important;
+  }
+  /* Client table — exact 7 tracks: device (2.2fr) absorbs wide-shell
+     surplus first, MAC/access stay compact, download/upload symmetric at
+     1fr each, today 88px / uptime 78px right-aligned. */
+  body.flux-luci[data-page="admin-dashboard"] .fl-clients .fl-tr {
+    grid-template-columns:
+      minmax(260px, 2.2fr) minmax(142px, .95fr) minmax(122px, .95fr)
+      minmax(135px, 1fr) minmax(135px, 1fr) 88px 78px !important;
+    justify-content: stretch !important;
+    gap: 10px !important;
+  }
+  body.flux-luci[data-page="admin-dashboard"] .fl-clients .fl-tr > .fl-uptime-cell {
+    display: block !important;
+  }
+  body.flux-luci[data-page="admin-dashboard"] .fl-clients .fl-tr > .fl-td {
+    padding-left: 4px !important; padding-right: 4px !important;
+  }
+  body.flux-luci[data-page="admin-dashboard"] .fl-clients .fl-rate-cell { gap: 7px !important; }
+  body.flux-luci[data-page="admin-dashboard"] .fl-clients .fl-rate-cell .fl-spark {
+    width: 64px !important; flex: 0 1 64px !important;
+    min-width: 44px !important; max-width: 64px !important;
+  }
+  /* Open Grid hardware cells: left RJ45 face + right 4-row segmented bars.
+     Equal height comes from .fl-hw-split grid stretch; 0 gap, 1px seam. */
+  body.flux-luci[data-page="admin-dashboard"] .fl-hw-split {
+    grid-template-columns: minmax(0, 1.55fr) minmax(360px, 1fr) !important;
+    gap: 0 !important;
+    align-items: stretch !important;
+  }
+  body.flux-luci[data-page="admin-dashboard"] .fl-hw-load-card > .flux-sysload-panel {
+    height: auto !important; min-height: 0 !important; max-height: none !important;
+  }
+}
+
+/* ============================================================
+   UPDATE CHECK / UPGRADE MODAL — LuCI chrome reset
+   Keeps the footer brand button invisible as chrome and shields
+   the modal controls from LuCI's global button/pre/code rules.
+   ============================================================ */
+body.flux-luci .fl-footer-brand {
+  border: 0 !important; background: transparent !important;
+  box-shadow: none !important; min-height: 0 !important; height: auto !important;
+  padding: 0 !important; margin: 0 !important; line-height: 1 !important;
+}
+body.flux-luci .fl-footer-update { display: none !important; }
+body.flux-luci .fl-footer-update.is-visible { display: inline-flex !important; }
+body.flux-luci .fl-upd-wrap[hidden],
+body.flux-luci .fl-upd-dialog [hidden] { display: none !important; }
+body.flux-luci .fl-upd-close {
+  border: 0 !important; background: none !important; box-shadow: none !important;
+  min-height: 0 !important; height: auto !important; padding: 0 2px !important;
+  line-height: 1 !important;
+}
+body.flux-luci .fl-upd-btn {
+  border-radius: 7px !important; box-shadow: none !important;
+  min-height: 0 !important; height: auto !important;
+  text-shadow: none !important;
+}
+body.flux-luci .fl-upd-cmd,
+body.flux-luci .fl-upd-log {
+  border-radius: 6px !important; box-shadow: none !important;
+  min-height: 0 !important;
+}
+body.flux-luci .fl-upd-mirror {
+  height: 26px !important; min-height: 26px !important;
+  line-height: 1.4 !important; padding: 3px 8px !important;
+  font-size: 10.5px !important; border-radius: 6px !important;
+  border: 1px solid var(--grid-line-strong) !important;
+  background: var(--surface) !important; color: var(--ink) !important;
+  box-shadow: none !important;
+}
+body.flux-luci .fl-upd-mirror:focus {
+  border-color: var(--accent) !important; outline: none !important;
+}
+
+/* ============================================================
+   DASHBOARD-SCOPED CUSTOM FONT — native system face everywhere else
+   ------------------------------------------------------------
+   10-settings.js writes Orbitron / Silkscreen / ... ONLY onto
+   #flux-dashboard.  This final-layer lock pins html/body, the sidebar
+   (OpenClash / Passwall / MosDNS / 动态 DNS ...), top/bottom bars,
+   CBI pages, forms, buttons, tables, modals and the settings drawer
+   to --font-system in BOTH light and dark mode, overriding any LuCI
+   or plugin font-family declaration.  #flux-dashboard re-declares its
+   own font-family so its custom face is inherited by its descendants.
+   ============================================================ */
+html, body,
+body.flux-luci .fl-sidebar, body.flux-luci .fl-sidebar *,
+body.flux-luci .fl-header, body.flux-luci .fl-header *,
+body.flux-luci .fl-topbar, body.flux-luci .fl-topbar *,
+body.flux-luci .fl-footer, body.flux-luci .fl-footer *,
+body.flux-luci .fl-page-head, body.flux-luci .fl-page-head *,
+body.flux-luci .fl-set-wrap, body.flux-luci .fl-set-wrap *,
+body.flux-luci .fl-upd-wrap, body.flux-luci .fl-upd-wrap *,
+body.flux-luci:not([data-page="admin-dashboard"]) #maincontent,
+body.flux-luci:not([data-page="admin-dashboard"]) #maincontent *,
+.modal, .modal *, .cbi-modal, .cbi-modal *,
+.alert-message, .alert-message * {
+  font-family: var(--font-system) !important;
+}
+/* Re-assert the dashboard role token on its root (the native lock above
+   applies only to html/body themselves, never to descendants with their own
+   font-family).  Rules in flux.css / 06c-readable-locks.css then restore the
+   three-role hierarchy and the three locked readable zones inside. */
+#flux-dashboard { font-family: var(--font-sans), var(--font-cjk) !important; }
+#flux-dashboard button, #flux-dashboard input, #flux-dashboard select,
+#flux-dashboard textarea { font-family: inherit !important; }
+
+/* ---- Display-face exemptions on the Flux chrome ----------------------
+   Only the header brand hostname, the device-model pill and the settings
+   drawer titles / section numbers follow the theme font picker via
+   --font-display.  Their specificity beats the native lock above; every
+   other non-dashboard surface remains on --font-system. */
+body.flux-luci .fl-header .fl-brand-name,
+body.flux-luci .fl-topbar .fl-brand-name,
+#fl-brand-ver, #fl-brand-ver span,
+body.flux-luci .fl-topbar #fl-brand-ver,
+body.flux-luci .fl-topbar #fl-brand-ver span,
+body.flux-luci .fl-header #fl-brand-ver,
+body.flux-luci .fl-header #fl-brand-ver span,
+body.flux-luci .fl-set-wrap .fl-set-head-txt strong,
+body.flux-luci .fl-set-wrap .fl-set-head-txt small,
+body.flux-luci .fl-set-wrap .fl-set-sec-no,
+body.flux-luci .fl-set-wrap .fl-set-sec-head strong,
+body.flux-luci .fl-set-wrap .fl-set-sec-head small,
+.fl-brand-name, .fl-brand-ver, .fl-brand-ver span,
+.fl-set-head-txt strong, .fl-set-head-txt small,
+.fl-set-sec-no, .fl-set-sec-head strong, .fl-set-sec-head small {
+  font-family: var(--hostname-font, var(--font-display)) !important;
+}
+/* The model pill must track the hostname's face AND weight, not fall back
+   to the native system font on its inner text span (the topbar native lock
+   above hits every .fl-topbar * descendant). */
+#fl-brand-ver, .fl-brand-ver, .fl-brand-ver span {
+  font-weight: 600 !important;
+  letter-spacing: .02em !important;
+  font-variant-numeric: tabular-nums !important;
+}
+/* Settings drawer section headers outrank the 13px field subtitles in both
+   languages. Chinese keeps the decorative uppercase caption at 15.5px/700;
+   English hides that duplicate caption so the longer translated title stays
+   on ONE line at 420px drawer width, even with Orbitron / Silkscreen. */
+body.flux-luci .fl-set-wrap .fl-set-sec-head strong {
+  font-size: 15px !important; font-weight: 700 !important;
+  letter-spacing: -.015em !important; white-space: nowrap !important;
+}
+html[lang^="zh"] body.flux-luci .fl-set-wrap .fl-set-sec-head strong,
+:lang(zh) body.flux-luci .fl-set-wrap .fl-set-sec-head strong {
+  font-size: 15.5px !important;
+}
+body.flux-luci .fl-set-wrap .fl-set-sec-head small {
+  font-size: 8.5px !important; letter-spacing: .02em !important;
+  white-space: nowrap !important; flex: none !important;
+}
+html:not([lang^="zh"]) body.flux-luci .fl-set-wrap .fl-set-sec-head small,
+:lang(en) body.flux-luci .fl-set-wrap .fl-set-sec-head small {
+  display: none !important;
+}
+
+/* ============================================================
+   SIDEBAR UX — accordion
+   ------------------------------------------------------------
+   Menu typography, row height, padding and icon sizes stay on the
+   original flat-tree rules above; this layer only owns the collapse
+   animation and unique active highlight.
+   Exactly ONE .is-active link (the current page) is ever painted.
+   ============================================================ */
+body.flux-luci .fl-nav-group-label { display: inline-flex; align-items: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.flux-luci .fl-nav-group-wrap {
+  display: grid !important; grid-template-rows: 1fr !important; opacity: 1 !important;
+  transition: grid-template-rows var(--nav-anim) ease, opacity 150ms ease !important;
+}
+body.flux-luci .fl-nav-group-wrap.is-collapsed { grid-template-rows: 0fr !important; opacity: 0 !important; }
+body.flux-luci .fl-nav-group-wrap > .fl-nav-group-items {
+  display: flex !important; flex-direction: column !important; gap: 0 !important;
+  min-height: 0 !important; overflow: hidden !important;
+}
+body.flux-luci .fl-nav-group-wrap.is-collapsed > .fl-nav-group-items { visibility: hidden !important; }
+
+body.flux-luci .fl-nav-item {
+  position: relative;
+  display: flex !important; align-items: center !important;
+  border: 0 !important; border-bottom: 0 !important; border-radius: 0 !important;
+  background: transparent !important; box-shadow: none !important;
+  text-decoration: none !important; text-shadow: none !important;
+}
+body.flux-luci .fl-nav-item > svg { align-self: center !important; }
+body.flux-luci .fl-nav-item > span {
+  flex: 1; min-width: 0; display: inline-flex; align-items: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+body.flux-luci .fl-nav-item:hover { background: var(--hover) !important; color: var(--ink) !important; }
+/* Current page ONLY: shallow primary wash + left vertical bar, no underline. */
+body.flux-luci .fl-nav-item.is-active,
+body.flux-luci .fl-nav-item.active,
+body.flux-luci .fl-nav-item[data-current="1"] {
+  background: var(--nav-active-bg) !important;
+  color: var(--nav-active-fg) !important;
+  font-weight: 600 !important;
+  text-decoration: none !important; text-shadow: none !important;
+  border: 0 !important; border-bottom: 0 !important;
+  box-shadow: none !important; border-radius: 0 !important;
+  margin: 0 !important; padding: 6px 12px 6px 30px !important;
+}
+body.flux-luci .fl-nav-item.is-active::before,
+body.flux-luci .fl-nav-item.active::before,
+body.flux-luci .fl-nav-item[data-current="1"]::before {
+  content: ''; position: absolute; left: 0; top: 2px; bottom: 2px;
+  width: 2.5px; border-radius: 0 2px 2px 0; background: var(--nav-active-bar);
+}
+body.flux-luci .fl-nav-item.is-active > svg,
+body.flux-luci .fl-nav-item.active > svg,
+body.flux-luci .fl-nav-item[data-current="1"] > svg { color: var(--theme-primary) !important; }
+body.flux-luci .fl-nav-item.is-active > span,
+body.flux-luci .fl-nav-item.active > span,
+body.flux-luci .fl-nav-item[data-current="1"] > span { color: var(--nav-active-fg) !important; }
+
+@media (max-width: 768px) {
+  body.flux-luci .fl-nav-group,
+  body.flux-luci .fl-nav-item { min-height: 44px !important; }
+}
+
+/* ============================================================
+   Ultra-wide outer frame centering (>1680px only) — LuCI mirror
+   Only the outermost shell, header and viewport backdrop are
+   constrained; every internal component rule stays untouched.
+   ============================================================ */
+@media (min-width: 1681px) {
+  body.flux-luci {
+    background: #eef1f6;
+  }
+  html[data-mode="dark"] body.flux-luci {
+    background: #06090f;
+  }
+  body.flux-luci .fl-shell {
+    max-width: 1680px;
+    width: 100%;
+    margin: 0 auto;
+    border-left: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+  }
+  body.flux-luci .fl-header,
+  body.flux-luci .fl-header.fl-topbar {
+    width: 100%;
+    max-width: 1680px;
+    margin: 0;
+  }
+}

@@ -1,0 +1,34 @@
+#!/bin/sh
+# Lusion SoC/CPU temperature probe.
+# Prints the first plausible thermal zone reading (millidegrees Celsius),
+# falling back to hwmon sensors. Running this via rpcd exec avoids the
+# canonical-path ACL restriction on /sys/class/thermal symlinks.
+
+for f in /sys/class/thermal/thermal_zone*/temp; do
+	[ -r "$f" ] || continue
+	v=$(cat "$f" 2>/dev/null)
+	case "$v" in ''|*[!0-9-]*) continue ;; esac
+	if [ "$v" -gt -40000 ] && [ "$v" -lt 150000 ]; then
+		printf '%s\n' "$v"
+		exit 0
+	fi
+done
+
+best=""
+for h in /sys/class/hwmon/hwmon*; do
+	[ -r "$h/temp1_input" ] || continue
+	v=$(cat "$h/temp1_input" 2>/dev/null)
+	case "$v" in ''|*[!0-9-]*) continue ;; esac
+	[ "$v" -gt -40000 ] && [ "$v" -lt 150000 ] || continue
+	name=$(cat "$h/name" 2>/dev/null)
+	case "$name" in
+		*zx279133*|*zx279*|*soc*|*cpu*|*thermal*|*pvt*)
+			printf '%s\n' "$v"
+			exit 0
+			;;
+	esac
+	[ -z "$best" ] && best="$v"
+done
+
+[ -n "$best" ] && printf '%s\n' "$best"
+exit 0

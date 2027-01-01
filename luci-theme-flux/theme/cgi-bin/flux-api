@@ -1,0 +1,317 @@
+#!/bin/sh
+# FLUX_AUTH_GATE_V2
+# Validate the LuCI session cookie before serving any telemetry JSON.
+# Reads sysauth_http / sysauth_https (cookie path widened to / by deploy).
+# Split on ';' and whitespace: with extra cookies (common on mobile browsers)
+# the old word-splitting parser kept a trailing ';' or missed the cookie
+# entirely, so ubus rejected a valid LuCI session, flux-api returned 401 and
+# the dashboard reloaded /cgi-bin/luci/ -> dashboard -> 401 in a loop.
+FLUX_SID=""
+__oldIFS=$IFS
+__nl='
+'
+IFS=$__nl
+for __fc in $(printf '%s' "$HTTP_COOKIE" | tr '; \t\r' '\n\n\n\n'); do
+	case "$__fc" in
+		sysauth_http=*|sysauth_https=*) FLUX_SID=${__fc#*=} ;;
+	esac
+done
+IFS=$__oldIFS
+FLUX_SID=${FLUX_SID#\"}; FLUX_SID=${FLUX_SID%\"}
+FLUX_OK=0
+if [ -n "$FLUX_SID" ]; then
+	FLUX_SESS=$(ubus call session get "{\"ubus_rpc_session\":\"$FLUX_SID\"}" 2>/dev/null)
+	case "$FLUX_SESS" in
+		*'"token"'*) FLUX_OK=1 ;;
+	esac
+fi
+if [ "$FLUX_OK" -ne 1 ]; then
+	echo "Status: 401 Unauthorized"
+	echo "Content-Type: application/json; charset=utf-8"
+	echo "Cache-Control: no-store"
+	echo ""
+	echo '{"error":"unauthorized","login":"/cgi-bin/luci/"}'
+	exit 0
+fi
+# luci-theme-flux — local data bridge.
+# Reads real router telemetry via native ubus/procfs/sysfs and emits a JSON
+# snapshot in the shape flux's data adapter expects.  (jq here has no regex
+# lib, so no test/match.)
+printf 'Content-Type: application/json; charset=utf-8\n\n'
+
+# All telemetry is collected locally by flux-snapshot-native.sh from native
+# OpenWrt sources (ubus, /proc, /sys).  That script walks /proc/net/nf_conntrack
+# twice (~2s), so the 1s dashboard tick must not run it every time.  Keep a
+# short on-disk cache:
+#   fresh  -> serve cached JSON instantly
+#   stale  -> serve cached JSON now, refresh in a DETACHED background job
+#   cold   -> generate once synchronously
+SNAP_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+SNAPCACHE=/tmp/flux-snap-cache
+SNAPTS=/tmp/flux-snap-cache.ts
+SNAPLOCK=/tmp/flux-snap-refreshing
+CNOW=$(date +%s)
+CAGE=99999
+if [ -f "$SNAPTS" ]; then
+	read _cts < "$SNAPTS" 2>/dev/null
+	case "$_cts" in ''|*[!0-9]*) _cts=0 ;; esac
+	[ "$_cts" -gt 0 ] && CAGE=$((CNOW - _cts))
+fi
+SNAP=''
+if [ -s "$SNAPCACHE" ] && [ "$CAGE" -ge 0 ] && [ "$CAGE" -lt 2 ]; then
+	SNAP=$(cat "$SNAPCACHE" 2>/dev/null)
+elif [ -s "$SNAPCACHE" ]; then
+	# Stale but usable: return it immediately and refresh off-thread.
+	SNAP=$(cat "$SNAPCACHE" 2>/dev/null)
+	_LCKTS=0
+	[ -f "$SNAPLOCK" ] && read _LCKTS < "$SNAPLOCK" 2>/dev/null
+	case "$_LCKTS" in ''|*[!0-9]*) _LCKTS=0 ;; esac
+	_LCKSTALE=0
+	[ "$_LCKTS" -gt 0 ] && [ $((CNOW - _LCKTS)) -gt 20 ] && _LCKSTALE=1
+	if [ ! -e "$SNAPLOCK" ] || [ "$_LCKSTALE" -eq 1 ]; then
+		(
+			printf '%s\n' "$(date +%s)" > "$SNAPLOCK" 2>/dev/null
+			_FRESH=$("$SNAP_DIR/flux-snapshot-native.sh" 2>/dev/null)
+			if [ -n "$_FRESH" ] && printf '%s' "$_FRESH" | jq -e . >/dev/null 2>&1; then
+				printf '%s' "$_FRESH" > "${SNAPCACHE}.new" 2>/dev/null
+				mv "${SNAPCACHE}.new" "$SNAPCACHE" 2>/dev/null
+				date +%s > "$SNAPTS" 2>/dev/null
+			fi
+			rm -f "$SNAPLOCK" 2>/dev/null
+		) >/dev/null 2>&1 </dev/null &
+	fi
+else
+	# Cold start: no usable cache, must generate one synchronously.
+	if [ -x "$SNAP_DIR/flux-snapshot-native.sh" ]; then
+		SNAP=$("$SNAP_DIR/flux-snapshot-native.sh" 2>/dev/null)
+	fi
+	if [ -n "$SNAP" ] && printf '%s' "$SNAP" | jq -e . >/dev/null 2>&1; then
+		printf '%s' "$SNAP" > "${SNAPCACHE}.new" 2>/dev/null
+		mv "${SNAPCACHE}.new" "$SNAPCACHE" 2>/dev/null
+		date +%s > "$SNAPTS" 2>/dev/null
+	fi
+fi
+if [ -z "$SNAP" ] || ! printf '%s' "$SNAP" | jq -e . >/dev/null 2>&1; then
+	printf '{"error":"telemetry snapshot unavailable (native collection failed)"}'
+	exit 0
+fi
+
+NOW=$(date +%s)
+
+# v3.9.141 — wireless radios + association table. The probe returns
+# {hasWireless:false,radios:[],assoc:{}} fast on wired-only boxes, so the
+# snapshot shape simply gains an inert field and the wired UI is untouched.
+_WIRELESS=$(cd "$(dirname "$0")" 2>/dev/null && ./flux-wireless 2>/dev/null)
+if ! printf '%s' "$_WIRELESS" | jq -e 'has("hasWireless")' >/dev/null 2>&1; then
+	_WIRELESS='{"hasWireless":false,"radios":[],"assoc":{}}'
+fi
+
+# v3.9.171 — real LAN address for the empty-interfaces fallback (no more
+# hard-coded private subnet, which showed one site's network at another).
+LAN_IP=$(ubus call network.interface.lan status 2>/dev/null | jq -r '.["ipv4-address"][0].address // ""' 2>/dev/null)
+
+# Thermal warning threshold: honour flux_telemetry's temp_warn UCI option when
+# the plugin is installed, otherwise default to 70 °C.  The dashboard's CPU
+# temperature Mini Ring uses it for both arc scale and hover tooltip.
+TEMP_WARN=70
+if [ -r /etc/config/flux_telemetry ]; then
+	_tw=$(uci -q get flux_telemetry.global.temp_warn 2>/dev/null)
+	case "$_tw" in ''|*[!0-9]*) ;; *) [ "$_tw" -gt 0 ] && TEMP_WARN=$_tw ;; esac
+fi
+
+# Real running kernel release for the status band's firmware/kernel summary.
+KERNEL=$(cat /proc/sys/kernel/osrelease 2>/dev/null || uname -r 2>/dev/null || true)
+
+printf '%s' "$SNAP" | jq -c --argjson now "$NOW" --argjson wireless "$_WIRELESS" --arg lanip "$LAN_IP" --argjson tempwarn "$TEMP_WARN" --arg kernel "$KERNEL" '
+  def num: if . == null then 0 elif (type=="number") then . elif (type=="string") then (tonumber? // 0) else 0 end;
+  def ver_of: (. // "") | split(" ") | (.[1] // "") | split("-") | .[0];
+  . as $s
+  | ($s.wan // {}) as $wan
+  | ($s.latest_rate // {}) as $rate
+  | ($s.connections // {}) as $conns
+  | ($s.memory // {}) as $mem
+  | ($s.memdetail // {}) as $memd
+  | ($s.storage // {}) as $st
+  | ($s.nat // {}) as $nat
+  | ($s.settings // {}) as $set
+  | ($s.board // {}) as $board
+  | ($s.accounting // {}) as $acct
+  | ($acct.week // {}) as $week
+  | ($acct.weekSeries // {}) as $weekSeries
+  | ($acct.historyDays // 0 | num) as $historyDays
+  | ($acct.since // "") as $historySince
+  | ($acct.ctAcct // 1 | num) as $ctAcct
+
+  | ($board.release | ver_of) as $vnum
+  | ("v" + (if ($vnum|length) < 3 then "24.10" else $vnum end)) as $ver
+  | (($set.brand_title // "OpenWrt") as $b | if ($b|length) > 0 then ("OpenWRT-" + $b) else "OpenWrt" end) as $host
+  | (if ($s.cpu_cores // 0) > 0 then ($s.cpu_cores|num) else 2 end) as $cores
+
+  | {
+      time: ($s.time // $now),
+      uptime: ($s.uptime // 0),
+      board: {
+        hostname: $host,
+        model: ($board.model // "OpenWrt Device"),
+        version: $ver,
+        kernel: ($kernel // ""),
+        arch: (if (($board.model // "") | contains("x86")) then "Intel x86_64" else ($board.model // "Unknown") end),
+        cores: $cores
+      },
+      wan: {
+        ip: ($wan.ip // ""),
+        publicIp: ($nat.public_ip // ""),
+        publicIpCgnat: (($nat.cgnat // 0) == 1),
+        gateway: ($wan.gateway // ""),
+        latency: ($wan.gateway_latency_ms // 0),
+        latencyHistory: [ ($wan.latency_history // [])[] | num ],
+        reconnects: ($wan.reconnects // 0 | num),
+        dns: (($wan.dns // []) | map(tostring)),
+        ipv6: ($wan.ipv6 // ""),
+        proto: (($wan.proto // "") | ascii_upcase),
+        dev: ($wan.device // ""),
+        readError: (($wan.read_error // 0) == 1),
+        speed: (if (($wan.device // "") | contains("pppoe")) then "PPPoE" else "1000M" end),
+        # NAT mapping verdict — never infer NAT1 from local fullcone/UPnP.
+        # Only a real STUN observation may claim Full Cone.  CGNAT without
+        # STUN verification is reported as NAT? (unverified), not NAT1.
+        nat: (if ($nat.method // "") == "stun" then
+                (if ($nat.type // "") | contains("full") then "NAT1"
+                 elif ($nat.type // "") | contains("symmetric") then "NAT4"
+                 else "NAT3" end)
+              elif ($nat.type // "") == "cgnat-unverified" then "NAT?"
+              elif ($nat.type // "") == "local-config" then "NAT?"
+              else "NAT?" end),
+        natDetail: ($nat.note // ""),
+        natMethod: ($nat.method // "none"),
+        natVerified: ((($nat.method // "") == "stun")),
+      },
+      rx: ($rate.rx // 0),
+      tx: ($rate.tx // 0),
+      conns: ($conns.count // 0),
+      connsMax: ($conns.max // 65536),
+      # Enumerate every logical interface from the snapshot (no 4-item cap,
+      # no name whitelist).  loopback/lo are excluded at collection time.
+      # Fallback uses ONLY real values read via ubus/uci — never example IPs.
+      interfaces: (
+        [ ($s.settings.interfaces // [])[] |
+          {
+            name: (.name // "" | ascii_upcase),
+            proto: (.proto // "" | ascii_upcase),
+            dev: (.device // ""),
+            addr: (.addr // ""),
+            ipv6: (.ipv6 // ""),
+            mac: (.mac // ""),
+            mtu: (.mtu // 0),
+            uptime: (.uptime // 0),
+            rx: (.rx // 0),
+            tx: (.tx // 0),
+            state: (if .up then "up" else "standby" end)
+          }
+        ] | if length == 0 then
+          ( [ (if ($wan.ip // "") != "" then
+                 { name:"WAN", proto:(($wan.proto // "pppoe")|ascii_upcase), dev:($wan.device//"pppoe-wan"), addr:($wan.ip), ipv6:($wan.ipv6 // ""), mac:"", mtu:0, uptime:0, rx:0, tx:0, state:"up" }
+               else empty end),
+              (if ($lanip // "") != "" then
+                 { name:"LAN", proto:"STATIC", dev:"br-lan", addr:$lanip, ipv6:"", mac:"", mtu:0, uptime:0, rx:0, tx:0, state:"up" }
+               else empty end) ]
+          )
+        else . end
+      ),
+      interfacesReadError: ((($s.settings.iface_read_error // 0)) == 1),
+      ports: (
+        [ ($s.ports // [])[] |
+          {
+            name: (.name // ""),
+            role: (if (.role // "") == "wan" then "WAN" else ("LAN" + ((.name // "") | ltrimstr("eth"))) end),
+            speed: (if .up then ((.speed // 0 | tostring) + "M") else "Disconnected" end),
+            up: (.up // false)
+          }
+        ]
+      ),
+      load: {
+        load1: (($s.load.load1 // 0) | num),
+        load5: (($s.load.load5 // 0) | num),
+        load15: (($s.load.load15 // 0) | num)
+      },
+      hw: {
+        cpu: ($s.cpu_percent // 0),
+        memUsed: (((($mem.total // 0) - ($mem.available // 0)) / 1048576) | floor),
+        memTotal: ((($mem.total // 0) / 1048576) | floor),
+        # null when ubus system info omits cached/buffered:
+        # the UI then renders ONLY the used segment, never a fabricated cache.
+        memCached: (if ($mem.cached // null) == null then null else (($mem.cached | num) / 1048576) end),
+        memDetail: {
+          total: ($memd.total // $mem.total // 0 | num),
+          available: ($memd.available // $mem.available // 0 | num),
+          free: ($memd.free // $mem.available // 0 | num),
+          buffered: ($memd.buffered // 0 | num),
+          cached: ($memd.cached // 0 | num),
+          swapTotal: ($memd.swapTotal // 0 | num),
+          swapFree: ($memd.swapFree // 0 | num)
+        },
+        dockerRoot: ($s.docker_root // ""),
+        mounts: [ ($s.mounts // [])[] |
+          { device: (.device // ""), mount: (.mount // ""),
+            total: (.total // 0 | num), used: (.used // 0 | num),
+            avail: (.avail // 0 | num), pct: (.pct // 0 | num),
+            fstype: (.fstype // ""), ro: (.ro // false) } ],
+        diskUsed: ((((($st.btotal // 0) - ($st.bavail // 0)) * ($st.frsize // 1024) / 1073741824) * 10) | round / 10),
+        diskTotal: ((((($st.btotal // 0) * ($st.frsize // 1024) / 1073741824) * 10) | round / 10)),
+        temp: (if ($s.temperature // null) == null then -1 else ($s.temperature | tonumber? // -1) end),
+        tempWarn: ($tempwarn | num),
+        tempHistory: [ ($s.temperature_history // [])[] | num ]
+      },
+      traffic: { rx: [], tx: [], peakRx: 0, peakTx: 0 },
+      clients: (
+        [ (($s.clients // []) + ($s.offline_clients // []))[] |
+          (. as $c
+           | ($acct.today[$c.mac] // {}) as $t
+           | ($acct.rates[$c.mac] // {}) as $r
+           | ($week[$c.mac] // {}) as $w
+           | ($weekSeries[$c.mac] // {}) as $ws
+           | {
+               id: ($c.mac // ""),
+               mac: ($c.mac // ""),
+               name: ($c.name // $c.hostname // $c.mac // ""),
+               hostname: ($c.hostname // ""),
+               ip: ($c.ip // ""),
+               online: ($c.online // false),
+               wireless: (if ($c.wireless == true) or (($c.access // "") | (contains("Wi-Fi") or contains("WiFi") or contains("无线") or contains("wireless") or contains("Wireless"))) then true else false end),
+               access: ($c.access // ""),
+               band: ($c.band // ""),
+               icon: ($c.icon // ""),
+               iface: ($c.device // ""),
+               conns: ($c.conns // 0),
+               lease: (if ($c.dhcp_static // false) then "static" else "dhcp" end),
+               port: ($c.port // ""),
+               portSpeed: ($c.portSpeed // 0 | num),
+               signal: ($c.signal // 0 | num),
+               linkRate: ($c.linkRate // 0 | num),
+               since: ($c.since // 0 | num),
+               rx: ($r.rx // 0),
+               tx: ($r.tx // 0),
+               today: ((($t.rx // 0) + ($t.tx // 0))),
+               todayRx: ($t.rx // 0),
+               todayTx: ($t.tx // 0),
+               week: ((($w.rx // 0) + ($w.tx // 0))),
+               weekRx: ($w.rx // 0),
+               weekTx: ($w.tx // 0),
+               weekRxSeries: ($ws.rx // []),
+               weekTxSeries: ($ws.tx // []),
+               rxSeries: [],
+               txSeries: []
+             }
+          )
+        ]
+      ),
+      historyDays: $historyDays,
+      historySince: $historySince,
+      ctAcct: $ctAcct,
+      wireless: $wireless,
+      isMock: false,
+      clientNames: {},
+      staticLeases: {},
+      conntrack: []
+    }
+'

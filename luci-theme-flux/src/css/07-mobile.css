@@ -1,0 +1,628 @@
+/* ============================================================
+   luci-theme-flux — Mobile / touch optimisation  (loaded LAST)
+   ------------------------------------------------------------
+   Guiding principle: the sidebar is a fixed 244px rail on desktop
+   (deep plugin links keep their active context) but becomes an
+   off-canvas drawer on small screens, where a permanent rail would
+   leave the content area unusable (244px of a 375px viewport).
+
+   Two render paths share these rules:
+     • LuCI theme  — body.flux-luci, header.ut shell (column shell)
+     • Standalone  — flux-app shell (row shell, header inside .fl-main)
+   Both expose .fl-header, .fl-sidebar, .fl-main, so selectors here
+   are written path-agnostically and only add specificity where the
+   standalone flux-luci.css bridge would otherwise win.
+   ============================================================ */
+
+/* ---- toggle + backdrop exist only as mobile affordances -------------- */
+.fl-nav-toggle { display: none; }
+.fl-nav-backdrop { display: none; }
+
+/* v3.9.143 — unified mobile breakpoint.  All responsive work now keys off
+   768px (was 820px); the standalone topbar also gains a brand row so both
+   render paths expose the oscilloscope mark + device hostname on a phone. */
+@media (max-width: 768px) {
+  /* Hamburger lives at the very front of the header.  Reuse the shared
+     .fl-icon-btn chrome (34px square, themed hover) so it reads as part of
+     the existing tool cluster rather than a foreign control. */
+  .fl-nav-toggle {
+    display: inline-flex;
+    margin-right: 2px;
+  }
+  .fl-nav-toggle svg { width: 19px; height: 19px; }
+
+  /* ---- Topbar: 52px tall, 12px gutters, brand + tools on one line ------- */
+  .fl-header,
+  body.flux-luci .fl-header.fl-topbar {
+    height: 52px !important;
+    min-height: 52px !important;
+    padding-left: max(12px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(12px, env(safe-area-inset-right, 0px)) !important;
+    gap: 8px !important;
+    flex-wrap: nowrap !important;
+  }
+  /* Device hostname + oscilloscope mark.  LuCI header.ut renders .fl-topbar
+     -brand server-side; the standalone path injects the same class in JS. */
+  .fl-header .fl-topbar-brand {
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 7px !important;
+    min-width: 0 !important;
+    flex: 0 1 auto !important;
+  }
+  .fl-header .fl-topbar-brand .fl-brand-logo,
+  body.flux-luci .fl-topbar .fl-brand-logo {
+    width: 22px !important; height: 22px !important; flex: none !important;
+  }
+  .fl-header .fl-topbar-brand .fl-brand-logo svg { width: 100% !important; height: 100% !important; }
+  .fl-header .fl-topbar-brand .fl-brand-name {
+    font-size: 14px !important; line-height: 1.15 !important;
+    max-width: 42vw !important; overflow: hidden !important; text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+  }
+  /* Breadcrumbs duplicate the title on a phone — hide to avoid wrap/overlap. */
+  .fl-header .fl-crumbs,
+  body.flux-luci .fl-header .fl-crumbs { display: none !important; }
+  /* Right tool cluster: uniform 34×34 hit areas, never wrap onto a 2nd line. */
+  .fl-header-tools {
+    flex: none !important; flex-wrap: nowrap !important;
+    margin-left: auto !important; gap: 6px !important;
+  }
+  .fl-header-tools .fl-icon-btn,
+  .fl-header-tools .fl-palette-btn {
+    width: 34px !important; height: 34px !important; min-width: 34px !important; min-height: 34px !important;
+  }
+  /* Theme capsule: 28px buttons + tighter padding/gap free horizontal room
+     so the device title is not ellipsised on a phone. */
+  .fl-header-tools .fl-mode-seg { flex: none !important; gap: 1px !important; padding: 2px !important; }
+  .fl-header-tools .fl-mode-btn {
+    width: 28px !important; height: 28px !important; min-width: 28px !important; min-height: 28px !important;
+  }
+  .fl-header-tools .fl-mode-btn svg { width: 14px !important; height: 14px !important; }
+
+  /* Off-canvas sidebar.  `position: fixed` lifts it out of the flex row so
+     .fl-main reclaims the full viewport width; the drawer is parked just
+     off-screen and slides in when <body class="fl-nav-open"> is set. */
+  .fl-sidebar,
+  body.flux-luci .fl-sidebar {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 260px !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    z-index: 810;
+    transform: translateX(-100%);
+    transition: transform .24s cubic-bezier(.4, 0, .2, 1), box-shadow .24s ease;
+    box-shadow: 10px 0 34px rgba(2, 6, 23, .22);
+    /* Safe-area: keep brand/nav clear of a notch or rounded corner. */
+    padding-top: max(14px, env(safe-area-inset-top, 0px)) !important;
+    padding-left: max(14px, env(safe-area-inset-left, 0px)) !important;
+    padding-bottom: max(14px, env(safe-area-inset-bottom, 0px)) !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+  body.fl-nav-open .fl-sidebar,
+  body.fl-nav-open.flux-luci .fl-sidebar {
+    transform: translateX(0);
+  }
+
+  /* Dim + tap-to-dismiss layer, painted just below the drawer. */
+  .fl-nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 800;
+    background: rgba(2, 6, 23, .46);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity .24s ease, visibility .24s ease;
+  }
+  body.fl-nav-open .fl-nav-backdrop {
+    opacity: 1;
+    visibility: visible;
+  }
+  /* Lock background scroll while the drawer is open. */
+  body.fl-nav-open { overflow: hidden; }
+
+  /* Main canvas + shell row now span the full width. */
+  body.flux-luci .fl-body,
+  .fl-body,
+  .fl-main {
+    width: 100% !important;
+  }
+  .fl-main { flex: 1 1 100% !important; }
+
+  /* Touch targets: WCAG / platform guidance of ~44px for nav rows. */
+  .fl-nav-group,
+  .fl-nav-item {
+    min-height: 44px !important;
+    padding-top: 11px !important;
+    padding-bottom: 11px !important;
+  }
+
+  /* Keep horizontally-long content from forcing page-wide overflow. */
+  .fl-content,
+  .main-content,
+  #maincontent {
+    overflow-x: hidden;
+  }
+}
+
+@media (max-width: 560px) {
+  /* The model/build badge is decorative on a phone and crowds tools. */
+  .fl-topbar .fl-brand-ver,
+  .fl-header .fl-brand-ver {
+    display: none !important;
+  }
+  /* Brand name may truncate rather than push the tools off-screen. */
+  .fl-topbar-brand .fl-brand-name,
+  .fl-header .fl-brand-name {
+    max-width: 38vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Reduce panel / strip gutters so cards get usable width. */
+  .fl-panel { padding: 16px 14px !important; }
+  .fl-status-strip { padding: 0 14px 14px !important; }
+  .kpi-strip[data-card-style="compact"],
+  .kpi-strip[data-card-style="detailed"] {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+  /* Wide CBI tables scroll inside their own box instead of the page. */
+  #maincontent table.cbi-section-table,
+  #maincontent .cbi-section table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* Modal sheet should hug the screen with safe-area clearance. */
+  .fl-modal {
+    width: calc(100vw - 20px);
+    max-height: 86vh;
+    padding: 14px;
+  }
+  .fl-conn-row {
+    grid-template-columns: .8fr 1.6fr 1.4fr;
+    font-size: 10px;
+  }
+  .fl-conn-row > *:nth-child(n+4) { display: none; }
+}
+
+@media (max-width: 380px) {
+  /* On the tightest phones the 3-way mode pill is the first thing to go;
+     theme mode stays reachable from the settings drawer. */
+  .fl-header-tools .fl-mode-seg { display: none !important; }
+  /* v3.9.143 — keep the 2-column KPI strip even on the narrowest phones;
+     cards ellipsise internally instead of stacking to one column. */
+}
+
+/* ======================================================================
+   v4.2 — PHONE TOPBAR (<=640px): one-line brand, no ellipsis.
+   The right cluster used to be privacy + palette + 3 mode pills + logout,
+   which squeezed the hostname down to 38vw.  CSS swaps the 3 pills for the
+   single .fl-mode-cycle button (JS: F.mountModeCycle) and tightens the
+   rhythm to 10px gutters / 30px targets / 4px gaps so names up to ~12 chars
+   fit intact even on a 375px phone.  Layout-only: [data-tab] visibility and
+   every CBI control are untouched.
+   ====================================================================== */
+@media (max-width: 640px) {
+  .fl-header,
+  body.flux-luci .fl-header.fl-topbar {
+    padding-left: max(10px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(10px, env(safe-area-inset-right, 0px)) !important;
+    gap: 4px !important;
+    flex-wrap: nowrap !important;
+  }
+  .fl-header .fl-nav-toggle {
+    width: 30px !important; height: 30px !important;
+    min-width: 30px !important; min-height: 30px !important;
+  }
+  .fl-header .fl-nav-toggle svg { width: 16px !important; height: 16px !important; }
+  .fl-header .fl-topbar-brand { gap: 5px !important; }
+  .fl-header .fl-topbar-brand .fl-brand-logo {
+    width: 30px !important; height: 30px !important;
+    align-items: center !important; justify-content: center !important;
+  }
+  .fl-header .fl-topbar-brand .fl-brand-logo svg { width: 22px !important; height: 22px !important; }
+  /* No artificial ceiling: the freed tool space is what buys the full name. */
+  .fl-header .fl-topbar-brand .fl-brand-name,
+  .fl-header .fl-brand-name {
+    max-width: none !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    letter-spacing: -.01em !important;
+    white-space: nowrap !important;
+  }
+  .fl-header-tools { gap: 4px !important; }
+  .fl-header-tools .fl-icon-btn,
+  .fl-header-tools .fl-palette-btn,
+  .fl-header-tools .fl-mode-cycle {
+    width: 30px !important; height: 30px !important;
+    min-width: 30px !important; min-height: 30px !important;
+  }
+  .fl-header-tools .fl-mode-seg { display: none !important; }
+  .fl-header-tools .fl-mode-cycle { display: inline-flex !important; }
+  .fl-header-tools .fl-mode-cycle svg { width: 15px !important; height: 15px !important; }
+}
+
+/* Landscape phones: keep the drawer short enough to scroll comfortably. */
+@media (max-width: 768px) and (max-height: 480px) {
+  .fl-sidebar,
+  body.flux-luci .fl-sidebar {
+    width: min(72vw, 280px) !important;
+  }
+}
+
+/* ======================================================================
+   v3.9.143 — FULL MOBILE LAYOUT (<=768px)
+   Status strip 2-col, single-column console, compact client rows, and
+   bottom-sheet detail panels.  Written path-agnostically; the LuCI bridge
+   mirrors these in flux-luci.css with the needed !important weight.
+   ====================================================================== */
+@media (max-width: 768px) {
+  /* ---- 1. Status overview: 2 columns, tighter cards ------------------- */
+  .kpi-strip { gap: 8px !important; padding-left: 12px !important; padding-right: 12px !important; }
+  .kpi-strip:not([data-card-style="aggregate"]) .kpi-row {
+    display: flex !important; flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+  .kpi-strip:not([data-card-style="aggregate"]) .kpi-row > * {
+    flex: 1 1 calc((100% - 9px) / 2) !important;
+  }
+  .fl-status-card { padding: 10px 12px !important; border-radius: 10px !important; }
+  /* Main metric numbers settle to 14–15px on a phone (compact .kpi-c-strong
+     and detailed .kpi-d-main are the two real value classes). */
+  .fl-status-card .kpi-c-strong { font-size: 14.5px !important; }
+  .fl-status-card .kpi-d-main { font-size: 15px !important; }
+  .fl-status-card .kpi-c-primary .kpi-c-strong.mem-value { font-size: 13px !important; }
+  .fl-status-card .fl-card-title { font-size: 11.5px !important; }
+  /* Sparklines stay fluid on the right, never forcing the card wider. */
+  .fl-status-card .fl-spark { max-width: 46% !important; min-width: 0 !important; }
+  .kpi-band-badges { flex-wrap: wrap !important; }
+
+  /* ---- 2. Single-column console, 12px safe gutters, 10px radius ------- */
+  .fl-dashboard-core { margin: 0 !important; }
+  .fl-grid-telemetry,
+  .fl-grid-bottom {
+    display: grid !important;
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+    padding: 12px !important;
+    border: 0 !important;
+    overflow: visible !important;
+  }
+  .fl-grid-telemetry > .fl-panel + .fl-panel,
+  .fl-grid-bottom > .fl-panel + .fl-panel {
+    border-left: 0 !important; border-top: 0 !important;
+  }
+  .fl-dashboard-core .fl-panel {
+    border: 1px solid var(--grid-line) !important;
+    border-radius: 10px !important;
+    padding: 14px !important;
+    background: var(--card-bg, var(--surface)) !important;
+  }
+  html[data-mode="dark"] .fl-dashboard-core .fl-panel { background: var(--bg-elevated) !important; }
+  /* Phones keep the same rounded cell treatment for the hardware pair as for
+     the telemetry panels above; Open Grid hairlines apply on desktop only. */
+  .fl-hw-split {
+    border-top: 0 !important; border-bottom: 0 !important;
+    gap: 12px !important; padding: 0 !important;
+  }
+  .fl-hw-split > .fl-hw-minimal-card + .fl-hw-minimal-card {
+    border-left: 0 !important; border-top: 0 !important;
+  }
+  .fl-hw-minimal-card {
+    border: 1px solid var(--grid-line) !important;
+    border-radius: 10px !important;
+    padding: 16px !important;
+    background: var(--card-bg, var(--surface)) !important;
+  }
+  html[data-mode="dark"] .fl-hw-minimal-card { background: var(--bg-elevated) !important; }
+  .fl-panel-head { flex-wrap: wrap !important; }
+  .fl-tools { justify-content: flex-start !important; }
+
+  /* Port grid: the 52px icon + 15px gap needs real width.  Force 2 columns
+     on phones (including the 6-port case) so names/rates never clip. */
+  .fl-ports-grid,
+  .fl-ports-grid[data-port-count],
+  .fl-ports-grid[data-port-count="3"],
+  .fl-ports-grid[data-port-count="4"],
+  .fl-ports-grid[data-port-count="5"],
+  .fl-ports-grid[data-port-count="6"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .fl-ports-grid[data-port-count="5"] .fl-port:first-child { grid-column: auto !important; }
+
+  /* ---- 3. Chart: relaxable head + 180–200px plot --------------------- */
+  .fl-panel-head .fl-tools,
+  .fl-panel-head .fl-time-seg { flex-wrap: wrap !important; }
+  .fl-chart-stage { flex: 0 0 220px; height: 220px; }
+  .fl-chart-wrap,
+  .fl-panel .fl-chart-wrap { height: auto !important; }
+  .fl-week-summary { right: 14px; max-width: calc(100% - 28px); }
+
+  /* Traffic head: fold the three desktop rows into two on phones.
+     Row 1 = title ............ 1-second refresh capsule
+     Row 2 = download/upload filter .... 15m / today / 7d segment
+     .fl-tools uses display:contents so its three children become grid items
+     of the head; the redundant "历史遥测与周期统计" subtitle is dropped. */
+  .fl-traffic .fl-panel-head {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    grid-template-areas: "title refresh" "filter seg" !important;
+    align-items: center !important;
+    gap: 8px 6px !important;
+    min-height: 0 !important;
+  }
+  .fl-traffic .fl-panel-head .fl-panel-title { grid-area: title !important; }
+  .fl-traffic .fl-panel-sub { display: none !important; }
+  .fl-traffic .fl-panel-head .fl-tools { display: contents !important; }
+  .fl-traffic .fl-traffic-refresh { grid-area: refresh !important; justify-self: end !important; }
+  .fl-traffic .fl-traffic-filter { grid-area: filter !important; justify-self: start !important; }
+  .fl-traffic .fl-panel-head .fl-segment { grid-area: seg !important; justify-self: end !important; }
+  /* Tighter capsules/segment: 12px text, 4px 8px pads, 6px gap. */
+  .fl-traffic .fl-chip,
+  .fl-traffic .fl-seg { font-size: 12px !important; padding: 4px 8px !important; gap: 6px !important; }
+  .fl-traffic .fl-chip { height: auto !important; min-height: 0 !important; }
+  .fl-traffic .fl-segment { gap: 6px !important; padding: 2px !important; }
+
+  /* Axis ticks stay 10.5px in the 1:1 viewBox; ink colour follows
+     --chart-tick (#64748B day / #94A3B8 night). */
+  .fl-chart-xaxis text,
+  .fl-grid-label { font-size: 10.5px !important; font-variant-numeric: tabular-nums !important; }
+
+  /* Peaks: one compact row, 4–6px between label and value. */
+  /* Peaks always occupy their own second line so shorter 7-day labels cannot
+     reflow the foot row to one line and shift the panel height. */
+  .fl-peaks { flex: 1 1 100% !important; gap: 6px !important; flex-wrap: nowrap !important; justify-content: space-between !important; }
+  .fl-peaks .fl-peak-label { margin-right: 4px !important; }
+  .fl-peaks .fl-peak-sep { display: none !important; }
+
+  /* KPI rate cards: let the mini sparkline span the full card width. */
+  .fl-status-card .kpi-c-spark .fl-spark,
+  .fl-status-card .kpi-c-spark > svg {
+    width: 100% !important; max-width: 100% !important; min-width: 0 !important; flex: 1 1 auto !important;
+  }
+
+  /* ---- 4. Info / interface rows: end-aligned, ellipsised values ------ */
+  .fl-info-row,
+  .fl-iface-row {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    flex: 0 0 auto !important;
+  }
+  .fl-info-row .fl-info-val,
+  .fl-iface-row .fl-info-val,
+  .fl-info-val.fl-public-wrap { min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+  /* Desktop equal-division fitter relies on a shared grid row height across
+     the telemetry trio.  On a single-column phone there is no shared height,
+     so flex:1 1 0 + min-height:0 collapses each two-line interface row into
+     ~17px and the name, subtitle and status pill overlap.  Let the list and
+     its rows define their own height on phones. */
+  .fl-ifaces { height: auto !important; }
+  .fl-iface-rows,
+  .fl-iface-rows:not([data-scroll="1"]),
+  .fl-iface-rows[data-scroll="1"] {
+    flex: 0 0 auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    padding-bottom: 0 !important;
+  }
+  .fl-iface-rows[data-scroll="1"] { max-height: 286px !important; overflow-y: auto !important; }
+  .fl-iface-row,
+  .fl-iface-rows:not([data-scroll="1"]) .fl-iface-row,
+  .fl-iface-rows[data-scroll="1"] .fl-iface-row {
+    flex: 0 0 auto !important;
+    min-height: 52px !important;
+    padding: 9px 0 !important;
+    gap: 10px !important;
+  }
+  .fl-iface-left { min-width: 0 !important; overflow: hidden !important; }
+  .fl-iface-left strong { line-height: 1.4 !important; }
+  .fl-iface-sub,
+  .fl-radio-iface-sub { line-height: 1.45 !important; margin-top: 3px !important; }
+  .fl-iface-row > .fl-pill {
+    flex: 0 0 auto !important; white-space: nowrap !important;
+    overflow: visible !important; text-overflow: clip !important;
+  }
+  /* IPv6 row keeps its 12px label gap; the pill hugs its content and stays
+     flush right, ellipsising only when the address cannot fit the row. */
+  .fl-info-row.fl-info-row-v6 { gap: 12px !important; }
+  .fl-info-row.fl-info-row-v6 > .fl-copy-pill.fl-v6-pill {
+    flex: 0 1 auto !important; width: fit-content !important;
+    min-width: 0 !important; max-width: 100% !important;
+  }
+
+  /* ---- 5. Client list: headerless compact two-line row cards ---------
+     DOM order is [dev, mac, access, rx, tx, total, uptime]; the mac +
+     uptime columns are desktop-only and collapse on phone cards.
+       line 1:  device icon + name + IP (dev) ....... access badge
+       line 2:  ↓ download .... ↑ upload .... today total  (all mono) */
+  /* Collapse fix: at single-column width the flex shell can resolve to 0px
+     and the absolutely-positioned tbody follows it, hiding every row.  Switch
+     the list back to normal flow so the two-line cards define their height. */
+  .fl-clients { height: auto !important; }
+  .fl-client-scroll-shell { flex: none !important; height: auto !important; }
+  .fl-clients .fl-tbody {
+    position: relative !important; inset: auto !important;
+    height: auto !important; max-height: none !important;
+    overflow: visible !important;
+  }
+  /* The desktop integer-row fitter must never leak into the flowing phone
+     list; otherwise two-line cards would be squashed to one quantised row. */
+  .fl-clients .fl-tbody.is-fitted { scroll-snap-type: none; }
+  .fl-clients .fl-tbody.is-fitted > .fl-tr,
+  .fl-clients .fl-tbody.is-fitted > .fl-client-divider,
+  .fl-clients .fl-tbody.is-fitted > .fl-client-tip {
+    height: auto !important; min-height: 0 !important; scroll-snap-align: none;
+  }
+  .fl-clients .fl-tbody.is-fitted > .fl-client-tip { margin: 10px 8px 4px; }
+  .fl-clients .fl-table { flex: none !important; height: auto !important; }
+  .fl-clients .fl-th { display: none !important; }
+  .fl-client-row {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto auto !important;
+    grid-template-areas:
+      "dev dev access"
+      "rx  tx  total" !important;
+    align-items: center !important;
+    column-gap: 8px !important;
+    row-gap: 5px !important;
+    padding: 9px 8px !important;
+  }
+  .fl-client-row > .fl-dev-cell { grid-area: dev !important; }
+  .fl-client-row > .fl-mac-cell,
+  .fl-client-row > .fl-uptime-cell { display: none !important; }
+  .fl-client-row > .fl-access-cell { grid-area: access !important; justify-self: end !important; }
+  .fl-client-row > .fl-rate-cell.fl-rx-cell { grid-area: rx !important; justify-self: end !important; }
+  .fl-client-row > .fl-rate-cell.fl-tx-cell { grid-area: tx !important; justify-self: end !important; }
+  .fl-client-row > .fl-today { grid-area: total !important; justify-self: end !important; }
+  /* Drop the micro sparklines on phones; keep only the numeric rate + arrow. */
+  .fl-client-row .fl-rate-cell .fl-spark { display: none !important; }
+  /* Direction glyphs so the three mono figures read unambiguously. */
+  .fl-client-row > .fl-rate-cell.fl-rx-cell::before { content: "↓ "; color: var(--rate-rx, #06b6d4); }
+  .fl-client-row > .fl-rate-cell.fl-tx-cell::before { content: "↑ "; color: var(--rate-tx, #8b5cf6); }
+  .fl-client-row > .fl-rate-cell.is-idle.fl-rx-cell::before,
+  .fl-client-row > .fl-rate-cell.is-idle.fl-tx-cell::before { color: var(--offline-ink); }
+  .fl-client-row .fl-rate-cell span,
+  .fl-client-row .fl-today { font-size: 11px !important; }
+}
+
+/* ======================================================================
+   v3.9.143 — BOTTOM SHEET for detail panel + theme panel (<=768px)
+   The desktop right-side drawer becomes a full-width half-screen sheet that
+   rises from the bottom: rounded top corners, a drag handle, capped at 85vh,
+   with a sticky footer so actions are never clipped.
+   ====================================================================== */
+@media (max-width: 768px) {
+  .fl-drawer-wrap.is-open,
+  .fl-drawer {
+    align-items: flex-end !important;
+  }
+  .fl-drawer {
+    position: absolute !important;
+    top: auto !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+    width: 100% !important; max-width: 100% !important;
+    height: auto !important; max-height: 85vh !important;
+    border-left: 0 !important; border-right: 0 !important; border-bottom: 0 !important;
+    border-top: 1px solid var(--grid-line-strong) !important;
+    border-radius: 18px 18px 0 0 !important;
+    transform: translateY(100%) !important;
+    box-shadow: 0 -18px 48px rgba(0, 0, 0, .22) !important;
+  }
+  .fl-drawer-wrap.is-open .fl-drawer { transform: translateY(0) !important; }
+  /* Drag handle above the sheet head. */
+  .fl-drawer::before {
+    content: "" !important;
+    position: absolute !important; top: 8px !important; left: 50% !important;
+    transform: translateX(-50%) !important;
+    width: 40px !important; height: 4px !important; border-radius: 999px !important;
+    background: var(--grid-line-strong, rgba(148,163,184,.5)) !important;
+  }
+  .fl-drawer-head { padding-top: 20px !important; min-height: 54px !important; }
+  .fl-drawer-scroll { padding: 14px 16px !important; width: 100% !important; box-sizing: border-box !important; overflow-x: hidden !important; }
+  /* Keep the identity section inside the sheet: constrain the fixed-width
+     icon picker so it wraps instead of pushing the whole scroll area left. */
+  .fl-drawer-scroll .fl-id-sec { max-width: 100% !important; flex-wrap: wrap !important; }
+  .fl-drawer-scroll .fl-icon-picker { max-width: 100% !important; }
+  .fl-drawer-scroll .fl-icon-picker-grid { grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)) !important; }
+  /* v3.9.178 — English category labels are much wider than Chinese.  On a
+     390px bottom sheet the five underline tabs must stay on one visible row;
+     compress the rhythm here (the strip still scrolls as a last resort). */
+  .fl-drawer .custom-tabs { gap: 6px !important; }
+  .fl-drawer .custom-tab-item { font-size: 10.5px !important; padding: 6px 1px 8px !important; }
+  /* Action bar pinned to the bottom of the sheet. */
+  .fl-drawer-foot {
+    position: sticky !important; bottom: 0 !important; z-index: 2 !important;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+    background: var(--surface) !important;
+  }
+
+  /* Theme settings popover: same bottom-sheet treatment.  The panel uses an
+     inline top/right style, so override with !important + explicit anchors. */
+  .fl-theme-panel.fl-popover {
+    position: fixed !important;
+    top: auto !important; right: 0 !important; left: 0 !important; bottom: 0 !important;
+    width: 100% !important; max-width: 100% !important;
+    max-height: 85vh !important;
+    border-radius: 18px 18px 0 0 !important;
+    border: 0 !important; border-top: 1px solid var(--grid-line-strong) !important;
+    padding-top: 20px !important;
+    box-shadow: 0 -18px 48px rgba(0, 0, 0, .22) !important;
+  }
+  .fl-theme-panel.fl-popover::before {
+    content: "" !important;
+    position: absolute !important; top: 8px !important; left: 50% !important;
+    transform: translateX(-50%) !important;
+    width: 40px !important; height: 4px !important; border-radius: 999px !important;
+    background: var(--grid-line-strong, rgba(148,163,184,.5)) !important;
+  }
+  .fl-theme-panel .fl-panel-actions {
+    position: sticky !important; bottom: 0 !important; z-index: 2 !important;
+    background: var(--surface) !important;
+  }
+
+  /* Settings drawer (the top-bar gear/palette opens .fl-set-drawer) — same
+     bottom-sheet treatment so every detail panel rises from the bottom. */
+  /* Dynamic-viewport, three-band sheet: sticky head / scrolling body.
+     100dvh tracks mobile browser chrome as it expands/collapses; containing
+     overscroll stops the page underneath from being dragged along. */
+  .fl-set-wrap {
+    height: 100dvh !important; max-height: 100dvh !important;
+    overscroll-behavior: contain !important;
+  }
+  .fl-set-drawer {
+    position: absolute !important;
+    top: auto !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+    width: 100% !important; max-width: 100% !important;
+    height: 100dvh !important; max-height: 100dvh !important;
+    display: flex !important; flex-direction: column !important; overflow: hidden !important;
+    overscroll-behavior: contain !important;
+    border-left: 0 !important; border-right: 0 !important; border-bottom: 0 !important;
+    border-top: 1px solid var(--grid-line-strong) !important;
+    border-radius: 18px 18px 0 0 !important;
+    transform: translateY(100%) !important;
+    box-shadow: 0 -18px 48px rgba(0, 0, 0, .22) !important;
+  }
+  .fl-set-wrap.is-open .fl-set-drawer { transform: translateY(0) !important; }
+  .fl-set-drawer::before {
+    content: "" !important;
+    position: absolute !important; top: 8px !important; left: 50% !important;
+    transform: translateX(-50%) !important;
+    width: 40px !important; height: 4px !important; border-radius: 999px !important;
+    background: var(--grid-line-strong, rgba(148,163,184,.5)) !important;
+    z-index: 11 !important;
+  }
+  .fl-set-head {
+    padding-top: 20px !important;
+    flex: 0 0 auto !important; flex-shrink: 0 !important;
+    position: sticky !important; top: 0 !important; z-index: 10 !important;
+    border-bottom: 1px solid var(--grid-line) !important;
+    background: var(--surface) !important;
+  }
+  .fl-set-scroll {
+    flex: 1 1 auto !important; min-height: 0 !important;
+    overflow-y: auto !important; overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch !important;
+    overscroll-behavior: contain !important;
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+    box-sizing: border-box !important;
+  }
+}
+
+/* Reduced-motion users get an instant drawer instead of a slide. */
+@media (prefers-reduced-motion: reduce) {
+  .fl-sidebar,
+  body.flux-luci .fl-sidebar { transition: none !important; }
+  .fl-nav-backdrop { transition: none !important; }
+}
+

@@ -1,0 +1,10 @@
+{
+  "admin/dashboard": {
+    "title": "仪表盘",
+    "order": 1,
+    "action": {
+      "type": "view",
+      "path": "flux/dashboard"
+    }
+  }
+}

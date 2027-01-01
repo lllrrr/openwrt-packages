@@ -1,0 +1,336 @@
+#!/usr/bin/lua
+-- Lusion NAT type probe (STUN over UDP via LuCI's nixio runtime).
+-- Prints one token:
+--   fullcone | restricted | cone | symmetric | unknown
+--
+-- Domestic low-latency STUN servers are probed with short timeouts and the
+-- same local UDP socket is reused for mapping tests. The socket prefers the
+-- fixed local port range 45770-45779 so an mwan3 rule can pin probe traffic to
+-- one WAN on multi-WAN setups and keep NAT type results stable. Runs
+-- asynchronously from the dashboard.
+
+-- Arguments:
+--   check <wan-id> <wan-uptime>  reuse the cached result while the WAN session
+--                                is unchanged (default mode)
+--   force <wan-id> <wan-uptime>  run a fresh probe and replace the cache
+--
+-- The cache lives in /tmp (cleared on reboot) and records the WAN session
+-- start derived from os.time() - interface uptime, so a PPPoE redial or WAN
+-- reconnect invalidates it automatically even when the IP stays the same.
+local CACHE_FILE = "/tmp/lusion-nat-cache"
+local CACHE_TMP = "/tmp/lusion-nat-cache.tmp"
+local mode = (arg and arg[1]) or "check"
+local wan_id = (arg and arg[2]) or ""
+local wan_uptime = tonumber((arg and arg[3]) or "")
+local probe_started_epoch = os.time()
+
+local function read_cache()
+	local f = io.open(CACHE_FILE, "r")
+	if not f then return nil end
+	local line = f:read("*l")
+	f:close()
+	if not line then return nil end
+	local id, up, started, typ = line:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]+)$")
+	if not id or not typ then return nil end
+	return { id = id, up = tonumber(up), started = tonumber(started), type = typ }
+end
+
+local function write_cache(typ)
+	if wan_id == "" then return end
+	local started = ""
+	if wan_uptime then
+		started = tostring(probe_started_epoch - wan_uptime)
+	end
+	local f = io.open(CACHE_TMP, "w")
+	if not f then return end
+	f:write(wan_id, "\t", wan_uptime and tostring(wan_uptime) or "", "\t", started, "\t", typ, "\n")
+	f:close()
+	os.rename(CACHE_TMP, CACHE_FILE)
+end
+
+local function finish(typ)
+	write_cache(typ)
+	print(typ)
+	os.exit(0)
+end
+
+local function cache_is_valid(c)
+	if not c or c.id ~= wan_id then return false end
+	if not wan_uptime or wan_uptime < 0 then return true end
+	if c.up and wan_uptime + 2 < c.up then return false end
+	if c.started then
+		-- If the interface was redialed its uptime resets, so the inferred
+		-- session start jumps forward even when wall-clock time moved on.
+		local current_started = os.time() - wan_uptime
+		if current_started > c.started + 8 then return false end
+	end
+	return true
+end
+
+-- No default IPv4 route means STUN probes cannot leave the box; avoid slow DNS.
+local rf = io.open("/proc/net/route", "r")
+if rf then
+	local has_gw = false
+	for line in rf:lines() do
+		local dest, gw = line:match("^%S+%s+(%S+)%s+(%S+)")
+		if dest == "00000000" and gw and gw ~= "00000000" then
+			has_gw = true
+			break
+		end
+	end
+	rf:close()
+	if not has_gw then
+		print("unknown")
+		os.exit(0)
+	end
+end
+
+if mode ~= "force" and wan_id ~= "" then
+	local cached = read_cache()
+	if cache_is_valid(cached) then
+		print(cached.type)
+		os.exit(0)
+	end
+end
+
+local ok, nixio = pcall(require, "nixio")
+if not ok or not nixio or not nixio.socket then
+	finish("unknown")
+end
+
+local function bxor(a, b)
+	local r, p = 0, 1
+	while a > 0 or b > 0 do
+		local x, y = a % 2, b % 2
+		if x ~= y then r = r + p end
+		a = math.floor(a / 2)
+		b = math.floor(b / 2)
+		p = p * 2
+	end
+	return r
+end
+
+local function u16(s, i)
+	local a, b = string.byte(s, i), string.byte(s, i + 1)
+	if not a or not b then return nil end
+	return a * 256 + b
+end
+
+local ur = io.open("/dev/urandom", "rb")
+local fallback = 1
+local function rand_tid()
+	local d = ur and ur:read(12)
+	if not d or #d ~= 12 then
+		local out = {}
+		for i = 1, 12 do
+			fallback = (fallback * 1103515245 + 12345) % 2147483648
+			out[i] = string.char(math.floor(fallback / 65536) % 256)
+		end
+		d = table.concat(out)
+	end
+	return d
+end
+
+local function parse_mapped(d, tid)
+	if #d < 20 then return nil end
+	if string.byte(d, 1) ~= 1 or string.byte(d, 2) ~= 1 then return nil end
+	if string.byte(d, 5) ~= 0x21 or string.byte(d, 6) ~= 0x12
+		or string.byte(d, 7) ~= 0xa4 or string.byte(d, 8) ~= 0x42 then return nil end
+	if string.sub(d, 9, 20) ~= tid then return nil end
+
+	local i = 21
+	while i + 3 <= #d do
+		local at, al = u16(d, i), u16(d, i + 2)
+		if not at or not al then break end
+		local v = i + 4
+		if at == 0x0020 and al >= 8 and v + 7 <= #d then
+			return {
+				ip = string.format("%d.%d.%d.%d",
+					bxor(string.byte(d, v + 4), 0x21),
+					bxor(string.byte(d, v + 5), 0x12),
+					bxor(string.byte(d, v + 6), 0xa4),
+					bxor(string.byte(d, v + 7), 0x42)),
+				port = bxor(u16(d, v + 2), 0x2112)
+			}
+		elseif at == 0x0001 and al >= 8 and v + 7 <= #d then
+			return {
+				ip = string.format("%d.%d.%d.%d",
+					string.byte(d, v + 4), string.byte(d, v + 5),
+					string.byte(d, v + 6), string.byte(d, v + 7)),
+				port = u16(d, v + 2)
+			}
+		end
+		i = i + 4 + al + ((4 - (al % 4)) % 4)
+	end
+	return nil
+end
+
+local PROBE_PORT_FIRST = 45770
+local PROBE_PORT_LAST = 45779
+
+local function bind_socket(port)
+	local ok_s, sock = pcall(nixio.socket, "inet", "dgram")
+	if not ok_s or not sock then return nil end
+	if sock:bind("0.0.0.0", port) then return sock end
+	sock:close()
+	return nil
+end
+
+local sock
+for port = PROBE_PORT_FIRST, PROBE_PORT_LAST do
+	sock = bind_socket(port)
+	if sock then break end
+end
+if not sock then
+	-- Fallback when all fixed ports are busy; mwan3 source-port pinning may not
+	-- apply, but the probe still works.
+	sock = bind_socket(0)
+end
+if not sock then
+	finish("unknown")
+end
+sock:setopt("socket", "rcvtimeo", 1)
+
+local ip_cache = {}
+local function resolve(host)
+	if ip_cache[host] ~= nil then return ip_cache[host] or nil end
+	local ok_r, ai = pcall(nixio.getaddrinfo, host, "inet")
+	local ip = (ok_r and ai and #ai > 0 and ai[1] and ai[1].address) and ai[1].address or false
+	ip_cache[host] = ip
+	if ip then return ip end
+	return nil
+end
+
+local function probe(host, port, change, retries)
+	local ip = resolve(host)
+	if not ip then return nil end
+	for attempt = 1, (retries or 1) do
+		local tid = rand_tid()
+		local pkt
+		if change then
+			pkt = string.char(0, 1, 0, 8, 0x21, 0x12, 0xa4, 0x42) .. tid ..
+				string.char(0, 3, 0, 4, 0, 0, 0, change)
+		else
+			pkt = string.char(0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42) .. tid
+		end
+		local sent = sock:sendto(pkt, ip, port)
+		if sent and sent > 0 then
+			for _ = 1, 2 do
+				local data, a, p = sock:recvfrom(2048)
+				if type(data) ~= "string" then break end
+				local mapped = parse_mapped(data, tid)
+				if mapped then
+					local ip_changed = (a ~= ip)
+					local port_changed = (p ~= port)
+					local changed
+					if change == 6 then
+						changed = ip_changed and port_changed
+					elseif change == 2 then
+						changed = (not ip_changed) and port_changed
+					else
+						changed = ip_changed or port_changed
+					end
+					return {
+						ip = mapped.ip, port = mapped.port,
+						from_ip = a, from_port = p,
+						target_ip = ip, target_port = port,
+						changed = changed,
+						host = host
+					}
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local mapping_servers = {
+	{ "stun.chat.bilibili.com", 3478 },
+	{ "stun.douyucdn.cn", 18000 },
+	{ "stun.hitv.com", 3478 },
+	{ "stun.miwifi.com", 3478 }
+}
+
+local seen, targets = {}, {}
+local dead = {}
+
+for _, srv in ipairs(mapping_servers) do
+	local r = probe(srv[1], srv[2], nil, 1)
+	if not r then
+		dead[srv[1]] = true
+	else
+		local dup = false
+		for _, t in ipairs(targets) do
+			if t.ip == r.target_ip and t.port == r.target_port then dup = true; break end
+		end
+		if not dup then
+			targets[#targets + 1] = { ip = r.target_ip, port = r.target_port }
+			seen[#seen + 1] = r
+		end
+	end
+	if #seen >= 2 and (seen[1].port == seen[2].port or #seen >= 3) then break end
+end
+
+if #seen < 2 then
+	sock:close()
+	finish("unknown")
+end
+
+local port_count, max_same = {}, 0
+for _, r in ipairs(seen) do
+	local k = tostring(r.port)
+	port_count[k] = (port_count[k] or 0) + 1
+	if port_count[k] > max_same then max_same = port_count[k] end
+end
+
+if max_same < 2 then
+	sock:close()
+	finish("symmetric")
+end
+
+local function change_test(list, change, retries)
+	for _, srv in ipairs(list) do
+		if not dead[srv[1]] then
+			local r = probe(srv[1], srv[2], change, retries)
+			if r then
+				if r.changed then return true end
+			else
+				dead[srv[1]] = true
+			end
+		end
+	end
+	return false
+end
+
+-- RFC3489 change-IP+port servers. miwifi is primary; sipgate and voipbuster
+-- are fallbacks for networks where miwifi does not return a changed reply.
+local change6 = {
+	{ "stun.miwifi.com", 3478 },
+	{ "stun.sipgate.net", 3478 },
+	{ "stun.voipbuster.com", 3478 }
+}
+local change2 = {
+	{ "stun.douyucdn.cn", 18000 },
+	{ "stun.miwifi.com", 3478 },
+	{ "stun.hitv.com", 3478 }
+}
+
+local fullcone = change_test(change6, 6, 1)
+local restricted = false
+if not fullcone then
+	restricted = change_test(change2, 2, 1)
+	if restricted then
+		fullcone = change_test(change6, 6, 1)
+	end
+end
+
+sock:close()
+if ur then ur:close() end
+
+if fullcone then
+	finish("fullcone")
+elseif restricted then
+	finish("restricted")
+else
+	finish("cone")
+end

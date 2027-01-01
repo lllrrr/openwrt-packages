@@ -1,0 +1,255 @@
+#!/usr/bin/ucode
+'use strict';
+
+/*
+ * Lusion login wallpaper upload endpoint (uhttpd CGI).
+ *
+ * The login page is unauthenticated, so every write first verifies an admin
+ * username/password through ubus session.login. The password is only used for
+ * this request and is never stored or logged. Images are written to the
+ * upgrade-safe background directory and restored from the defaults list.
+ */
+
+import { stdin, stdout, writefile, unlink, mkdir, stat, rename, access } from 'fs';
+import { connect as ubus_connect } from 'ubus';
+import { cursor } from 'uci';
+
+const BG_DIR = '/www/luci-static/lusion/background';
+const MEDIA_URL = '/luci-static/lusion/background';
+const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_BODY = 15 * 1024 * 1024;
+const EXISTING = [
+	'bg.jpg', 'bg.jpeg', 'bg.png', 'bg.webp',
+	'bg-1.jpg', 'bg-2.jpg', 'bg-3.jpg', 'bg-4.jpg', 'bg-5.jpg', 'bg-6.jpg',
+	'bg-1.png', 'bg-2.png', 'bg-3.png'
+];
+
+function out(obj) {
+	stdout.write(
+		'Content-Type: application/json; charset=utf-8\r\n' +
+		'Cache-Control: no-store\r\n' +
+		'X-Content-Type-Options: nosniff\r\n\r\n' +
+		sprintf('%J', obj) + '\n'
+	);
+}
+
+function fail(msg) {
+	out({ ok: false, error: msg });
+	exit(0);
+}
+
+function read_body(max) {
+	let cl = getenv('CONTENT_LENGTH');
+	let len = cl ? +cl : 0;
+	if (!(len > 0))
+		return '';
+	if (len > max)
+		return null;
+
+	let chunks = [], left = len;
+	while (left > 0) {
+		let want = left > 65536 ? 65536 : left;
+		let chunk = stdin.read(want);
+		if (chunk == null || !length(chunk))
+			break;
+		push(chunks, chunk);
+		left -= length(chunk);
+	}
+	return join('', chunks);
+}
+
+function verify_admin(username, password) {
+	if (type(username) != 'string' || !length(username) || length(username) > 64)
+		return false;
+	if (type(password) != 'string' || !length(password) || length(password) > 256)
+		return false;
+
+	let conn = null;
+	try {
+		conn = ubus_connect();
+		if (!conn)
+			return false;
+		let r = conn.call('session', 'login', { username: username, password: password });
+		let sid = (type(r) == 'object' && type(r.ubus_rpc_session) == 'string') ? r.ubus_rpc_session : null;
+		if (sid) {
+			try { conn.call('session', 'destroy', { ubus_rpc_session: sid }); } catch (e) {}
+			return true;
+		}
+	} catch (e) {}
+	return false;
+}
+
+function get_cookie(name) {
+	let raw = getenv('HTTP_COOKIE') ?? '';
+	for (let part in split(raw, ';')) {
+		part = trim(part);
+		let eq = index(part, '=');
+		if (eq > 0 && trim(substr(part, 0, eq)) == name)
+			return trim(substr(part, eq + 1));
+	}
+	return '';
+}
+
+function verify_session(sid, token) {
+	if (!sid) {
+		sid = get_cookie('sysauth_https');
+		if (!sid)
+			sid = get_cookie('sysauth_http');
+	}
+	if (!sid || !match(sid, /^[0-9a-fA-F]{32}$/))
+		return false;
+
+	let conn = null;
+	try {
+		conn = ubus_connect();
+		if (!conn)
+			return false;
+		let sdat = conn.call('session', 'get', { ubus_rpc_session: sid });
+		let stoken = sdat?.values?.token;
+		if (type(stoken) == 'string' && length(stoken)) {
+			if (type(token) == 'string' && length(token) && token != stoken)
+				return false;
+			return true;
+		}
+	} catch (e) {}
+	return false;
+}
+
+function detect_image(data) {
+	if (type(data) != 'string' || length(data) < 12)
+		return null;
+	if (substr(data, 0, 3) == "\xff\xd8\xff")
+		return 'jpg';
+	if (substr(data, 0, 8) == "\x89PNG\r\n\x1a\n")
+		return 'png';
+	if (substr(data, 0, 4) == 'RIFF' && substr(data, 8, 4) == 'WEBP')
+		return 'webp';
+	return null;
+}
+
+function remove_existing(keep) {
+	for (let name in EXISTING) {
+		if (keep && name == keep)
+			continue;
+		let p = BG_DIR + '/' + name;
+		if (access(p)) {
+			try { unlink(p); } catch (e) {}
+		}
+	}
+}
+
+function write_background(data, ext) {
+	if (!access(BG_DIR)) {
+		try { mkdir(BG_DIR, 493); } catch (e) {}
+	}
+	if (!access(BG_DIR))
+		return null;
+
+	let tmp = BG_DIR + '/.bg-upload-' + time() + '-' + length(data) + '.tmp';
+	try { writefile(tmp, data); } catch (e) {}
+	let tst = stat(tmp);
+	if (!tst || tst.size != length(data)) {
+		try { unlink(tmp); } catch (e) {}
+		return null;
+	}
+
+	let name = 'bg.' + ext;
+	let target = BG_DIR + '/' + name;
+	try { rename(tmp, target); } catch (e) {}
+	let st = stat(target);
+	if (!st || st.size != length(data)) {
+		try { unlink(tmp); } catch (e) {}
+		return null;
+	}
+	remove_existing(name);
+	return {
+		url: MEDIA_URL + '/' + name,
+		title: name,
+		version: (st.mtime ?? 0) + '-' + (st.size ?? length(data))
+	};
+}
+
+function clear_wallpaper_url() {
+	try {
+		let cfg = cursor();
+		if (cfg && cfg.get('lusion', 'main', 'wallpaper_url')) {
+			cfg.set('lusion', 'main', 'wallpaper_url', '');
+			cfg.commit('lusion');
+		}
+	} catch (e) {}
+}
+
+if (getenv('REQUEST_METHOD') != 'POST')
+	fail('仅支持 POST');
+
+let raw = read_body(MAX_BODY);
+if (raw == null)
+	fail('图片过大，最大支持 10 MB');
+if (!length(raw))
+	fail('请求内容为空');
+
+let req = null;
+try { req = json(raw); } catch (e) { req = null; }
+if (type(req) != 'object')
+	fail('无效的请求');
+
+let action = type(req.action) == 'string' ? trim(req.action) : '';
+let use_session = req.session == true;
+let username = type(req.username) == 'string' ? trim(req.username) : '';
+if (!length(username))
+	username = 'root';
+let password = type(req.password) == 'string' ? req.password : '';
+
+if (use_session) {
+	let sid = type(req.session_id) == 'string' ? trim(req.session_id) : '';
+	let stoken = type(req.session_token) == 'string' ? req.session_token : '';
+	if (!verify_session(sid, stoken))
+		fail('登录状态已失效，请重新登录');
+}
+else if (!length(password)) {
+	fail('请输入管理员密码');
+}
+
+if (action == 'upload') {
+	if (!use_session && !verify_admin(username, password))
+		fail('管理员密码不正确');
+
+	if (type(req.data) != 'string' || !length(req.data))
+		fail('请先选择图片');
+
+	let data = null;
+	try { data = b64dec(req.data); } catch (e) { data = null; }
+	if (type(data) != 'string' || !length(data))
+		fail('图片数据无效');
+	if (length(data) > MAX_BYTES)
+		fail('图片过大，最大支持 10 MB');
+
+	let ext = detect_image(data);
+	if (!ext)
+		fail('仅支持 JPG / PNG / WebP 图片');
+
+	let saved = write_background(data, ext);
+	if (!saved)
+		fail('写入背景失败，请检查路由器存储空间');
+
+	out({
+		ok: true,
+		action: 'upload',
+		url: saved.url,
+		version: saved.version,
+		title: saved.title
+	});
+	exit(0);
+}
+
+if (action == 'restore') {
+	if (!use_session && !verify_admin(username, password))
+		fail('管理员密码不正确');
+
+	remove_existing(null);
+	clear_wallpaper_url();
+	out({ ok: true, action: 'restore' });
+	exit(0);
+}
+
+fail('不支持的操作');

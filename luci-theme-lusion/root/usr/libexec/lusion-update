@@ -1,0 +1,424 @@
+#!/bin/sh
+# Lusion — theme update helper (check GitHub latest release / download / install)
+# Licensed under the Apache License 2.0.
+
+REPO="cheneylaw/luci-theme-lusion"
+API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+REL_JSON="/tmp/lusion-update-release.json"
+STATUS_FILE="/tmp/lusion-update-status.json"
+PID_FILE="/tmp/lusion-update.pid"
+LOG_FILE="/tmp/lusion-update.log"
+VERSION_FILE="/usr/share/lusion/version"
+JSON_HELPER="/usr/libexec/lusion-update-json"
+CACHE_AGE=60
+GITHUB_TOKEN=''
+if command -v uci >/dev/null 2>&1; then
+	GITHUB_TOKEN=$(uci -q get github.main.token 2>/dev/null | tr -d ' \r\n ' | head -n1)
+fi
+
+current_version() {
+	tr -d ' \r\n' < "$VERSION_FILE" 2>/dev/null
+}
+
+write_status() {
+	# $1 state, $2 stage, $3 progress, $4 bytes, $5 total, $6 error
+	_ts=$(date +%s 2>/dev/null || echo 0)
+	_tmp="${STATUS_FILE}.tmp.$$"
+	printf '{"state":"%s","stage":"%s","progress":%s,"version":"%s","bytes":%s,"total":%s,"error":"%s","updated_at":%s}\n' \
+		"$1" "$2" "${3:-0}" "${TARGET:-}" "${4:-0}" "${5:-0}" "${6:-}" "${_ts:-0}" > "$_tmp" 2>/dev/null
+	mv "$_tmp" "$STATUS_FILE" 2>/dev/null
+}
+
+read_field() {
+	# $1 field name, $2 file
+	sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p' "$2" 2>/dev/null | head -n 1
+}
+
+read_num() {
+	sed -n 's/.*"'"$1"'":\([0-9][0-9]*\).*/\1/p' "$2" 2>/dev/null | head -n 1
+}
+
+fetch_api_json() {
+	# $1 output file, $2 api.github.com URL
+	_out="$1"
+	_url="$2"
+	if command -v curl >/dev/null 2>&1; then
+		set -- -fsSL --connect-timeout 8 --max-time 15 \
+			-H 'Accept: application/vnd.github+json' \
+			-H 'User-Agent: lusion-update' \
+			-o "$_out"
+		[ -n "$GITHUB_TOKEN" ] && set -- "$@" -H "Authorization: Bearer $GITHUB_TOKEN"
+		curl "$@" "$_url" >/dev/null 2>&1
+	elif command -v wget >/dev/null 2>&1; then
+		if [ -n "$GITHUB_TOKEN" ]; then
+			wget -q -T 15 --header='Accept: application/vnd.github+json' \
+				--header='User-Agent: lusion-update' \
+				--header="Authorization: Bearer $GITHUB_TOKEN" \
+				-O "$_out" "$_url" >/dev/null 2>&1
+		else
+			wget -q -T 15 --header='Accept: application/vnd.github+json' \
+				--header='User-Agent: lusion-update' \
+				-O "$_out" "$_url" >/dev/null 2>&1
+		fi
+	else
+		uclient-fetch -q -T 15 -O "$_out" "$_url" >/dev/null 2>&1
+	fi
+}
+
+fetch_release() {
+	_force="$1"
+	_now=$(date +%s 2>/dev/null || echo 0)
+	if [ "$_force" != "force" ] && [ -s "$REL_JSON" ]; then
+		_mtime=$(stat -c %Y "$REL_JSON" 2>/dev/null || echo 0)
+		if [ "$_now" -gt 0 ] && [ "$_mtime" -gt 0 ] && [ $((_now - _mtime)) -lt "$CACHE_AGE" ]; then
+			return 0
+		fi
+	fi
+	_new="${REL_JSON}.new.$$"
+	rm -f "$_new"
+	fetch_api_json "$_new" "$API_URL"
+	if [ -s "$_new" ] && grep -q '"tag_name"' "$_new" 2>/dev/null; then
+		mv "$_new" "$REL_JSON"
+		return 0
+	fi
+	rm -f "$_new"
+	return 1
+}
+
+do_check() {
+	_force="$1"
+	_cur=$(current_version)
+	if ! fetch_release "$_force"; then
+		printf '{"ok":false,"error":"network","current":"%s","latest":"","has_update":false,"notes":"","published_at":"","name":"","html_url":""}\n' "$_cur"
+		return 0
+	fi
+	if [ -x "$JSON_HELPER" ]; then
+		"$JSON_HELPER" check || printf '{"ok":false,"error":"parse","current":"%s","latest":"","has_update":false,"notes":"","published_at":"","name":"","html_url":""}\n' "$_cur"
+	else
+		printf '{"ok":false,"error":"helper","current":"%s","latest":"","has_update":false,"notes":"","published_at":"","name":"","html_url":""}\n' "$_cur"
+	fi
+}
+
+status_out() {
+	_cur=$(current_version)
+	if [ -s "$STATUS_FILE" ]; then
+		_state=$(read_field state "$STATUS_FILE")
+		_target=$(read_field version "$STATUS_FILE")
+		if [ "$_state" = "running" ] || [ "$_state" = "queued" ]; then
+			_pid=$(cat "$PID_FILE" 2>/dev/null | tr -d ' \r\n')
+			if [ -z "$_pid" ] || ! kill -0 "$_pid" 2>/dev/null; then
+				# Worker exited without updating the status file (e.g. killed during install):
+				# if the target version is already installed, treat it as completed.
+				if [ -n "$_target" ] && [ "$_cur" = "$_target" ]; then
+					TARGET="$_target"
+					_bytes=$(read_num bytes "$STATUS_FILE"); _total=$(read_num total "$STATUS_FILE")
+					write_status done done 100 "${_bytes:-0}" "${_total:-0}" ""
+				else
+					TARGET="$_target"
+					_bytes=$(read_num bytes "$STATUS_FILE"); _total=$(read_num total "$STATUS_FILE")
+					write_status error error 0 "${_bytes:-0}" "${_total:-0}" worker
+				fi
+			fi
+		fi
+		# A completed update belongs to the version it installed. If the installed
+		# version has since been changed (for example by a manual package upgrade),
+		# the old completion record is stale and must not be shown as a pending update.
+		if [ "$_state" = "done" ] && [ -n "$_cur" ] && [ -n "$_target" ] && [ "$_target" != "$_cur" ]; then
+			rm -f "$STATUS_FILE" "$PID_FILE" "${PID_FILE}.dl" 2>/dev/null
+			printf '{"state":"idle","stage":"","progress":0,"version":"","bytes":0,"total":0,"error":""}\n'
+			return 0
+		fi
+		cat "$STATUS_FILE"
+	else
+		printf '{"state":"idle","stage":"","progress":0,"version":"","bytes":0,"total":0,"error":""}\n'
+	fi
+}
+
+do_start() {
+	_target="$1"
+	case "$_target" in
+		''|*[!0-9.r-]*|.*|*..*|*.)
+			printf '{"state":"error","stage":"error","progress":0,"version":"","bytes":0,"total":0,"error":"version"}\n'
+			return 1
+			;;
+	esac
+	if ! echo "$_target" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?$'; then
+		printf '{"state":"error","stage":"error","progress":0,"version":"","bytes":0,"total":0,"error":"version"}\n'
+		return 1
+	fi
+	if [ -s "$STATUS_FILE" ]; then
+		_state=$(read_field state "$STATUS_FILE")
+		_pid=$(cat "$PID_FILE" 2>/dev/null | tr -d ' \r\n')
+		if [ "$_state" = "running" ] || [ "$_state" = "queued" ]; then
+			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+				cat "$STATUS_FILE"
+				return 0
+			fi
+		fi
+	fi
+
+	SELF="/usr/libexec/lusion-update"
+	OLD_TARGET="$TARGET"
+	TARGET="$_target"
+	write_status queued queued 0 0 0 ""
+	rm -f "$PID_FILE" "${PID_FILE}.dl" 2>/dev/null
+	# Detach into a new session so request cleanup cannot kill the update
+	# worker before it reports completion.
+	if command -v setsid >/dev/null 2>&1; then
+		setsid "$SELF" worker "$_target" >/dev/null 2>&1 </dev/null &
+	else
+		"$SELF" worker "$_target" >/dev/null 2>&1 </dev/null &
+	fi
+	# Give the worker a moment to publish its pid/status.
+	_i=0
+	while [ "$_i" -lt 12 ]; do
+		[ -s "$PID_FILE" ] && break
+		sleep 0.1 2>/dev/null || sleep 1
+		_i=$((_i + 1))
+	done
+	sleep 0.1 2>/dev/null || true
+	if [ -s "$STATUS_FILE" ]; then cat "$STATUS_FILE"; else
+		printf '{"state":"queued","stage":"queued","progress":0,"version":"%s","bytes":0,"total":0,"error":""}\n' "$_target"
+	fi
+}
+
+download_file() {
+	# $1 url, $2 output, $3 log
+	# GitHub's API asset endpoint redirects to release-assets.githubusercontent.com,
+	# which stays reachable on networks where github.com itself is blocked/slow.
+	_url="$1"
+	_out="$2"
+	_log="$3"
+	_auth=''
+	case "$_url" in
+		https://api.github.com/*) [ -n "$GITHUB_TOKEN" ] && _auth="Authorization: Bearer $GITHUB_TOKEN" ;;
+	esac
+	if command -v curl >/dev/null 2>&1; then
+		set -- -fL --connect-timeout 15 --max-time 300 --retry 2 --retry-delay 2 \
+			-H 'Accept: application/octet-stream' \
+			-H 'User-Agent: lusion-update' \
+			-sS -o "$_out"
+		[ -n "$_auth" ] && set -- "$@" -H "$_auth"
+		curl "$@" "$_url" >>"$_log" 2>&1
+	elif command -v wget >/dev/null 2>&1; then
+		if [ -n "$_auth" ]; then
+			wget -q -T 300 --header='Accept: application/octet-stream' \
+				--header='User-Agent: lusion-update' \
+				--header="$_auth" -O "$_out" "$_url" >>"$_log" 2>&1
+		else
+			wget -q -T 300 --header='Accept: application/octet-stream' \
+				--header='User-Agent: lusion-update' -O "$_out" "$_url" >>"$_log" 2>&1
+		fi
+	else
+		uclient-fetch -q -T 300 -O "$_out" "$_url" >>"$_log" 2>&1
+	fi
+}
+
+do_worker() {
+	TARGET="$1"
+	trap '' HUP
+	echo $$ > "$PID_FILE"
+	: > "$LOG_FILE"
+	write_status running queued 0 0 0 ""
+
+	case "$TARGET" in
+		*-r[0-9]*) PKG_VER="${TARGET%-r*}"; PKG_REL="${TARGET##*-r}" ;;
+		*) PKG_VER="$TARGET"; PKG_REL="1" ;;
+	esac
+	if command -v apk >/dev/null 2>&1; then
+		PKG_TYPE="apk"
+		ASSET="luci-theme-lusion-${PKG_VER}-r${PKG_REL}.apk"
+		PKG_FILE="/tmp/lusion-update-${TARGET}.apk"
+	elif command -v opkg >/dev/null 2>&1; then
+		PKG_TYPE="opkg"
+		ASSET="luci-theme-lusion_${PKG_VER}-${PKG_REL}_all.ipk"
+		PKG_FILE="/tmp/lusion-update-${TARGET}.ipk"
+	else
+		write_status error error 0 0 0 "pkgmgr"
+		return 1
+	fi
+	PART="${PKG_FILE}.part"
+	SUMS="/tmp/lusion-update-sums"
+	BASE="https://github.com/${REPO}/releases/download/v${TARGET}"
+	REL_TAG="/tmp/lusion-update-release-${TARGET}.json"
+	ASSET_URL="$BASE/$ASSET"
+	SUMS_URL="$BASE/SHA256SUMS"
+	# Resolve API asset URLs (preferred) from the tagged release metadata.
+	rm -f "$REL_TAG" 2>/dev/null
+	fetch_api_json "$REL_TAG" "https://api.github.com/repos/${REPO}/releases/tags/v${TARGET}"
+	if [ -s "$REL_TAG" ] && [ -x "$JSON_HELPER" ]; then
+		_aid=$("$JSON_HELPER" asset "$ASSET" "$REL_TAG" 2>/dev/null)
+		_sid=$("$JSON_HELPER" asset "SHA256SUMS" "$REL_TAG" 2>/dev/null)
+		if [ -n "$_aid" ]; then
+			ASSET_URL="https://api.github.com/repos/${REPO}/releases/assets/${_aid}"
+		fi
+		if [ -n "$_sid" ]; then
+			SUMS_URL="https://api.github.com/repos/${REPO}/releases/assets/${_sid}"
+		fi
+	fi
+	rm -f "$REL_TAG" 2>/dev/null
+
+	fail() {
+		# $1 error code
+		rm -f "$PART" "$PKG_FILE" "$SUMS" 2>/dev/null
+		write_status error error "${2:-0}" "${3:-0}" "${4:-0}" "$1"
+		exit 1
+	}
+
+	rm -f "$PART" "$PKG_FILE" "$SUMS" 2>/dev/null
+	write_status running download 2 0 0 ""
+
+	# Resolve expected size for a determinate progress bar (best effort).
+	TOTAL=""
+	if command -v curl >/dev/null 2>&1; then
+		TOTAL=$(
+			set -- -fsSIL --connect-timeout 10 --max-time 25 \
+				-H 'Accept: application/octet-stream' -H 'User-Agent: lusion-update'
+			case "$ASSET_URL" in
+				https://api.github.com/*) [ -n "$GITHUB_TOKEN" ] && set -- "$@" -H "Authorization: Bearer $GITHUB_TOKEN" ;;
+			esac
+			curl "$@" "$ASSET_URL" 2>/dev/null | \
+				awk 'tolower($1) == "content-length:" { gsub(/\r/, "", $2); n = $2 } END { if (n ~ /^[0-9]+$/) print n }'
+		)
+	fi
+	[ -z "$TOTAL" ] && TOTAL=0
+
+	dl_attempt() {
+		download_file "$1" "$PART" "$LOG_FILE" &
+		DL_PID=$!
+		echo "$DL_PID" > "${PID_FILE}.dl"
+		_last=0
+		while kill -0 "$DL_PID" 2>/dev/null; do
+			_b=$(wc -c < "$PART" 2>/dev/null | tr -d ' \r\n')
+			[ -z "$_b" ] && _b=0
+			if [ "$TOTAL" -gt 0 ] 2>/dev/null; then
+				_p=$((5 + _b * 68 / TOTAL))
+				[ "$_p" -gt 73 ] && _p=73
+			else
+				_last=$(((_last + 2) % 54 + 6))
+				_p=$_last
+			fi
+			write_status running download "$_p" "$_b" "$TOTAL" ""
+			sleep 0.5 2>/dev/null || sleep 1
+		done
+		wait "$DL_PID"
+		_rc=$?
+		rm -f "${PID_FILE}.dl" 2>/dev/null
+		return $_rc
+	}
+	dl_attempt "$ASSET_URL"
+	_dlrc=$?
+	if [ "$_dlrc" -ne 0 ] || [ ! -s "$PART" ]; then
+		rm -f "$PART" 2>/dev/null
+		if [ "$ASSET_URL" != "$BASE/$ASSET" ]; then
+			echo "api asset download failed, trying direct url" >> "$LOG_FILE"
+			write_status running download 4 0 "${TOTAL:-0}" ""
+			dl_attempt "$BASE/$ASSET"
+			_dlrc=$?
+		fi
+	fi
+	_b=$(wc -c < "$PART" 2>/dev/null | tr -d ' \r\n'); [ -z "$_b" ] && _b=0
+	[ "$TOTAL" -gt 0 ] 2>/dev/null || TOTAL="$_b"
+	if [ "$_dlrc" -ne 0 ] || [ ! -s "$PART" ]; then
+		fail download 75 "$_b" "$TOTAL"
+	fi
+	write_status running download 74 "$_b" "$TOTAL" ""
+
+	# Verify SHA256 against the release's SHA256SUMS asset.
+	write_status running verify 78 "$_b" "$TOTAL" ""
+	download_file "$SUMS_URL" "$SUMS" "$LOG_FILE"
+	if [ $? -ne 0 ] || [ ! -s "$SUMS" ]; then
+		rm -f "$SUMS" 2>/dev/null
+		if [ "$SUMS_URL" != "$BASE/SHA256SUMS" ]; then
+			download_file "$BASE/SHA256SUMS" "$SUMS" "$LOG_FILE" || fail checksum 78 "$_b" "$TOTAL"
+		else
+			fail checksum 78 "$_b" "$TOTAL"
+		fi
+	fi
+	_expect=$(awk -v f="$ASSET" '$2 == f || $2 == ("*" f) { print $1; exit }' "$SUMS" 2>/dev/null | tr 'A-F' 'a-f')
+	_got=$(sha256sum "$PART" 2>/dev/null | awk '{ print $1 }' | tr 'A-F' 'a-f')
+	if [ -z "$_expect" ] || [ "$_expect" != "$_got" ]; then
+		echo "checksum mismatch: expected=$_expect got=$_got" >> "$LOG_FILE"
+		fail checksum 78 "$_b" "$TOTAL"
+	fi
+
+	# Install local package (no network index refresh: offline routers like 7615
+	# must not block inside apk while resolving indexes).
+	write_status running install 86 "$_b" "$TOTAL" ""
+	mv -f "$PART" "$PKG_FILE"
+	if [ "$PKG_TYPE" = "apk" ]; then
+		APK_NET=""
+		if apk add --help 2>&1 | grep -q -- '--no-network'; then APK_NET="--no-network"; fi
+		apk add $APK_NET --allow-untrusted --force-reinstall "$PKG_FILE" >>"$LOG_FILE" 2>&1
+		_rc=$?
+	else
+		opkg install --force-reinstall "$PKG_FILE" >>"$LOG_FILE" 2>&1
+		_rc=$?
+	fi
+	if [ "$_rc" -ne 0 ]; then
+		echo "install failed rc=$_rc" >> "$LOG_FILE"
+		fail install 90 "$_b" "$TOTAL"
+	fi
+	rm -f "$PKG_FILE" "$SUMS" 2>/dev/null
+	# Postinst clears LuCI caches; do it again defensively.
+	rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null
+	write_status running cleanup 96 "$_b" "$TOTAL" ""
+	if [ "$(current_version)" != "$TARGET" ]; then
+		echo "installed version mismatch: $(current_version) != $TARGET" >> "$LOG_FILE"
+		fail install 96 "$_b" "$TOTAL"
+	fi
+	write_status done done 100 "$_b" "$TOTAL" ""
+	exit 0
+}
+
+do_cancel() {
+	if [ ! -s "$STATUS_FILE" ]; then
+		status_out
+		return 0
+	fi
+	_state=$(read_field state "$STATUS_FILE")
+	_stage=$(read_field stage "$STATUS_FILE")
+	_target=$(read_field version "$STATUS_FILE")
+	if [ "$_state" != "running" ] && [ "$_state" != "queued" ]; then
+		cat "$STATUS_FILE"
+		return 0
+	fi
+	if [ "$_stage" = "install" ] || [ "$_stage" = "cleanup" ]; then
+		# Never interrupt package installation.
+		cat "$STATUS_FILE"
+		return 0
+	fi
+	TARGET="$_target"
+	_pid=$(cat "$PID_FILE" 2>/dev/null | tr -d ' \r\n')
+	_dlpid=$(cat "${PID_FILE}.dl" 2>/dev/null | tr -d ' \r\n')
+	[ -n "$_dlpid" ] && kill "$_dlpid" 2>/dev/null
+	[ -n "$_pid" ] && kill "$_pid" 2>/dev/null
+	sleep 0.2 2>/dev/null || sleep 1
+	rm -f "/tmp/lusion-update-${_target}.apk.part" "/tmp/lusion-update-${_target}.ipk.part" \
+		"/tmp/lusion-update-${_target}.apk" "/tmp/lusion-update-${_target}.ipk" \
+		/tmp/lusion-update-sums "$PID_FILE" "${PID_FILE}.dl" 2>/dev/null
+	write_status cancelled cancelled 0 0 0 ""
+	cat "$STATUS_FILE"
+}
+
+case "$1" in
+	check)
+		do_check "${2:-}"
+		;;
+	start)
+		do_start "${2:-}"
+		;;
+	status)
+		status_out
+		;;
+	cancel)
+		do_cancel
+		;;
+	worker)
+		do_worker "${2:-}"
+		;;
+	*)
+		printf 'Usage: lusion-update {check [force]|start <version>|status|cancel}\n' >&2
+		exit 2
+		;;
+esac

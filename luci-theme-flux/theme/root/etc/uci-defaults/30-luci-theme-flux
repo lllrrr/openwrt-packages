@@ -1,0 +1,78 @@
+#!/bin/sh
+uci -q set luci.themes.Flux=/luci-static/flux
+# First-install activation: point LuCI at the Flux media base.  Only rewrite
+# when it is unset or still on the stock bootstrap theme, so a user who has
+# intentionally selected another theme is never overridden on upgrade.
+CURBASE=$(uci -q get luci.main.mediaurlbase 2>/dev/null)
+if [ -z "$CURBASE" ] || [ "$CURBASE" = "/luci-static/bootstrap" ]; then
+	uci -q set luci.main.mediaurlbase=/luci-static/flux
+fi
+uci -q commit luci
+
+# ---- /etc/config/flux: strictly fill missing options only -------------------
+# /etc/config/flux is a package conffile (kept by opkg/apk on package upgrade)
+# and is registered in /etc/sysupgrade.conf (kept across sysupgrade).  Never
+# rewrite an existing value: seed() writes ONLY when the option is empty, so a
+# fresh install gets all defaults while an existing router keeps 100% of its
+# saved choices and only receives options added by newer releases.
+if [ ! -f /etc/config/flux ]; then
+	mkdir -p /etc/config
+	: > /etc/config/flux
+fi
+uci -q get flux.global >/dev/null 2>&1 || uci -q set flux.global=theme
+
+seed() {
+	[ -n "$(uci -q get "flux.global.$1" 2>/dev/null)" ] && return 0
+	uci -q set "flux.global.$1=$2"
+}
+
+# Defaults mirror theme/root/etc/config/flux (first-install values).
+seed mode 'auto'
+seed preset 'aurora'
+seed primary_color '#0891b2'
+seed secondary_color '#4f46e5'
+seed custom_primary '#0891b2'
+seed custom_secondary '#4f46e5'
+seed custom_saved '0'
+seed hostname_font 'orbitron'
+seed card_style 'aggregate'
+seed login_effect 'fiber'
+seed kpi_cards 'network,devices,rx,tx,conns,cpu_temp,nat,wan,system_load,memory'
+seed kpi_cards_on 'network,devices,rx,tx,conns,cpu_temp'
+seed density 'normal'
+seed fontscale '1'
+seed refreshms '1000'
+seed loginpulse '1'
+seed cardsorder 'online,clients,rx,tx,conns,temp,nat,wan,load,mem'
+seed cardson 'online,clients,rx,tx,conns,temp'
+uci -q commit flux
+
+# conffiles protects opkg/apk upgrades; this covers sysupgrade from a live
+# image.  Idempotent: never append a duplicate line.
+grep -qxF '/etc/config/flux' /etc/sysupgrade.conf 2>/dev/null || \
+	echo '/etc/config/flux' >> /etc/sysupgrade.conf 2>/dev/null || true
+
+# --- LuCI session-cookie path migration -------------------------------------
+# Flux's CGI bridge (/cgi-bin/flux-api) needs the sysauth cookie to be scoped
+# to "/" so the browser sends it there.  Stock LuCI scopes it to /cgi-bin/luci,
+# so without this patch the dashboard polls get 401 and bounce to the login
+# page in a loop.  The postinst hook applies the same patch on live apk/opkg
+# installs, but it is SKIPPED when this package is built into a firmware image
+# (IPKG_INSTROOT is set at image-assembly time).  uci-defaults always runs on
+# first boot, so doing it here makes the patch work for BOTH embedded and
+# installed packages.  The FLUX marker keeps it idempotent.
+if [ -f /usr/share/flux/dispatcher.uc.patched ] && \
+   [ -f /usr/share/ucode/luci/dispatcher.uc ] && \
+   ! grep -q FLUX_COOKIE_MIGRATE_V1 /usr/share/ucode/luci/dispatcher.uc 2>/dev/null; then
+	cp -f /usr/share/ucode/luci/dispatcher.uc \
+		/usr/share/ucode/luci/dispatcher.uc.flux-stock-bak 2>/dev/null
+	cp -f /usr/share/flux/dispatcher.uc.patched \
+		/usr/share/ucode/luci/dispatcher.uc 2>/dev/null
+	rm -f /tmp/luci-indexcache* 2>/dev/null
+	rm -rf /tmp/luci-modulecache/ 2>/dev/null
+fi
+
+# Generate theme-coloured static icons from the seeded UCI palette (also runs
+# from postinst on live package installs; here it covers embedded images).
+[ -x /usr/share/flux/gen-icons ] && /usr/share/flux/gen-icons >/dev/null 2>&1 || true
+exit 0

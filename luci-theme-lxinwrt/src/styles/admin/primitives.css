@@ -1,0 +1,134 @@
+.lx-brand-name,
+.lx-nav-label,
+.lx-tree-label,
+.lx-crumb-text,
+.lx-cmd-title,
+.lx-dash-device,
+.lx-dash-sub,
+.lx-hero-val,
+.lx-hero-meta,
+.lx-card-title-text,
+.lx-topo-det-title,
+.lx-rj45-name,
+.lx-kv-v,
+.lx-ni-v6-main,
+.lx-ni-v6-sub,
+.lx-ni-chip,
+.lx-client-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+header [data-indicator],
+.lx-footer,
+.cbi-value-field,
+.table,
+table,
+.cbi-progressbar::before,
+.label,
+.ifacebox .ifacebox-body,
+.ifacebadge,
+.lx-dash-sub,
+.lx-pill,
+.lx-hero-val,
+.lx-hero-meta,
+.lx-rj45-top,
+.lx-rj45-spd,
+.lx-kv-v,
+.lx-ni-val,
+.lx-ni-up,
+.lx-ni-ip-wrap,
+.lx-nft-cnt {
+  font-variant-numeric: tabular-nums;
+}
+
+.lx-nav-ico,
+.lx-tree-ico,
+.lx-cmd-ico,
+.lx-hero-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: transparent;
+}
+
+.lx-nav-list,
+.lx-tree,
+.lx-modemenu,
+.cbi-dropdown > ul,
+.cbi-filebrowser > ul,
+.lx-cmd-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cbi-section,
+.nft-chain,
+.ifacebox,
+.lx-icon-btn,
+.lx-hero-card,
+.lx-card {
+  background: var(--lx-surface);
+  border: 1px solid var(--lx-border);
+  box-shadow: var(--lx-shadow-xs);
+}
+
+.lx-brand:hover,
+.lx-nav-item-btn:hover,
+.lx-nav-direct:hover,
+.lx-tree-link:hover,
+ul.tabs > li > a:hover,
+ul.cbi-tabmenu > li > a:hover,
+.btn:hover,
+.cbi-button:hover,
+.lx-card-link:hover {
+  text-decoration: none;
+}
+
+.lx-sidebar-head,
+.lx-topbar,
+.cbi-filebrowser > ul > li,
+.lx-dash-head,
+.lx-hero-top,
+.lx-sys-ct,
+.lx-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+header [data-indicator],
+.label,
+.lx-live-pill,
+.lx-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 1px solid var(--lx-border);
+}
+
+#modal_overlay,
+.lx-cmd-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  backdrop-filter: blur(4px);
+}
+
+.lx-sb[hidden],
+.lx-sp[hidden],
+.lx-cmd-overlay[hidden],
+.nft-table[hidden] {
+  display: none;
+}
+
+@keyframes lx-spin {
+  to { transform: rotate(360deg); }
+}

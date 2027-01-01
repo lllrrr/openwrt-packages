@@ -1,0 +1,156 @@
+/* luci-theme-flux — Topbar notification bell & panel
+   ============================================================
+   No flow element above the aggregate strip: the aggregate cards,
+   Internet Info and Interface Status keep their exact original geometry.
+   The bell reuses .fl-icon-btn chrome (34x34 / 30x30 on phones) so its
+   size, radius and border match the logout button in every mode.  The
+   numeric badge is absolutely positioned and never nudges the topbar. */
+
+.fl-header.has-health-pop { position: relative; z-index: 120; }
+.fl-health-bell { position: relative; }
+.fl-health-bell.is-off .fl-health-badge { display: none !important; }
+.fl-health-badge {
+  position: absolute; top: 1px; right: 1px;
+  min-width: 17px; height: 17px; padding: 0 4px;
+  border-radius: 999px; box-sizing: border-box;
+  border: 1.5px solid var(--bg-chrome);
+  background: #f59e0b; color: #ffffff;
+  font-family: var(--font-sans), var(--font-cjk);
+  font-size: 10px; font-weight: 700; line-height: 14px;
+  text-align: center; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.fl-health-badge[hidden] { display: none !important; }
+/* Critical items: red badge with a slow breathing pulse; amber stays still. */
+.fl-health-bell.is-critical .fl-health-badge {
+  background: #ef4444;
+  animation: flux-bell-breathe 2.4s ease-in-out infinite;
+}
+@keyframes flux-bell-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, .55); transform: scale(1); }
+  50%      { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); transform: scale(1.08); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fl-health-bell.is-critical .fl-health-badge { animation: none; }
+}
+
+/* Floating panel anchored under the topbar, right-aligned to the bell. */
+.fl-health-pop {
+  position: absolute; top: 100%; right: 22px; z-index: 121;
+  width: min(360px, calc(100vw - 44px));
+  max-height: min(72vh, 560px); overflow-y: auto;
+  margin-top: 8px; padding: 12px;
+  border: 1px solid var(--card-line); border-radius: 10px;
+  background: var(--card-bg);
+  box-shadow: 0 14px 36px rgba(2, 6, 23, .16), 0 2px 8px rgba(2, 6, 23, .08);
+}
+html[data-mode="dark"] .fl-health-pop {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .45), 0 2px 8px rgba(0, 0, 0, .3);
+}
+.fl-health-pop[hidden] { display: none !important; }
+.fl-health-pop-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 0 2px 10px;
+  border-bottom: 1px solid var(--card-line);
+  margin-bottom: 10px;
+}
+.fl-health-pop-title {
+  font-size: 13px; font-weight: 700; color: var(--text-primary);
+}
+.fl-health-pop-readall {
+  padding: 3px 8px; border-radius: 6px; cursor: pointer;
+  border: 1px solid transparent; background: transparent;
+  color: var(--theme-primary); font-size: 11px; font-weight: 600;
+  line-height: 16px; white-space: nowrap;
+}
+.fl-health-pop-readall:hover {
+  background: color-mix(in srgb, var(--theme-primary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--theme-primary) 28%, transparent);
+}
+.fl-health-pop-readall[hidden] { display: none !important; }
+.fl-health-pop-body { display: flex; flex-direction: column; gap: 8px; }
+.fl-health-pop-count {
+  font-size: 11px; font-weight: 600; color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fl-health-pop-ok {
+  padding: 12px; border-radius: 8px;
+  background: color-mix(in srgb, var(--ok) 9%, transparent);
+  color: var(--ok); font-size: 12px; font-weight: 600; line-height: 1.5;
+}
+.fl-health-pop-list { display: flex; flex-direction: column; gap: 8px; }
+.fl-health-item {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--card-line); border-radius: 8px;
+  background: color-mix(in srgb, var(--text-muted) 4%, transparent);
+}
+.fl-health-item-main { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.fl-health-dot {
+  flex: none; width: 8px; height: 8px; margin-top: 5px;
+  border-radius: 50%; background: var(--text-muted);
+}
+.fl-health-item.is-warning .fl-health-dot { background: #f59e0b; }
+.fl-health-item.is-critical .fl-health-dot { background: #ef4444; }
+.fl-health-item-copy { min-width: 0; flex: 1; }
+.fl-health-item-msg {
+  font-size: 12px; line-height: 1.5; color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.fl-health-item-meta {
+  display: flex; align-items: center; gap: 10px;
+  margin-top: 4px; font-size: 10.5px; color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fl-health-item-acts {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding-left: 16px;
+}
+.fl-health-act {
+  padding: 3px 9px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--card-line); background: transparent;
+  color: var(--text-secondary, var(--text-muted));
+  font-family: inherit; font-size: 10.5px; font-weight: 600; line-height: 15px;
+  white-space: nowrap; text-decoration: none;
+}
+.fl-health-act:hover {
+  border-color: var(--theme-primary); color: var(--theme-primary);
+  background: color-mix(in srgb, var(--theme-primary) 8%, transparent);
+}
+.fl-health-act-go {
+  padding: 0; border: 0; border-radius: 0; background: transparent;
+  color: var(--theme-primary); font-size: 10.5px;
+}
+.fl-health-act-go:hover { border: 0; background: transparent; text-decoration: underline; }
+
+.fl-health-jump { outline: 2px solid var(--theme-primary); outline-offset: -2px; }
+
+/* Settings drawer: health alerts switch + acknowledged list. */
+.fl-set-health-list {
+  display: flex; flex-direction: column; gap: 6px; margin-top: 8px;
+}
+.fl-set-health-empty {
+  font-size: 11px; color: var(--text-muted); line-height: 1.5;
+}
+.fl-set-health-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border: 1px solid var(--card-line); border-radius: 7px;
+  font-size: 11px; color: var(--text-primary);
+}
+.fl-set-health-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-set-health-restore {
+  flex: none; padding: 2px 8px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--theme-primary); background: transparent;
+  color: var(--theme-primary); font-size: 10.5px; font-weight: 600;
+}
+.fl-set-health-restore:hover { background: color-mix(in srgb, var(--theme-primary) 10%, transparent); }
+
+@media (max-width: 768px) {
+  .fl-health-pop {
+    left: 0 !important; right: 0 !important; width: 100% !important;
+    max-width: none !important; margin-top: 0;
+    border-left: 0; border-right: 0; border-radius: 0 0 12px 12px;
+    max-height: 72vh;
+  }
+}

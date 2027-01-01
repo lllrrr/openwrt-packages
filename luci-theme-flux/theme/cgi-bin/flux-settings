@@ -1,0 +1,127 @@
+#!/bin/sh
+# ============================================================
+# luci-theme-flux — Theme Settings UCI bridge (v3.9)
+# ------------------------------------------------------------
+#   GET  -> {"ok":true,"settings":{...}}   router-wide settings
+#   POST -> {"ok":true,"saved":true}       persist to /etc/config/flux
+#
+# /etc/config/flux is the authoritative store.  The browser keeps only a
+# localStorage first-paint cache.  The canonical section is
+# `config theme 'global'`; the old `config settings 'main'` section is read
+# as a migration fallback so existing devices keep their saved choices.
+#
+# Installed by deploy.sh into /www/cgi-bin/flux-settings (uhttpd's
+# cgi_prefix).  Only a strict whitelist of scalar options is accepted,
+# and every value is filtered to [A-Za-z0-9._#:,-] before it reaches
+# `uci set`, so no shell quoting / injection is possible.
+# ============================================================
+
+printf 'Content-Type: application/json; charset=utf-8\n\n'
+
+PKG=flux
+SEC=global
+OLD=main
+CFG=/etc/config/$PKG
+
+ALLOWED='mode preset primary_color secondary_color custom_primary custom_secondary custom_saved hostname_font card_style login_effect kpi_cards kpi_cards_on palette custom primary secondary customprimary customsecondary customsaved hostfont cardstyle logineffect cardsorder cardson login_pulse loginpulse font_scale fontscale refresh_ms refreshms density'
+
+# UCI cannot create a new package via `uci set`; seed the file when missing.
+# The same template ships at /etc/config/flux in the package (conffiles), so
+# this is only a runtime fallback for devices upgraded without the package.
+if [ ! -f "$CFG" ]; then
+	cat > "$CFG" <<'EOF' 2>/dev/null || {
+config theme 'global'
+	option mode 'auto'
+	option preset 'aurora'
+	option primary_color '#0891b2'
+	option secondary_color '#4f46e5'
+	option custom_primary '#0891b2'
+	option custom_secondary '#4f46e5'
+	option custom_saved '0'
+	option hostname_font 'orbitron'
+	option card_style 'aggregate'
+	option login_effect 'fiber'
+	option kpi_cards 'network,devices,rx,tx,conns,cpu_temp,nat,wan,system_load,memory'
+	option kpi_cards_on 'network,devices,rx,tx,conns,cpu_temp'
+	option density 'normal'
+	option fontscale '1'
+	option refreshms '1000'
+	option loginpulse '1'
+	option cardsorder 'online,clients,rx,tx,conns,temp,nat,wan,load,mem'
+	option cardson 'online,clients,rx,tx,conns,temp'
+EOF
+		printf '{"ok":false,"error":"config readonly"}'
+		exit 0
+	}
+fi
+
+# Ensure the canonical section exists, migrating any value saved by the
+# earlier `config settings 'main'` schema into it (never overwriting newer
+# values already present in 'global').
+uci -q get "$PKG.$SEC" >/dev/null 2>&1 || uci -q set "$PKG.$SEC=theme"
+for k in $ALLOWED; do
+	v=$(uci -q get "$PKG.$SEC.$k" 2>/dev/null)
+	[ -n "$v" ] && continue
+	old=$(uci -q get "$PKG.$OLD.$k" 2>/dev/null)
+	[ -n "$old" ] && uci -q set "$PKG.$SEC.$k=$old"
+done
+uci -q commit "$PKG"
+
+# Ensure /etc/config/flux survives sysupgrade even when the package was
+# installed from source or via deploy.sh.  Idempotent, runs on GET and POST.
+grep -qxF '/etc/config/flux' /etc/sysupgrade.conf 2>/dev/null || \
+	echo '/etc/config/flux' >> /etc/sysupgrade.conf 2>/dev/null || true
+
+# ---------------------------------------------------------------- POST ----
+if [ "$REQUEST_METHOD" = "POST" ]; then
+	# Basic gate: the LuCI session cookie must be present for a write.
+	case "${HTTP_COOKIE:-}" in
+		*sysauth*) ;;
+		*) printf '{"ok":false,"error":"unauthorized"}'; exit 0 ;;
+	esac
+
+	LEN=${CONTENT_LENGTH:-0}
+	BODY=$(dd bs=1 count="$LEN" 2>/dev/null)
+	if ! printf '%s' "$BODY" | jq -e . >/dev/null 2>&1; then
+		printf '{"ok":false,"error":"invalid json"}'
+		exit 0
+	fi
+
+	printf '%s' "$BODY" | jq -r 'to_entries[] | select(.value != null) | "\(.key)=\(.value|tostring)"' 2>/dev/null |
+	while IFS='=' read -r k v; do
+		# whitelist keys
+		ok=0
+		for a in $ALLOWED; do [ "$k" = "$a" ] && ok=1 && break; done
+		[ "$ok" = "1" ] || continue
+
+		# whitelist value characters (hex colours need '#', card lists need ',')
+		v=$(printf '%s' "$v" | tr -cd 'A-Za-z0-9._#:,-')
+		[ -n "$v" ] || continue
+		uci -q set "$PKG.$SEC.$k=$v"
+	done
+	uci -q commit "$PKG"
+
+	# Keep static favicon / PNG / apple-touch-icon in sync with the UCI accent
+	# palette so iOS Chrome & Safari show the same mark as desktop browsers.
+	if printf '%s' "$BODY" | grep -Eq '"(preset|palette|primary_color|secondary_color|primary|secondary|custom|custom_primary|custom_secondary|customprimary|customsecondary)"'; then
+		[ -x /usr/share/flux/gen-icons ] && /usr/share/flux/gen-icons >/dev/null 2>&1 || true
+	fi
+
+	printf '{"ok":true,"saved":true}'
+	exit 0
+fi
+
+# ----------------------------------------------------------------- GET ----
+# Emit canonical and legacy spellings; the browser normalises both.  Values
+# are already character-filtered on write.
+printf '{"ok":true,"settings":{'
+first=1
+for k in $ALLOWED; do
+	v=$(uci -q get "$PKG.$SEC.$k" 2>/dev/null)
+	[ -n "$v" ] || v=$(uci -q get "$PKG.$OLD.$k" 2>/dev/null)
+	[ -n "$v" ] || continue
+	if [ "$first" -eq 1 ]; then first=0; else printf ','; fi
+	printf '"%s":"%s"' "$k" "$v"
+done
+printf '}}\n'
+exit 0

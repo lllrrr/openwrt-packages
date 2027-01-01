@@ -1,0 +1,5 @@
+config main 'main'
+	option brand_title ''
+	option theme_default 'auto'
+	option wallpaper_url ''
+	option pon 'auto'

@@ -1,0 +1,1907 @@
+# Simplified Chinese translation for luci-theme-flux.
+# This file is distributed under the same license as the luci-theme-flux package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-theme-flux 3.9.175\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-13 18:00+0800\n"
+"PO-Revision-Date: 2026-12-13 18:00+0800\n"
+"Last-Translator: Flux Theme\n"
+"Language-Team: \n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "%d 台有线 · %d 台无线"
+msgstr "%d 台有线 · %d 台无线"
+
+msgid "%d 台设备在线"
+msgstr "%d 台设备在线"
+
+msgid "%d 天 %d 小时 %d 分"
+msgstr "%d 天 %d 小时 %d 分"
+
+msgid "%d 接口在线"
+msgstr "%d 接口在线"
+
+msgid "%d 终端"
+msgstr "%d 终端"
+
+msgid "%s · 网关 %s"
+msgstr "%s · 网关 %s"
+
+msgid "%s 上传"
+msgstr "%s 上传"
+
+msgid "%s 下载"
+msgstr "%s 下载"
+
+msgid "%s 总计"
+msgstr "%s 总计"
+
+msgid "%s 流量"
+msgstr "%s 流量"
+
+msgid "%s 频段"
+msgstr "%s 频段"
+
+msgid "%s，%d 核"
+msgstr "%s，%d 核"
+
+msgid "/7 天，满 7 天后显示完整周期"
+msgstr "/7 天，满 7 天后显示完整周期"
+
+msgid "1 秒刷新"
+msgstr "1 秒刷新"
+
+msgid "100% 健康"
+msgstr "100% 健康"
+
+msgid "12 小时"
+msgstr "12 小时"
+
+msgid "15 分钟"
+msgstr "15 分钟"
+
+msgid "24 小时"
+msgstr "24 小时"
+
+msgid "7 天"
+msgstr "7 天"
+
+msgid "Brands"
+msgstr "Brands"
+
+msgid "CPU 温度"
+msgstr "CPU 温度"
+
+msgid "CPU 负载"
+msgstr "CPU 负载"
+
+msgid "CPU 负载: %s"
+msgstr "CPU 负载: %s"
+
+msgid "CPU 负载: %s · %d 核"
+msgstr "CPU 负载: %s · %d 核"
+
+msgid "Chakra Petch · 机甲"
+msgstr "Chakra Petch · 机甲"
+
+msgid "DHCP 客户端"
+msgstr "DHCP 客户端"
+
+msgid "DHCP 配置已生效"
+msgstr "DHCP 配置已生效"
+
+msgid "DHCP 静态租约 / 固定 IP"
+msgstr "DHCP 静态租约 / 固定 IP"
+
+msgid "DHCPv6 客户端"
+msgstr "DHCPv6 客户端"
+
+msgid "DNS 服务器"
+msgstr "DNS 服务器"
+
+msgid "HEX 色值"
+msgstr "HEX 色值"
+
+msgid "IP 地址格式无效"
+msgstr "IP 地址格式无效"
+
+msgid "IPv6 已复制"
+msgstr "IPv6 已复制"
+
+msgid "Intel x86_64, 4 核"
+msgstr "Intel x86_64, 4 核"
+
+msgid "JetBrains Mono · 等宽代码"
+msgstr "JetBrains Mono · 等宽代码"
+
+msgid "LuCI 登录"
+msgstr "LuCI 登录"
+
+msgid "NAS 存储"
+msgstr "NAS 存储"
+
+msgid "NAT 类型"
+msgstr "NAT 类型"
+
+msgid "Nintendo"
+msgstr "Nintendo"
+
+msgid "OpenWrt · 主机 01"
+msgstr "OpenWrt · 主机 01"
+
+msgid "Orbitron · 航天"
+msgstr "Orbitron · 航天"
+
+msgid "Oxanium · 几何"
+msgstr "Oxanium · 几何"
+
+msgid "PPPoE 拨号"
+msgstr "PPPoE 拨号"
+
+msgid "PlayStation"
+msgstr "PlayStation"
+
+msgid "Silkscreen · 点阵"
+msgstr "Silkscreen · 点阵"
+
+msgid "System UI · 系统原生"
+msgstr "System UI · 系统原生"
+
+msgid "UGREEN"
+msgstr "UGREEN"
+
+msgid "UPnP 已开启 · 映射 %d 条"
+msgstr "UPnP 已开启 · 映射 %d 条"
+
+msgid "WAN 信息"
+msgstr "WAN 信息"
+
+msgid "↑ 当前上传"
+msgstr "↑ 当前上传"
+
+msgid "↓ 当前下载"
+msgstr "↓ 当前下载"
+
+msgid "① 核心数值 / 正文 / CBI 表单：1:1 联动　② 侧栏菜单与二级 Tab：阻尼微调，防折行　③ 徽章 / MAC / 坐标轴：固定 10~11px"
+msgstr "① 核心数值 / 正文 / CBI 表单：1:1 联动　② 侧栏菜单与二级 Tab：阻尼微调，防折行　③ 徽章 / MAC / 坐标轴：固定 10~11px"
+
+msgid "● 在线"
+msgstr "● 在线"
+
+msgid "✓ 已保存 · /etc/config/dhcp 静态租约已生效"
+msgstr "✓ 已保存 · /etc/config/dhcp 静态租约已生效"
+
+msgid "✓ 已保存并重载 dnsmasq · /etc/config/dhcp"
+msgstr "✓ 已保存并重载 dnsmasq · /etc/config/dhcp"
+
+msgid "✓ 已删除静态租约并重载 dnsmasq"
+msgstr "✓ 已删除静态租约并重载 dnsmasq"
+
+msgid "一体机"
+msgstr "一体机"
+
+msgid "所选字体 + 三层联动"
+msgstr "所选字体 + 三层联动"
+
+msgid "上传"
+msgstr "上传"
+
+msgid "上传: %s"
+msgstr "上传: %s"
+
+msgid "上移 %s"
+msgstr "上移 %s"
+
+msgid "上网信息"
+msgstr "上网信息"
+
+msgid "下移 %s"
+msgstr "下移 %s"
+
+msgid "下载"
+msgstr "下载"
+
+msgid "下载 / 上传"
+msgstr "下载 / 上传"
+
+msgid "下载: %s"
+msgstr "下载: %s"
+
+msgid "个人终端"
+msgstr "个人终端"
+
+msgid "全站字体"
+msgstr "全站字体"
+
+msgid "主色"
+msgstr "主色"
+
+msgid "主题与配色自定义"
+msgstr "主题与配色自定义"
+
+msgid "主题设置"
+msgstr "主题设置"
+
+msgid "交换机"
+msgstr "交换机"
+
+msgid "切换显示模式"
+msgstr "切换显示模式"
+
+msgid "仅上传"
+msgstr "仅上传"
+
+msgid "仅下载"
+msgstr "仅下载"
+
+msgid "今天"
+msgstr "今天"
+
+msgid "今日"
+msgstr "今日"
+
+msgid "今日流量"
+msgstr "今日流量"
+
+msgid "仪表盘"
+msgstr "仪表盘"
+
+msgid "仪表盘与卡片布局"
+msgstr "仪表盘与卡片布局"
+
+msgid "仪表盘遥测轮询间隔"
+msgstr "仪表盘遥测轮询间隔"
+
+msgid "保存中…"
+msgstr "保存中…"
+
+msgid "保存失败"
+msgstr "保存失败"
+
+msgid "保存失败："
+msgstr "保存失败："
+
+msgid "保存设置"
+msgstr "保存设置"
+
+msgid "保存配置"
+msgstr "保存配置"
+
+msgid "信号 %s dBm"
+msgstr "信号 %s dBm"
+
+msgid "修改配置"
+msgstr "修改配置"
+
+msgid "光猫"
+msgstr "光猫"
+
+msgid "光纤数据流"
+msgstr "光纤数据流"
+
+msgid "全屋智能"
+msgstr "全屋智能"
+
+msgid "公网 IPv4"
+msgstr "公网 IPv4"
+
+msgid "关闭"
+msgstr "关闭"
+
+msgid "关闭后点击「保存配置」将删除静态租约"
+msgstr "关闭后点击「保存配置」将删除静态租约"
+
+msgid "其他穿戴"
+msgstr "其他穿戴"
+
+msgid "内存"
+msgstr "内存"
+
+msgid "内存占用"
+msgstr "内存占用"
+
+msgid "内网地址 · 无公网 IP"
+msgstr "内网地址 · 无公网 IP"
+
+msgid "分钟前活跃"
+msgstr "分钟前活跃"
+
+msgid "动态分配"
+msgstr "动态分配"
+
+msgid "勾选显隐 · ↑↓ 调整顺序 · 整行拖拽排序"
+msgstr "勾选显隐 · ↑↓ 调整顺序 · 整行拖拽排序"
+
+msgid "协商 %s Mbps"
+msgstr "协商 %s Mbps"
+
+msgid "协议"
+msgstr "协议"
+
+msgid "协议 %s"
+msgstr "协议 %s"
+
+msgid "双行紧凑 / 三段完整"
+msgstr "双行紧凑 / 三段完整"
+
+msgid "发射功率 %s dBm"
+msgstr "发射功率 %s dBm"
+
+msgid "取消"
+msgstr "取消"
+
+msgid "可用 %s"
+msgstr "可用 %s"
+
+msgid "可用: %s"
+msgstr "可用: %s"
+
+msgid "台式机"
+msgstr "台式机"
+
+msgid "同色系自动配色"
+msgstr "同色系自动配色"
+
+msgid "启用静态IP"
+msgstr "启用静态IP"
+
+msgid "命令终端"
+msgstr "命令终端"
+
+msgid "品牌"
+msgstr "品牌"
+
+msgid "固定色相 H，亮度 +18% 自动生成辅色"
+msgstr "固定色相 H，亮度 +18% 自动生成辅色"
+
+msgid "在线"
+msgstr "在线"
+
+msgid "在线 %d"
+msgstr "在线 %d"
+
+msgid "在线 ·"
+msgstr "在线 ·"
+
+msgid "在线时长与连接"
+msgstr "在线时长与连接"
+
+msgid "外观与双色主题"
+msgstr "外观与双色主题"
+
+msgid "外部 AP"
+msgstr "外部 AP"
+
+msgid "夜间"
+msgstr "夜间"
+
+msgid "大号"
+msgstr "大号"
+
+msgid "天前活跃"
+msgstr "天前活跃"
+
+msgid "头戴耳机"
+msgstr "头戴耳机"
+
+msgid "字体与全局密度"
+msgstr "字体与全局密度"
+
+msgid "字号档位"
+msgstr "字号档位"
+
+msgid "完全锥形"
+msgstr "完全锥形"
+
+msgid "实时"
+msgstr "实时"
+
+msgid "实时上传"
+msgstr "实时上传"
+
+msgid "实时下载"
+msgstr "实时下载"
+
+msgid "实时流量刷新频率"
+msgstr "实时流量刷新频率"
+
+msgid "流量趋势"
+msgstr "流量趋势"
+
+msgid "历史遥测与周期统计"
+msgstr "历史遥测与周期统计"
+
+msgid "实时温度"
+msgstr "实时温度"
+
+msgid "实时趋势"
+msgstr "实时趋势"
+
+msgid "实时预览"
+msgstr "实时预览"
+
+msgid "客户端"
+msgstr "客户端"
+
+msgid "对称型"
+msgstr "对称型"
+
+msgid "将清除本机与路由器上的全部主题设置，恢复为出厂默认值。此操作不可撤销。"
+msgstr "将清除本机与路由器上的全部主题设置，恢复为出厂默认值。此操作不可撤销。"
+
+msgid "小时前活跃"
+msgstr "小时前活跃"
+
+msgid "峰值: %s"
+msgstr "峰值: %s"
+
+msgid "峰值上传："
+msgstr "峰值上传："
+
+msgid "峰值下载："
+msgstr "峰值下载："
+
+msgid "已为 %s 绑定静态地址 %s"
+msgstr "已为 %s 绑定静态地址 %s"
+
+msgid "已保存"
+msgstr "已保存"
+
+msgid "已保存到本机（未检测到路由器配置接口）"
+msgstr "已保存到本机（未检测到路由器配置接口）"
+
+msgid "已启用 %d / %d 个"
+msgstr "已启用 %d / %d 个"
+
+msgid "已在线 %d 分"
+msgstr "已在线 %d 分"
+
+msgid "已在线 %d 天 %d 小时"
+msgstr "已在线 %d 天 %d 小时"
+
+msgid "已在线 %d 小时 %d 分"
+msgstr "已在线 %d 小时 %d 分"
+
+msgid "已在线 刚刚"
+msgstr "已在线 刚刚"
+
+msgid "已复制"
+msgstr "已复制"
+
+msgid "已复制到剪贴板"
+msgstr "已复制到剪贴板"
+
+msgid "已恢复默认设置并保存到本机"
+msgstr "已恢复默认设置并保存到本机"
+
+msgid "已恢复默认设置，并同步到路由器 uci 配置"
+msgstr "已恢复默认设置，并同步到路由器 uci 配置"
+
+msgid "已禁用"
+msgstr "已禁用"
+
+msgid "已记录 %s → %s（静态租约需在 DHCP/DNS 中生效）"
+msgstr "已记录 %s → %s（静态租约需在 DHCP/DNS 中生效）"
+
+msgid "已达上限 %d 个"
+msgstr "已达上限 %d 个"
+
+msgid "已连接"
+msgstr "已连接"
+
+msgid "平板"
+msgstr "平板"
+
+msgid "幻夜紫罗兰"
+msgstr "幻夜紫罗兰"
+
+msgid "广域网连接与网关参数"
+msgstr "广域网连接与网关参数"
+
+msgid "应用配色"
+msgstr "应用配色"
+
+msgid "底噪 %s dBm"
+msgstr "底噪 %s dBm"
+
+msgid "当前为 DHCP / 静态 IP 内网环境，非 CGNAT"
+msgstr "当前为 DHCP / 静态 IP 内网环境，非 CGNAT"
+
+msgid "当前固件未启用连接计费（nf_conntrack_acct），客户端流量暂不可用"
+msgstr "当前固件未启用连接计费（nf_conntrack_acct），客户端流量暂不可用"
+
+msgid "当前无活跃连接"
+msgstr "当前无活跃连接"
+
+msgid "当前直连终端较少 · 支持点击任意设备配置静态 IP 与备注"
+msgstr "当前直连终端较少 · 支持点击任意设备配置静态 IP 与备注"
+
+msgid "当前：仅看在线 · 点击显示全部"
+msgstr "当前：仅看在线 · 点击显示全部"
+
+msgid "当前：全部接口 · 点击仅看在线"
+msgstr "当前：全部接口 · 点击仅看在线"
+
+msgid "影音与家居"
+msgstr "影音与家居"
+
+msgid "影音与智能家居"
+msgstr "影音与智能家居"
+
+msgid "影音与游戏"
+msgstr "影音与游戏"
+
+msgid "待机"
+msgstr "待机"
+
+msgid "总计"
+msgstr "总计"
+
+msgid "恢复默认"
+msgstr "恢复默认"
+
+msgid "恢复默认设置"
+msgstr "恢复默认设置"
+
+msgid "恢复默认设置？"
+msgstr "恢复默认设置？"
+
+msgid "手机"
+msgstr "手机"
+
+msgid "手表"
+msgstr "手表"
+
+msgid "打印机"
+msgstr "打印机"
+
+msgid "打开菜单"
+msgstr "打开菜单"
+
+msgid "打开菜单 / Menu"
+msgstr "打开菜单 / Menu"
+
+msgid "扫地机"
+msgstr "扫地机"
+
+msgid "投影仪"
+msgstr "投影仪"
+
+msgid "拓扑节点连线"
+msgstr "拓扑节点连线"
+
+msgid "接入方式"
+msgstr "接入方式"
+
+msgid "接入方式与接口"
+msgstr "接入方式与接口"
+
+msgid "接口在线"
+msgstr "接口在线"
+
+msgid "接口链路与地址"
+msgstr "接口链路与地址"
+
+msgid "搜索设备"
+msgstr "搜索设备"
+
+msgid "MAC 地址"
+msgstr "MAC 地址"
+
+msgid "搜索设备 / IP / MAC"
+msgstr "搜索设备 / IP / MAC"
+
+msgid "搜索设备 / IP / MAC..."
+msgstr "搜索设备 / IP / MAC..."
+
+msgid "搜索设备（/）"
+msgstr "搜索设备（/）"
+
+msgid "摄像头"
+msgstr "摄像头"
+
+msgid "无传感器"
+msgstr "无传感器"
+
+msgid "无公网 IP (CGNAT)"
+msgstr "无公网 IP (CGNAT)"
+
+msgid "无法读取 DHCP 配置（离线模式）"
+msgstr "无法读取 DHCP 配置（离线模式）"
+
+msgid "无温度传感器 · %d 核"
+msgstr "无温度传感器 · %d 核"
+
+msgid "无线 AP"
+msgstr "无线 AP"
+
+msgid "无线接入"
+msgstr "无线接入"
+
+msgid "日间"
+msgstr "日间"
+
+msgid "精密等高线"
+msgstr "精密等高线"
+
+msgid "显示 %s"
+msgstr "显示 %s"
+
+msgid "显示 / 隐藏 %s"
+msgstr "显示 / 隐藏 %s"
+
+msgid "智能家居"
+msgstr "智能家居"
+
+msgid "智能手环"
+msgstr "智能手环"
+
+msgid "智能手表"
+msgstr "智能手表"
+
+msgid "智能插座"
+msgstr "智能插座"
+
+msgid "智能电视"
+msgstr "智能电视"
+
+msgid "智能音箱"
+msgstr "智能音箱"
+
+msgid "暂无在线接口"
+msgstr "暂无在线接口"
+
+msgid "暂无接口数据"
+msgstr "暂无接口数据"
+
+msgid "暂无设备"
+msgstr "暂无设备"
+
+msgid "更换"
+msgstr "更换"
+
+msgid "更换图标"
+msgstr "更换图标"
+
+msgid "有线"
+msgstr "有线"
+
+msgid "有线接入 · %s"
+msgstr "有线接入 · %s"
+
+msgid "服务器"
+msgstr "服务器"
+
+msgid "服务器 / 虚拟机"
+msgstr "服务器 / 虚拟机"
+
+msgid "未保存"
+msgstr "未保存"
+
+msgid "未保存的更改 · 点击「保存配置」写入 /etc/config/dhcp"
+msgstr "未保存的更改 · 点击「保存配置」写入 /etc/config/dhcp"
+
+msgid "未启用静态租约（当前为动态分配）"
+msgstr "未启用静态租约（当前为动态分配）"
+
+msgid "未找到匹配的终端设备"
+msgstr "未找到匹配的终端设备"
+
+msgid "未知协议"
+msgstr "未知协议"
+
+msgid "未知设备"
+msgstr "未知设备"
+
+msgid "未知错误"
+msgstr "未知错误"
+
+msgid "未连接"
+msgstr "未连接"
+
+msgid "本地存储不可用，图标未更新"
+msgstr "本地存储不可用，图标未更新"
+
+msgid "本地存储不可用，设置未保存"
+msgstr "本地存储不可用，设置未保存"
+
+msgid "本地已保存，未同步至路由器"
+msgstr "本地已保存，未同步至路由器"
+
+msgid "极光光谱网格"
+msgstr "极光光谱网格"
+
+msgid "极客钴蓝"
+msgstr "极客钴蓝"
+
+msgid "极客青紫 · 遥测青靛"
+msgstr "极客青紫 · 遥测青靛"
+
+msgid "查看全部"
+msgstr "查看全部"
+
+msgid "查看明细 ›"
+msgstr "查看明细 ›"
+
+msgid "标准"
+msgstr "标准"
+
+msgid "概览卡片样式"
+msgstr "概览卡片样式"
+
+msgid "模拟模式：别名仅保存在本地"
+msgstr "模拟模式：别名仅保存在本地"
+
+msgid "模拟模式：已保存静态租约（仅本地）"
+msgstr "模拟模式：已保存静态租约（仅本地）"
+
+msgid "模拟模式：已删除静态租约（仅本地）"
+msgstr "模拟模式：已删除静态租约（仅本地）"
+
+msgid "模拟模式：重启指令已忽略"
+msgstr "模拟模式：重启指令已忽略"
+
+msgid "正文 / 数值"
+msgstr "正文 / 数值"
+
+msgid "永久 (Infinite)"
+msgstr "永久 (Infinite)"
+
+msgid "洗碗机"
+msgstr "洗碗机"
+
+msgid "活跃连接: %d 条"
+msgstr "活跃连接: %d 条"
+
+msgid "流量"
+msgstr "流量"
+
+msgid "流量与统计"
+msgstr "流量与统计"
+
+msgid "流量账本积累中：已记录 %d/7 天，满 7 天后显示完整周期"
+msgstr "流量账本积累中：已记录 %d/7 天，满 7 天后显示完整周期"
+
+msgid "深海钴蓝 · 冰川青"
+msgstr "深海钴蓝 · 冰川青"
+
+msgid "深红热成像 · 琥珀"
+msgstr "深红热成像 · 琥珀"
+
+msgid "清空搜索"
+msgstr "清空搜索"
+
+msgid "温度"
+msgstr "温度"
+
+msgid "游戏主机"
+msgstr "游戏主机"
+
+msgid "源地址"
+msgstr "源地址"
+
+msgid "演示模式：退出已忽略"
+msgstr "演示模式：退出已忽略"
+
+msgid "激光洋红 · 赛博紫"
+msgstr "激光洋红 · 赛博紫"
+
+msgid "灯具"
+msgstr "灯具"
+
+msgid "点击取色"
+msgstr "点击取色"
+
+msgid "点击复制"
+msgstr "点击复制"
+
+msgid "点击复制："
+msgstr "点击复制："
+
+msgid "点击更换设备图标"
+msgstr "点击更换设备图标"
+
+msgid "点击：仅看在线 / 全部接口"
+msgstr "点击：仅看在线 / 全部接口"
+
+msgid "物理端口: %s"
+msgstr "物理端口: %s"
+
+msgid "物理端口与系统负载"
+msgstr "物理端口与系统负载"
+
+msgid "状态"
+msgstr "状态"
+
+msgid "琥珀熔金"
+msgstr "琥珀熔金"
+
+msgid "靛蓝 + 冰蓝"
+msgstr "靛蓝 + 冰蓝"
+
+msgid "用户名或密码错误，请重试"
+msgstr "用户名或密码错误，请重试"
+
+msgid "电脑与存储"
+msgstr "电脑与存储"
+
+msgid "电脑与存储设备"
+msgstr "电脑与存储设备"
+
+msgid "电视盒子"
+msgstr "电视盒子"
+
+msgid "电饭煲"
+msgstr "电饭煲"
+
+msgid "登录页特效开关"
+msgstr "登录页特效开关"
+
+msgid "登录页背景动效"
+msgstr "登录页背景动效"
+
+msgid "目标地址"
+msgstr "目标地址"
+
+msgid "真机模式：为安全起见，请从「系统」页面重启路由器"
+msgstr "真机模式：为安全起见，请从「系统」页面重启路由器"
+
+msgid "石墨银灰"
+msgstr "石墨银灰"
+
+msgid "确认重启"
+msgstr "确认重启"
+
+msgid "磁盘"
+msgstr "磁盘"
+
+msgid "磁盘阵列"
+msgstr "磁盘阵列"
+
+msgid "离线"
+msgstr "离线"
+
+msgid "离线 %d"
+msgstr "离线 %d"
+
+msgid "离线 · %d 分钟前活跃"
+msgstr "离线 · %d 分钟前活跃"
+
+msgid "离线 · %d 天前活跃"
+msgstr "离线 · %d 天前活跃"
+
+msgid "离线 · %d 小时前活跃"
+msgstr "离线 · %d 小时前活跃"
+
+msgid "租约时间"
+msgstr "租约时间"
+
+msgid "空调"
+msgstr "空调"
+
+msgid "窗帘"
+msgstr "窗帘"
+
+msgid "端口受限锥形"
+msgstr "端口受限锥形"
+
+msgid "笔记本"
+msgstr "笔记本"
+
+msgid "等待路由器响应"
+msgstr "等待路由器响应"
+
+msgid "简洁（双行紧凑）"
+msgstr "简洁（双行紧凑）"
+
+msgid "系统日志"
+msgstr "系统日志"
+
+msgid "紧凑"
+msgstr "紧凑"
+
+msgid "终端接入与流量"
+msgstr "终端接入与流量"
+
+msgid "终端详情"
+msgstr "终端详情"
+
+msgid "绑定 IP 地址"
+msgstr "绑定 IP 地址"
+
+msgid "绑定主机名"
+msgstr "绑定主机名"
+
+msgid "绑定主机名只能包含字母、数字和 -，且需以字母或数字开头、结尾"
+msgstr "绑定主机名只能包含字母、数字和 -，且需以字母或数字开头、结尾"
+
+msgid "绑定主机名（可留空，仅绑定 MAC + IP）"
+msgstr "绑定主机名（可留空，仅绑定 MAC + IP）"
+
+msgid "网关"
+msgstr "网关"
+
+msgid "网关: %s · IPv6 已就绪"
+msgstr "网关: %s · IPv6 已就绪"
+
+msgid "网关延迟"
+msgstr "网关延迟"
+
+msgid "网口速率与硬件资源监控"
+msgstr "网口速率与硬件资源监控"
+
+msgid "网络与核心"
+msgstr "网络与核心"
+
+msgid "网络接口状态"
+msgstr "网络接口状态"
+
+msgid "网络状态"
+msgstr "网络状态"
+
+msgid "网络设置"
+msgstr "网络设置"
+
+msgid "翡翠森绿"
+msgstr "翡翠森绿"
+
+msgid "耳机"
+msgstr "耳机"
+
+msgid "自动"
+msgstr "自动"
+
+msgid "自动跟随系统"
+msgstr "自动跟随系统"
+
+msgid "自定义"
+msgstr "自定义"
+
+msgid "自定义主色与辅色"
+msgstr "自定义主色与辅色"
+
+msgid "自定义显示名称（备注名）"
+msgstr "自定义显示名称（备注名）"
+
+msgid "自定义设备标识"
+msgstr "自定义设备标识"
+
+msgid "自定义设备类型图标与名称显示"
+msgstr "自定义设备类型图标与名称显示"
+
+msgid "舒适"
+msgstr "舒适"
+
+msgid "色相"
+msgstr "色相"
+
+msgid "荧光青柠"
+msgstr "荧光青柠"
+
+msgid "菜单 Tab"
+msgstr "菜单 Tab"
+
+msgid "设备"
+msgstr "设备"
+
+msgid "设备图标已更新"
+msgstr "设备图标已更新"
+
+msgid "设备图标已更新并保存到路由器"
+msgstr "设备图标已更新并保存到路由器"
+
+msgid "设备图标已更新，写入路由器配置失败"
+msgstr "设备图标已更新，写入路由器配置失败"
+
+msgid "设备在线"
+msgstr "设备在线"
+
+msgid "设备标识已保存"
+msgstr "设备标识已保存"
+
+msgid "设备标识自定义"
+msgstr "设备标识自定义"
+
+msgid "设置已保存，并同步到路由器 uci 配置"
+msgstr "设置已保存，并同步到路由器 uci 配置"
+
+msgid "详细（三段完整）"
+msgstr "详细（三段完整）"
+
+msgid "读取连接明细…"
+msgstr "读取连接明细…"
+
+msgid "负载: %s · %d 核"
+msgstr "负载: %s · %d 核"
+
+msgid "负载: %s%"
+msgstr "负载: %s%"
+
+msgid "路由器"
+msgstr "路由器"
+
+msgid "路由器 / AP"
+msgstr "路由器 / AP"
+
+msgid "软路由"
+msgstr "软路由"
+
+msgid "辅色"
+msgstr "辅色"
+
+msgid "输入中文备注，例如：客厅电视、书房 MacBook"
+msgstr "输入中文备注，例如：客厅电视、书房 MacBook"
+
+msgid "运营商内网出口（非独立公网 IP）"
+msgstr "运营商内网出口（非独立公网 IP）"
+
+msgid "运营商内网拨号，未获取到出口公网 IP"
+msgstr "运营商内网拨号，未获取到出口公网 IP"
+
+msgid "运行"
+msgstr "运行"
+
+msgid "运行中"
+msgstr "运行中"
+
+msgid "近 %d 天"
+msgstr "近 %d 天"
+
+msgid "近 7 天"
+msgstr "近 7 天"
+
+msgid "近 7 天流量"
+msgstr "近 7 天流量"
+
+msgid "近期离线终端 ("
+msgstr "近期离线终端 ("
+
+msgid "近期离线终端 (%d)"
+msgstr "近期离线终端 (%d)"
+
+msgid "连接中断 · 正在重连..."
+msgstr "连接中断 · 正在重连..."
+
+msgid "连接数"
+msgstr "连接数"
+
+msgid "迷你主机"
+msgstr "迷你主机"
+
+msgid "退出"
+msgstr "退出"
+
+msgid "选择设备图标"
+msgstr "选择设备图标"
+
+msgid "配色已应用"
+msgstr "配色已应用"
+
+msgid "重启期间网络连接会短暂中断，设备将在约 1–2 分钟后恢复。确认继续吗？"
+msgstr "重启期间网络连接会短暂中断，设备将在约 1–2 分钟后恢复。确认继续吗？"
+
+msgid "重启系统"
+msgstr "重启系统"
+
+msgid "重启系统？"
+msgstr "重启系统？"
+
+msgid "深青 + 深紫"
+msgstr "深青 + 深紫"
+
+msgid "锥形"
+msgstr "锥形"
+
+msgid "随身穿戴"
+msgstr "随身穿戴"
+
+msgid "随身穿戴设备"
+msgstr "随身穿戴设备"
+
+msgid "隐私模式：已关闭 · 点击隐藏 IP / MAC"
+msgstr "隐私模式：已关闭 · 点击隐藏 IP / MAC"
+
+msgid "隐私模式：已开启 · 点击关闭（悬停敏感信息可临时查看）"
+msgstr "隐私模式：已开启 · 点击关闭（悬停敏感信息可临时查看）"
+
+msgid "青蓝 · 靛紫"
+msgstr "青蓝 · 靛紫"
+
+msgid "静态 IP"
+msgstr "静态 IP"
+
+msgid "静态租约"
+msgstr "静态租约"
+
+msgid "静态租约管理"
+msgstr "静态租约管理"
+
+msgid "全站跟随所选字体 · 上网信息/接口/客户端列表锁定易读字体"
+msgstr "全站跟随所选字体 · 上网信息/接口/客户端列表锁定易读字体"
+
+msgid "顶部状态卡片"
+msgstr "顶部状态卡片"
+
+msgid "预设配色"
+msgstr "预设配色"
+
+msgid "默认网关"
+msgstr "默认网关"
+
+msgid "（静态租约需在 DHCP/DNS 中生效）"
+msgstr "（静态租约需在 DHCP/DNS 中生效）"
+
+msgid "%s · %s"
+msgstr "%s · %s"
+
+msgid "NAT · %s"
+msgstr "NAT · %s"
+
+msgid "全部流量"
+msgstr "全部流量"
+
+msgid "编辑"
+msgstr "编辑"
+
+msgid "端口受限"
+msgstr "端口受限"
+
+msgid "详细"
+msgstr "详细"
+
+msgid "开启"
+msgstr "开启"
+
+msgid "%s · UPnP %s"
+msgstr "%s · UPnP %s"
+
+msgid "AirPods"
+msgstr "AirPods"
+
+msgid "Xbox"
+msgstr "Xbox"
+
+msgid "HomePod mini"
+msgstr "HomePod mini"
+
+msgid "VR 头显"
+msgstr "VR 头显"
+
+# --- v1.0.0 · 工业遥测终端登录页 ------------------------------------------
+msgid "网关身份校验"
+msgstr "网关身份校验"
+
+msgid "管理员账号"
+msgstr "管理员账号"
+
+msgid "访问密码"
+msgstr "访问密码"
+
+msgid "请输入访问密钥"
+msgstr "请输入访问密钥"
+
+msgid "验证并进入"
+msgstr "验证并进入"
+
+msgid "FLUX OS 遥测 · TLS 加密通道"
+msgstr "FLUX OS 遥测 · TLS 加密通道"
+
+msgid "FLUX OS 遥测 · 本地节点"
+msgstr "FLUX OS 遥测 · 本地节点"
+
+msgid "显示或隐藏密码"
+msgstr "显示或隐藏密码"
+
+msgid "显示密码"
+msgstr "显示密码"
+
+msgid "隐藏密码"
+msgstr "隐藏密码"
+
+msgid "超时"
+msgstr "超时"
+
+msgid "系统负载"
+msgstr "系统负载"
+
+msgid "运行流畅"
+msgstr "运行流畅"
+
+msgid "负载偏高"
+msgstr "负载偏高"
+
+msgid "高负载"
+msgstr "高负载"
+
+msgid "5m: %s · 15m: %s · %d 核"
+msgstr "5m: %s · 15m: %s · %d 核"
+
+msgid "插座"
+msgstr "插座"
+
+msgid "HomePod"
+msgstr "HomePod"
+
+msgid "智能头显"
+msgstr "智能头显"
+
+msgid "掌机"
+msgstr "掌机"
+
+msgid "读取失败"
+msgstr "读取失败"
+
+msgid "无法读取路由器网络数据：ubus/rpcd 权限不足或数据桥不可用"
+msgstr "无法读取路由器网络数据：ubus/rpcd 权限不足或数据桥不可用"
+
+msgid "接口读取失败：ubus/rpcd 权限不足或数据桥不可用"
+msgstr "接口读取失败：ubus/rpcd 权限不足或数据桥不可用"
+
+msgid "受限于 CGNAT"
+msgstr "受限于 CGNAT"
+
+msgid "未验证"
+msgstr "未验证"
+
+msgid "STUN 未验证 · 类型未知"
+msgstr "STUN 未验证 · 类型未知"
+
+msgid "STUN 已验证 · 映射 %d 条"
+msgstr "STUN 已验证 · 映射 %d 条"
+
+msgid "受限于 CGNAT · 无法验证外部映射"
+msgstr "受限于 CGNAT · 无法验证外部映射"
+
+msgid "● 受限于连接"
+msgstr "● 受限于连接"
+
+msgid "● 公网直连"
+msgstr "● 公网直连"
+
+msgid "● 对称型"
+msgstr "● 对称型"
+
+msgid "● 受限连接"
+msgstr "● 受限连接"
+
+msgid "● 未验证"
+msgstr "● 未验证"
+
+msgid "无法验证外部映射"
+msgstr "无法验证外部映射"
+
+msgid "等待 STUN 验证"
+msgstr "等待 STUN 验证"
+
+msgid "锥形"
+msgstr "锥形"
+
+msgid "受限型"
+msgstr "受限型"
+
+msgid "CPU 温度量程 0-100°C（当前 %d°C）"
+msgstr "CPU 温度量程 0-100°C（当前 %d°C）"
+
+msgid "散热良好"
+msgstr "散热良好"
+
+msgid "温度正常"
+msgstr "温度正常"
+
+msgid "温度偏高"
+msgstr "温度偏高"
+
+msgid "注意散热"
+msgstr "注意散热"
+
+msgid "正常"
+msgstr "正常"
+
+msgid "偏高"
+msgstr "偏高"
+
+msgid "高温"
+msgstr "高温"
+
+msgid "半双工"
+msgstr "半双工"
+
+msgid "物理网口"
+msgstr "物理网口"
+
+msgid "%d/%d 已连"
+msgstr "%d/%d 已连"
+
+msgid "全双工"
+msgstr "全双工"
+
+msgid "双工模式"
+msgstr "双工模式"
+
+msgid "链路速率"
+msgstr "链路速率"
+
+msgid "核"
+msgstr "核"
+
+msgid "架构"
+msgstr "架构"
+
+msgid "平均下载"
+msgstr "平均下载"
+
+msgid "平均上传"
+msgstr "平均上传"
+
+msgid "下载流量"
+msgstr "下载流量"
+
+msgid "上传流量"
+msgstr "上传流量"
+
+msgid "总流量"
+msgstr "总流量"
+
+msgid "本周总流量: %s · 日均: %s"
+msgstr "本周总流量: %s · 日均: %s"
+
+msgid "运行平稳"
+msgstr "运行平稳"
+
+msgid "总链路"
+msgstr "总链路"
+
+msgid "总吞吐"
+msgstr "总吞吐"
+
+msgid "全双工模式"
+msgstr "全双工模式"
+
+msgid "网络接口详情"
+msgstr "网络接口详情"
+
+msgid "点击查看全部网络接口详情"
+msgstr "点击查看全部网络接口详情"
+
+msgid "%d/%d 在线"
+msgstr "%d/%d 在线"
+
+msgid "在线时长"
+msgstr "在线时长"
+
+msgid "累计接收"
+msgstr "累计接收"
+
+msgid "累计发送"
+msgstr "累计发送"
+
+msgid "发射功率"
+msgstr "发射功率"
+
+msgid "底噪"
+msgstr "底噪"
+
+msgid "%d天 %d小时"
+msgstr "%d天 %d小时"
+
+msgid "%d小时 %d分"
+msgstr "%d小时 %d分"
+
+msgid "%d分 %d秒"
+msgstr "%d分 %d秒"
+
+msgid "%d秒"
+msgstr "%d秒"
+
+msgid "Docker 容器"
+msgstr "Docker 容器"
+
+msgid "已显示 %d 台在线设备"
+msgstr "已显示 %d 台在线设备"
+
+msgid "实时遥测 %s 刷新"
+msgstr "实时遥测 %s 刷新"
+
+msgid "今日合计 %s"
+msgstr "今日合计 %s"
+
+msgid "已显示 %d / %d 台在线设备"
+msgstr "已显示 %d / %d 台在线设备"
+
+msgid "已显示 %d 台离线设备"
+msgstr "已显示 %d 台离线设备"
+
+msgid "已显示 %d / %d 台离线设备"
+msgstr "已显示 %d / %d 台离线设备"
+
+msgid "已显示 %d 台设备 · 在线 %d · 离线 %d"
+msgstr "已显示 %d 台设备 · 在线 %d · 离线 %d"
+
+msgid "已显示 %d / %d 台设备 · 在线 %d · 离线 %d"
+msgstr "已显示 %d / %d 台设备 · 在线 %d · 离线 %d"
+
+msgid "展开剩余 %d 台"
+msgstr "展开剩余 %d 台"
+
+msgid "收起列表"
+msgstr "收起列表"
+
+msgid "检查更新"
+msgstr "检查更新"
+
+msgid "有新版本 %s"
+msgstr "有新版本 %s"
+
+msgid "发现新版本"
+msgstr "发现新版本"
+
+msgid "正在检查更新..."
+msgstr "正在检查更新..."
+
+msgid "当前版本 %s → 最新版本 %s"
+msgstr "当前版本 %s → 最新版本 %s"
+
+msgid "当前已是最新版本（%s）"
+msgstr "当前已是最新版本（%s）"
+
+msgid "更新摘要"
+msgstr "更新摘要"
+
+msgid "一键升级"
+msgstr "一键升级"
+
+msgid "正在下载并安装..."
+msgstr "正在下载并安装..."
+
+msgid "升级完成"
+msgstr "升级完成"
+
+msgid "升级完成，请刷新页面生效"
+msgstr "升级完成，请刷新页面生效"
+
+msgid "立即刷新"
+msgstr "立即刷新"
+
+msgid "查看 Release"
+msgstr "查看 Release"
+
+msgid "无法连接 GitHub，请稍后重试或手动升级"
+msgstr "无法连接 GitHub，请稍后重试或手动升级"
+
+msgid "网络错误"
+msgstr "网络错误"
+
+msgid "手动下载与安装命令："
+msgstr "手动下载与安装命令："
+
+msgid "未找到适用于本设备的安装包"
+msgstr "未找到适用于本设备的安装包"
+
+msgid "下载或安装失败"
+msgstr "下载或安装失败"
+
+msgid "关闭弹窗"
+msgstr "关闭弹窗"
+
+msgid "下载加速前缀（可选）"
+msgstr "下载加速前缀（可选）"
+
+msgid "如 https://ghproxy.net/，留空自动回退"
+msgstr "如 https://ghproxy.net/，留空自动回退"
+
+msgid "加速前缀格式无效"
+msgstr "加速前缀格式无效"
+
+msgid "无法连接更新源，请稍后重试或手动升级"
+msgstr "无法连接更新源，请稍后重试或手动升级"
+
+msgid "登录状态异常，请手动刷新或重新登录"
+msgstr "登录状态异常，请手动刷新或重新登录"
+
+msgid "流量主卡 + 状态带"
+msgstr "流量主卡 + 状态带"
+
+msgid "经典双行十卡"
+msgstr "经典双行十卡"
+
+msgid "三段信息卡片"
+msgstr "三段信息卡片"
+
+msgid "聚合模式结构固定，卡片显隐与排序不可调整"
+msgstr "聚合模式结构固定，卡片显隐与排序不可调整"
+
+msgid "隐私模式：已显示明文 · 点击恢复默认模糊"
+msgstr "隐私模式：已显示明文 · 点击恢复默认模糊"
+
+msgid "隐私模式：公网地址与 MAC 默认模糊 · 点击显示明文"
+msgstr "隐私模式：公网地址与 MAC 默认模糊 · 点击显示明文"
+
+msgid "上传独立刻度"
+msgstr "上传独立刻度"
+
+msgid "实时刷新 · 1 秒"
+msgstr "实时刷新 · 1 秒"
+
+msgid "1 分钟均值 %s"
+msgstr "1 分钟均值 %s"
+
+msgid "CPU 核心数"
+msgstr "CPU 核心数"
+
+msgid "统一 · %s 负载"
+msgstr "统一 · %s 负载"
+
+msgid "IPv6 已分配"
+msgstr "IPv6 已分配"
+
+msgid "未配置"
+msgstr "未配置"
+
+msgid "已就绪"
+msgstr "已就绪"
+
+msgid "WAN 连接"
+msgstr "WAN 连接"
+
+msgid "%d 台"
+msgstr "%d 台"
+
+msgid "NAT"
+msgstr "NAT"
+
+msgid "WAN"
+msgstr "WAN"
+
+msgid "%d 核"
+msgstr "%d 核"
+
+msgid "隐私模式下已禁用复制 · 请先显示明文"
+msgstr "隐私模式下已禁用复制 · 请先显示明文"
+
+msgid "隐私模式下已禁用复制 · 点击显示明文"
+msgstr "隐私模式下已禁用复制 · 点击显示明文"
+
+msgid "隐私模式下已禁用复制 · 请先显示明文"
+msgstr "隐私模式下已禁用复制 · 请先显示明文"
+
+msgid "隐私模式下已禁用复制 · 点击显示明文"
+msgstr "隐私模式下已禁用复制 · 点击显示明文"
+
+msgid "近 15 分钟 · WAN 重连 %d 次"
+msgstr "近 15 分钟 · WAN 重连 %d 次"
+
+msgid "近 15 分钟网关延迟"
+msgstr "近 15 分钟网关延迟"
+
+msgid "今日合计"
+msgstr "今日合计"
+
+msgid "最活跃"
+msgstr "最活跃"
+
+msgid "最活跃：%s · %s"
+msgstr "最活跃：%s · %s"
+
+msgid "无线"
+msgstr "无线"
+
+msgid "%d° 注意"
+msgstr "%d° 注意"
+
+msgid "%d° 告警"
+msgstr "%d° 告警"
+
+msgid "无温度传感器"
+msgstr "无温度传感器"
+
+msgid "已用 %s"
+msgstr "已用 %s"
+
+msgid "缓存 %s"
+msgstr "缓存 %s"
+
+msgid "已用 + 缓存，其余可用"
+msgstr "已用 + 缓存，其余可用"
+
+msgid "Conn."
+msgstr "连接数"
+
+msgid "GW Lat."
+msgstr "网关延迟"
+
+msgid "Load"
+msgstr "系统负载"
+
+msgid "近 15 分钟"
+msgstr "近 15 分钟"
+
+msgid "近 15 分钟最低 %s°C · 最高 %s°C"
+msgstr "近 15 分钟最低 %s°C · 最高 %s°C"
+
+msgid "%s–%s°C"
+msgstr "%s–%s°C"
+
+msgid "隐私模式"
+msgstr "隐私模式"
+
+msgid "外观模式"
+msgstr "外观模式"
+
+msgid "今日流量合计"
+msgstr "今日流量"
+
+msgid "固件"
+msgstr "固件"
+
+msgid "%d 分钟前"
+msgstr "%d 分钟前"
+
+msgid "%d 天前"
+msgstr "%d 天前"
+
+msgid "%d 小时前"
+msgstr "%d 小时前"
+
+msgid "%d 项需要关注"
+msgstr "%d 项需要关注"
+
+msgid "%s 信号 %sdBm 已持续偏弱，预计掉线"
+msgstr "%s 信号 %sdBm 已持续偏弱，预计掉线"
+
+msgid "%s 协商从 %s 降为 %s，检查网线/对端设备"
+msgstr "%s 协商从 %s 降为 %s，检查网线/对端设备"
+
+msgid "%s 由全双工降为半双工，检查网线/对端设备"
+msgstr "%s 由全双工降为半双工，检查网线/对端设备"
+
+msgid "AP 接入"
+msgstr "AP 接入"
+
+msgid "CGNAT 状态提示"
+msgstr "CGNAT 状态提示"
+
+msgid "CPU 温度 %s°C 偏高，注意散热"
+msgstr "CPU 温度 %s°C 偏高，注意散热"
+
+msgid "CPU 温度 %s°C 过高，可能触发降频或关机"
+msgstr "CPU 温度 %s°C 过高，可能触发降频或关机"
+
+msgid "DNS 解析失败，网址无法打开"
+msgstr "DNS 解析失败，网址无法打开"
+
+msgid "IPv6 未就绪提示"
+msgstr "IPv6 未就绪提示"
+
+msgid "IPv6 未就绪，部分站点可能仅走 IPv4"
+msgstr "IPv6 未就绪，部分站点可能仅走 IPv4"
+
+msgid "WAN 已断线，设备无法访问外网"
+msgstr "WAN 已断线，设备无法访问外网"
+
+msgid "一台无线设备"
+msgstr "一台无线设备"
+
+msgid "严重"
+msgstr "严重"
+
+msgid "健康提醒"
+msgstr "健康提醒"
+
+msgid "全部标为已读"
+msgstr "全部标为已读"
+
+msgid "全部正常 · 网关延迟 %sms · CPU %s°C"
+msgstr "全部正常 · 网关延迟 %sms · CPU %s°C"
+
+msgid "刚刚"
+msgstr "刚刚"
+
+msgid "存储已用 %s%，可能影响日志与配置保存"
+msgstr "存储已用 %s%，可能影响日志与配置保存"
+
+msgid "已忽略的提醒"
+msgstr "已忽略的提醒"
+
+msgid "异常时在顶栏铃铛显示角标与浏览器标题提示"
+msgstr "异常时在顶栏铃铛显示角标与浏览器标题提示"
+
+msgid "弱信号提醒"
+msgstr "弱信号提醒"
+
+msgid "当前为 CGNAT 内网出口，端口映射与远程访问受限"
+msgstr "当前为 CGNAT 内网出口，端口映射与远程访问受限"
+
+msgid "忽略24小时"
+msgstr "忽略24小时"
+
+msgid "恢复"
+msgstr "恢复"
+
+msgid "提示"
+msgstr "提示"
+
+msgid "无线设备"
+msgstr "无线设备"
+
+msgid "暂无已忽略的提醒"
+msgstr "暂无已忽略的提醒"
+
+msgid "查看"
+msgstr "查看"
+
+msgid "知道了"
+msgstr "知道了"
+
+msgid "网关延迟持续 %sms，游戏和视频通话可能卡顿"
+msgstr "网关延迟持续 %sms，游戏和视频通话可能卡顿"
+
+msgid "网口协商异动提醒"
+msgstr "网口协商异动提醒"
+
+msgid "警告"
+msgstr "警告"
+
+msgid "连接数已达上限的 %s%，新连接可能变慢"
+msgstr "连接数已达上限的 %s%，新连接可能变慢"
+
+msgid "通知"
+msgstr "通知"
+
+msgid "负载"
+msgstr "负载"
+
+msgid "CPU 负载 %s"
+msgstr "CPU 负载 %s"
+
+msgid "在线终端今日合计：下行 %s + 上行 %s（与状态带同源）"
+msgstr "在线终端今日合计：下行 %s + 上行 %s（与状态带同源）"
+
+msgid "在线终端今日合计（与状态带同源）"
+msgstr "在线终端今日合计（与状态带同源）"
+
+msgid "经外部 AP 接入 · 物理网口 %s"
+msgstr "经外部 AP 接入 · 物理网口 %s"
+
+msgid "经外部 AP 接入"
+msgstr "经外部 AP 接入"
+
+msgid "来源接口 %s"
+msgstr "来源接口 %s"
+
+msgid "有线 · %s Mbps"
+msgstr "有线 · %s Mbps"
+
+msgid "信道 %s"
+msgstr "信道 %s"
+
+msgid "暂无需要关注的事项"
+msgstr "暂无需要关注的事项"
+
+msgid "内存与存储"
+msgstr "内存与存储"
+
+msgid "运行内存与挂载分区"
+msgstr "运行内存与挂载分区"
+
+msgid "%d 个分区"
+msgstr "%d 个分区"
+
+msgid "总计 %s"
+msgstr "总计 %s"
+
+msgid "已用"
+msgstr "已用"
+
+msgid "缓冲"
+msgstr "缓冲"
+
+msgid "缓存"
+msgstr "缓存"
+
+msgid "可用"
+msgstr "可用"
+
+msgid "存储"
+msgstr "存储"
+
+msgid "已合并重复挂载 %s"
+msgstr "已合并重复挂载 %s"
+
+msgid "系统空间"
+msgstr "系统空间"
+
+msgid "临时空间"
+msgstr "临时空间"
+
+msgid "启动分区"
+msgstr "启动分区"
+
+msgid "覆盖分区"
+msgstr "覆盖分区"
+
+msgid "无挂载数据"
+msgstr "无挂载数据"
+
+msgid "净已用 %s · 缓冲 %s · 缓存 %s · 空闲 %s"
+msgstr "净已用 %s · 缓冲 %s · 缓存 %s · 空闲 %s"
+
+msgid "空闲"
+msgstr "空闲"
+
+msgid "底层设备 %s，已合并重复挂载 %s"
+msgstr "底层设备 %s，已合并重复挂载 %s"
+
+msgid "%d/%d 个分区"
+msgstr "%d/%d 个分区"
+
+msgid "全部存储分区"
+msgstr "全部存储分区"
+
+msgid "共 %d 个"
+msgstr "共 %d 个"
+
+msgid "另挂载于 %s"
+msgstr "另挂载于 %s"
+
+msgid "只读"
+msgstr "只读"
+
+msgid "有 %d 个未展示分区空间不足，点击查看全部"
+msgstr "有 %d 个未展示分区空间不足，点击查看全部"
+
+msgid "点击查看全部 %d 个分区"
+msgstr "点击查看全部 %d 个分区"
+
+msgid "Swap %s"
+msgstr "Swap %s"
+
+msgid "%s 剩余"
+msgstr "%s 剩余"
+
+msgid "占用 %s"
+msgstr "占用 %s"
+
+msgid "剩余 %s"
+msgstr "剩余 %s"
+
+msgid "Docker 数据盘"
+msgstr "Docker 数据盘"
+
+msgid "已过滤 %d 个系统/容器虚拟挂载"
+msgstr "已过滤 %d 个系统/容器虚拟挂载"
+
+msgid "分区 %s 已用 %s%，空间即将耗尽"
+msgstr "分区 %s 已用 %s%，空间即将耗尽"
+
+msgid "系统空间"
+msgstr "系统空间"
+
+msgid "临时空间"
+msgstr "临时空间"
+
+msgid "启动分区"
+msgstr "启动分区"
+
+msgid "覆盖分区"
+msgstr "覆盖分区"
+
+msgid "系统"
+msgstr "系统"
+
+msgid "临时"
+msgstr "临时"
+
+msgid "启动"
+msgstr "启动"
+
+msgid "覆盖"
+msgstr "覆盖"
+
+msgid "分区 %s 已用 %s%，空间偏紧"
+msgstr "分区 %s 已用 %s%，空间偏紧"

@@ -1,0 +1,313 @@
+{#
+ Lusion — a glass-style LuCI theme for OpenWrt / ImmortalWrt
+ Based on the structure of luci-theme-bootstrap (Apache-2.0).
+-#}
+
+{%
+	import { getuid, getspnam } from 'luci.core';
+	import { access, readfile, stat } from 'fs';
+
+	const boardinfo = ubus.call('system', 'board') ?? {};
+	const hostname = striptags(boardinfo.hostname ?? 'OpenWrt');
+	const model = striptags(boardinfo.model ?? '');
+	const page = node ?? null;
+	const is_en = match(dispatcher.lang ?? '', /^en/) != null;
+
+	let custom_brand = uci.get('lusion', 'main', 'brand_title');
+	const brand_title = striptags((type(custom_brand) == 'string' && length(trim(custom_brand))) ? trim(custom_brand) : (version.distname ?? 'OpenWrt'));
+
+	let lusion_version = trim(readfile('/usr/share/lusion/version') ?? '');
+	if (!match(lusion_version, /^[0-9A-Za-z._-]{1,40}$/))
+		lusion_version = 'dev';
+
+	/* Current login wallpaper, shown in the tone picker and wallpaper dialog. */
+	let wp_preview_url = '';
+	let wp_preview_title = '';
+	const wp_dir = '/www' + media + '/background';
+	for (let name in ['bg.jpg', 'bg.jpeg', 'bg.png', 'bg.webp']) {
+		const wp_path = wp_dir + '/' + name;
+		if (access(wp_path)) {
+			const wp_st = stat(wp_path);
+			const wp_ver = wp_st ? ('?v=' + (wp_st.mtime ?? 0) + '-' + (wp_st.size ?? 0)) : '';
+			wp_preview_url = media + '/background/' + name + wp_ver;
+			wp_preview_title = name;
+			break;
+		}
+	}
+	if (!wp_preview_url) {
+		const wp_remote = trim(uci.get('lusion', 'main', 'wallpaper_url') ?? '');
+		if (match(wp_remote, /^https?:\/\//)) {
+			wp_preview_url = wp_remote;
+			wp_preview_title = is_en ? 'Custom wallpaper' : '自定义壁纸';
+		}
+	}
+
+	/* bust browser cache on every deployed build without bumping the visible version */
+	let lusion_css_v = lusion_version;
+	const css_st = stat('/www' + media + '/lusion.css');
+	if (css_st?.mtime)
+		lusion_css_v = lusion_version + '-' + css_st.mtime + (css_st.size ? '-' + css_st.size : '');
+	let base_css_v = lusion_version;
+	const base_st = stat('/www' + media + '/base.css');
+	if (base_st?.mtime)
+		base_css_v = lusion_version + '-' + base_st.mtime + (base_st.size ? '-' + base_st.size : '');
+
+	/* bust browser cache when any translation catalog is added or updated */
+	const i18n_st = stat('/usr/lib/lua/luci/i18n');
+	const i18n_v = i18n_st?.mtime ?? 0;
+
+	/* Some apps (e.g. luci-app-maofan) register admin/dashboard as a visible
+	   default landing page. Keep Lusion's own dashboard as the root entry. */
+	const lusion_path = join('/', ctx.request_path ?? []);
+	const lusion_method = http.getenv('REQUEST_METHOD') ?? 'GET';
+	if ((lusion_method == 'GET' || lusion_method == 'HEAD') &&
+	    (lusion_path == '' || lusion_path == 'admin' || lusion_path == 'admin/dashboard') &&
+	    dispatcher.lookup('admin/lusion/overview')) {
+		http.redirect(dispatcher.build_url('admin/lusion/overview'));
+		return;
+	}
+
+	http.prepare_content('text/html; charset=UTF-8');
+-%}
+
+<!DOCTYPE html>
+<html lang="{{ dispatcher.lang }}" data-theme="light" data-darkmode="false">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+		<meta name="darkreader-lock">
+		<title>{{ hostname }}{{ page?.title ? ` · ${striptags(_(page.title))}` : '' }}</title>
+		<script>
+			(function () {
+				try {
+					var m = localStorage.getItem('lusion-mode') || 'auto';
+					var dark = m === 'dark' || (m === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+					var r = document.documentElement;
+					r.setAttribute('data-theme', dark ? 'dark' : 'light');
+					r.setAttribute('data-darkmode', String(!!dark));
+					var tones = ['xinglan', 'bihai', 'senlv', 'hupo', 'feiying', 'shimo', 'ziteng', 'shanhu', 'qingning', 'jiaotang'];
+					var t = localStorage.getItem('lusion-tone');
+					r.setAttribute('data-tone', tones.indexOf(t) >= 0 ? t : 'xinglan');
+				} catch (e) {}
+			})();
+		</script>
+		<link rel="stylesheet" href="{{ media }}/base.css?v={{ base_css_v }}">
+		<link rel="stylesheet" href="{{ media }}/lusion.css?v={{ lusion_css_v }}">
+		<link rel="icon" href="{{ media }}/logo.svg" type="image/svg+xml">
+		{% if (page?.css): %}
+		<link rel="stylesheet" href="{{ resource }}/{{ page.css }}">
+		{% endif %}
+		{% if (css): %}
+		<style title="text/css">{{ css }}</style>
+		{% endif %}
+		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}?v={{ i18n_v }}"></script>
+		<script src="{{ resource }}/cbi.js?v={{ version.luciversion }}"></script>
+	</head>
+
+	<body class="ls-body lang_{{ dispatcher.lang }} {{ entityencode(striptags(page?.title ?? ''), true) }}" data-page="{{ entityencode(join('-', ctx.request_path), true) }}">
+		{% if (!blank_page): %}
+		<div class="ls-shell">
+			<aside class="ls-sidebar" id="ls-sidebar">
+				<div class="ls-brand">
+					<a class="ls-logo" href="{{ dispatcher.build_url('admin/lusion/overview') }}" title="{{ is_en ? 'Lusion dashboard' : 'Lusion 仪表盘' }}" aria-label="{{ is_en ? 'Lusion dashboard' : 'Lusion 仪表盘' }}">
+						<svg viewBox="0 0 48 48"><defs><linearGradient id="lsg-side" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--ls-accent-strong-1)"/><stop offset="1" style="stop-color:var(--ls-accent-strong-2)"/></linearGradient></defs><rect width="48" height="48" rx="14" fill="url(#lsg-side)"/><path d="M24 11 L37 33.5 H11 Z" fill="none" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/><path d="M24 11 V33.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".55"/></svg>
+					</a>
+					<div class="ls-brand-text">
+						<div class="ls-brand-title">
+							<a class="ls-brand-name" href="{{ dispatcher.build_url('admin/lusion/overview') }}" title="{{ is_en ? 'Lusion dashboard' : 'Lusion 仪表盘' }}"><strong>{{ brand_title }}</strong></a>
+							<button type="button" class="ls-brand-ver ls-ver-btn" data-lusion-update-trigger title="{{ is_en ? 'Check for theme updates' : '检查主题更新' }}" aria-label="{{ is_en ? 'Check for theme updates' : '检查主题更新' }}">
+								<span class="ls-ver-num">v{{ lusion_version }}</span>
+								<svg class="ls-ver-ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="ls-ver-ring-bg" cx="10" cy="10" r="7"></circle><circle class="ls-ver-ring-fg" cx="10" cy="10" r="7"></circle></svg>
+								<span class="ls-ver-pct" aria-hidden="true"></span>
+								<span class="ls-ver-check" aria-hidden="true">✓</span>
+							</button>
+							<button type="button" class="ls-ver-update" data-lusion-update-trigger hidden title="{{ is_en ? 'Update available' : '有新版本可更新' }}" aria-label="{{ is_en ? 'Theme update available' : '发现主题更新' }}">
+								<span class="ls-ver-up-arrow" aria-hidden="true">↑</span><span class="ls-ver-latest"></span>
+							</button>
+						</div>
+						<a class="ls-brand-sub" href="{{ dispatcher.build_url('admin/lusion/overview') }}" title="{{ is_en ? 'Lusion dashboard' : 'Lusion 仪表盘' }}"><small>Lusion Theme</small></a>
+					</div>
+				</div>
+
+				<nav class="ls-nav" id="topmenu" style="display:none" aria-label="{{ is_en ? 'Main navigation' : '主导航' }}"></nav>
+
+				<div class="ls-sidebar-foot">
+					<button type="button" class="ls-lang-btn" id="ls-lang" title="{{ is_en ? 'Switch LuCI language' : '切换 LuCI 界面语言' }}">中文</button>
+					<a class="ls-logout" href="{{ dispatcher.build_url('admin/logout') }}" title="{{ is_en ? 'Log out' : '退出登录' }}">
+						<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5"/><path d="M14 8l4 4-4 4M8 12h10"/></svg>
+						<span>{{ _('Log out') }}</span>
+					</a>
+				</div>
+			</aside>
+
+			<div class="ls-scrim" id="ls-scrim"></div>
+			<div class="ls-mobile-panel" id="ls-mobile-panel" aria-hidden="true">
+				<div class="ls-mobile-panel-head">
+					<span class="ls-logo sm" aria-hidden="true">
+						<svg viewBox="0 0 48 48"><defs><linearGradient id="lsg-mob" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--ls-accent-strong-1)"/><stop offset="1" style="stop-color:var(--ls-accent-strong-2)"/></linearGradient></defs><rect width="48" height="48" rx="14" fill="url(#lsg-mob)"/><path d="M24 11 L37 33.5 H11 Z" fill="none" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/><path d="M24 11 V33.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".55"/></svg>
+					</span>
+					<strong>{{ brand_title }}</strong>
+					<button type="button" class="ls-brand-ver ls-ver-btn ls-ver-mini" data-lusion-update-trigger title="{{ is_en ? 'Check for theme updates' : '检查主题更新' }}" aria-label="{{ is_en ? 'Check for theme updates' : '检查主题更新' }}">
+						<span class="ls-ver-num">v{{ lusion_version }}</span>
+						<svg class="ls-ver-ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="ls-ver-ring-bg" cx="10" cy="10" r="7"></circle><circle class="ls-ver-ring-fg" cx="10" cy="10" r="7"></circle></svg>
+						<span class="ls-ver-arrow" aria-hidden="true">↑</span>
+						<span class="ls-ver-check" aria-hidden="true">✓</span>
+					</button>
+					<button type="button" class="ls-icon-btn" id="ls-mobile-close" aria-label="{{ is_en ? 'Close menu' : '关闭菜单' }}">✕</button>
+				</div>
+				<div class="ls-mobile-nav" id="ls-mobile-nav"></div>
+				<div class="ls-mobile-foot" id="ls-mobile-foot"></div>
+			</div>
+
+			<main class="ls-main">
+				<div class="ls-topbar">
+					<div class="ls-topbar-left">
+						<a class="ls-mobile-brand" href="{{ dispatcher.build_url('admin/lusion/overview') }}">
+							<span class="ls-logo sm" aria-hidden="true">
+								<svg viewBox="0 0 48 48"><defs><linearGradient id="lsg-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--ls-accent-strong-1)"/><stop offset="1" style="stop-color:var(--ls-accent-strong-2)"/></linearGradient></defs><rect width="48" height="48" rx="14" fill="url(#lsg-top)"/><path d="M24 11 L37 33.5 H11 Z" fill="none" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/><path d="M24 11 V33.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".55"/></svg>
+							</span>
+							<strong>{{ brand_title }}</strong>
+						</a>
+						<button type="button" class="ls-brand-ver ls-ver-btn ls-ver-mobile" data-lusion-update-trigger title="{{ is_en ? 'Check for theme updates' : '检查主题更新' }}" aria-label="{{ is_en ? 'Check for theme updates' : '检查主题更新' }}">
+							<span class="ls-ver-num">v{{ lusion_version }}</span>
+							<svg class="ls-ver-ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="ls-ver-ring-bg" cx="10" cy="10" r="7"></circle><circle class="ls-ver-ring-fg" cx="10" cy="10" r="7"></circle></svg>
+							<span class="ls-ver-arrow" aria-hidden="true">↑</span>
+							<span class="ls-ver-check" aria-hidden="true">✓</span>
+						</button>
+						<div class="ls-crumb" id="ls-crumb">
+							<span class="ls-crumb-title" id="ls-title">{{ page?.title ? striptags(_(page.title)) : '' }}</span>
+						</div>
+					</div>
+					<div class="ls-topbar-right">
+						<div class="ls-tone-picker" id="ls-tone-picker">
+							<button type="button" class="ls-tone-btn" id="ls-tone-btn" aria-haspopup="listbox" aria-expanded="false" title="{{ is_en ? 'Switch theme tone' : '切换主题色调' }}" aria-label="{{ is_en ? 'Switch theme tone' : '切换主题色调' }}">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4H13a2 2 0 0 1 0-4h3.5A4.5 4.5 0 0 0 21 8.5C21 5.5 17 3 12 3Z"/><circle cx="7.5" cy="10.5" r="1" fill="currentColor" stroke="none"/><circle cx="10.5" cy="7" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="7" r="1" fill="currentColor" stroke="none"/></svg>
+								<svg class="ls-tone-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+							</button>
+							<div class="ls-tone-pop" id="ls-tone-pop" role="listbox" aria-label="{{ is_en ? 'Theme tone' : '主题色调' }}" hidden>
+								<div class="ls-tone-pop-head">
+									<span class="ls-tone-pop-title">{{ is_en ? 'Theme tone' : '主题色调' }}</span>
+									<span class="ls-tone-current" id="ls-tone-current"></span>
+								</div>
+								<div class="ls-tone-list" id="ls-tone-list"></div>
+								<div class="ls-tone-bg">
+									<div class="ls-tone-bg-thumb" id="ls-tone-bg-thumb" data-url="{{ entityencode(wp_preview_url, true) }}" data-title="{{ entityencode(wp_preview_title, true) }}" aria-hidden="true"></div>
+									<div class="ls-tone-bg-text">
+										<strong>{{ is_en ? 'Login background' : '登录背景' }}</strong>
+										<span>{{ is_en ? 'Custom login wallpaper' : '自定义登录页壁纸' }}</span>
+									</div>
+									<button type="button" class="ls-tone-bg-btn" id="ls-tone-bg-btn">{{ is_en ? (wp_preview_url ? 'Change' : 'Upload') : (wp_preview_url ? '更换' : '上传') }}</button>
+								</div>
+							</div>
+						</div>
+						<div class="ls-mode" id="ls-mode" role="group" aria-label="{{ is_en ? 'Appearance mode' : '外观模式' }}">
+							<button type="button" data-mode="auto" title="{{ is_en ? 'Follow system' : '跟随系统' }}">{{ _('Auto') }}</button>
+							<button type="button" data-mode="light" title="{{ is_en ? 'Light mode' : '日间模式' }}">{{ is_en ? 'Light' : '日间' }}</button>
+							<button type="button" data-mode="dark" title="{{ is_en ? 'Dark mode' : '夜间模式' }}">{{ is_en ? 'Dark' : '夜间' }}</button>
+						</div>
+						<button type="button" class="ls-icon-btn ls-only-mobile" id="ls-mode-compact" title="{{ is_en ? 'Switch appearance mode' : '切换外观模式' }}" aria-label="{{ is_en ? 'Switch appearance mode' : '切换外观模式' }}">◐</button>
+						<button type="button" class="ls-pill-btn ls-menu-btn ls-only-mobile" id="ls-menu-btn" aria-controls="ls-mobile-panel" aria-expanded="false">{{ is_en ? 'Menu' : '菜单' }}</button>
+						<div id="indicators" class="ls-indicators"></div>
+					</div>
+				</div>
+
+				<div class="ls-up-overlay ls-wp-overlay" id="ls-wp-overlay" hidden data-session="{{ entityencode(ctx.authsession ?? '', true) }}" data-token="{{ entityencode(ctx.authtoken ?? '', true) }}">
+					<section class="ls-up-modal ls-wp-modal" id="ls-wp-modal" role="dialog" aria-modal="true" aria-labelledby="ls-wp-title" tabindex="-1">
+						<div class="ls-wp-form" id="ls-wp-form">
+							<div class="ls-up-handle" aria-hidden="true"></div>
+							<div class="ls-up-head">
+								<span class="ls-up-ic" aria-hidden="true">
+									<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.4"/><path d="M21 15.5l-4.5-4.5L7 20"/></svg>
+								</span>
+								<div class="ls-up-headtext">
+									<h3 id="ls-wp-title">登录页背景</h3>
+									<p>自定义登录页壁纸，支持图片上传</p>
+								</div>
+								<button type="button" class="ls-up-close" data-wp-close aria-label="关闭" title="关闭">
+									<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+								</button>
+							</div>
+
+							<div class="ls-wp-secure">
+								<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>
+								<span>已登录，无需管理员密码</span>
+							</div>
+
+							<input type="file" id="ls-wp-file" accept="image/jpeg,image/png,image/webp" hidden>
+
+							<div class="ls-up-drop" id="ls-wp-drop" role="button" tabindex="0" aria-label="选择或拖入图片">
+								<span class="ls-up-drop-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></span>
+								<span class="ls-up-drop-title">点击选择图片或拖拽到此处</span>
+								<span class="ls-up-drop-sub">支持 JPG、PNG、WEBP，最大 10 MB，建议 1920 × 1080</span>
+							</div>
+
+							<div class="ls-up-preview" id="ls-wp-preview" hidden>
+								<div class="ls-up-shot" id="ls-wp-shot" role="img" aria-label="登录页背景预览"></div>
+								<div class="ls-up-preview-top">
+									<span class="ls-up-chip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 15l5-4 4 3 3-2 6 5"/></svg>16:9 预览</span>
+									<button type="button" class="ls-up-rechoose" id="ls-wp-rechoose"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>重新选择</button>
+								</div>
+								<div class="ls-up-preview-file"><span id="ls-wp-name"></span><span id="ls-wp-meta"></span></div>
+							</div>
+
+							<div class="ls-up-msg" id="ls-wp-msg" role="status" hidden></div>
+
+							<div class="ls-up-actions ls-wp-actions">
+								<button type="button" class="ls-up-cancel ls-wp-pick" id="ls-wp-pick">重新选择</button>
+								<button type="button" class="ls-up-cancel ls-wp-reset" id="ls-wp-reset" disabled>恢复默认</button>
+								<button type="button" class="ls-up-submit" id="ls-wp-submit" disabled>
+									<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+									<span id="ls-wp-submit-text">上传并应用</span>
+								</button>
+								<button type="button" class="ls-up-cancel" data-wp-close>取消</button>
+							</div>
+						</div>
+
+						<div class="ls-wp-success" id="ls-wp-success" hidden>
+							<div class="ls-wp-success-ic" aria-hidden="true">
+								<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+							</div>
+							<h3 id="ls-wp-success-title">背景已更新</h3>
+							<p id="ls-wp-success-sub">登录页背景已成功更换</p>
+							<div class="ls-wp-success-shot" id="ls-wp-success-shot" role="img" aria-label="登录页背景预览"></div>
+							<ul class="ls-wp-steps">
+								<li><span class="ls-wp-step-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="3"/><circle cx="9" cy="10" r="1.2"/><path d="m20 16-4-4-8 8"/></svg></span><div><strong>选择背景</strong><span>点击「更换」选择本地图片</span></div></li>
+								<li><span class="ls-wp-step-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 15l5-4 4 3 3-2 6 5"/></svg></span><div><strong>预览确认</strong><span>查看 16:9 效果，可随时重新选择</span></div></li>
+								<li><span class="ls-wp-step-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></span><div><strong>免密上传并同步所有设备</strong><span>点击「上传并应用」，无需管理员密码</span></div></li>
+							</ul>
+							<button type="button" class="ls-up-submit ls-wp-done" id="ls-wp-done">完成</button>
+						</div>
+					</section>
+				</div>
+
+				<div id="maincontent" class="ls-content">
+					{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
+						<div class="alert-message warning">
+							<h4>{{ _('No password set!') }}</h4>
+							<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>
+							{% if (dispatcher.lookup("admin/system/admin")): %}
+							<div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ _('Go to password configuration...') }}</a></div>
+							{% endif %}
+						</div>
+					{% endif %}
+
+					{% if (boardinfo.rootfs_type == "initramfs"): %}
+						<div class="alert-message warning">
+							<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
+							<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
+							{% if (dispatcher.lookup("admin/system/flash")): %}
+							<div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/flash") }}">{{ _('Go to firmware upgrade...') }}</a></div>
+							{% endif %}
+						</div>
+					{% endif %}
+
+					<noscript>
+						<div class="alert-message warning">
+							<h4>{{ _('JavaScript required!') }}</h4>
+							<p>{{ _('You must enable JavaScript in your browser or LuCI will not work properly.') }}</p>
+						</div>
+					</noscript>
+
+					<div id="tabmenu" style="display:none"></div>
+
+		{% endif %}
