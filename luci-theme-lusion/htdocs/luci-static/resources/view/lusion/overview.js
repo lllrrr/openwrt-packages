@@ -1895,10 +1895,9 @@ function kpiHtml(d) {
 		'<div class="ls-kpi"><div class="ls-kpi-head"><span class="ls-ico">' + ICON.link + '</span>连接数</div>' +
 		'<div class="ls-kpi-val" id="ls-kpi-conn">' + (d.conn != null ? d.conn : '--') + ' <small>/ ' + (d.connMax != null ? d.connMax : '--') + '</small></div>' +
 		'<span class="ls-kpi-wm link" aria-hidden="true">' + ICON.link + '</span></div>' +
-		'<div class="ls-kpi ls-kpi-online"><div class="ls-kpi-head"><span class="ls-ico">' + ICON.device + '</span>在线终端</div>' +
-		'<div class="ls-kpi-online-body"><div class="ls-kpi-val" id="ls-kpi-leases">' + clientOnlineCount(d) + ' <small>台</small></div>' +
-		'<div class="ls-kpi-online-rate"><div class="ls-kpi-online-pct" id="ls-kpi-online-rate">' + clientOnlinePctHtml(d) + '</div>' +
-		'<div class="ls-kpi-pill"><span class="ls-pill ok" id="ls-kpi-clientstat"><i class="ls-dot"></i>' + esc(clientStatText(d)) + '</span></div></div></div></div>' +
+		'<div class="ls-kpi"><div class="ls-kpi-head"><span class="ls-ico">' + ICON.device + '</span>在线终端</div>' +
+		'<div class="ls-kpi-val" id="ls-kpi-leases">' + clientOnlineTotalHtml(d) + '</div>' +
+		'<span class="ls-kpi-wm online" aria-hidden="true">' + ICON.device + '</span></div>' +
 		'</section>';
 }
 
@@ -3603,15 +3602,9 @@ function clientStatText(d) {
 	return clientOnlineCount(d) + ' / ' + list.length + ' 在线';
 }
 
-function clientOnlinePct(d) {
+function clientOnlineTotalHtml(d) {
 	var list = (d && Array.isArray(d.clients)) ? d.clients : [];
-	if (!list.length) return null;
-	return Math.round(clientOnlineCount(d) / list.length * 100);
-}
-
-function clientOnlinePctHtml(d) {
-	var pct = clientOnlinePct(d);
-	return pct == null ? '--' : pct + '<small>%</small>';
+	return clientOnlineCount(d) + ' <small>/ ' + list.length + ' 台</small>';
 }
 
 function clientsBody(d) {
@@ -5683,9 +5676,7 @@ return view.extend({
 			if ((el = $('ls-kpi-rx'))) setHtmlCached(el, rx.v + ' <small>' + rx.u + '</small>');
 			if ((el = $('ls-kpi-tx'))) setHtmlCached(el, tx.v + ' <small>' + tx.u + '</small>');
 			if ((el = $('ls-kpi-conn'))) setHtmlCached(el, (next.conn != null ? next.conn : '--') + ' <small>/ ' + (next.connMax != null ? next.connMax : '--') + '</small>');
-			if ((el = $('ls-kpi-leases'))) setHtmlCached(el, clientOnlineCount(next) + ' <small>台</small>');
-			if ((el = $('ls-kpi-online-rate'))) setHtmlCached(el, clientOnlinePctHtml(next));
-			if ((el = $('ls-kpi-clientstat'))) setHtmlCached(el, '<i class="ls-dot"></i>' + esc(clientStatText(next)));
+			if ((el = $('ls-kpi-leases'))) setHtmlCached(el, clientOnlineTotalHtml(next));
 			if ((el = $('ls-client-count'))) {
 				var statTxt = clientStatText(next);
 				if (el.textContent !== statTxt) el.textContent = statTxt;

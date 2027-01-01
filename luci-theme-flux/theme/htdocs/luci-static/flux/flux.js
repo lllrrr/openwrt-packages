@@ -46,6 +46,7 @@ const FLUX_I18N_EN = {
   '临时空间': 'Temporary',
   '启动分区': 'Boot',
   '覆盖分区': 'Overlay',
+  '（根分区）': ' (root partition)',
   '系统': 'System',
   '临时': 'Temp',
   '启动': 'Boot',
@@ -8705,6 +8706,7 @@ window.Flux.accentContrast = function (hex) {
       freeCap: F._('剩余 %s'),
       sys: F._('系统空间'), tmp: F._('临时空间'), boot: F._('启动分区'),
       overlay: F._('覆盖分区'),
+      rootSuffix: F._('（根分区）'),
       sysShort: F._('系统'), tmpShort: F._('临时'),
       bootShort: F._('启动'), overlayShort: F._('覆盖'),
       noMounts: F._('无挂载数据'),
@@ -8874,6 +8876,19 @@ window.Flux.accentContrast = function (hex) {
     if (fstype === 'tmpfs' || /tmpfs/i.test(d)) return 'tmpfs';
     if (/^\/dev\//.test(d)) return d.replace(/^\/dev\//, '');
     return fstype || d || 'disk';
+  }
+  /* Tech micro-pill on the tile headline.  Root shows the real root fs
+     (overlay normalised to overlayfs); /tmp is always tmpfs; other mounts
+     show the block-device short name unless the mount path already
+     contains it (e.g. /mnt/sda1) — then the fs type avoids duplication. */
+  function chipLabel(g) {
+    var m = String(g.mount || '');
+    var f = String(g.fstype || '');
+    if (m === '/') return /^overlay/i.test(f) ? 'overlayfs' : (f || devShort(g.device, f));
+    if (m === '/tmp') return 'tmpfs';
+    var ds = String(g.device || '').replace(/^\/dev\//, '');
+    if (ds) return m.indexOf(ds) >= 0 ? (f || ds) : ds;
+    return f || 'disk';
   }
   function partLabel(m) {
     /* short: compact name for the tile headline; title: full name for tips. */
@@ -9178,13 +9193,13 @@ window.Flux.accentContrast = function (hex) {
     for (var r = 0; r < MAX_CARDS; r++) {
       var card = el('div', 'fl-ms-tile fl-ms-partcard');
       card.hidden = true;
-      /* Row 1: compact name + muted mount path (path-only ellipsis), pct pill. */
+      /* Row 1: mount path (primary) + tech micro-pill (fs/device), pct pill. */
       var head = el('div', 'fl-ms-pc-head');
       var left = el('div', 'fl-ms-pc-left');
-      var name = el('strong', 'fl-ms-pc-name', '');
-      var path = el('span', 'fl-ms-pc-path mono', '');
-      left.appendChild(name);
+      var path = el('strong', 'fl-ms-pc-path mono', '');
+      var chip = el('span', 'fl-ms-pc-chip mono', '');
       left.appendChild(path);
+      left.appendChild(chip);
       var pct = el('span', 'fl-ms-pc-pct mono', '');
       head.appendChild(left);
       head.appendChild(pct);
@@ -9205,7 +9220,7 @@ window.Flux.accentContrast = function (hex) {
       card.appendChild(foot);
       card.appendChild(bar);
       grid.appendChild(card);
-      cards.push({ card: card, name: name, path: path, pct: pct,
+      cards.push({ card: card, path: path, chip: chip, pct: pct,
                    freeNum: freeNum, freeUnit: freeUnit, cap: cap,
                    fill: fill });
     }
@@ -9223,7 +9238,9 @@ window.Flux.accentContrast = function (hex) {
 
   /* ---- tile painting (shared by home cards and dialog rows) ------------- */
   function tileTip(g, exactPct, avail, Lb) {
-    var parts = [partLabel(g).title, g.mount];
+    var t = partLabel(g).title;
+    if (g.mount === '/') t += Lb.rootSuffix;
+    var parts = [t, g.mount];
     if (g.device) parts.push(g.device + (g.fstype ? ' (' + g.fstype + ')' : ''));
     parts.push(F.fmt(Lb.usedPct, exactPct.toFixed(1) + '%'));
     parts.push(F.fmt(Lb.freeCap, fmtBytes(avail)));
@@ -9504,9 +9521,11 @@ window.Flux.accentContrast = function (hex) {
         var avail = p.avail > 0 ? p.avail : Math.max(0, p.total - p.used);
         var sev = sevOf(exact);
         paintSev(c.card, sev);
-        setText(c.name, lb.short);
         setText(c.path, lb.sub);
         c.path.title = lb.sub;
+        var chipTxt = chipLabel(p);
+        setText(c.chip, chipTxt);
+        c.chip.hidden = !chipTxt;
         setText(c.pct, Math.round(exact) + '%');
         var fs = fmtSplit(avail);
         setText(c.freeNum, fs.num);

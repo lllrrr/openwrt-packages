@@ -169,6 +169,18 @@
   --offline-name: #475569;        /* device name + today/7d total — readable */
   --offline-seg-bg: #475569;      /* 离线 tab active capsule — neutral slate */
   --offline-seg-fg: #FFFFFF;      /* white ink on the slate capsule */
+  /* Clients-card mobile top bar (<=768px): soft-primary selected state and
+     the neutral raised slider for the secondary (time-range) segment, plus
+     slate soft variants for the 离线 tab. All derive from existing tokens. */
+  --seg-soft-bg: color-mix(in srgb, var(--theme-primary) 20%, transparent);
+  --seg-soft-line: color-mix(in srgb, var(--theme-primary) 34%, transparent);
+  --seg-soft-fg: color-mix(in srgb, var(--theme-primary) 62%, var(--ink));
+  --seg-raise-bg: var(--surface);
+  --seg-raise-fg: var(--ink);
+  --seg-raise-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 14%, transparent);
+  --offline-soft-bg: color-mix(in srgb, var(--offline-seg-bg) 14%, transparent);
+  --offline-soft-line: color-mix(in srgb, var(--offline-seg-bg) 32%, transparent);
+  --offline-soft-fg: var(--offline-seg-bg);
   /* Chart axis ticks: fixed 11px-equivalent ink, independent of the master
      font scale.  Drawn directly by the SVG chart renderer. */
   --chart-tick: #64748b;
@@ -387,6 +399,16 @@ html[data-mode="dark"] {
   --offline-name: #CBD5E1;
   --offline-seg-bg: #334155;
   --offline-seg-fg: #CBD5E1;      /* light grey ink on the slate capsule */
+  /* Clients-card mobile top bar (<=768px): dark-mode counterparts. */
+  --seg-soft-bg: color-mix(in srgb, var(--theme-primary) 20%, transparent);
+  --seg-soft-line: color-mix(in srgb, var(--theme-primary) 36%, transparent);
+  --seg-soft-fg: color-mix(in srgb, var(--theme-primary) 72%, var(--ink));
+  --seg-raise-bg: color-mix(in srgb, var(--ink) 9%, var(--bg-elevated));
+  --seg-raise-fg: var(--ink);
+  --seg-raise-shadow: 0 1px 2px color-mix(in srgb, var(--bg-recessed) 85%, transparent);
+  --offline-soft-bg: color-mix(in srgb, var(--offline-seg-fg) 13%, transparent);
+  --offline-soft-line: color-mix(in srgb, var(--offline-seg-fg) 28%, transparent);
+  --offline-soft-fg: var(--offline-seg-fg);
   --grid-line: var(--border-subtle);
   --panel-seam: rgba(255, 255, 255, 0.06); /* Open Grid 1px cross dividers (night) */
   --hw-foot-line: rgba(148, 163, 184, 0.14); /* Physical ports footer hairline (night) */

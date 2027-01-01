@@ -170,6 +170,18 @@
   --offline-name: #475569;        /* device name + today/7d total — readable */
   --offline-seg-bg: #475569;      /* 离线 tab active capsule — neutral slate */
   --offline-seg-fg: #FFFFFF;      /* white ink on the slate capsule */
+  /* Clients-card mobile top bar (<=768px): soft-primary selected state and
+     the neutral raised slider for the secondary (time-range) segment, plus
+     slate soft variants for the 离线 tab. All derive from existing tokens. */
+  --seg-soft-bg: color-mix(in srgb, var(--theme-primary) 20%, transparent);
+  --seg-soft-line: color-mix(in srgb, var(--theme-primary) 34%, transparent);
+  --seg-soft-fg: color-mix(in srgb, var(--theme-primary) 62%, var(--ink));
+  --seg-raise-bg: var(--surface);
+  --seg-raise-fg: var(--ink);
+  --seg-raise-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 14%, transparent);
+  --offline-soft-bg: color-mix(in srgb, var(--offline-seg-bg) 14%, transparent);
+  --offline-soft-line: color-mix(in srgb, var(--offline-seg-bg) 32%, transparent);
+  --offline-soft-fg: var(--offline-seg-bg);
   /* Chart axis ticks: fixed 11px-equivalent ink, independent of the master
      font scale.  Drawn directly by the SVG chart renderer. */
   --chart-tick: #64748b;
@@ -388,6 +400,16 @@ html[data-mode="dark"] {
   --offline-name: #CBD5E1;
   --offline-seg-bg: #334155;
   --offline-seg-fg: #CBD5E1;      /* light grey ink on the slate capsule */
+  /* Clients-card mobile top bar (<=768px): dark-mode counterparts. */
+  --seg-soft-bg: color-mix(in srgb, var(--theme-primary) 20%, transparent);
+  --seg-soft-line: color-mix(in srgb, var(--theme-primary) 36%, transparent);
+  --seg-soft-fg: color-mix(in srgb, var(--theme-primary) 72%, var(--ink));
+  --seg-raise-bg: color-mix(in srgb, var(--ink) 9%, var(--bg-elevated));
+  --seg-raise-fg: var(--ink);
+  --seg-raise-shadow: 0 1px 2px color-mix(in srgb, var(--bg-recessed) 85%, transparent);
+  --offline-soft-bg: color-mix(in srgb, var(--offline-seg-fg) 13%, transparent);
+  --offline-soft-line: color-mix(in srgb, var(--offline-seg-fg) 28%, transparent);
+  --offline-soft-fg: var(--offline-seg-fg);
   --grid-line: var(--border-subtle);
   --panel-seam: rgba(255, 255, 255, 0.06); /* Open Grid 1px cross dividers (night) */
   --hw-foot-line: rgba(148, 163, 184, 0.14); /* Physical ports footer hairline (night) */
@@ -5424,21 +5446,26 @@ html[data-mode="dark"] .flux-ms-modal {
   display: flex; align-items: center; justify-content: space-between;
   gap: 4px; height: 15px; min-width: 0;
 }
-/* Row 1: compact name + muted mount path; only the path ellipsizes, the
-   name and pct pill never shrink. The full name / device / exact share
-   live on the tile title. */
+/* Row 1: mount path is the primary label (bold, ellipsis on long paths);
+   a faint tech micro-pill (fs type / device short name) follows it, and
+   the pct pill never shrinks.  The full Chinese purpose name / device /
+   exact share live on the tile title. */
 .fl-ms-pc-left {
-  display: inline-flex; align-items: baseline; gap: 5px;
+  display: inline-flex; align-items: center; gap: 4px;
   flex: 0 1 auto; min-width: 0; height: 15px;
-}
-.fl-ms-pc-name {
-  flex: none; font-size: 11px; font-weight: 650; line-height: 15px;
-  color: var(--text-primary); white-space: nowrap;
 }
 .fl-ms-pc-path {
   flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
-  font-size: 10px; line-height: 15px; color: var(--ms-sub);
+  font-size: 11px; font-weight: 650; line-height: 15px;
+  color: var(--text-primary); white-space: nowrap;
 }
+.fl-ms-pc-chip {
+  display: inline-flex; align-items: center; flex: none;
+  padding: 2px 4px; border-radius: 4px;
+  background: var(--ms-pill-bg); color: var(--ms-pill-fg);
+  font-size: 9.5px; font-weight: 600; line-height: 1; white-space: nowrap;
+}
+.fl-ms-pc-chip[hidden] { display: none; }
 .fl-ms-pc-pct {
   display: inline-flex; align-items: center; flex: none;
   padding: 1px 6px; border-radius: 999px;
@@ -5490,10 +5517,14 @@ html[data-mode="dark"] .flux-ms-modal {
   background: var(--ms-danger-soft); color: var(--ms-danger);
 }
 
-/* per-tile width fallbacks: drop the fs badge first, then the path so the
-   capacity numbers are never wrapped or clipped */
-@container mstile (max-width: 169px) {
-  .fl-ms-pc-path { display: none; }
+/* per-tile width fallbacks: tighten the chip first, then drop it entirely;
+   the mount path and pct pill never wrap or get clipped */
+@container mstile (max-width: 132px) {
+  .fl-ms-pc-chip { padding: 1px 3px; font-size: 9px; }
+  .fl-ms-pc-path { font-size: 10px; }
+}
+@container mstile (max-width: 108px) {
+  .fl-ms-pc-chip { display: none; }
 }
 @container mstile (max-width: 102px) {
   .fl-ms-pc-free { font-size: 15px; }
@@ -6280,6 +6311,81 @@ html.flux-ms-modal-open body { overflow: hidden !important; }
   .fl-clients .fl-tbody.is-fitted > .fl-client-tip { margin: 10px 8px 4px; }
   .fl-clients .fl-table { flex: none !important; height: auto !important; }
   .fl-clients .fl-th { display: none !important; }
+
+  /* ---- 5b. Clients top bar: strict two-row collinear layout -----------
+     Row 1: [icon] 客户端 (subtitle hidden) ............ search 32x32
+     Row 2: 在线/离线 (soft primary) ......... 今日/近7天 (neutral raise)
+     Both rows carry the device rows' 8px side padding so every outer edge
+     lines up with the list below; a 1px neutral divider closes the bar. */
+  .fl-clients-head {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    grid-template-areas: "title search" "tabs range" !important;
+    align-items: center !important;
+    row-gap: 11px !important;
+    column-gap: 8px !important;
+    padding: 0 8px 10px !important;
+    border-bottom: 1px solid var(--grid-line) !important;
+    margin-bottom: 10px !important;
+  }
+  .fl-clients-head .fl-panel-title { grid-area: title !important; align-items: center !important; min-width: 0 !important; }
+  .fl-clients-head .fl-panel-sub { display: none !important; }
+  .fl-clients-head .fl-clients-tabs { grid-area: tabs !important; justify-self: start !important; margin: 0 !important; }
+  .fl-clients-head .fl-client-search {
+    grid-area: search !important; justify-self: end !important;
+    margin: 0 !important; height: 32px !important;
+  }
+  /* Pin the folded size only — the expanded 210px capsule must stay free. */
+  .fl-clients-head .fl-client-search:not(.is-open) { width: 32px !important; }
+  .fl-clients-head .fl-clients-range { grid-area: range !important; justify-self: end !important; margin: 0 !important; }
+  /* Unified 32px control shells: 2px padding + 1px neutral border + 9px
+     radius; the 26px options leave room for both. */
+  .fl-clients-head .fl-segment {
+    height: 32px !important; min-height: 32px !important;
+    box-sizing: border-box !important;
+    padding: 2px !important; border-radius: 9px !important; gap: 2px !important;
+  }
+  .fl-clients-head .fl-seg {
+    height: 26px !important; min-height: 26px !important;
+    display: inline-flex !important; align-items: center !important;
+    padding: 0 10px !important; border-radius: 7px !important;
+    font-size: 12px !important; white-space: nowrap !important;
+  }
+  /* Primary filter (在线/离线): soft primary tint + same-hue hairline +
+     accent-ink text — replaces the two competing solid accent blocks. */
+  .fl-clients-head .fl-clients-tabs .fl-seg.is-active {
+    background: var(--seg-soft-bg) !important;
+    color: var(--seg-soft-fg) !important;
+    box-shadow: inset 0 0 0 1px var(--seg-soft-line) !important;
+    text-shadow: none !important;
+  }
+  .fl-clients-head .fl-clients-tabs .fl-seg[data-f="offline"].is-active {
+    background: var(--offline-soft-bg) !important;
+    color: var(--offline-soft-fg) !important;
+    box-shadow: inset 0 0 0 1px var(--offline-soft-line) !important;
+  }
+  /* Secondary filter (今日/近7天): neutral raised slider — no second accent. */
+  .fl-clients-head .fl-clients-range .fl-seg.is-active {
+    background: var(--seg-raise-bg) !important;
+    color: var(--seg-raise-fg) !important;
+    box-shadow: var(--seg-raise-shadow) !important;
+    text-shadow: none !important;
+  }
+  /* 360-390px phones: tighter option padding keeps row 2 on one line. */
+  @media (max-width: 390px) {
+    .fl-clients-head .fl-seg { padding: 0 9px !important; }
+  }
+  /* Ultra-narrow last resort: the two segments split the row evenly. */
+  @media (max-width: 359px) {
+    .fl-clients-head {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+    }
+    .fl-clients-head .fl-clients-tabs,
+    .fl-clients-head .fl-clients-range { justify-self: stretch !important; width: 100% !important; }
+    .fl-clients-head .fl-clients-tabs .fl-seg,
+    .fl-clients-head .fl-clients-range .fl-seg { flex: 1 1 0 !important; padding: 0 6px !important; }
+  }
+
   .fl-client-row {
     display: grid !important;
     grid-template-columns: minmax(0, 1fr) auto auto !important;

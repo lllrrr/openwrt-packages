@@ -1485,6 +1485,9 @@ msgstr ""
 msgid "覆盖分区"
 msgstr ""
 
+msgid "（根分区）"
+msgstr ""
+
 msgid "无挂载数据"
 msgstr ""
 

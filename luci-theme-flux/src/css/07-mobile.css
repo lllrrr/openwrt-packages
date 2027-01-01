@@ -468,6 +468,81 @@
   .fl-clients .fl-tbody.is-fitted > .fl-client-tip { margin: 10px 8px 4px; }
   .fl-clients .fl-table { flex: none !important; height: auto !important; }
   .fl-clients .fl-th { display: none !important; }
+
+  /* ---- 5b. Clients top bar: strict two-row collinear layout -----------
+     Row 1: [icon] 客户端 (subtitle hidden) ............ search 32x32
+     Row 2: 在线/离线 (soft primary) ......... 今日/近7天 (neutral raise)
+     Both rows carry the device rows' 8px side padding so every outer edge
+     lines up with the list below; a 1px neutral divider closes the bar. */
+  .fl-clients-head {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    grid-template-areas: "title search" "tabs range" !important;
+    align-items: center !important;
+    row-gap: 11px !important;
+    column-gap: 8px !important;
+    padding: 0 8px 10px !important;
+    border-bottom: 1px solid var(--grid-line) !important;
+    margin-bottom: 10px !important;
+  }
+  .fl-clients-head .fl-panel-title { grid-area: title !important; align-items: center !important; min-width: 0 !important; }
+  .fl-clients-head .fl-panel-sub { display: none !important; }
+  .fl-clients-head .fl-clients-tabs { grid-area: tabs !important; justify-self: start !important; margin: 0 !important; }
+  .fl-clients-head .fl-client-search {
+    grid-area: search !important; justify-self: end !important;
+    margin: 0 !important; height: 32px !important;
+  }
+  /* Pin the folded size only — the expanded 210px capsule must stay free. */
+  .fl-clients-head .fl-client-search:not(.is-open) { width: 32px !important; }
+  .fl-clients-head .fl-clients-range { grid-area: range !important; justify-self: end !important; margin: 0 !important; }
+  /* Unified 32px control shells: 2px padding + 1px neutral border + 9px
+     radius; the 26px options leave room for both. */
+  .fl-clients-head .fl-segment {
+    height: 32px !important; min-height: 32px !important;
+    box-sizing: border-box !important;
+    padding: 2px !important; border-radius: 9px !important; gap: 2px !important;
+  }
+  .fl-clients-head .fl-seg {
+    height: 26px !important; min-height: 26px !important;
+    display: inline-flex !important; align-items: center !important;
+    padding: 0 10px !important; border-radius: 7px !important;
+    font-size: 12px !important; white-space: nowrap !important;
+  }
+  /* Primary filter (在线/离线): soft primary tint + same-hue hairline +
+     accent-ink text — replaces the two competing solid accent blocks. */
+  .fl-clients-head .fl-clients-tabs .fl-seg.is-active {
+    background: var(--seg-soft-bg) !important;
+    color: var(--seg-soft-fg) !important;
+    box-shadow: inset 0 0 0 1px var(--seg-soft-line) !important;
+    text-shadow: none !important;
+  }
+  .fl-clients-head .fl-clients-tabs .fl-seg[data-f="offline"].is-active {
+    background: var(--offline-soft-bg) !important;
+    color: var(--offline-soft-fg) !important;
+    box-shadow: inset 0 0 0 1px var(--offline-soft-line) !important;
+  }
+  /* Secondary filter (今日/近7天): neutral raised slider — no second accent. */
+  .fl-clients-head .fl-clients-range .fl-seg.is-active {
+    background: var(--seg-raise-bg) !important;
+    color: var(--seg-raise-fg) !important;
+    box-shadow: var(--seg-raise-shadow) !important;
+    text-shadow: none !important;
+  }
+  /* 360-390px phones: tighter option padding keeps row 2 on one line. */
+  @media (max-width: 390px) {
+    .fl-clients-head .fl-seg { padding: 0 9px !important; }
+  }
+  /* Ultra-narrow last resort: the two segments split the row evenly. */
+  @media (max-width: 359px) {
+    .fl-clients-head {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+    }
+    .fl-clients-head .fl-clients-tabs,
+    .fl-clients-head .fl-clients-range { justify-self: stretch !important; width: 100% !important; }
+    .fl-clients-head .fl-clients-tabs .fl-seg,
+    .fl-clients-head .fl-clients-range .fl-seg { flex: 1 1 0 !important; padding: 0 6px !important; }
+  }
+
   .fl-client-row {
     display: grid !important;
     grid-template-columns: minmax(0, 1fr) auto auto !important;

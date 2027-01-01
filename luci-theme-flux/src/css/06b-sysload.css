@@ -260,21 +260,26 @@ html[data-mode="dark"] .flux-ms-modal {
   display: flex; align-items: center; justify-content: space-between;
   gap: 4px; height: 15px; min-width: 0;
 }
-/* Row 1: compact name + muted mount path; only the path ellipsizes, the
-   name and pct pill never shrink. The full name / device / exact share
-   live on the tile title. */
+/* Row 1: mount path is the primary label (bold, ellipsis on long paths);
+   a faint tech micro-pill (fs type / device short name) follows it, and
+   the pct pill never shrinks.  The full Chinese purpose name / device /
+   exact share live on the tile title. */
 .fl-ms-pc-left {
-  display: inline-flex; align-items: baseline; gap: 5px;
+  display: inline-flex; align-items: center; gap: 4px;
   flex: 0 1 auto; min-width: 0; height: 15px;
-}
-.fl-ms-pc-name {
-  flex: none; font-size: 11px; font-weight: 650; line-height: 15px;
-  color: var(--text-primary); white-space: nowrap;
 }
 .fl-ms-pc-path {
   flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
-  font-size: 10px; line-height: 15px; color: var(--ms-sub);
+  font-size: 11px; font-weight: 650; line-height: 15px;
+  color: var(--text-primary); white-space: nowrap;
 }
+.fl-ms-pc-chip {
+  display: inline-flex; align-items: center; flex: none;
+  padding: 2px 4px; border-radius: 4px;
+  background: var(--ms-pill-bg); color: var(--ms-pill-fg);
+  font-size: 9.5px; font-weight: 600; line-height: 1; white-space: nowrap;
+}
+.fl-ms-pc-chip[hidden] { display: none; }
 .fl-ms-pc-pct {
   display: inline-flex; align-items: center; flex: none;
   padding: 1px 6px; border-radius: 999px;
@@ -326,10 +331,14 @@ html[data-mode="dark"] .flux-ms-modal {
   background: var(--ms-danger-soft); color: var(--ms-danger);
 }
 
-/* per-tile width fallbacks: drop the fs badge first, then the path so the
-   capacity numbers are never wrapped or clipped */
-@container mstile (max-width: 169px) {
-  .fl-ms-pc-path { display: none; }
+/* per-tile width fallbacks: tighten the chip first, then drop it entirely;
+   the mount path and pct pill never wrap or get clipped */
+@container mstile (max-width: 132px) {
+  .fl-ms-pc-chip { padding: 1px 3px; font-size: 9px; }
+  .fl-ms-pc-path { font-size: 10px; }
+}
+@container mstile (max-width: 108px) {
+  .fl-ms-pc-chip { display: none; }
 }
 @container mstile (max-width: 102px) {
   .fl-ms-pc-free { font-size: 15px; }

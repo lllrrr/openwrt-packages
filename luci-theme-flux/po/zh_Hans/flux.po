@@ -1825,6 +1825,9 @@ msgstr "启动分区"
 msgid "覆盖分区"
 msgstr "覆盖分区"
 
+msgid "（根分区）"
+msgstr "（根分区）"
+
 msgid "无挂载数据"
 msgstr "无挂载数据"
 

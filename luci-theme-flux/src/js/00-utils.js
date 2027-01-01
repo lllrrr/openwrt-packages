@@ -45,6 +45,7 @@ const FLUX_I18N_EN = {
   '临时空间': 'Temporary',
   '启动分区': 'Boot',
   '覆盖分区': 'Overlay',
+  '（根分区）': ' (root partition)',
   '系统': 'System',
   '临时': 'Temp',
   '启动': 'Boot',
