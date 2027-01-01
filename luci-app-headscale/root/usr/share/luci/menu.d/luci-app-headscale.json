@@ -1,0 +1,109 @@
+{
+	"admin/vpn/headscale": {
+		"title": "HeadScale",
+		"css": "headscale.css",
+		"action": {
+			"type": "firstchild",
+			"recurse": true
+		},
+		"depends": {
+			"acl": [ "luci-app-headscale" ]
+		}
+	},
+	"admin/vpn/headscale/overview": {
+		"title": "Overview",
+		"order": 1,
+		"css": "headscale.css",
+		"action": {
+			"type": "view",
+			"path": "headscale/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-headscale" ]
+		}
+	},
+	"admin/vpn/headscale/settings": {
+		"title": "Settings",
+		"order": 2,
+		"css": "headscale.css",
+		"action": {
+			"type": "view",
+			"path": "headscale/settings"
+		},
+		"depends": {
+			"acl": [ "luci-app-headscale" ]
+		}
+	},
+	"admin/vpn/headscale/nodes": {
+		"title": "Nodes",
+		"order": 3,
+		"css": "headscale.css",
+		"action": {
+			"type": "view",
+			"path": "headscale/nodes"
+		},
+		"depends": {
+			"acl": [ "luci-app-headscale" ]
+		}
+	},
+	"admin/vpn/headscale/users": {
+		"title": "Users",
+		"order": 4,
+		"css": "headscale.css",
+		"action": {
+			"type": "view",
+			"path": "headscale/users"
+		},
+		"depends": {
+			"acl": [ "luci-app-headscale" ]
+		}
+	},
+	"admin/vpn/headscale/preauthkeys": {
+		"title": "Pre-Auth Keys",
+		"order": 5,
+		"css": "headscale.css",
+		"action": {
+			"type": "view",
+			"path": "headscale/preauthkeys"
+		},
+		"depends": {
+			"acl": [ "luci-app-headscale" ]
+		}
+	},
+	"admin/vpn/headscale/acls": {
+		"title": "ACL Policy",
+		"order": 6,
+		"css": "headscale.css",
+		"action": {
+			"type": "view",
+			"path": "headscale/acls"
+		},
+		"depends": {
+			"acl": [ "luci-app-headscale" ]
+		}
+	},
+	"admin/vpn/headscale/log": {
+		"title": "Log",
+		"order": 7,
+		"css": "headscale.css",
+		"action": {
+			"type": "view",
+			"path": "headscale/log"
+		},
+		"depends": {
+			"acl": [ "luci-app-headscale" ]
+		}
+	},
+	"admin/vpn/headscale/guide": {
+		"title": "Setup Guide",
+		"order": 8,
+		"css": "headscale.css",
+		"action": {
+			"type": "view",
+			"path": "headscale/guide"
+		},
+		"depends": {
+			"acl": [ "luci-app-headscale" ]
+		}
+	}
+}

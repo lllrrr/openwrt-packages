@@ -1,0 +1,42 @@
+{
+	"luci-app-headscale": {
+		"description": "Grant UCI and ubus permissions for LuCI Headscale application",
+		"read": {
+			"uci": [ "headscale", "firewall" ],
+			"ubus": {
+				"luci.headscale": [
+					"detect_certs",
+					"get_status",
+					"get_storage_status",
+					"list_nodes",
+					"list_users",
+					"list_preauthkeys",
+					"get_acl",
+					"get_log",
+					"get_firewall_status"
+				],
+				"service": [ "list" ]
+			}
+		},
+		"write": {
+			"uci": [ "headscale", "firewall" ],
+			"ubus": {
+				"luci.headscale": [
+					"service_action",
+					"delete_node",
+					"expire_node",
+					"rename_node",
+					"approve_routes",
+					"create_user",
+					"delete_user",
+					"create_preauthkey",
+					"expire_preauthkey",
+					"set_acl",
+					"clean_log",
+					"set_firewall",
+					"sync_db"
+				]
+			}
+		}
+	}
+}

@@ -1,0 +1,2298 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Project-Id-Version: luci-app-headscale\n"
+"Language: zh_Hans\n"
+
+msgid "(File Sharing SMB)"
+msgstr "(文件共享: 445)"
+
+msgid "(Generated on Save & Apply)"
+msgstr "(保存并应用时生成)"
+
+msgid "(Remote Desktop RDP)"
+msgstr "(远程桌面: 3389, 5900)"
+
+msgid "(SSH: 22)"
+msgstr "(SSH 终端: 22)"
+
+msgid "(Web HTTP/HTTPS)"
+msgstr "(网页 Web 服务: 80, 443)"
+
+msgid "+ Add Rule"
+msgstr "+ 添加规则"
+
+msgid "+ Add Rule and Apply"
+msgstr "添加规则并立即生效"
+
+msgid "-- Custom Port Numbers --"
+msgstr "-- 自定义端口号 (如 8080, 9000-9100) --"
+
+msgid "-- Custom Tag / Group / Subnet --"
+msgstr "-- 自定义标签 / 用户组 / 网段 --"
+
+msgid "-- Custom Tag / Subnet / IP --"
+msgstr "-- 自定义标签 / 子网 / IP --"
+
+msgid "1. Source (Who initiates traffic)"
+msgstr "1. 发起源设备（流量发起方）"
+
+msgid "1. Source Devices (Who initiates)"
+msgstr "1. 源设备（发起连接方）"
+
+msgid "100 lines"
+msgstr "100 行"
+
+msgid "1000 lines"
+msgstr "1000 行"
+
+msgid "2. Target (Destination device/subnet)"
+msgstr "2. 目标设备 / 子网（流量目的方）"
+
+msgid "2. Target Scope (Allowed target)"
+msgstr "2. 目标范围（允许访问谁）"
+
+msgid "200 lines"
+msgstr "200 行"
+
+msgid "3. Service / Ports (Allowed ports)"
+msgstr "3. 允许放行的服务与端口"
+
+msgid "50 lines"
+msgstr "50 行"
+
+msgid "500 lines"
+msgstr "500 行"
+
+msgid "ACCEPT"
+msgstr "允许 (ACCEPT)"
+
+msgid "ACL Policy"
+msgstr "访问控制"
+
+msgid "ACL policy reset to default (pending save)."
+msgstr "ACL 策略已重置为默认值（待保存并应用）。"
+
+msgid "ACL policy updated successfully."
+msgstr "ACL 访问控制策略更新成功。"
+
+msgid "ALL"
+msgstr "全部"
+
+msgid "Absolute path to custom TLS certificate file (.crt / .pem). Leave empty to use system certificate."
+msgstr "自定义 TLS 证书文件的绝对路径（.crt / .pem）。留空则自动使用系统证书。"
+
+msgid "Absolute path to custom TLS private key file (.key). Leave empty to use system key."
+msgstr "自定义 TLS 私钥文件的绝对路径（.key）。留空则自动使用系统私钥。"
+
+msgid "Access Control Rules"
+msgstr "访问控制规则"
+
+msgid "Action"
+msgstr "快捷操作"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Active & Historical Pre-Auth Keys"
+msgstr "预授权密钥列表"
+
+msgid "Add"
+msgstr "添加"
+
+msgid "Add New Access Rule"
+msgstr "新增访问规则"
+
+msgid "Address and port to bind the Headscale HTTP server."
+msgstr "Headscale HTTP 控制服务绑定的本地 IP 与监听端口。"
+
+msgid "Address for Prometheus metrics endpoint (/metrics). Leave empty to disable."
+msgstr "Prometheus 性能指标监控端点 (/metrics) 监听地址。留空则禁用监控。"
+
+msgid "Address for internal CLI and gRPC communications."
+msgstr "内部 CLI 命令行与 gRPC 通信的绑定监听地址。"
+
+msgid "Admin / Router Only (autogroup:admin)"
+msgstr "仅限管理员 / 路由器（autogroup:admin）"
+
+msgid "Admin Devices (autogroup:admin)"
+msgstr "管理员设备 (autogroup:admin)"
+
+msgid "Advanced Feature"
+msgstr "高级进阶功能"
+
+msgid "Advanced Networking Scenarios"
+msgstr "进阶组网场景（子网路由与出口节点）"
+
+msgid "Advertise local home/office subnet so remote devices can access printers, NAS and servers without installing Tailscale on each device."
+msgstr "宣告本地家庭/办公室局域网段，使远程客户端无需在每台内网设备上安装 Tailscale 即可直接访问打印机、NAS 与服务器。"
+
+msgid "All Connected Devices (Allow Any Device)"
+msgstr "所有已连接设备（全部放行 - 推荐）"
+
+msgid "All Connected Devices (Any Target)"
+msgstr "所有已连接设备（任意目标）"
+
+msgid "All Devices (*)"
+msgstr "All Devices (*)"
+
+msgid "All Ports & Services (Full Access - Recommended)"
+msgstr "所有端口与服务（全部放行 - 推荐）"
+
+msgid "All Ports (*)"
+msgstr "全部端口 (*)"
+
+msgid "All Target Devices (*)"
+msgstr "所有目标设备 (*)"
+
+msgid "All Targets & All Ports (*:*)"
+msgstr "所有目标设备 (全端口)"
+
+msgid "All available"
+msgstr "全部日志"
+
+msgid "Allow"
+msgstr "允许放行"
+
+msgid "Allow ["
+msgstr "允许【"
+
+msgid "Allow all connected devices to communicate on all ports."
+msgstr "允许所有已连接的设备之间无限制互通所有端口。"
+
+msgid "Allow devices to establish secure Tailscale SSH sessions without managing SSH keys."
+msgstr "允许各设备直接通过 Tailscale 身份验证进行 SSH 终端互联，无需配置 SSH 密钥。"
+
+msgid "Allow enrolling multiple devices with this single key."
+msgstr "允许使用此单一密钥重复注册多台设备入网。"
+
+msgid "Android / HarmonyOS"
+msgstr "Android / 鸿蒙 (HarmonyOS)"
+
+msgid "Apply"
+msgstr "应用"
+
+msgid "Apply Routes"
+msgstr "应用子网路由"
+
+msgid "Applying..."
+msgstr "正在应用..."
+
+msgid "Approve Subnet Routes"
+msgstr "审批子网路由"
+
+msgid "Are you sure you want to clear the Headscale log entries?"
+msgstr "确定要清空 Headscale 的所有系统日志记录吗？"
+
+msgid "Are you sure you want to delete Rule #"
+msgstr "确定要删除规则 #"
+
+msgid "Are you sure you want to delete node: %s? This action cannot be undone."
+msgstr "确定要删除节点 %s 吗？此操作不可逆，设备将从组网中彻底注销。"
+
+msgid "Are you sure you want to delete user: "
+msgstr "确定要删除用户："
+
+msgid "Are you sure you want to delete user: %s? This will also delete all associated nodes."
+msgstr "确定要删除用户 %s 吗？这将同时注销并删除该用户下的所有关联节点设备。"
+
+msgid "Are you sure you want to expire and disconnect node: %s?"
+msgstr "确定要使节点 %s 到期并强制断开其连接吗？"
+
+msgid "Are you sure you want to expire node: "
+msgstr "确定要注销此节点："
+
+msgid "Are you sure you want to permanently delete node: "
+msgstr "确定要永久删除节点："
+
+msgid "Are you sure you want to revoke this pre-auth key?"
+msgstr "确定要作废此预授权密钥吗？作废后无法再使用该密钥接入新设备。"
+
+msgid "Auto Refresh (3s)"
+msgstr "自动刷新 (3秒)"
+
+msgid "Auto Scroll"
+msgstr "自动滚屏"
+
+msgid "Auto Update Public DERP Maps"
+msgstr "自动更新公共 DERP 映射列表"
+
+msgid "Auto-remove device registration from server once device goes offline."
+msgstr "设备离线断开后，自动从服务器注销并移除该设备。"
+
+msgid "Auto-use System Web Certificate (uhttpd / Nginx)"
+msgstr "自动复用系统 Web SSL 证书 (uhttpd / Nginx)"
+
+msgid "Automated Script Login"
+msgstr "自动化脚本静默入网"
+
+msgid "Automatically load system web server certificate when HTTPS is used."
+msgstr "当使用 HTTPS 协议时，自动加载路由器系统的 Web 证书及私钥。"
+
+msgid "Automatically open WAN firewall port (TCP %s) to allow external devices to connect."
+msgstr "自动放行 WAN 口防火墙端口 (TCP %s)，允许外网远程设备连接自建服务器。"
+
+msgid "Automatically register node hostnames as reachable DNS domain names."
+msgstr "自动将节点主机名注册为网络内部可直接解析的 DNS 域名。"
+
+msgid "BLOCKED"
+msgstr "已拦截"
+
+msgid "Base Domain"
+msgstr "根域名后缀 (Base Domain)"
+
+msgid "Behind ISP Modem (Secondary Router)"
+msgstr "光猫拨号上网（路由器处于二级内网）"
+
+msgid "Belongs to User"
+msgstr "所属用户"
+
+msgid "Belongs to User:"
+msgstr "所属用户："
+
+msgid "CLOSED / BLOCKED"
+msgstr "未开放 / 已拦截"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Clear"
+msgstr "清除日志"
+
+msgid "Clear Logs"
+msgstr "清空日志"
+
+msgid "Click \"Create Pre-Auth Key\", select your user, check \"Reusable\" so all your family devices can use the same key, and click Create. Copy the generated key."
+msgstr "点击“创建预授权密钥”，选择用户并勾选“可重复使用”（方便所有家庭设备共用同一密钥），点击创建并复制生成的密钥。"
+
+msgid "Click to manage users"
+msgstr "点击进入用户管理"
+
+msgid "Client Platform Connection Guide"
+msgstr "全平台客户端连接教程"
+
+msgid "Client Setup Guide"
+msgstr "客户端配置指南"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Close Firewall Port"
+msgstr "关闭防火墙端口"
+
+msgid "Close WAN firewall port for Headscale?"
+msgstr "确定要关闭 Headscale 的 WAN 口防火墙端口吗？"
+
+msgid "Command / Server URL"
+msgstr "一键接入命令 / 服务器地址"
+
+msgid "Command copied to clipboard."
+msgstr "命令已复制到剪贴板。"
+
+msgid "Common Network Scenarios & Port Forwarding"
+msgstr "常见组网场景与端口映射说明"
+
+msgid "Configuration Steps"
+msgstr "客户端配置接入步骤"
+
+msgid "Configure Headscale coordination server options, IP allocation, MagicDNS, and DERP relays."
+msgstr "配置 Headscale 协调服务器选项、虚拟 IP 网段分配、MagicDNS 以及 DERP 中继服务。"
+
+msgid "Configuring advanced networking capabilities such as subnet routing and default exit gateways."
+msgstr "配置打通本地局域网内网子网、或者将此节点作为全局出口网关。"
+
+msgid "Configuring firewall rules and reloading..."
+msgstr "正在配置防火墙规则并重新加载..."
+
+msgid "Copied!"
+msgstr "已复制!"
+
+msgid "Copy"
+msgstr "复制"
+
+msgid "Copy Command"
+msgstr "复制命令"
+
+msgid "Copy Key"
+msgstr "复制密钥"
+
+msgid "Copy URL"
+msgstr "复制 URL"
+
+msgid "Copy prefix"
+msgstr "复制前缀"
+
+msgid "Create New Pre-Auth Key"
+msgstr "创建新预授权密钥"
+
+msgid "Create New User"
+msgstr "创建新用户"
+
+msgid "Create Pre-Auth Key"
+msgstr "创建预授权密钥"
+
+msgid "Create User"
+msgstr "创建用户"
+
+msgid "Create and manage pre-authentication keys for unattended or automated client device enrollment."
+msgstr "创建和管理预授权密钥，用于客户端设备的免密无人值守或自动化注册入网。"
+
+msgid "Create your first user above to start managing devices and generating authentication keys."
+msgstr "请在上方输入用户名创建首个用户，以开始管理设备和生成认证密钥。"
+
+msgid "Created At"
+msgstr "创建时间"
+
+msgid "Custom DNS search domains pushed to clients."
+msgstr "下发给客户端的自定义 DNS 搜索域列表。"
+
+msgid "Custom IP, Subnet or Tag..."
+msgstr "自定义 IP / 局域网段 / Tag..."
+
+msgid "Custom Port(s)..."
+msgstr "自定义端口..."
+
+msgid "Custom TLS Certificate File"
+msgstr "自定义 TLS 证书文件"
+
+msgid "Custom TLS Private Key File"
+msgstr "自定义 TLS 私钥文件"
+
+msgid "Custom User or Tag..."
+msgstr "自定义用户 / 标签..."
+
+msgid "DERP Relay"
+msgstr "DERP 中继"
+
+msgid "DISABLED"
+msgstr "已禁用"
+
+msgid "Debug"
+msgstr "调试 (Debug)"
+
+msgid "Debug (Detailed)"
+msgstr "调试 (Debug - 详细)"
+
+msgid "Default Full Interconnect Policy"
+msgstr "全网全端口互通策略 (默认)"
+
+msgid "Define traffic flow permissions between nodes, users, or subnets."
+msgstr "定义节点、用户组与网络子网之间的互联访问与放行规则。"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Delete Node"
+msgstr "删除节点"
+
+msgid "Delete User"
+msgstr "删除用户"
+
+msgid "Delete failed: %s"
+msgstr "删除失败：%s"
+
+msgid "Description & Purpose"
+msgstr "功能说明与应用场景"
+
+msgid "Destination & Ports"
+msgstr "目标设备与放行端口"
+
+msgid "Detected SSL Domain:"
+msgstr "Detected SSL Domain:"
+
+msgid "Detected SSL Domain: "
+msgstr "检测到可用 SSL 域名："
+
+msgid "Detected available system certificate: %s (%s)"
+msgstr "检测到系统中可用的 SSL 证书：%s (%s)"
+
+msgid "Device Registration Command:"
+msgstr "设备入网接入命令："
+
+msgid "Disable Tailscale SSH"
+msgstr "关闭 Tailscale SSH"
+
+msgid "ENABLED"
+msgstr "已开启"
+
+msgid "ERROR"
+msgstr "错误"
+
+msgid "Embedded DERP Relay"
+msgstr "内置 DERP 中继服务"
+
+msgid "Enable Embedded DERP Server"
+msgstr "启用内置嵌入式 DERP 服务器"
+
+msgid "Enable Headscale Service"
+msgstr "启用 Headscale 服务"
+
+msgid "Enable MagicDNS"
+msgstr "启用 MagicDNS"
+
+msgid "Enable Tailscale SSH"
+msgstr "开启 Tailscale SSH"
+
+msgid "Enable or disable the Headscale background daemon."
+msgstr "开启或关闭 Headscale 后台协调服务进程。"
+
+msgid "Enable the built-in DERP relay server on this router to bypass Symmetric NAT."
+msgstr "在当前路由器上启用内置 DERP 中继服务器，以打通对称型 NAT 极端网络环境。"
+
+msgid "Enabling and starting Headscale service..."
+msgstr "正在启用并启动 Headscale 服务..."
+
+msgid "Enter a new display name for node ID: "
+msgstr "请输入节点的新显示名称（节点 ID: "
+
+msgid "Enter a new display name for node: %s"
+msgstr "请输入节点 %s 的新备注名称："
+
+msgid "Enter subnet routes to approve for this node (comma-separated):"
+msgstr "请输入要为该节点批准的子网路由（多个网段用逗号分隔，如 192.168.1.0/24,10.0.0.0/8）："
+
+msgid "Ephemeral"
+msgstr "临时节点"
+
+msgid "Ephemeral Key (Auto-remove node on disconnect)"
+msgstr "临时密钥（设备断开后自动从节点列表中销毁注销）"
+
+msgid "Ephemeral Node"
+msgstr "临时设备节点"
+
+msgid "Ephemeral Node Inactivity Timeout"
+msgstr "临时节点不活跃超时时间"
+
+msgid "Error"
+msgstr "错误 (Error)"
+
+msgid "Error (Errors only)"
+msgstr "错误 (Error - 仅错误)"
+
+msgid "Error: "
+msgstr "错误: "
+
+msgid "Error: %s"
+msgstr "发生错误：%s"
+
+msgid "Example Command"
+msgstr "配置与入网命令示例"
+
+msgid "Examples: 1h, 24h, 720h (30 days), 8760h (1 year)."
+msgstr "时间格式示例：1h (1小时)、24h (24小时)、720h (30天)、8760h (1年)。"
+
+msgid "Existing Users"
+msgstr "现有用户列表"
+
+msgid "Exit Node (Default Gateway)"
+msgstr "出口网关节点 (Exit Node)"
+
+msgid "Expiration"
+msgstr "有效期限"
+
+msgid "Expire"
+msgstr "到期"
+
+msgid "Expire Node"
+msgstr "使节点到期"
+
+msgid "Expire failed: %s"
+msgstr "操作失败：%s"
+
+msgid "Expire this node immediately"
+msgstr "立即让该节点失效/强制下线"
+
+msgid "Expire this pre-auth key?"
+msgstr "确定要使此预授权密钥过期吗？"
+
+msgid "Expired"
+msgstr "已失效"
+
+msgid "Export File"
+msgstr "导出日志文件"
+
+msgid "External DERP Map URLs"
+msgstr "外部 DERP Map URL 列表"
+
+msgid "External Tailscale clients can connect directly via WAN IP."
+msgstr "外部 Tailscale 客户端可通过 WAN 口公网 IP/域名直连接入。"
+
+msgid "External access blocked"
+msgstr "外网访问已拦截"
+
+msgid "Failed to copy log."
+msgstr "复制日志失败。"
+
+msgid "Failed to create user: "
+msgstr "创建用户失败："
+
+msgid "Failed to create user: %s"
+msgstr "创建用户失败：%s"
+
+msgid "Failed to generate key: %s"
+msgstr "生成密钥失败：%s"
+
+msgid "Failed to save policy: "
+msgstr "保存策略失败："
+
+msgid "Failed to update routes: %s"
+msgstr "更新路由失败：%s"
+
+msgid "Filter log entries..."
+msgstr "筛选过滤日志条目..."
+
+msgid "Filter:"
+msgstr "Filter:"
+
+msgid "Filter: "
+msgstr "筛选过滤: "
+
+msgid "Follow these 4 simple steps in sequence to complete your private VPN mesh network in 3 minutes."
+msgstr "按顺序遵循以下 4 个简单步骤，3 分钟即可搭建完成您的专属私有 VPN Mesh 组网。"
+
+msgid "For devices connecting within home/office local LAN."
+msgstr "供家庭或办公室局域网内设备快速接入。"
+
+msgid "For remote mobile devices via DDNS or Public IP (configure in Settings tab)."
+msgstr "供异地办公或移动设备通过 DDNS 动态域名/公网接入（可在「配置」中设置）。"
+
+msgid "General"
+msgstr "常规"
+
+msgid "General Settings"
+msgstr "常规设置"
+
+msgid "Generate Key"
+msgstr "生成密钥"
+
+msgid "Generate New Pre-Auth Key"
+msgstr "生成新预授权密钥"
+
+msgid "Global Nameservers (DNS)"
+msgstr "全局上游 DNS 服务器"
+
+msgid "Go to Nodes Management"
+msgstr "前往节点管理"
+
+msgid "Go to Pre-Auth Keys"
+msgstr "前往预授权密钥"
+
+msgid "Go to Settings Tab"
+msgstr "前往常规设置"
+
+msgid "Go to User Management"
+msgstr "前往用户管理"
+
+msgid "HeadScale"
+msgstr "HeadScale服务器"
+
+msgid "Headscale"
+msgstr "HeadScale服务器"
+
+msgid "Headscale - Access Control Policy (ACL)"
+msgstr "Headscale - 访问控制策略"
+
+msgid "Headscale - Control Server"
+msgstr "Headscale - 控制端服务器"
+
+msgid "Headscale - Pre-Auth Keys"
+msgstr "Headscale - 预授权密钥"
+
+msgid "Headscale - Pre-Authentication Keys"
+msgstr "Headscale - 预授权密钥"
+
+msgid "Headscale - Registered Nodes"
+msgstr "Headscale - 节点管理"
+
+msgid "Headscale - Settings"
+msgstr "Headscale - 参数配置"
+
+msgid "Headscale - Setup & Configuration Guide"
+msgstr "Headscale - 快速使用指南"
+
+msgid "Headscale - System Logs"
+msgstr "Headscale - 实时运行日志"
+
+msgid "Headscale - Users"
+msgstr "Headscale - 用户管理"
+
+msgid "Headscale - Users / Namespaces"
+msgstr "Headscale - 用户管理"
+
+msgid "Headscale Server"
+msgstr "HeadScale服务器"
+
+msgid "Headscale daemon must be running in order to create users, generate pre-auth keys, or manage nodes."
+msgstr "Headscale 守护进程必须处于运行状态，方可创建用户、生成预授权密钥或管理节点。"
+
+msgid "Headscale is an open-source, self-hosted implementation of the Tailscale coordination server."
+msgstr "Headscale 是 Tailscale 控制协调服务器的开源自建实现。"
+
+msgid "Headscale requires devices to belong to a user. Enter a simple username (e.g. \"admin\" or \"family\") and click \"Create User\"."
+msgstr "Headscale 节点必须归属于某个用户。输入一个简短用户名（如 \"admin\" 或 \"family\"）并点击“创建用户”。"
+
+msgid "Headscale service is currently stopped."
+msgstr "Headscale 服务当前未运行。"
+
+msgid "Hold Option key and click top menu bar Tailscale icon -> \"Custom Login Server\" -> enter URL."
+msgstr "按住 Option 键点击顶部菜单栏 Tailscale 图标 -> 选择“Custom Login Server” -> 粘贴服务器地址。"
+
+msgid "Hold Shift and right-click Tailscale tray icon -> \"Custom Login Server\" -> enter URL; or run in CMD/PowerShell."
+msgstr "按住 Shift 键右键点击 Tailscale 托盘图标 -> 选择“Custom Login Server” -> 粘贴服务器地址；或在终端中运行登录命令。"
+
+msgid "Home / Local LAN Only"
+msgstr "仅在家庭局域网内互联"
+
+msgid "Home Local LAN (192.168.1.0/24)"
+msgstr "家庭本地局域网 (192.168.1.0/24)"
+
+msgid "Hostname"
+msgstr "主机名"
+
+msgid "How to configure Server URL and port forwarding based on your home network topology."
+msgstr "根据您家中的网络拓扑结构，选择适合的控制端地址配置与端口转发方案。"
+
+msgid "Human-friendly region description."
+msgstr "易于辨识的 DERP 区域描述名称。"
+
+msgid "ID"
+msgstr "编号"
+
+msgid "INFO"
+msgstr "信息"
+
+msgid "IP Addresses"
+msgstr "IP 地址"
+
+msgid "IP Allocation"
+msgstr "IP 地址分配"
+
+msgid "IP Allocation Strategy"
+msgstr "IP 地址分配策略"
+
+msgid "IPv4 Overlay Prefix"
+msgstr "IPv4 虚拟网段前缀"
+
+msgid "IPv6 Overlay Prefix"
+msgstr "IPv6 虚拟网段前缀"
+
+msgid "Info (Standard)"
+msgstr "信息 (Info - 标准)"
+
+msgid "Install official Tailscale App on your phone/PC, enter your Server URL and Auth Key to connect. Once connected, your device will appear in the \"Nodes\" tab!"
+msgstr "在手机或电脑上安装官方 Tailscale 客户端，输入自建服务器地址与预授权密钥连接。连接成功后设备将自动出现在“节点管理”中！"
+
+msgid "Install official Tailscale package, then execute login command in root terminal."
+msgstr "安装官方 Tailscale 软件包，随后在 root 终端中执行登录命令。"
+
+msgid "Instructions for logging into Headscale across all desktop, mobile and NAS operating systems."
+msgstr "涵盖桌面电脑、手机移动端、路由器及 NAS 存储系统的详细接入步骤。"
+
+msgid "Interval for fetching public DERP updates."
+msgstr "获取官方公共 DERP 节点列表的更新周期（默认 24h）。"
+
+msgid "JSON"
+msgstr "JSON 结构化格式"
+
+msgid "JSON (Structured)"
+msgstr "JSON (结构化数据)"
+
+msgid "Key & Join Command"
+msgstr "密钥与入网接入命令"
+
+msgid "Key / Prefix"
+msgstr "密钥 / 前缀"
+
+msgid "Key Generation Failed"
+msgstr "生成密钥失败"
+
+msgid "LAN Server URL"
+msgstr "内网服务地址 (LAN)"
+
+msgid "LAN Server URL copied to clipboard."
+msgstr "局域网服务器地址已复制到剪贴板。"
+
+msgid "LAN Server URL:"
+msgstr "局域网访问地址 (LAN URL)："
+
+msgid "Linux (Debian/Ubuntu/CentOS/Arch)"
+msgstr "Linux 系统（Debian / Ubuntu / CentOS / Arch）"
+
+msgid "List of URLs to fetch external DERP maps from."
+msgstr "用于获取外部公共 DERP 映射列表的 URL 地址。"
+
+msgid "Listen Address"
+msgstr "本地监听地址"
+
+msgid "Live output and connection logs from the Headscale daemon."
+msgstr "实时查看 Headscale 守护进程的运行与连接日志。"
+
+msgid "Live output, connection logs, and debugging traces from the Headscale daemon."
+msgstr "Headscale 服务守护进程的实时输出、网络连接与调试日志。"
+
+msgid "Local File Sharing (Samba / SMB: 445)"
+msgstr "局域网文件共享（Samba / SMB: 445）"
+
+msgid "Local LAN Subnet (192.168.1.0/24)"
+msgstr "本地局域网段 (192.168.1.0/24)"
+
+msgid "Local LAN Subnet Devices (192.168.1.0/24)"
+msgstr "本地局域网所有内网设备（192.168.1.0/24）"
+
+msgid "Log"
+msgstr "日志"
+
+msgid "Log Format"
+msgstr "日志格式"
+
+msgid "Log Level"
+msgstr "日志级别"
+
+msgid "Log cleared successfully."
+msgstr "日志已成功清空。"
+
+msgid "Log copied to clipboard."
+msgstr "日志内容已成功复制到剪贴板。"
+
+msgid "Log file downloaded: "
+msgstr "日志文件已下载: "
+
+msgid "Log in to your optical ISP modem admin page -> find \"Port Forwarding / Virtual Server\" -> forward external TCP 8188 to this OpenWrt router WAN IP."
+msgstr "登录光猫管理后台 -> 找到“端口映射/虚拟服务器” -> 将外网 TCP 8188 端口转发到本 OpenWrt 路由器的 WAN 口 IP。"
+
+msgid "Logging"
+msgstr "日志"
+
+msgid "macOS (Standalone / App Store)"
+msgstr "macOS（独立版 / App Store）"
+
+msgid "MagicDNS"
+msgstr "MagicDNS 域名"
+
+msgid "MagicDNS Base Domain"
+msgstr "MagicDNS 基础域名"
+
+msgid "Make sure \"Enable Headscale Service\" is checked. If you need remote access outside your home, enter your DDNS domain in \"Server URL\" (e.g. http://myrouter.ddns.net:8188) and check \"Open Firewall Port\". Default port is 8188."
+msgstr "确保已勾选“启用 Headscale 服务”。若需在家庭外远程连接，请在“服务器地址”填入 DDNS 域名（如 http://myrouter.ddns.net:8188）并勾选“开启防火墙端口”（默认 8188）。"
+
+msgid "Manage Headscale users (namespaces) for segmenting registered nodes and generating authentication keys."
+msgstr "管理 Headscale 用户（命名空间），用于隔离划分注册节点并生成专属入网凭证。"
+
+msgid "Manage all connected Tailscale client devices and machines registered to this Headscale coordination server."
+msgstr "管理已连接并注册到本 Headscale 控制服务器的所有 Tailscale 客户端设备与节点。"
+
+msgid "Manage inter-device communication permissions and network access rules."
+msgstr "管理设备间互联互通权限与网络安全访问策略。"
+
+msgid "Metrics Listen Address"
+msgstr "Prometheus 监控指标监听地址"
+
+msgid "Modified"
+msgstr "已修改"
+
+msgid "My Own Devices Only"
+msgstr "仅限我自己的设备"
+
+msgid "My Own Devices Only (Prevent Cross-User Access)"
+msgstr "仅限我自己的设备（禁止其他用户访问）"
+
+msgid "N/A"
+msgstr "无"
+
+msgid "Network Setup & Port Forwarding Required"
+msgstr "网络拓扑与端口映射要求"
+
+msgid "Never"
+msgstr "永不过期"
+
+msgid "New Key Generated:"
+msgstr "新生成密钥："
+
+msgid "No"
+msgstr "否"
+
+msgid "No ACL rules defined. Default is Deny All."
+msgstr "当前未配置任何 ACL 规则，默认行为为拒绝所有跨设备互访。"
+
+msgid "No Pre-Auth Keys Found"
+msgstr "暂无预授权密钥"
+
+msgid "No Registered Nodes"
+msgstr "暂无已注册节点"
+
+msgid "No Users Found"
+msgstr "暂无用户命名空间"
+
+msgid "No custom ACL rules defined (All traffic blocked by default unless rules are added)."
+msgstr "暂无自定义 ACL 规则（默认拦截所有跨用户流量，除非添加放行规则）。"
+
+msgid "No extra network configuration required. All phones and computers connected to this router Wi-Fi/LAN can register and interconnect directly."
+msgstr "无需任何额外网络配置。所有连接至本路由器 Wi-Fi 或 LAN 口的设备均可直接注册并互相直连访问。"
+
+msgid "No log entries found."
+msgstr "未检索到任何日志条目。"
+
+msgid "No matching log entries found."
+msgstr "未检索到匹配的日志条目。"
+
+msgid "No pre-auth keys found."
+msgstr "当前暂无预授权密钥。"
+
+msgid "No registered nodes found in this Headscale server."
+msgstr "当前暂无已注册的客户端节点设备。"
+
+msgid "No system certificate detected in standard paths (/etc/uhttpd.crt)."
+msgstr "在标准路径 (/etc/uhttpd.crt) 未检测到系统 Web 证书。"
+
+msgid "No users exist. Please create a user first."
+msgstr "当前尚未创建任何用户，请先创建首个用户。"
+
+msgid "No users found. Create a user above to get started."
+msgstr "当前暂无用户。请在上方表单中创建首个用户。"
+
+msgid "Node deleted successfully."
+msgstr "节点设备删除成功。"
+
+msgid "Node expired successfully."
+msgstr "节点已成功设置为到期状态。"
+
+msgid "Node is already expired or offline"
+msgstr "节点已处于离线或失效状态"
+
+msgid "Node renamed successfully."
+msgstr "节点备注名称修改成功。"
+
+msgid "Nodes"
+msgstr "节点管理"
+
+msgid "Not saved"
+msgstr "未保存"
+
+msgid "Note: Pre-auth keys are sensitive credentials. Full plaintext keys are displayed in the list upon creation. Please copy and save them immediately."
+msgstr "安全提示：预授权密钥属于高敏感凭据，完整明文仅在刚生成时于列表中展示。请在生成后立即复制并妥善保存。"
+
+msgid "Novice 4-Step Zero-Barrier Setup Guide"
+msgstr "新手 4 步零门槛配置指引"
+
+msgid "OFFLINE"
+msgstr "离线"
+
+msgid "OK"
+msgstr "确定"
+
+msgid "ONLINE"
+msgstr "在线"
+
+msgid "OPENED"
+msgstr "已开放"
+
+msgid "OS"
+msgstr "系统平台"
+
+msgid "Offline"
+msgstr "离线"
+
+msgid "One-click Command:"
+msgstr "一键接入命令："
+
+msgid "One-click presets for common mesh networking policy scenarios."
+msgstr "一键应用常见的 Mesh 组网策略与安全工具模板。"
+
+msgid "One-liner Command for Device Registration:"
+msgstr "客户端一键接入注册命令："
+
+msgid "Online"
+msgstr "正常在线"
+
+msgid "Online:"
+msgstr "Online:"
+
+msgid "Online: "
+msgstr "在线数："
+
+msgid "Only allow nodes registered to this Headscale server to use the relay."
+msgstr "仅允许已在本 Headscale 服务器注册的合法节点使用本 DERP 中继。"
+
+msgid "Only devices on local LAN can connect currently."
+msgstr "当前仅允许路由器本地局域网内设备连接。"
+
+msgid "Open Firewall Port"
+msgstr "开启防火墙端口"
+
+msgid "Open Tailscale App -> tap top-right 3-dots menu 3 times to unlock Developer Mode -> tap Change Server."
+msgstr "打开 Tailscale App -> 连续快速点击右上角三点菜单 3 次解锁开发者模式 -> 点击 Change Server 填入自建服务器地址。"
+
+msgid "Open WAN firewall port (%s/tcp) to allow external connections?"
+msgstr "确定要开启 WAN 口防火墙端口（%s/tcp）以允许外网设备连接吗？"
+
+msgid "Open iOS system Settings -> scroll down to Tailscale -> enable \"Custom Server\" -> paste server URL."
+msgstr "打开 iOS 系统“设置” -> 向下滑动找到 Tailscale -> 开启“Custom Server (自定义服务器)” -> 粘贴服务器地址。"
+
+msgid "Operation failed:"
+msgstr "Operation failed:"
+
+msgid "Operation failed: "
+msgstr "操作失败："
+
+msgid "Options"
+msgstr "选项"
+
+msgid "Output format for daemon logs."
+msgstr "Headscale 守护进程的日志输出格式。"
+
+msgid "Output format for log entries."
+msgstr "日志条目的输出格式。"
+
+msgid "Overview"
+msgstr "概况"
+
+msgid "Pass an auth key directly for headless server or Docker container auto-enrollment."
+msgstr "在无头服务器或 Docker 容器启动时直接传入 Auth Key 实现无人值守自动入网。"
+
+msgid "Pending"
+msgstr "待处理"
+
+msgid "Periodically refresh official Tailscale public DERP server maps."
+msgstr "定期从官方获取并更新全球公共 DERP 中继节点列表。"
+
+msgid "Permission"
+msgstr "权限"
+
+msgid "Plain Text"
+msgstr "纯文本 (Plain Text)"
+
+msgid "Platform / OS"
+msgstr "操作系统平台"
+
+msgid "Please enter a username."
+msgstr "请输入有效的用户名。"
+
+msgid "Please specify allowed port."
+msgstr "请选择或输入放行端口。"
+
+msgid "Please specify source device."
+msgstr "请选择或输入源设备。"
+
+msgid "Please specify target device."
+msgstr "请选择或输入目标范围。"
+
+msgid "Policy"
+msgstr "策略"
+
+msgid "Port:"
+msgstr "Port:"
+
+msgid "Port: "
+msgstr "放行端口："
+
+msgid "Pre-Auth Key Generated"
+msgstr "预授权密钥已生成"
+
+msgid "Pre-Auth Keys"
+msgstr "预授权密钥"
+
+msgid "Pre-Auth Keys allow new Tailscale client machines to join your tailnet automatically without manual web authorization."
+msgstr "预授权密钥可让新的 Tailscale 客户端设备自动加入网络，无需管理员手动在 Web 上确认授权。"
+
+msgid "Pre-auth key revoked successfully."
+msgstr "预授权密钥已成功作废。"
+
+msgid "Pre-auth keys allow unattended device enrollment. Full plaintext keys and copy buttons will remain accessible in this table."
+msgstr "预授权密钥用于设备无人值守自动入网。本系统生成的完整明文密钥与一键复制命令将在此表格中持久保留。"
+
+msgid "Program Version"
+msgstr "协调端程序版本"
+
+msgid "Quick Guide"
+msgstr "快速使用指南"
+
+msgid "Quick Options & Presets"
+msgstr "快捷选项与预设"
+
+msgid "Quick Presets & Policy Tools"
+msgstr "快捷策略模板与安全工具"
+
+msgid "REGISTERED NODES"
+msgstr "已注册设备节点"
+
+msgid "RUNNING"
+msgstr "正在运行"
+
+msgid "Random (Recommended for security)"
+msgstr "随机分配 (Random - 推荐提升安全性)"
+
+msgid "Refresh"
+msgstr "刷新日志"
+
+msgid "Region ID"
+msgstr "DERP 区域 ID (Region ID)"
+
+msgid "Region Name"
+msgstr "DERP 区域名称"
+
+msgid "Registered Nodes"
+msgstr "节点管理"
+
+msgid "Remote Desktop (RDP/VNC: 3389, 5900)"
+msgstr "远程桌面 (RDP/VNC: 3389, 5900)"
+
+msgid "Remote Desktop (Windows RDP / VNC: 3389, 5900)"
+msgstr "远程桌面（Windows RDP / VNC: 3389, 5900）"
+
+msgid "Remote SSH (22)"
+msgstr "SSH 远程终端 (22)"
+
+msgid "Rename"
+msgstr "重命名"
+
+msgid "Rename Node"
+msgstr "重命名节点"
+
+msgid "Rename failed: %s"
+msgstr "重命名失败：%s"
+
+msgid "Reset"
+msgstr "恢复"
+
+msgid "Reset ACL policy to Default (Allow All Traffic)?"
+msgstr "确定要将 ACL 策略重置为默认值（允许所有设备全互通）吗？"
+
+msgid "Reset ACL rules to allow all connected nodes to freely communicate on all ports (*:*)."
+msgstr "重置 ACL 规则，允许所有连接的设备之间无限制互通全部端口 (*:*)。"
+
+msgid "Reset ACL rules to default Allow-All policy?"
+msgstr "确定要重置 ACL 为默认的全放行策略吗？"
+
+msgid "Reset to Default (Allow All)"
+msgstr "重置为默认全通策略"
+
+msgid "Restart Service"
+msgstr "重启服务"
+
+msgid "Restarting Headscale service..."
+msgstr "正在重启 Headscale 服务..."
+
+msgid "Restarting Service"
+msgstr "正在重启服务"
+
+msgid "Reusable"
+msgstr "可复用"
+
+msgid "Reusable Key"
+msgstr "可复用密钥"
+
+msgid "Reusable Key (Can authenticate multiple devices)"
+msgstr "可复用密钥（允许多台设备重复使用此 Key 加入网络）"
+
+msgid "Revoke"
+msgstr "作废"
+
+msgid "Revoke Pre-Auth Key"
+msgstr "作废预授权密钥"
+
+msgid "Revoke/Expire this pre-auth key?"
+msgstr "确定要作废此预授权密钥吗？作废后无法再次用于配网。"
+
+msgid "Revoked"
+msgstr "已作废"
+
+msgid "Root domain suffix for MagicDNS (e.g. example.com or home.internal)."
+msgstr "MagicDNS 根域名后缀（例如 example.com 或 home.internal）。"
+
+msgid "Route all remote client internet traffic through this router (Full tunneling for public Wi-Fi security)."
+msgstr "将远程客户端的全部外网流量通过当前路由器代理转发（公共 Wi-Fi 全局加密代理）。"
+
+msgid "Router Dial-up (PPPoE / Public IP)"
+msgstr "路由器拨号上网（拥有公网 IP）"
+
+msgid "Routes"
+msgstr "路由"
+
+msgid "Routes updated successfully."
+msgstr "子网路由网段更新成功。"
+
+msgid "Routes:"
+msgstr "路由："
+
+msgid "Rows:"
+msgstr "Rows:"
+
+msgid "Rows: "
+msgstr "行数: "
+
+msgid "Rule #"
+msgstr "规则 #"
+
+msgid "Rule Summary: "
+msgstr "规则效果预览："
+
+msgid "SERVICE STATUS"
+msgstr "服务运行状态"
+
+msgid "SSH Terminal (Port 22)"
+msgstr "SSH 远程终端（端口 22）"
+
+msgid "SSH into NAS as root, execute Tailscale login command with login-server parameter."
+msgstr "通过 SSH 登录群晖/威联通 NAS，执行带 login-server 参数的 Tailscale 登录命令。"
+
+msgid "STOPPED"
+msgstr "已停止"
+
+msgid "STUN Listen Address"
+msgstr "STUN 监听地址与端口"
+
+msgid "Same User Devices (All Ports)"
+msgstr "同用户设备 (全端口)"
+
+msgid "Same User Devices (autogroup:self)"
+msgstr "同用户设备 (autogroup:self)"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Save & Apply"
+msgstr "保存并应用"
+
+msgid "Saving..."
+msgstr "正在保存..."
+
+msgid "Scroll to head"
+msgstr "滚动至顶部"
+
+msgid "Scroll to tail"
+msgstr "滚动至底部"
+
+msgid "Search Domains"
+msgstr "DNS 搜索域"
+
+msgid "Search log keywords..."
+msgstr "搜索日志关键词..."
+
+msgid "Select a user above and click \"Generate Key\" to create your first authentication token."
+msgstr "请在上方选择用户并点击“生成预授权密钥”，以创建首个设备免密入网凭证。"
+
+msgid "Sequential (Linear)"
+msgstr "顺序线性分配 (Sequential)"
+
+msgid "Server URL"
+msgstr "服务器对外地址 (Server URL)"
+
+msgid "Server URL Setting"
+msgstr "控制端地址 (Server URL) 填写方式"
+
+msgid "Server URL copied to clipboard."
+msgstr "服务器 URL 已复制到剪贴板。"
+
+msgid "Service Details & Quick Operations"
+msgstr "服务详细参数与快捷操作"
+
+msgid "Service Inactive"
+msgstr "服务未激活"
+
+msgid "Service Status"
+msgstr "服务运行状态"
+
+msgid "Settings"
+msgstr "配置"
+
+msgid "Setup Guide"
+msgstr "快速使用指南"
+
+msgid "Simply check \"Open Firewall Port\" in the Settings tab. Remote mobile devices can connect anytime using your DDNS domain name."
+msgstr "只需在“参数配置”页面勾选“开启防火墙端口”，即可随时通过 DDNS 域名在外远程入网。"
+
+msgid "Source (Initiator)"
+msgstr "流量发起方 (源设备)"
+
+msgid "Source Devices (Who)"
+msgstr "发起源设备 (Who)"
+
+msgid "Specify comma-separated CIDR routes to approve for node: "
+msgstr "请输入要批准放行的子网路由 CIDR（多个用逗号隔开），节点："
+
+msgid "Start Service"
+msgstr "启动服务"
+
+msgid "Starting Service"
+msgstr "启动服务"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Step 1: Check Server Settings & Firewall"
+msgstr "第 1 步：检查服务端基础设置与防火墙"
+
+msgid "Step 2: Create a User (Namespace)"
+msgstr "第 2 步：创建用户命名空间 (User)"
+
+msgid "Step 3: Generate a Pre-Auth Key (Passwordless Login)"
+msgstr "第 3 步：生成预授权密钥 (免密入网凭证)"
+
+msgid "Step 4: Connect Client Devices & Enjoy"
+msgstr "第 4 步：连接客户端设备并畅享互联"
+
+msgid "Stop Service"
+msgstr "停止服务"
+
+msgid "Stopping Headscale service and disabling in config..."
+msgstr "正在停止 Headscale 服务并在配置中禁用..."
+
+msgid "Stopping Service"
+msgstr "停止服务"
+
+msgid "Strategy for assigning new IP addresses to registering nodes."
+msgstr "为新注册设备分配虚拟 IP 地址的策略算法。"
+
+msgid "Subnet Router (LAN Access)"
+msgstr "局域网子网路由器 (Subnet Router)"
+
+msgid "Subnet Routes:"
+msgstr "子网路由："
+
+msgid "Synology / QNAP NAS"
+msgstr "群晖 (Synology) / 威联通 (QNAP) NAS"
+
+msgid "System Overview & Metrics"
+msgstr "系统总览与核心指标"
+
+msgid "TLS / Security"
+msgstr "TLS 证书与安全"
+
+msgid "Tagged/Shared"
+msgstr "标签/共享节点"
+
+msgid "Tailscale SSH Integration"
+msgstr "Tailscale SSH 终端接入"
+
+msgid "Target & Ports (What)"
+msgstr "目标设备与放行端口 (What)"
+
+msgid "Target User / Namespace"
+msgstr "目标归属用户"
+
+msgid "Text (Human Readable)"
+msgstr "纯文本 (人类可读)"
+
+msgid "The URL clients will connect to. Example: http://192.168.1.1:8188 or https://headscale.example.com"
+msgstr "客户端连接服务器所使用的对外地址。示例：http://192.168.1.1:8188 或 https://headscale.example.com"
+
+msgid "The following Pre-Auth Keys have been generated:"
+msgstr "以下预授权密钥已成功生成："
+
+msgid "Timeout after which inactive ephemeral nodes are automatically deleted (e.g. 30m, 1h)."
+msgstr "临时节点在失去心跳后自动被清理的超时时间（例如 30m, 1h）。"
+
+msgid "To Create"
+msgstr "待创建"
+
+msgid "To Delete"
+msgstr "待删除"
+
+msgid "To Expire"
+msgstr "待到期"
+
+msgid "To Revoke"
+msgstr "待作废"
+
+msgid "Trace (Detailed)"
+msgstr "Trace (极详尽追踪)"
+
+msgid "UDP port used for STUN NAT traversal."
+msgstr "用于 STUN NAT 穿透嗅探的 UDP 监听端口（默认 3478）。"
+
+msgid "USERS (NAMESPACES)"
+msgstr "已创建用户 (命名空间)"
+
+msgid "Undo"
+msgstr "撤销"
+
+msgid "Unique numeric identifier for embedded DERP region."
+msgstr "内置 DERP 中继区域的唯一数字标识 ID（例如 999）。"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Unknown error"
+msgstr "未知错误"
+
+msgid "Update Frequency"
+msgstr "更新频率"
+
+msgid "Updating Firewall"
+msgstr "正在更新防火墙规则"
+
+msgid "Upstream DNS servers pushed to connected clients (e.g. 223.5.5.5, 119.29.29.29, 1.1.1.1)."
+msgstr "下发给所有连接客户端的上游 DNS 服务器（如 223.5.5.5, 119.29.29.29, 1.1.1.1）。"
+
+msgid "Usage Scenario"
+msgstr "组网使用场景"
+
+msgid "Used"
+msgstr "已使用"
+
+msgid "User"
+msgstr "用户"
+
+msgid "User created successfully."
+msgstr "用户创建成功。"
+
+msgid "User deleted successfully."
+msgstr "用户删除成功。"
+
+msgid "User:"
+msgstr "所属用户："
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "Username (e.g. alice, work, home)"
+msgstr "用户名（例如 alice, bob, home）"
+
+msgid "Users"
+msgstr "用户管理"
+
+msgid "Users (Namespaces)"
+msgstr "用户管理 (命名空间)"
+
+msgid "Valid"
+msgstr "有效"
+
+msgid "Verbosity level of Headscale daemon logging (set to Debug for troubleshooting)."
+msgstr "Headscale 守护进程日志记录的详细级别（排查问题时可设为 Debug）。"
+
+msgid "Verbosity level of the system logs."
+msgstr "系统日志记录的详细程度。"
+
+msgid "Verify Clients"
+msgstr "验证客户端接入"
+
+msgid "Virtual IPv4 subnet pool allocated to Tailscale nodes. Default 100.64.0.0/10."
+msgstr "分配给 Tailscale 节点的虚拟 IPv4 覆盖网络地址池。默认 100.64.0.0/10。"
+
+msgid "Virtual IPv6 subnet pool allocated to Tailscale nodes. Default fd7a:115c:a1e0::/48."
+msgstr "分配给 Tailscale 节点的虚拟 IPv6 覆盖网络地址池。默认 fd7a:115c:a1e0::/48。"
+
+msgid "WAN / Public Server URL"
+msgstr "外网服务地址 (WAN / 公网)"
+
+msgid "WAN / Public URL:"
+msgstr "公网访问地址 (WAN / DDNS URL)："
+
+msgid "WAN FIREWALL"
+msgstr "WAN 口防火墙"
+
+msgid "WAN Firewall"
+msgstr "WAN 防火墙"
+
+msgid "WAN Firewall Port"
+msgstr "WAN 口防火墙端口"
+
+msgid "WAN Server URL copied to clipboard."
+msgstr "公网服务器地址已复制到剪贴板。"
+
+msgid "WARN"
+msgstr "警告"
+
+msgid "Warn"
+msgstr "警告 (Warn)"
+
+msgid "Warn (Warnings only)"
+msgstr "警告 (Warn - 仅警告)"
+
+msgid "Web Browsing (HTTP / HTTPS: 80, 443)"
+msgstr "网页浏览与网站（HTTP / HTTPS: 80, 443）"
+
+msgid "Web Services (HTTP/HTTPS: 80, 443)"
+msgstr "Web 网站服务 (HTTP/HTTPS: 80, 443)"
+
+msgid "When client devices (phones, computers, NAS) enroll with a Pre-Auth Key, they will automatically appear here."
+msgstr "当客户端设备（手机、电脑、NAS）使用预授权密钥完成配网后，将自动在此显示。"
+
+msgid "Windows (10 / 11)"
+msgstr "Windows 系统（10 / 11）"
+
+msgid "Windows File Sharing (SMB: 445)"
+msgstr "Windows 局域网文件共享 (SMB: 445)"
+
+msgid "Yes"
+msgstr "是"
+
+msgid "Your new Pre-Auth Key is ready:"
+msgstr "新预授权密钥已生成："
+
+msgid "Zero-barrier novice onboarding tutorial and complete step-by-step connection guide for Headscale."
+msgstr "Headscale 零门槛新手保姆级入网教程与各平台客户端一键配置指南。"
+
+msgid "] on ["
+msgstr "】的【"
+
+msgid "] to access ["
+msgstr "】访问【"
+
+msgid "gRPC Listen Address"
+msgstr "gRPC 内部监听地址"
+
+msgid "iOS (iPhone / iPad)"
+msgstr "iOS 设备（iPhone / iPad）"
+
+msgid "nodes"
+msgstr "台设备"
+
+msgid "PORT MISMATCH"
+msgstr "端口不一致"
+
+msgid "BLOCKED / CLOSED"
+msgstr "未开放 / 已拦截"
+
+msgid "Live kernel firewall active"
+msgstr "内核防火墙规则已生效"
+
+msgid "Port %s/tcp open on WAN"
+msgstr "WAN 口 TCP %s 端口已放行"
+
+msgid "External WAN access completely blocked"
+msgstr "外网访问已完全阻断"
+
+msgid "Click to toggle WAN firewall rules"
+msgstr "点击配置 WAN 口防火墙规则"
+
+msgid "Manage"
+msgstr "管理"
+
+msgid "Enable"
+msgstr "开启"
+
+msgid "You are about to deploy the following WAN firewall rules to allow external connections:"
+msgstr "即将向系统防火墙下发以下放行规则以允许外网连接："
+
+msgid "WAN Zone -> Router Local (Port %s) -> ACCEPT"
+msgstr "WAN 区域 -> 路由器本机 (TCP %s 端口) -> 放行 (ACCEPT)"
+
+msgid "WAN Zone -> STUN Relay (Port %s) -> ACCEPT"
+msgstr "WAN 区域 -> STUN 中继 (UDP %s 端口) -> 放行 (ACCEPT)"
+
+msgid "Once deployed and reloaded, external Tailscale clients can connect directly using your WAN IP or DDNS domain."
+msgstr "规则下发并重载后，外网 Tailscale 客户端可通过公网 IP 或 DDNS 域名直接连接自建服务器。"
+
+msgid "You are about to remove Headscale WAN firewall rules:"
+msgstr "即将从系统防火墙中移除 Headscale 放行规则："
+
+msgid "WAN port rules (%s/tcp%s) will be deleted and the firewall reloaded. Only local LAN devices will be able to connect."
+msgstr "WAN 口放行规则 (%s/tcp%s) 将被删除并重载防火墙，届时仅局域网 (LAN) 内设备可连接。"
+
+msgid "External access will be immediately blocked."
+msgstr "外网连接将被立即阻断。"
+
+msgid "Deploy & Reload Firewall"
+msgstr "立即下发并重载防火墙"
+
+msgid "Remove & Close Port"
+msgstr "立即移除并关闭端口"
+
+msgid "Firewall rules applied! Port %s/tcp is now accessible from WAN."
+msgstr "防火墙规则下发成功！WAN 口 TCP %s 端口现已允许外网访问。"
+
+msgid "Firewall rules removed. External access is completely blocked."
+msgstr "防火墙规则已移除，外网访问已完全阻断。"
+
+msgid "Failed to update firewall: "
+msgstr "更新防火墙规则失败："
+
+msgid "Re-apply and synchronize firewall rules with current settings"
+msgstr "重新向防火墙下发并同步当前端口设置"
+
+msgid "Sync & Reload"
+msgstr "同步并重载"
+
+msgid "Open WAN Firewall Port"
+msgstr "开启 WAN 口防火墙端口"
+
+msgid "Close WAN Firewall Port"
+msgstr "关闭 WAN 口防火墙端口"
+
+msgid "PID: "
+msgstr "进程 PID: "
+
+msgid "PID:"
+msgstr "进程 PID:"
+
+msgid "Service is stopped"
+msgstr "服务已停止"
+
+msgid "Service is disabled"
+msgstr "服务未启用"
+
+msgid "Failed to update firewall:"
+msgstr "更新防火墙规则失败："
+
+msgid "Failed to update firewall: "
+msgstr "更新防火墙规则失败："
+
+msgid "Service not running, unable to create user"
+msgstr "服务未运行，无法创建用户"
+
+msgid "Headscale service is not running"
+msgstr "Headscale 服务未运行"
+
+msgid "Headscale service is not running, unable to fetch user list."
+msgstr "Headscale 服务未运行，无法获取用户列表。"
+
+msgid "-- Service not running, no users available --"
+msgstr "-- 服务未运行，暂无可选用户 --"
+
+msgid "-- No users found (create a user first) --"
+msgstr "-- 暂无可用用户 (请先创建用户) --"
+
+msgid "Headscale service is not running, unable to fetch pre-auth keys."
+msgstr "Headscale 服务未运行，无法获取预授权密钥。"
+
+msgid "Headscale service is not running, unable to fetch nodes list."
+msgstr "Headscale 服务未运行，无法获取节点列表。"
+
+msgid "Service not running"
+msgstr "服务未运行"
+
+msgid "Create a user first"
+msgstr "请先创建用户"
+
+msgid "Please complete all rule fields."
+msgstr "请填写完整的规则配置。"
+
+msgid "This rule already exists (Rule #%d). Cannot add duplicate."
+msgstr "该规则已存在于列表中（第 %d 条），请勿重复添加。"
+
+msgid "Confirm Delete User"
+msgstr "确认删除用户"
+
+msgid "Are you sure you want to delete user \"%s\"? All devices under this user may lose connection."
+msgstr "确定要删除用户“%s”吗？该用户下的所有设备可能会失去连接。"
+
+msgid "Confirm Expire Key"
+msgstr "确认撤销密钥"
+
+msgid "Are you sure you want to expire this pre-auth key (%s)?"
+msgstr "确定要撤销此预授权密钥（%s）吗？"
+
+msgid "Save & Apply ACL Policy"
+msgstr "保存并应用 ACL 访问策略"
+
+msgid "Reset Changes"
+msgstr "放弃更改"
+
+msgid "ACL policy successfully saved."
+msgstr "ACL 访问策略已成功保存。"
+
+msgid "Upstream Nameservers"
+msgstr "全局上游 DNS 解析服务器"
+
+msgid "DERP Region ID"
+msgstr "DERP 区域 ID"
+
+msgid "DERP Region Name"
+msgstr "DERP 区域名称"
+
+msgid "Auto Update Public DERP List"
+msgstr "自动更新公共 DERP 列表"
+
+msgid "Use System Web SSL Certificate (uhttpd / Nginx)"
+msgstr "自动复用系统 Web SSL 证书 (uhttpd / Nginx)"
+
+msgid "When HTTPS is enabled, automatically use router system certificates."
+msgstr "当使用 HTTPS 协议时，自动加载路由器系统的 Web 证书及私钥。"
+
+msgid "Custom TLS Certificate Path"
+msgstr "自定义 TLS 证书文件路径"
+
+msgid "Custom TLS Key Path"
+msgstr "自定义 TLS 私钥文件路径"
+
+msgid "Pre-Auth Keys List"
+msgstr "预授权密钥列表"
+
+msgid "All Connected Devices (*)"
+msgstr "所有已连接设备 (*)"
+
+msgid "All Member Devices (autogroup:member)"
+msgstr "所有普通成员设备 (autogroup:member)"
+
+msgid "All Tagged Devices (autogroup:tagged)"
+msgstr "所有带标签的服务设备 (autogroup:tagged)"
+
+msgid "All Destination Devices (*)"
+msgstr "所有目标设备 (*)"
+
+msgid "1. Source Device (Initiator)"
+msgstr "1. 发起源设备（流量发起方）"
+
+msgid "2. Destination Device / Subnet"
+msgstr "2. 目标设备 / 子网（流量目的方）"
+
+msgid "3. Allowed Services & Ports"
+msgstr "3. 允许放行的服务与端口"
+
+msgid "Own Devices (autogroup:self)"
+msgstr "同属自己的设备 (autogroup:self)"
+
+msgid "Own Devices (autogroup:self) - [Tagged devices have no user, unavailable]"
+msgstr "同属自己的设备 (autogroup:self) - [Tag设备无所属用户，不可用]"
+
+msgid "Home Local LAN (192.168.1.0/24)"
+msgstr "家庭本地局域网 (192.168.1.0/24)"
+
+msgid "-- Custom IP / CIDR Subnet --"
+msgstr "-- 自定义 IP / CIDR 网段 --"
+
+msgid "-- Custom Port Number --"
+msgstr "-- 自定义端口号 --"
+
+msgid "Web Services (HTTP/HTTPS: 80, 443)"
+msgstr "Web 网页服务 (HTTP/HTTPS: 80, 443)"
+
+msgid "SSH Terminal (22)"
+msgstr "远程 SSH 终端 (22)"
+
+msgid "Remote Desktop (RDP/VNC: 3389, 5900)"
+msgstr "远程桌面 (RDP/VNC: 3389, 5900)"
+
+msgid "Windows File Sharing (SMB: 445)"
+msgstr "Windows 文件共享 (SMB: 445)"
+
+msgid "ACL policy validation failed"
+msgstr "ACL 策略语法校验未通过"
+
+msgid "Absolute path to TLS certificate file (.crt / .pem). Leave empty to use system cert."
+msgstr "TLS 证书文件完整路径（.crt / .pem）。留空则使用系统证书。"
+
+msgid "Absolute path to TLS private key file (.key). Leave empty to use system key."
+msgstr "TLS 私钥文件完整路径（.key）。留空则使用系统私钥。"
+
+msgid "Add Rule"
+msgstr "添加规则"
+
+msgid "All Destination Devices & Ports (*:*)"
+msgstr "所有目标设备与端口 (*:*)"
+
+msgid "All Ports"
+msgstr "所有端口"
+
+msgid "Allow this key to be used more than once."
+msgstr "允许重复使用此密钥注册多台设备。"
+
+msgid "Apply unchecked"
+msgstr "强制应用（不检查）"
+
+msgid "Automatically open WAN firewall port (TCP 8188) to allow external devices to connect."
+msgstr "自动放行 WAN 口防火墙端口（TCP 8188），以便公网设备能够正常连接。"
+
+msgid "Automatically register node hostnames as reachable DNS records."
+msgstr "自动将各节点主机名注册为内部可互相解析的 DNS 记录。"
+
+msgid "Click \"Create Pre-Auth Key\", select your user, check \"Reusable\" so all your family devices can use the same key, and click Create. Copy the generated key."
+msgstr "点击“创建新预授权密钥”，选择用户，勾选“可复用”，点击创建并复制生成的密钥。"
+
+msgid "Copy Join Command"
+msgstr "复制入网命令"
+
+msgid "Create and manage pre-authentication keys for client registration without interactive login."
+msgstr "创建和管理预授权密钥，用于客户端设备免密快捷接入。"
+
+msgid "Custom search domains pushed to Tailscale clients."
+msgstr "下发给 Tailscale 客户端的自定义搜索域后缀。"
+
+msgid "Custom tag (%s) requires tagOwners defined on the server."
+msgstr "使用自定义标签（%s）前，需在服务端事先配置 tagOwners。"
+
+msgid "DNS resolvers pushed to connected Tailscale clients (e.g. 223.5.5.5, 119.29.29.29, 1.1.1.1)."
+msgstr "下发给客户端的上游 DNS 解析服务器（如 223.5.5.5, 119.29.29.29, 1.1.1.1）。"
+
+msgid "Destination Device & Port (What)"
+msgstr "目标设备与放行端口 (What)"
+
+msgid "Detected system SSL certificate: "
+msgstr "检测到系统 SSL 证书："
+
+msgid "Domain suffix used for MagicDNS (e.g. example.com or home.internal)."
+msgstr "MagicDNS 使用的基础域名后缀（如 example.com 或 home.internal）。"
+
+msgid "Error (Errors Only)"
+msgstr "错误 (仅记录错误)"
+
+msgid "Expired / Used"
+msgstr "已失效 / 已使用"
+
+msgid "Format of daemon logs."
+msgstr "守护进程日志输出格式。"
+
+msgid "Frequency for updating public DERP map list (default 24h)."
+msgstr "公共 DERP 中继列表的自动更新周期（默认 24h）。"
+
+msgid "Full Key"
+msgstr "完整密钥"
+
+msgid "Headscale does not support \"autogroup:admin\". Please use autogroup:member or autogroup:tagged."
+msgstr "Headscale 不支持 “autogroup:admin”。请使用 autogroup:member 或 autogroup:tagged。"
+
+msgid "Headscale requires devices to belong to a user. Enter a simple username (e.g. \"admin\" or \"family\") and click \"Create User\"."
+msgstr "Headscale 要求设备归属于特定用户。输入用户名（如 admin 或 family）并点击“创建新用户”。"
+
+msgid "Hold Option key and click top menu bar Tailscale icon -> \"Custom Login Server\" -> enter URL."
+msgstr "按住 Option 键点击顶部菜单栏 Tailscale 图标 -> 点击“Custom Login Server” -> 粘贴服务器地址。"
+
+msgid "Hold Shift and right-click Tailscale tray icon -> \"Custom Login Server\" -> enter URL; or run in CMD/PowerShell."
+msgstr "按住 Shift 右键点击任务栏 Tailscale 图标 -> 点击“Custom Login Server” -> 输入服务器地址；或在终端命令行登录。"
+
+msgid "Human-readable name for embedded DERP region."
+msgstr "内置 DERP 区域的自定义友好名称。"
+
+msgid "Install official Tailscale App on your phone/PC, enter your Server URL and Auth Key to connect. Once connected, your device will appear in the \"Nodes\" tab!"
+msgstr "在手机或电脑上安装 Tailscale 官方客户端，填入服务器地址和密钥即可连接。连接成功后设备会显示在“节点管理”列表中！"
+
+msgid "Invalid port format. Examples: 80, 80,443, 9000-9100, or *."
+msgstr "端口格式不正确，允许格式示例：80、80,443、9000-9100 或 *。"
+
+msgid "JSON (Structured Data)"
+msgstr "JSON 格式 (结构化数据)"
+
+msgid "Key & Registration Command"
+msgstr "密钥与入网接入命令"
+
+msgid "Log in to your optical ISP modem admin page -> find \"Port Forwarding / Virtual Server\" -> forward external TCP 8188 to this OpenWrt router WAN IP."
+msgstr "登录光猫管理后台 -> 找到“端口转发 / 虚拟服务器” -> 将外网 TCP 8188 端口转发到本 OpenWrt 路由器的 WAN 口 IP。"
+
+msgid "Make sure \"Enable Headscale Service\" is checked. If you need remote access outside your home, enter your DDNS domain in \"Server URL\" (e.g. http://myrouter.ddns.net:8188) and check \"Open Firewall Port\". Default port is 8188."
+msgstr "确保勾选“启用 Headscale 服务”。如果需要在外网远程访问，请在“服务器对外地址”填入 DDNS 域名（如 http://myrouter.ddns.net:8188）并勾选“开启防火墙端口”。默认端口为 8188。"
+
+msgid "Manage Headscale users (namespaces) to isolate nodes and generate credentials."
+msgstr "管理 Headscale 用户（命名空间），用于隔离划分注册节点并生成专属入网凭证。"
+
+msgid "Manage all Tailscale client devices and nodes registered to this Headscale server."
+msgstr "管理已连接并注册到本 Headscale 控制服务器的所有 Tailscale 客户端设备与节点。"
+
+msgid "Manage inter-device connectivity permissions and network access control policies."
+msgstr "管理设备间互联互通权限与网络安全访问策略。"
+
+msgid "No system SSL certificate detected at default paths (/etc/uhttpd.crt)."
+msgstr "在系统默认路径 (/etc/uhttpd.crt) 未检测到 SSL 证书。"
+
+msgid "Nodes created with this key are automatically removed when disconnected."
+msgstr "设备离线断开后，自动从服务器注销并删除该节点。"
+
+msgid "Numeric ID for embedded DERP region (default 999)."
+msgstr "内置 DERP 区域的数字编号（默认 999）。"
+
+msgid "Only allow nodes registered on this Headscale server to use the relay."
+msgstr "仅允许本 Headscale 服务端所注册的节点使用内置中继。"
+
+msgid "Open iOS system Settings -> scroll down to Tailscale -> enable \"Custom Server\" -> paste server URL."
+msgstr "打开 iOS 系统设置 -> 下拉找到 Tailscale -> 开启“Custom Server” -> 粘贴服务器地址。"
+
+msgid "Own Devices (All Ports)"
+msgstr "同用户设备 (所有端口)"
+
+msgid "Periodically fetch updated public DERP server maps from official Tailscale servers."
+msgstr "定期从 Tailscale 官方服务器拉取最新的公共中继服务器列表。"
+
+msgid "Please specify source, destination and port."
+msgstr "请完整填写或选择规则发起源、目标设备和放行端口。"
+
+msgid "Pre-auth keys allow automated non-interactive login. Generated keys and commands are securely stored below."
+msgstr "预授权密钥可让设备实现自动化免交互直接注册入网。生成的密钥与接入命令将永久记录在下方列表中。"
+
+msgid "RDP/VNC: 3389, 5900"
+msgstr "远程桌面 (RDP/VNC: 3389, 5900)"
+
+msgid "Random (Recommended)"
+msgstr "随机分配 (推荐)"
+
+msgid "Run an embedded DERP relay on this router for NAT traversal."
+msgstr "在路由器上运行内置 DERP 中继，协助复杂网络环境下的 NAT 打洞与穿透。"
+
+msgid "SMB: 445"
+msgstr "文件共享 (SMB: 445)"
+
+msgid "SSH: 22"
+msgstr "远程终端 (SSH: 22)"
+
+msgid "Sequential"
+msgstr "顺序递增分配"
+
+msgid "Simply check \"Open Firewall Port\" in the Settings tab. Remote mobile devices can connect anytime using your DDNS domain name."
+msgstr "只需在“设置”选项卡中勾选“开启防火墙端口”，外网设备即可通过 DDNS 域名随时连接。"
+
+msgid "Source Device (Who)"
+msgstr "发起源设备 (Who)"
+
+msgid "Source cannot be \"autogroup:self\". Please use * or autogroup:member."
+msgstr "发起源不支持 “autogroup:self”（仅目标支持同用户设备）。请使用 * 或 autogroup:member。"
+
+msgid "Strategy for assigning virtual IP addresses to new nodes."
+msgstr "为新注册节点分配虚拟 IP 地址的分配算法。"
+
+msgid "Tagged Devices (%s)"
+msgstr "指定标签设备 (%s)"
+
+msgid "Time duration string, e.g. 1h, 24h, 720h (30 days)."
+msgstr "有效时长格式：1h (1小时)、24h (24小时)、720h (30天) 等。"
+
+msgid "UDP address for STUN NAT discovery."
+msgstr "用于 STUN NAT 探测发现的 UDP 监听地址。"
+
+msgid "URLs to fetch external DERP map definitions."
+msgstr "用于拉取外部 DERP 中继定义文件的 URL 列表。"
+
+msgid "Verbosity of the daemon log (Set to Debug when troubleshooting)."
+msgstr "守护进程日志详细程度级别（故障排查时建议设为 Debug）。"
+
+msgid "Warn (Warnings Only)"
+msgstr "警告 (仅记录警告与错误)"
+
+msgid "Web HTTP/HTTPS: 80, 443"
+msgstr "Web 网页服务 (HTTP/HTTPS: 80, 443)"
+
+msgid "Tagged devices (autogroup:tagged) and IP subnets have no user ownership. Destination cannot be \"autogroup:self\"."
+msgstr "「带标签的服务设备 (autogroup:tagged)」与 IP 网段无特定归属用户，目标不能选择「同属自己的设备 (autogroup:self)」。"
+
+msgid "Destination must end with a port section, e.g. \"%s\"."
+msgstr "目标地址必须以端口段结尾，例如“%s”。"
+
+msgid "Restore"
+msgstr "恢复"
+
+msgid "Failed to apply operation #%d (%s): %s"
+msgstr "应用第 %d 项操作失败（%s）：%s"
+
+msgid "users"
+msgstr "用户"
+
+msgid "pre-auth keys"
+msgstr "预授权密钥"
+
+msgid "ACL policy"
+msgstr "ACL 策略"
+
+msgid "Please enter a username."
+msgstr "请输入用户名。"
+
+msgid "Username may only contain letters, digits, \".\", \"-\" and \"_\", and must start with a letter or digit."
+msgstr "用户名只能包含字母、数字、“.”、“-”、“_”，且必须以字母或数字开头。"
+
+msgid "A user with this name already exists."
+msgstr "已存在同名用户。"
+
+msgid "This user is already staged for creation."
+msgstr "该用户已在待创建列表中。"
+
+msgid "Staged changes only take effect after \"Save & Apply\"."
+msgstr "暂存的更改只有在“保存并应用”后才会真正生效。"
+
+msgid "Invalid expiration format. Examples: 1h, 24h, 720h (30 days)."
+msgstr "有效期格式无效。例如：1h、24h、720h（30 天）。"
+
+msgid "Blocked"
+msgstr "已拦截"
+
+msgid "Clearing..."
+msgstr "正在清空..."
+
+msgid "Control the Headscale service, inspect cluster metrics, or manage WAN firewall access."
+msgstr "控制 Headscale 服务启停、查看集群核心指标或管理 WAN 防火墙访问。"
+
+msgid "Copied to clipboard."
+msgstr "已复制到剪贴板。"
+
+msgid "Daemon Output"
+msgstr "守护进程输出"
+
+msgid "Details"
+msgstr "说明"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "HTTP coordination bind address"
+msgstr "HTTP 控制协调监听地址"
+
+msgid "Headscale failed to stay running. Check Settings or Log tab for details."
+msgstr "Headscale 启动后未能保持运行，请检查「设置」或「日志」页了解详情。"
+
+msgid "Headscale service is currently stopped. Start the service on Overview to manage live nodes."
+msgstr "Headscale 服务当前已停止，请先在「概览」页启动服务以管理在线节点。"
+
+msgid "Headscale service is running."
+msgstr "Headscale 服务正在运行。"
+
+msgid "Headscale service is stopped. Please start the service first."
+msgstr "Headscale 服务未运行，请先启动服务。"
+
+msgid "Headscale service is stopped. Start the service on Overview before creating or removing users."
+msgstr "Headscale 服务已停止，请先在「概览」页启动服务后再创建或删除用户。"
+
+msgid "Headscale service is stopped. Start the service on Overview to generate or expire keys."
+msgstr "Headscale 服务已停止，请先在「概览」页启动服务后再生成或注销密钥。"
+
+msgid "Headscale service restarted."
+msgstr "Headscale 服务已重启。"
+
+msgid "Headscale service stopped."
+msgstr "Headscale 服务已停止。"
+
+msgid "Installed Headscale binary"
+msgstr "已安装的 Headscale 主程序"
+
+msgid "Internal mesh DNS suffix"
+msgstr "内网 Mesh DNS 后缀"
+
+msgid "Item"
+msgstr "项目"
+
+msgid "Join command copied to clipboard."
+msgstr "接入命令已复制到剪贴板。"
+
+msgid "No action"
+msgstr "无可用操作"
+
+msgid "No data available."
+msgstr "暂无数据。"
+
+msgid "No service details available."
+msgstr "暂无服务详情。"
+
+msgid "Node changes saved."
+msgstr "节点变更已保存。"
+
+msgid "Not detected"
+msgstr "未检测到"
+
+msgid "Not recorded"
+msgstr "未记录"
+
+msgid "Please create a user first before generating a pre-auth key."
+msgstr "请先创建一个用户，再生成预授权密钥。"
+
+msgid "Port mismatch, sync recommended"
+msgstr "端口不一致，建议同步规则"
+
+msgid "Pre-auth key copied to clipboard."
+msgstr "预授权密钥已复制到剪贴板。"
+
+msgid "Process active"
+msgstr "进程运行中"
+
+msgid "Refreshing..."
+msgstr "正在刷新..."
+
+msgid "Restarting..."
+msgstr "正在重启..."
+
+msgid "Rule staged. Click \"Save & Apply\" below to activate."
+msgstr "规则已暂存，请点击下方「保存并应用」使其生效。"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "STUN port: "
+msgstr "STUN 端口："
+
+msgid "Server URL Quick Reference"
+msgstr "服务端地址速查"
+
+msgid "Service Details & Endpoints"
+msgstr "服务详情与接入端点"
+
+msgid "Service action failed."
+msgstr "服务操作失败。"
+
+msgid "Starting..."
+msgstr "正在启动..."
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Stopping..."
+msgstr "正在停止..."
+
+msgid "Unassigned"
+msgstr "未分配"
+
+msgid "Unnamed"
+msgstr "未命名"
+
+msgid "Using public DERP relays"
+msgstr "当前使用公共 DERP 中继"
+
+msgid "Value"
+msgstr "当前值"
+
+msgid "ACL policy validated and applied without restarting Headscale."
+msgstr "ACL 策略已校验并热生效（未重启 Headscale 服务）。"
+
+msgid "Absolute path to TLS certificate file (.crt / .pem). Leave empty to disable or use system cert."
+msgstr "TLS 证书文件的绝对路径（.crt / .pem），留空则不配置自定义证书或使用系统证书。"
+
+msgid "Absolute path to TLS private key file (.key). Leave empty to disable or use system key."
+msgstr "TLS 私钥文件的绝对路径（.key），留空则不配置自定义私钥或使用系统私钥。"
+
+msgid "Additional Custom Routes (comma-separated, optional)"
+msgstr "额外自定义路由（英文逗号分隔，可选）"
+
+msgid "Approved"
+msgstr "已批准"
+
+msgid "Approved route"
+msgstr "已批准路由"
+
+msgid "Approved routes updated for \"%s\"."
+msgstr "已更新节点「%s」的批准路由。"
+
+msgid "Automatically open WAN firewall ports for Headscale and embedded STUN/DERP when applied."
+msgstr "保存并应用时自动放行 Headscale 及内置 STUN/DERP 的 WAN 口防火墙端口。"
+
+msgid "Cannot switch to Visual mode: invalid HuJSON syntax in editor."
+msgstr "无法切换到可视化模式：编辑器中的 HuJSON 语法无效。"
+
+msgid "Creating..."
+msgstr "正在创建..."
+
+msgid "Delete user \"%s\"? All nodes and pre-auth keys belonging to this user may be affected."
+msgstr "确定要删除用户「%s」吗？该用户下的节点和预授权密钥可能受影响。"
+
+msgid "Deleting..."
+msgstr "正在删除..."
+
+msgid "Enter a new hostname for node #%s:"
+msgstr "请输入节点 #%s 的新主机名："
+
+msgid "Existing ACL file could not be parsed cleanly; opened in Raw HuJSON mode to preserve your rules."
+msgstr "现有 ACL 文件未能被可视化解析，已自动以原始 HuJSON 模式打开以完整保留原有规则。"
+
+msgid "Exit Node"
+msgstr "出口节点"
+
+msgid "Expire Pre-Auth Key"
+msgstr "注销预授权密钥"
+
+msgid "Failed to create user."
+msgstr "创建用户失败。"
+
+msgid "Failed to delete user."
+msgstr "删除用户失败。"
+
+msgid "Failed to expire pre-auth key."
+msgstr "注销预授权密钥失败。"
+
+msgid "Failed to generate pre-auth key."
+msgstr "生成预授权密钥失败。"
+
+msgid "Failed to rename node."
+msgstr "重命名节点失败。"
+
+msgid "Failed to update routes."
+msgstr "更新节点路由失败。"
+
+msgid "Force node \"%s\" to log out and re-authenticate?"
+msgstr "确定强制节点「%s」下线并要求重新认证吗？"
+
+msgid "Generating..."
+msgstr "正在生成..."
+
+msgid "Headscale service is disabled. Enable and start the service on Overview before managing users."
+msgstr "Headscale 服务已禁用，请先在「概览」页启用并启动服务后再管理用户。"
+
+msgid "Headscale service is disabled. Enable and start the service on Overview to generate or expire keys."
+msgstr "Headscale 服务已禁用，请先在「概览」页启用并启动服务后再生成或注销密钥。"
+
+msgid "Headscale service is disabled. Enable and start the service on Overview to manage live nodes."
+msgstr "Headscale 服务已禁用，请先在「概览」页启用并启动服务后再管理在线节点。"
+
+msgid "IP Addresses & Routes"
+msgstr "虚拟 IP 与路由"
+
+msgid "Immediately expire key #%s for user \"%s\"? New devices will no longer be able to register with it."
+msgstr "确定立即注销用户「%s」的密钥 #%s 吗？注销后新设备将无法再使用它注册。"
+
+msgid "Invalid HuJSON policy syntax. Please fix formatting errors before applying."
+msgstr "HuJSON 策略语法无效，请修正格式错误后再应用。"
+
+msgid "Node \"%s\" deleted."
+msgstr "节点「%s」已删除。"
+
+msgid "Node \"%s\" expired."
+msgstr "节点「%s」已强制过期。"
+
+msgid "Node renamed to \"%s\"."
+msgstr "节点已重命名为「%s」。"
+
+msgid "Nodes list refreshed."
+msgstr "节点列表已刷新。"
+
+msgid "Only enable this when Server URL uses https://; otherwise clients connecting over HTTP will fail."
+msgstr "仅当 Server URL 使用 https:// 时才建议启用；否则 HTTP 客户端将无法连接。"
+
+msgid "Operation failed."
+msgstr "操作失败。"
+
+msgid "Pending approval"
+msgstr "待审批"
+
+msgid "Permanently delete node \"%s\" (#%s) from Headscale?"
+msgstr "确定从 Headscale 永久删除节点「%s」（#%s）吗？"
+
+msgid "Please enter a valid hostname."
+msgstr "请输入有效的主机名。"
+
+msgid "Policy file contains syntax errors or unsupported formatting. Switch to Raw HuJSON mode to inspect and edit safely."
+msgstr "策略文件包含语法错误或不支持的格式，请切换到原始 HuJSON 模式安全查看与编辑。"
+
+msgid "Policy file could not be parsed visually. Switch to Raw HuJSON mode to edit and apply."
+msgstr "策略文件无法通过可视化解析，请切换到原始 HuJSON 模式进行编辑和应用。"
+
+msgid "Policy validation failed."
+msgstr "策略语法校验失败。"
+
+msgid "Pre-Auth Key Generated (copy now):"
+msgstr "预授权密钥已生成（可立即复制）："
+
+msgid "Pre-auth key expired."
+msgstr "预授权密钥已注销。"
+
+msgid "Pre-auth key generated for user \"%s\"."
+msgstr "已为用户「%s」生成预授权密钥。"
+
+msgid "Pre-auth keys list refreshed."
+msgstr "预授权密钥列表已刷新。"
+
+msgid "Raw HuJSON"
+msgstr "原始 HuJSON"
+
+msgid "Raw HuJSON Policy Editor"
+msgstr "原始 HuJSON 策略编辑器"
+
+msgid "Rule added locally. Click \"Validate & Apply Policy\" to activate."
+msgstr "规则已添加到列表，请点击上方「校验并应用策略」使其生效。"
+
+msgid "Rule removed locally. Click \"Validate & Apply Policy\" to take effect."
+msgstr "规则已从列表移除，请点击上方「校验并应用策略」使其生效。"
+
+msgid "Select advertised routes to approve for this node:"
+msgstr "勾选要为该节点放行的广播子网路由："
+
+msgid "Switch to Raw HuJSON mode to fix syntax before adding visual rules."
+msgstr "请先切换到原始 HuJSON 模式修复语法，再使用可视化添加规则。"
+
+msgid "This node has not advertised any subnet or exit routes yet."
+msgstr "该节点暂未广播任何子网或出口路由。"
+
+msgid "User \"%s\" created."
+msgstr "用户「%s」已创建。"
+
+msgid "User \"%s\" deleted."
+msgstr "用户「%s」已删除。"
+
+msgid "User list refreshed."
+msgstr "用户列表已刷新。"
+
+msgid "Validate & Apply Policy"
+msgstr "校验并应用策略"
+
+msgid "Visual Rules"
+msgstr "可视化规则"
+
+
+msgid "Syncing..."
+msgstr "正在同步..."
+
+msgid "Failed to sync database."
+msgstr "同步数据库失败。"
+
+msgid "RAM database synced safely to persistent storage."
+msgstr "内存数据库已安全同步至持久存储。"
+
+msgid "Sync DB"
+msgstr "立即同步"
+
+msgid "Database Storage"
+msgstr "数据库存储"
+
+msgid "Pending RAM Changes"
+msgstr "内存有待同步变更"
+
+msgid "Database & Storage"
+msgstr "数据库与存储"
+
+msgid "Sync Database Now"
+msgstr "立即同步数据库到闪存"
+
+msgid "In Sync"
+msgstr "已同步"
+
+msgid "Runtime DB: "
+msgstr "运行时路径："
+
+msgid "Persistent DB: "
+msgstr "持久化路径："
+
+msgid "backup ready"
+msgstr "含历史备份"
+
+msgid "Active SQLite DB: "
+msgstr "当前数据库路径："
+
+msgid "Detected Storage Status"
+msgstr "当前存储介质状态"
+
+msgid "Live hardware detection for the target database path. Changes to mode or path take effect after Save & Apply."
+msgstr "针对目标数据库路径的实时硬件检测结果。修改运行模式或路径后点击「保存并应用」生效。"
+
+msgid "Flash Protection Mode"
+msgstr "闪存保护模式"
+
+msgid "In Auto Detect mode: embedded flash (UBIFS/JFFS2/MTD) and SD/TF cards run in Aggressive RAM mode (/tmp/headscale/db.sqlite) with atomic sync on stop, reboot, or admin actions; built-in eMMC, USB drives, and HDD/SSD/NVMe run in Direct Disk I/O mode."
+msgstr "自动检测模式下：嵌入式闪存（UBIFS/JFFS2/MTD）与 TF/SD 卡自动运行于激进 RAM 模式（/tmp/headscale/db.sqlite），仅在停机、重启或管理操作时原子同步回盘；内置 eMMC、U 盘及 HDD/SSD/NVMe 硬盘则直接读写磁盘数据库。"
+
+msgid "Auto Detect (Recommended)"
+msgstr "自动检测（推荐）"
+
+msgid "Aggressive RAM Mode (Protect Flash / SD)"
+msgstr "激进 RAM 模式（保护闪存 / SD 卡）"
+
+msgid "Direct Disk I/O (eMMC / USB / HDD / SSD)"
+msgstr "直接读写磁盘（eMMC / U 盘 / 硬盘）"
+
+msgid "Persistent Database Path"
+msgstr "持久化数据库路径"
+
+msgid "SQLite path for persistent storage (default /etc/headscale/db.sqlite, or an external mount such as /mnt/sda1/headscale/db.sqlite)."
+msgstr "SQLite 数据库的持久化文件路径（默认 /etc/headscale/db.sqlite，插 U 盘后可改填外置路径如 /mnt/sda1/headscale/db.sqlite）。"
+
+msgid "Please enter a valid absolute file path (e.g. /etc/headscale/db.sqlite)."
+msgstr "请输入有效的绝对文件路径（例如 /etc/headscale/db.sqlite）。"
+
+msgid "Embedded Flash"
+msgstr "嵌入式闪存"
+
+msgid "SD / TF Card"
+msgstr "SD / TF 卡"
+
+msgid "Built-in eMMC"
+msgstr "内置 eMMC"
+
+msgid "USB Storage"
+msgstr "USB 外置存储"
+
+msgid "Disk / SSD"
+msgstr "硬盘 / SSD"
+
+msgid "RAM (tmpfs)"
+msgstr "内存盘 (tmpfs)"
+
+msgid "Unknown Storage"
+msgstr "未知存储"
+
+msgid "RAM Protection"
+msgstr "RAM 闪存保护"
+
+msgid "Direct Disk I/O"
+msgstr "直接读写磁盘"
