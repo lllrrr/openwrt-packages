@@ -3200,12 +3200,11 @@ window.Flux.accentContrast = function (hex) {
     });
     return wrap;
   }
-  /* Unified status palette for every dashboard mini ring: restrained emerald
-     at normal load, amber escalation, red warning — independent of the theme's
-     rose accent so all rings speak the same visual language in both modes. */
-  const RING_OK = 'var(--flux-success)', RING_WARN = 'var(--flux-warning)', RING_ALERT = 'var(--flux-danger)';
+  /* Unified status palette for every dashboard mini ring: normal load follows
+     the live theme primary accent, escalations to fixed warning/danger tokens. */
+  const RING_OK = 'var(--theme-primary)', RING_WARN = 'var(--flux-warning)', RING_ALERT = 'var(--flux-danger)';
   function ringColor(value, warnAt, alertAt) {
-    return value > alertAt ? RING_ALERT
+    return value >= alertAt ? RING_ALERT
          : value >= warnAt ? RING_WARN
          : RING_OK;
   }
@@ -3671,6 +3670,15 @@ window.Flux.accentContrast = function (hex) {
     warn: 'var(--flux-warning)',
     alert: 'var(--flux-danger)'
   };
+  /* Layered half-sync palette: charts/rings follow the live theme accents,
+     while health dots and threshold escalations keep their fixed semantics. */
+  const ACCENT_PRIMARY = 'var(--theme-primary)';
+  const ACCENT_SECONDARY = 'var(--theme-secondary)';
+  const WARN = 'var(--flux-warning)';
+  const DANGER = 'var(--flux-danger)';
+  function levelColor(pct, warnAt, alertAt) {
+    return pct >= alertAt ? DANGER : pct >= warnAt ? WARN : ACCENT_PRIMARY;
+  }
 
   function on(c, id) { return c && c.on[id] !== false; }
   function keyOf(c) { return VIS_IDS.map(id => on(c, id) ? '1' : '0').join(''); }
@@ -3809,7 +3817,7 @@ window.Flux.accentContrast = function (hex) {
      curve end so it stays a true circle despite preserveAspectRatio="none".
      The 70 °C threshold is expressed by the curve / dot colour instead. */
   function makeTempTrend(w, h) {
-    const ref = makeTrend('var(--flux-success)', w, h, { area: true, width: '2.6' });
+    const ref = makeTrend(ACCENT_PRIMARY, w, h, { area: true, width: '2.6' });
     ref.root.classList.add('fl-agg-temp-spark');
     ref.padX = 5; /* leave room for the live dot without clipping */
     const yOf = v => h - 2 - Math.max(0, Math.min(1, (v - TEMP_LO) / (TEMP_HI - TEMP_LO))) * (h - 4);
@@ -3949,7 +3957,7 @@ window.Flux.accentContrast = function (hex) {
         slot.latLab = F.el('span', 'fl-agg-extra-lab', F._('网关延迟'));
         slot.latTxt = F.el('span', 'fl-agg-extra-val mono');
         F.add(head, [slot.latLab, slot.latTxt]);
-        slot.latSpark = makeTrend('var(--flux-success)', 100, 20);
+        slot.latSpark = makeTrend(ACCENT_SECONDARY, 100, 20);
         slot.latCaption = F.el('div', 'fl-agg-extra-cap');
         F.add(extra, [head, slot.latSpark.root, slot.latCaption]);
       } else if (id === 'clients') {
@@ -3980,7 +3988,7 @@ window.Flux.accentContrast = function (hex) {
         F.add(topLine, [slot.topDevLab, slot.topDevName, slot.topDevVal]);
         F.add(extra, [bar, todayLine, topLine]);
       } else if (id === 'temp') {
-        slot.ring = U.miniRing(0, 'var(--flux-success)', '—');
+        slot.ring = U.miniRing(0, ACCENT_PRIMARY, '—');
         mid.appendChild(slot.ring);
         slot.sub = F.el('div', 'fl-agg-core-sub');
         /* Compact "负载" caption sits in the existing 22px caption row right
@@ -4003,7 +4011,7 @@ window.Flux.accentContrast = function (hex) {
         slot.noSensor.hidden = true;
         F.add(extra, [slot.tempSpark.plot, foot, slot.noSensor]);
       } else if (id === 'mem') {
-        slot.ring = U.miniRing(0, 'var(--flux-success)', '0%');
+        slot.ring = U.miniRing(0, ACCENT_PRIMARY, '0%');
         mid.appendChild(slot.ring);
         slot.sub = F.el('div', 'fl-agg-core-sub');
         bot.appendChild(slot.sub);
@@ -4174,8 +4182,8 @@ window.Flux.accentContrast = function (hex) {
         if (hasLat) { latHistory.push(ms); if (latHistory.length > 30) latHistory.shift(); }
         hist = latHistory;
       }
-      const latColor = !hasLat ? 'var(--flux-danger)'
-        : ms > 150 ? 'var(--flux-danger)' : ms >= 50 ? 'var(--flux-warning)' : 'var(--flux-success)';
+      const latColor = !hasLat ? DANGER
+        : ms >= 150 ? DANGER : ms >= 50 ? WARN : ACCENT_SECONDARY;
       /* Auto-fit y domain to the 15-min min/max (null lo/hi) so 1–2 ms
          gateway jitter produces a visible wave instead of a bottom flatline. */
       patchTrend(x.latSpark, hist, null, null, latColor);
@@ -4236,21 +4244,25 @@ window.Flux.accentContrast = function (hex) {
       x.val.className = 'kpi-d-main' + (hot ? ' is-hot' : '');
       const bandTxt = has ? (level === 'opt' ? F._('散热良好') : level === 'norm' ? F._('温度正常')
         : level === 'warm' ? F._('温度偏高') : F._('注意散热')) : '';
-      setText(x.sub, F.fmt(F._('CPU 负载: %s · %d 核'),
-        hw.cpu != null ? hw.cpu + '%' : '—', cores) + (bandTxt ? ' · ' + bandTxt : ''));
+      /* Keep the caption short enough to never clip "温..."; the thermal band
+         stays available in the hover title together with the full load readout. */
+      const shortSub = F.fmt(F._('CPU 负载: %s · %d 核'),
+        hw.cpu != null ? hw.cpu + '%' : '—', cores);
+      setText(x.sub, shortSub);
+      x.sub.title = shortSub + (bandTxt ? ' · ' + bandTxt : '');
       /* The ring always measures CPU LOAD (not temperature), so the hero
          temperature and the ring percentage can never be conflated. */
       const cpuPct = Math.max(0, Math.min(100, Number(hw.cpu) || 0));
       const cpuRingTxt = hw.cpu != null ? Math.round(cpuPct) + '%' : '—';
       const ringTip = F.fmt(F._('CPU 负载 %s'), cpuRingTxt);
-      patchRing(x.ring, cpuPct, U.ringColor(cpuPct, 60, 80), cpuRingTxt);
+      patchRing(x.ring, cpuPct, levelColor(cpuPct, 80, 90), cpuRingTxt);
       x.ring.setAttribute('title', ringTip);
       x.ringCap.title = ringTip;
-      /* <70 °C normal / 70–85 °C amber / >=85 °C red (and >90 °C red pinned at
-         the top of the 20–90 °C domain); status CSS variables follow the mode. */
+      /* Curve, gradient area and glowing end dot share the live primary accent
+         in the normal band; 70–85 °C escalates to warning, >=85 °C to danger. */
       const tColor = !has ? 'var(--offline-track)'
-        : tv >= TEMP_ALERT ? 'var(--flux-danger)'
-        : tv >= TEMP_WARN ? 'var(--flux-warning)' : 'var(--flux-success)';
+        : tv >= TEMP_ALERT ? DANGER
+        : tv >= TEMP_WARN ? WARN : ACCENT_PRIMARY;
       let hist = Array.isArray(hw.tempHistory) ? hw.tempHistory : null;
       if (!hist) {
         if (has) { tempHistory.push(tv); if (tempHistory.length > 30) tempHistory.shift(); }
@@ -4299,13 +4311,17 @@ window.Flux.accentContrast = function (hex) {
       const x = refs.slots.mem, m = U.memParts(s);
       F.valueMarkup(x.val, m.used, 'display');
       setText(x.sub, F.fmt(F._('可用: %s'), m.free) + ' / ' + m.total);
-      patchRing(x.ring, m.pct, U.ringColor(m.pct, 60, 80), m.pct.toFixed(1) + '%');
+      /* Ring and "已用" bar share one exact colour at every tier, so the card
+         never splits into a green ring above a theme-tinted bar. */
+      const memColor = levelColor(m.pct, 80, 90);
+      patchRing(x.ring, m.pct, memColor, m.pct.toFixed(1) + '%');
       const usedMB = Math.max(0, Number(hw.memUsed) || 0), totalMB = Math.max(0, Number(hw.memTotal) || 0);
       /* Cache is read ONLY from ubus system info; null => no cache segment
          and no cache number at all (never a fabricated value). */
       const rawCache = (typeof hw.memCached === 'number' && isFinite(hw.memCached)) ? hw.memCached : null;
       const cacheMB = rawCache == null ? null
         : Math.min(Math.max(0, rawCache), Math.max(0, totalMB - usedMB));
+      x.usedBar.style.background = memColor;
       x.usedBar.style.width = (totalMB > 0 ? Math.min(100, usedMB / totalMB * 100) : 0).toFixed(2) + '%';
       x.cacheBar.style.width = (totalMB > 0 && cacheMB != null ? cacheMB / totalMB * 100 : 0).toFixed(2) + '%';
       setText(x.usedTxt, F.fmt(F._('已用 %s'), m.used));
@@ -10054,21 +10070,24 @@ window.Flux.accentContrast = function (hex) {
       light: ['#65a30d', '#0d9488'], dark: ['#65a30d', '#0d9488'] },
     { id: 'slate',   name: '深青 + 深紫', en: 'DEEP TEAL + DEEP VIOLET',
       light: ['#0f766e', '#6d28d9'], dark: ['#0f766e', '#6d28d9'] },
-    { id: 'magenta', name: '激光洋红 · 赛博紫', en: 'MAGENTA',
-      light: ['#db2777', '#7c3aed'], dark: ['#db2777', '#7c3aed'] },
-    { id: 'cobalt',  name: '深海钴蓝 · 冰川青', en: 'COBALT',
-      light: ['#2563eb', '#0284c7'], dark: ['#2563eb', '#0284c7'] },
-    { id: 'thermal', name: '深红热成像 · 琥珀', en: 'THERMAL',
-      light: ['#dc2626', '#d97706'], dark: ['#dc2626', '#d97706'] }
+    { id: 'magenta', name: '玫瑰 + 靛蓝紫', en: 'ROSE + INDIGO VIOLET',
+      light: ['#b4552d', '#5a5fc0'], dark: ['#b4552d', '#5a5fc0'] },
+    { id: 'cobalt',  name: '覆盆子 + 深青', en: 'RASPBERRY + DEEP TEAL',
+      light: ['#be4b73', '#0e7490'], dark: ['#be4b73', '#0e7490'] },
+    { id: 'thermal', name: '焦橙 + 深青', en: 'BURNT ORANGE + DEEP TEAL',
+      light: ['#c2410c', '#0f766e'], dark: ['#c2410c', '#0f766e'] }
   ];
   var PALETTE_IDS = PALETTES.map(function (p) { return p.id; });
   var ALL_PALETTE_IDS = PALETTE_IDS.concat([CUSTOM_ID]);
   /* Presets whose colour pair was replaced in place: keep the stable id but
-     migrate saved devices off the retired pair so they do not flip to custom.
-     [old light/dark pair, new pair] — both modes shared the same pair. */
+     migrate saved devices off any retired pair so they do not flip to custom.
+     [retired pair(s)..., current pair] — both modes share the same pair. */
   var LEGACY_PALETTE_PAIRS = {
     cyber: [['#10b981', '#06b6d4'], ['#1e40af', '#38bdf8']],
-    slate: [['#64748b', '#94a3b8'], ['#0f766e', '#6d28d9']]
+    slate: [['#64748b', '#94a3b8'], ['#0f766e', '#6d28d9']],
+    thermal: [['#dc2626', '#d97706'], ['#c2410c', '#0f766e']],
+    cobalt: [['#2563eb', '#0284c7'], ['#a9828e', '#1e3a5f'], ['#be4b73', '#0e7490']],
+    magenta: [['#db2777', '#7c3aed'], ['#bc5a7d', '#5a5fc0'], ['#d63d74', '#5a5fc0'], ['#b4552d', '#5a5fc0']]
   };
   /* Set when a legacy pair is migrated on load; syncFromUci then writes the
      fresh pair back to /etc/config/flux so every browser converges. */
@@ -10223,14 +10242,18 @@ window.Flux.accentContrast = function (hex) {
        saved pair in memory before the custom-scheme check below, otherwise
        an upgraded device would silently jump to the eighth custom swatch. */
     var legacyPair = LEGACY_PALETTE_PAIRS[o.palette];
-    if (legacyPair && o.palette !== CUSTOM_ID) {
+    if (legacyPair && o.palette !== CUSTOM_ID && legacyPair.length > 1) {
       var lcLegacy = function (c) { return String(c == null ? '' : c).toLowerCase(); };
-      if (lcLegacy(o.primary) === legacyPair[0][0] &&
-          lcLegacy(o.secondary) === legacyPair[0][1]) {
-        o.primary = legacyPair[1][0];
-        o.secondary = legacyPair[1][1];
-        o.custom = false;
-        migrateUciOnSync = true;
+      var fresh = legacyPair[legacyPair.length - 1];
+      for (var li = 0; li < legacyPair.length - 1; li++) {
+        if (lcLegacy(o.primary) === legacyPair[li][0] &&
+            lcLegacy(o.secondary) === legacyPair[li][1]) {
+          o.primary = fresh[0];
+          o.secondary = fresh[1];
+          o.custom = false;
+          migrateUciOnSync = true;
+          break;
+        }
       }
     }
     /* Single source of truth: palette === CUSTOM_ID means the pickers are

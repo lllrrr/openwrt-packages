@@ -3,9 +3,9 @@
 #
 # /proc/net/arp and `ip neigh` keep resolved entries in STALE/complete state
 # long after a wired device has been unplugged. A lightweight ICMP probe makes
-# the kernel re-resolve each known IPv4 address so live hosts become
-# REACHABLE and dead ones go FAILED/INCOMPLETE. Called in the background by
-# lusion-clients at most once every 15 seconds.
+# the kernel re-resolve known IPv4 addresses that are not already REACHABLE,
+# so live hosts become REACHABLE and dead ones go FAILED/INCOMPLETE. Called in
+# the background by lusion-clients at most once every 30 seconds.
 
 LOCK="/tmp/lusion-client-probe.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
@@ -19,17 +19,25 @@ fi
 echo $$ > "$LOCK/pid" 2>/dev/null
 trap 'rm -rf "$LOCK" 2>/dev/null' EXIT
 
+NEIGH="$LOCK/neigh"
+REACH="$LOCK/reach"
+ip neigh show 2>/dev/null > "$NEIGH" || : > "$NEIGH"
+awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && ($NF == "REACHABLE" || $NF == "PERMANENT") { print $1 }' "$NEIGH" | sort -u > "$REACH" 2>/dev/null || : > "$REACH"
+
 IPS="$( {
 	[ -r /proc/net/arp ] && awk 'NR > 1 && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }' /proc/net/arp 2>/dev/null
 	[ -r /tmp/dhcp.leases ] && awk 'NF >= 4 && $3 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $3 }' /tmp/dhcp.leases 2>/dev/null
-	ip neigh show 2>/dev/null | awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }'
-} | sort -u | head -n 64 )"
+	awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }' "$NEIGH"
+} | sort -u | awk -v reachfile="$REACH" '
+	BEGIN { while ((getline line < reachfile) > 0) if (line != "") skip[line] = 1 }
+	!($1 in skip) { print $1 }
+' | head -n 64 )"
 
 n=0
 for ip in $IPS; do
 	ping -c 1 -W 1 -q "$ip" >/dev/null 2>&1 &
 	n=$((n + 1))
-	if [ "$n" -ge 24 ]; then
+	if [ "$n" -ge 8 ]; then
 		wait
 		n=0
 	fi

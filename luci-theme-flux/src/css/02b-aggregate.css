@@ -292,7 +292,7 @@ html[data-mode="dark"] {
 .fl-agg-temp-dot {
   position: absolute;
   width: 7px; height: 7px; border-radius: 50%;
-  color: var(--flux-success); background: currentColor;
+  color: var(--theme-primary); background: currentColor;
   border: 1.5px solid var(--card-bg);
   transform: translate(-50%, -50%);
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 22%, transparent),
@@ -469,8 +469,10 @@ html[data-mode="dark"] {
 .fl-agg-today-rx { color: var(--rate-rx); }
 .fl-agg-today-tx { color: var(--rate-tx); }
 .fl-agg-seg-core { font-size: 10.5px; font-weight: 500; color: var(--faint); }
+/* Normal load stays neutral primary text; only warning/overload tiers take
+   semantic amber/red.  NAT healthy keeps the fixed semantic green. */
+.fl-agg-seg-txt.load-good { color: var(--text-primary); }
 .fl-agg-seg-txt.fl-agg-ok,
-.fl-agg-seg-txt.load-good,
 .fl-agg-seg-txt.nat-full { color: var(--flux-success); }
 .fl-agg-seg-txt.fl-agg-warn,
 .fl-agg-seg-txt.load-warn { color: var(--flux-warning); }

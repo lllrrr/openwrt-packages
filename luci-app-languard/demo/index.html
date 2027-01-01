@@ -24,14 +24,14 @@
 					r.setAttribute('data-zora-lang-pref', lp);
 					r.setAttribute('data-zora-lang', lang);
 					r.lang = lang === 'en' ? 'en' : 'zh-CN';
-					if (!localStorage.getItem('zora_demo_v3_layout')) {
+					if (!localStorage.getItem('zora_demo_v46_layout')) {
 						localStorage.setItem('zora_bento_v5', JSON.stringify([
 							{ id: 'clients', w: 8, h: 3, visible: true },
 							{ id: 'device_timeline', w: 4, h: 3, visible: true },
 							{ id: 'orb', w: 4, h: 2, visible: true },
 							{ id: 'apps', w: 4, h: 2, visible: true },
-							{ id: 'live_chart', w: 6, h: 2, visible: true },
 							{ id: 'autodirect', w: 4, h: 2, visible: true },
+							{ id: 'live_chart', w: 6, h: 2, visible: true },
 							{ id: 'wan_pulse', w: 6, h: 2, visible: true },
 							{ id: 'dns_radar', w: 6, h: 2, visible: true },
 							{ id: 'live_flows', w: 6, h: 2, visible: true },
@@ -39,9 +39,11 @@
 							{ id: 'trend', w: 6, h: 3, visible: true },
 							{ id: 'events', w: 4, h: 2, visible: true },
 							{ id: 'qos', w: 4, h: 2, visible: true },
-							{ id: 'groups_curfew', w: 4, h: 2, visible: true }
+							{ id: 'groups_curfew', w: 4, h: 2, visible: true },
+							{ id: 'aps', w: 6, h: 2, visible: true },
+							{ id: 'game_boost', w: 6, h: 2, visible: true }
 						]));
-						localStorage.setItem('zora_demo_v3_layout', '1');
+						localStorage.setItem('zora_demo_v46_layout', '1');
 					}
 				} catch (_e) {}
 			})();

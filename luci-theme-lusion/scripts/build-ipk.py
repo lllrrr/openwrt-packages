@@ -66,17 +66,22 @@ def collect():
 
 
 def esbuild_cmd():
-    """Return an esbuild command prefix when minification is available."""
+    """Return an esbuild command prefix when minification is available.
+
+    Release/package builds minify CSS/JS by default (local esbuild first,
+    then npx). Set LUSION_MINIFY=0 to force readable unminified assets.
+    """
+    if os.environ.get("LUSION_MINIFY", "1") == "0":
+        return None
     env_bin = os.environ.get("ESBUILD_BIN")
     if env_bin:
         return [env_bin]
     found = shutil.which("esbuild")
     if found:
         return [found]
-    if os.environ.get("LUSION_MINIFY", "") == "1":
-        npx = shutil.which("npx")
-        if npx:
-            return [npx, "--yes", "esbuild"]
+    npx = shutil.which("npx")
+    if npx:
+        return [npx, "--yes", "esbuild"]
     return None
 
 
@@ -84,7 +89,7 @@ def minify_items(items):
     """Minify shipped CSS/JS into a temp staging directory (source stays readable)."""
     cmd_prefix = esbuild_cmd()
     if not cmd_prefix:
-        print("minify skipped (install esbuild or set ESBUILD_BIN / LUSION_MINIFY=1)")
+        print("minify skipped (no esbuild/npx; set ESBUILD_BIN or install esbuild; LUSION_MINIFY=0 disables)")
         return items, None
     tmpdir = tempfile.mkdtemp(prefix="lusion-min-")
     outputs = {}

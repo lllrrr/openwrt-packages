@@ -20,7 +20,7 @@
 
 ---
 
-**版本：** `1.3.0` · **协议：** [MIT](LICENSE) · **兼容性：** 已验证 OpenWrt / ImmortalWrt **24.10** 与 OpenWrt **25.12**；兼容 **23.05** / **snapshot**。
+**版本：** `1.3.1` · **协议：** [MIT](LICENSE) · **兼容性：** 已验证 OpenWrt / ImmortalWrt **24.10** 与 OpenWrt **25.12**；兼容 **23.05** / **snapshot**。
 
 ## ✨ 核心特性
 
@@ -89,13 +89,13 @@ make package/luci-theme-flux/compile V=s
 **OpenWrt 25.12+（`apk`）**
 
 ```sh
-apk add --allow-untrusted /tmp/luci-theme-flux-1.3.0-r1.apk
+apk add --allow-untrusted /tmp/luci-theme-flux-1.3.1-r1.apk
 ```
 
 **OpenWrt / ImmortalWrt 23.05 / 24.10（`opkg`）**
 
 ```sh
-opkg install /tmp/luci-theme-flux_1.3.0-r1_all.ipk
+opkg install /tmp/luci-theme-flux_1.3.1-r1_all.ipk
 ```
 
 ## ⚙️ 配置说明

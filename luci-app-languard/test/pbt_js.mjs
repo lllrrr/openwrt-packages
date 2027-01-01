@@ -6050,6 +6050,138 @@ await checkAsync('P6.52 Declarative ui_schema v1 SDUI renderer, zero-hardcoding 
 	const modTab = sb.load('zora.settings.modules', ['buildModuleCard']);
 	const sduiCardHtml = modTab.locals.buildModuleCard({ id: 'zora.demo.sdui', kind: 'l2', scope: 'local', source: 'installed', enabled: true, verified: false, ui_module: null, read_actions: ['status', 'ui_schema'], write_actions: ['config_set'] }, 0, {});
 	assert.ok(sduiCardHtml.includes('data-mod-config="zora.demo.sdui"'), 'pure ui_schema module without ui_module must show Configure button');
+
+	// 5) Native LAN Device Multi-Select Picker for list_ip and list_mac in openConfig + validators + collectFormPayload
+	assert.equal(sdui.normalizeMac('AA-BB-CC-DD-EE-FF'), 'aa:bb:cc:dd:ee:ff');
+	assert.equal(sdui.normalizeMac('12:34:56:78:9A:BC'), '12:34:56:78:9a:bc');
+	assert.equal(sdui.isMac('aa-bb-cc-dd-ee-ff'), true);
+	assert.equal(sdui.normalizeMac('00:00:00:00:00:00'), '');
+	assert.equal(sdui.normalizeMac('ff:ff:ff:ff:ff:ff'), '');
+	assert.equal(sdui.normalizeMac('FF-FF-FF-FF-FF-FF'), '');
+	assert.equal(sdui.normalizeMac('aa:bb-cc:dd:ee:ff'), '');
+	assert.equal(sdui.normalizeMac('zz:bb:cc:dd:ee:ff'), '');
+	assert.equal(sdui.isMac('not-a-mac'), false);
+	assert.ok(sdui.ipv4ToNum('192.168.1.2') < sdui.ipv4ToNum('192.168.1.10') && sdui.ipv4ToNum('192.168.1.10') < sdui.ipv4ToNum('192.168.1.100'), 'ipv4ToNum must sort IPv4 numerically');
+
+	// Fallback chain & deduplication in normalizeLanDevices
+	const fallbackDevs = sdui.normalizeLanDevices(null, {
+		ov: {
+			trafficClients: {
+				devices: [
+					{ ip: '192.168.1.50', mac: 'AA-BB-CC-DD-EE-01', name: 'OfflinePhone', online: false },
+					{ ip: '192.168.1.50', mac: 'aa:bb:cc:dd:ee:01', alias: 'OnlinePhone', online: true },
+					{ ip: 'bad-ip', mac: '00:00:00:00:00:00', name: 'Invalid' }
+				]
+			}
+		}
+	});
+	assert.equal(fallbackDevs.length, 1, 'normalizeLanDevices must deduplicate by MAC and drop invalid entries');
+	assert.equal(fallbackDevs[0].mac, 'aa:bb:cc:dd:ee:01');
+	assert.equal(fallbackDevs[0].name, 'OnlinePhone');
+	assert.equal(fallbackDevs[0].online, true);
+
+	// openConfig renders native picker markup for list_ip and list_mac, preserves single [data-sdui-field] per key, escapes XSS, and async-patches chips/pool only
+	const listDef = deferred();
+	const pickerSchema = {
+		schema_version: 1,
+		module_id: 'zora.demo.picker',
+		poll_sec: 10,
+		card: { title: 'Picker Mod', status_pill: { text: 'OK', tone: 'ok' }, blocks: [] },
+		config: {
+			write_action: 'config_set',
+			fields: [
+				{ key: 'allow_ips', type: 'list_ip', label: 'IPs <img src=x onerror=1>', max_items: 4, value: ['192.168.1.10', '192.168.1.10', 'bad-ip'] },
+				{ key: 'allow_macs', type: 'list_mac', label: 'MACs <script>x()</script>', max: 6, value: ['AA-BB-CC-DD-EE-01', 'aa:bb:cc:dd:ee:01', 'ff:ff:ff:ff:ff:ff'] }
+			]
+		}
+	};
+	const sbPicker = createLuciSandbox({
+		rpcHandlers: {
+			module_read: () => ({ ok: true, data: pickerSchema }),
+			list: () => listDef.promise
+		}
+	});
+	const sduiPicker = sbPicker.load('zora.module_sdui');
+	const cfgCard = makeFakeElement('article');
+	cfgCard.isConnected = true;
+	const chipsMap = new Map();
+	const poolMap = new Map();
+	const makeMockPart = (attr, key) => {
+		const el = makeFakeElement('div');
+		el.setAttribute(attr, key);
+		return el;
+	};
+	chipsMap.set('allow_ips', makeMockPart('data-sdui-picker-chips', 'allow_ips'));
+	chipsMap.set('allow_macs', makeMockPart('data-sdui-picker-chips', 'allow_macs'));
+	poolMap.set('allow_ips', makeMockPart('data-sdui-picker-pool', 'allow_ips'));
+	poolMap.set('allow_macs', makeMockPart('data-sdui-picker-pool', 'allow_macs'));
+	cfgCard.querySelectorAll = (sel) => {
+		if (sel === '[data-sdui-picker-chips]') return [...chipsMap.values()];
+		if (sel === '[data-sdui-picker-pool]') return [...poolMap.values()];
+		return [];
+	};
+	const pickerCtrl = { section: 'modules', _activeModuleConfig: 'zora.demo.picker', _destroyed: false, cache: { devices: [] } };
+	await sduiPicker.openConfig(pickerCtrl, cfgCard, { id: 'zora.demo.picker' });
+
+	assert.equal((cfgCard.innerHTML.match(/data-sdui-field="allow_ips"/g) || []).length, 1, 'list_ip must render exactly ONE [data-sdui-field="allow_ips"]');
+	assert.equal((cfgCard.innerHTML.match(/data-sdui-field="allow_macs"/g) || []).length, 1, 'list_mac must render exactly ONE [data-sdui-field="allow_macs"]');
+	assert.ok(cfgCard.innerHTML.includes('data-sdui-type="list_ip" data-sdui-max="4" value="192.168.1.10"'), 'list_ip hidden field must store deduplicated valid IPv4 list and max');
+	assert.ok(cfgCard.innerHTML.includes('data-sdui-type="list_mac" data-sdui-max="6" value="aa:bb:cc:dd:ee:01"'), 'list_mac hidden field must store normalized deduplicated MAC list and max');
+	assert.ok(cfgCard.innerHTML.includes('data-sdui-picker-filter="allow_ips"') && cfgCard.innerHTML.includes('data-sdui-picker-filter="allow_macs"'), 'picker filter inputs must use data-sdui-picker-filter');
+	assert.ok(cfgCard.innerHTML.includes('class="zora-ag-editor"') && cfgCard.innerHTML.includes('class="zora-ag-pool"') && cfgCard.innerHTML.includes('class="zora-chip-list zora-ag-sel-chips"'), 'picker must use canonical DESIGN.md classes');
+	assert.ok(cfgCard.innerHTML.includes('max-height:148px;') && cfgCard.innerHTML.includes('data-sdui-picker-clear="allow_ips"') && cfgCard.innerHTML.includes('data-sdui-picker-add="allow_macs"'), 'picker must render pool height cap, clear, and add controls');
+	assert.ok(!cfgCard.innerHTML.includes('<img src=x onerror=1>') && !cfgCard.innerHTML.includes('<script>x()</script>'), 'picker must escape malicious field labels');
+	assert.ok(cfgCard._sduiClickBound && cfgCard._sduiInputBound && cfgCard._sduiKeyBound, 'openConfig must bind delegated click/input/keydown listeners once');
+
+	// Resolve async callList('0') with malicious device names and verify ONLY chips & pool update (not cardEl.innerHTML)
+	const cardHtmlBeforeAsync = cfgCard.innerHTML;
+	listDef.resolve({
+		devices: [
+			{ ip: '192.168.1.100', mac: 'aa:bb:cc:dd:ee:03', name: 'Gaming <img src=x onerror=alert(1)>', online: true },
+			{ ip: '192.168.1.2', mac: 'aa:bb:cc:dd:ee:02', name: 'NAS <script>boom()</script>', online: true },
+			{ ip: '192.168.1.10', mac: 'aa:bb:cc:dd:ee:01', name: 'SelectedPC', online: false }
+		]
+	});
+	await flushMicrotasks();
+	assert.equal(cfgCard.innerHTML, cardHtmlBeforeAsync, 'async callList resolve must NEVER clobber rendered form HTML');
+	const ipPoolHtml = poolMap.get('allow_ips').innerHTML;
+	const macChipsHtml = chipsMap.get('allow_macs').innerHTML;
+	assert.ok(ipPoolHtml.includes('data-sdui-picker-toggle="allow_ips"') && ipPoolHtml.includes('zora-toggle-chip') && ipPoolHtml.includes('zora-toggle-box'), 'pool must render toggle pills with checkbox SVG');
+	assert.ok(!ipPoolHtml.includes('<img src=x onerror=alert(1)>') && !ipPoolHtml.includes('<script>boom()</script>'), 'pool must escape malicious device names');
+	assert.ok(ipPoolHtml.includes('&lt;img src=x onerror=alert(1)&gt;') && ipPoolHtml.includes('&lt;script&gt;boom()&lt;/script&gt;'), 'escaped device names must appear in pool');
+	assert.ok(!/<span class="z-status-dot[^"]*"[^>]*><\/span>(?!<span\b)/.test(ipPoolHtml), 'pool status dots must satisfy P6.59 dot+span invariant');
+	assert.ok(ipPoolHtml.indexOf('192.168.1.10') < ipPoolHtml.indexOf('192.168.1.2') && ipPoolHtml.indexOf('192.168.1.2') < ipPoolHtml.indexOf('192.168.1.100'), 'pool must sort selected -> online -> IPv4 ascending');
+	assert.ok(macChipsHtml.includes('SelectedPC') && macChipsHtml.includes('aa:bb:cc:dd:ee:01') && macChipsHtml.includes('data-sdui-picker-rm="allow_macs"'), 'chips must enrich selected MAC with device name and remove button');
+	sduiPicker.closeConfig(pickerCtrl, cfgCard);
+
+	// collectFormPayload validation, normalization, deduplication, and max cap checks
+	const makeFieldMock = (key, type, value, extra = {}) => {
+		const el = makeFakeElement('input');
+		el.value = value;
+		el.setAttribute('data-sdui-field', key);
+		el.setAttribute('data-sdui-type', type);
+		for (const [k, v] of Object.entries(extra)) el.setAttribute(k, v);
+		return el;
+	};
+	const okForm = {
+		querySelectorAll: () => [
+			makeFieldMock('ips', 'list_ip', '192.168.1.10, 192.168.1.20，192.168.1.10；192.168.1.30', { 'data-sdui-max': '4' }),
+			makeFieldMock('macs', 'list_mac', 'AA-BB-CC-DD-EE-01, aa:bb:cc:dd:ee:01；12:34:56:78:9A:BC', { 'data-sdui-max': '4' })
+		]
+	};
+	const okRes = sdui.collectFormPayload(okForm);
+	assert.ok(!okRes.error && okRes.payload, 'valid list_ip & list_mac must pass collectFormPayload');
+	assert.deepEqual(Array.from(okRes.payload.ips), ['192.168.1.10', '192.168.1.20', '192.168.1.30']);
+	assert.deepEqual(Array.from(okRes.payload.macs), ['aa:bb:cc:dd:ee:01', '12:34:56:78:9a:bc']);
+
+	const badIpRes = sdui.collectFormPayload({ querySelectorAll: () => [makeFieldMock('ips', 'list_ip', '192.168.1.999')] });
+	assert.ok(badIpRes.error, 'collectFormPayload must reject invalid IPv4');
+	const badMacRes = sdui.collectFormPayload({ querySelectorAll: () => [makeFieldMock('macs', 'list_mac', 'ff:ff:ff:ff:ff:ff')] });
+	assert.ok(badMacRes.error, 'collectFormPayload must reject broadcast MAC');
+	const badMacRes2 = sdui.collectFormPayload({ querySelectorAll: () => [makeFieldMock('macs', 'list_mac', '00:00:00:00:00:00')] });
+	assert.ok(badMacRes2.error, 'collectFormPayload must reject zero MAC');
+	const overMaxRes = sdui.collectFormPayload({ querySelectorAll: () => [makeFieldMock('ips', 'list_ip', '192.168.1.1, 192.168.1.2, 192.168.1.3', { 'data-sdui-max': '2' })] });
+	assert.ok(overMaxRes.error, 'collectFormPayload must reject lists exceeding data-sdui-max');
 });
 
 await checkAsync('P6.53 Module update/install refresh awareness: header.ut zora_build modules/*.js, ZoraShell.promptUiRefresh dedup, and SDUI hot-sync', async () => {

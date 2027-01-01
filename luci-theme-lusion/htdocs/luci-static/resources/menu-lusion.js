@@ -172,6 +172,8 @@ var LusionUpdater = (function () {
 	var API = '/usr/libexec/lusion-update';
 	var CACHE_KEY = 'lusion-update-check-v1';
 	var CACHE_TTL = 20 * 60 * 1000;
+	var FAIL_KEY = 'lusion-update-fail-v1';
+	var FAIL_BACKOFF_MS = 5 * 60 * 1000;
 	var POLL_MS = 900;
 	var RING_LEN = 43.98;
 
@@ -182,10 +184,12 @@ var LusionUpdater = (function () {
 	var overlayTimer = null;
 	var toastTimer = null;
 	var lastFocus = null;
+	var backoffTimer = null;
 
 	var state = {
 		check: null,
 		checkPending: null,
+		failInfo: null,
 		status: null,
 		modalOpen: false,
 		modalView: '',
@@ -354,6 +358,117 @@ var LusionUpdater = (function () {
 		} catch (e) {}
 	}
 
+	function fmtClock(ts) {
+		var d = new Date(Number(ts) || Date.now());
+		function pad(n) { return n < 10 ? '0' + n : String(n); }
+		return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+	}
+
+	function fmtCountdown(ms) {
+		var sec = Math.max(0, Math.ceil(ms / 1000));
+		var m = Math.floor(sec / 60), s = sec % 60;
+		return (m < 10 ? '0' + m : String(m)) + ':' + (s < 10 ? '0' + s : String(s));
+	}
+
+	function checkErrorShort(code) {
+		switch (code) {
+		case 'network': return '网络不可达';
+		case 'parse':
+		case 'bad_response': return '仓库返回数据异常';
+		case 'helper': return '仓库解析组件缺失';
+		case 'checksum': return '完整性校验失败';
+		case 'download': return '更新包下载失败';
+		case 'install': return '安装更新包失败';
+		case 'pkgmgr': return '未检测到主题包管理器';
+		case 'worker': return '更新进程意外中断';
+		default: return '更新检查异常';
+		}
+	}
+
+	function readFailObj() {
+		try {
+			var raw = localStorage.getItem(FAIL_KEY);
+			if (!raw) return null;
+			var obj = JSON.parse(raw);
+			if (!obj || !obj.data || obj.data.current !== pageVersion) return null;
+			return obj;
+		} catch (e) {
+			return null;
+		}
+	}
+
+	function writeFailObj(obj) {
+		try { localStorage.setItem(FAIL_KEY, JSON.stringify(obj)); } catch (e) {}
+	}
+
+	function clearFailCache() {
+		state.failInfo = null;
+		try { localStorage.removeItem(FAIL_KEY); } catch (e) {}
+	}
+
+	function failInfoFromObj(obj) {
+		if (!obj) return null;
+		return {
+			at: Number(obj.t) || Date.now(),
+			until: (Number(obj.t) || Date.now()) + FAIL_BACKOFF_MS,
+			skipped: Number(obj.skipped) || 0,
+			error: (obj.data && obj.data.error) || 'network',
+			log: Array.isArray(obj.log) ? obj.log.slice() : []
+		};
+	}
+
+	function recordFail(data) {
+		data = data || { ok: false, error: 'network', current: pageVersion, latest: '', has_update: false, notes: '', published_at: '' };
+		var now = Date.now();
+		var prev = readFailObj();
+		var log = prev && Array.isArray(prev.log) ? prev.log.slice() : [];
+		var code = data.error || 'network';
+		log.push('[' + fmtClock(now) + '] 检查更新失败：' + checkErrorShort(code) + '（' + code + '）');
+		if (log.length > 10) log = log.slice(-10);
+		var obj = { t: now, current: pageVersion, data: data, skipped: 0, log: log };
+		writeFailObj(obj);
+		state.failInfo = failInfoFromObj(obj);
+	}
+
+	function useCachedFailure(obj, countSkip) {
+		if (!obj) return null;
+		if (countSkip) {
+			obj.skipped = (Number(obj.skipped) || 0) + 1;
+			var log = Array.isArray(obj.log) ? obj.log.slice() : [];
+			log.push('[' + fmtClock(Date.now()) + '] 已跳过第 ' + obj.skipped + ' 次重复检查（5 分钟退避中）');
+			if (log.length > 10) log = log.slice(-10);
+			obj.log = log;
+			writeFailObj(obj);
+		}
+		var info = failInfoFromObj(obj);
+		state.failInfo = info;
+		return Object.assign({}, obj.data, { current: pageVersion });
+	}
+
+	function stopBackoffCountdown() {
+		if (backoffTimer) {
+			clearInterval(backoffTimer);
+			backoffTimer = null;
+		}
+	}
+
+	function startBackoffCountdown(until) {
+		stopBackoffCountdown();
+		function tick() {
+			var el = document.getElementById('ls-upd-countdown');
+			if (!el) return;
+			var left = Number(until) - Date.now();
+			if (left <= 0) {
+				el.textContent = '可重新检查';
+				stopBackoffCountdown();
+				return;
+			}
+			el.textContent = fmtCountdown(left) + ' 后重试';
+		}
+		tick();
+		backoffTimer = setInterval(tick, 1000);
+	}
+
 	function exec(args) {
 		if (!fs || !fs.exec)
 			return Promise.reject(new Error('fs-unavailable'));
@@ -370,10 +485,12 @@ var LusionUpdater = (function () {
 
 	function hideAll() {
 		if (!els) return;
+		stopBackoffCountdown();
 		els.vers.hidden = true;
 		els.notesWrap.hidden = true;
 		els.progressWrap.hidden = true;
 		els.msg.hidden = true;
+		if (els.log) els.log.hidden = true;
 		els.actions.hidden = false;
 		els.panel.classList.remove('is-done');
 	}
@@ -720,23 +837,45 @@ var LusionUpdater = (function () {
 		});
 	}
 
-	function renderCheckError() {
+	function renderCheckError(data) {
+		data = data || state.check || { ok: false, error: 'network' };
 		state.modalView = 'check-error';
 		hideAll();
 		setIcon('error');
 		setText(els.title, '检查更新失败');
-		setText(els.sub, '暂时无法获取仓库最新版本');
-		showMsg('请确认路由器已连接互联网并可访问 GitHub（api.github.com），然后重试。', 'error', false);
+		var fi = state.failInfo;
+		if (!fi) fi = { at: Date.now(), until: 0, skipped: 0, error: data.error || 'network', log: [] };
+		if (data.error) fi.error = data.error;
+		var fresh = fi.until > Date.now();
+		setText(els.sub, fresh ? '失败结果已缓存，5 分钟内不再自动检查' : '暂时无法获取仓库最新版本');
+		var cd = fresh ? fmtCountdown(fi.until - Date.now()) + ' 后重试' : '可重新检查';
+		els.msg.hidden = false;
+		els.msg.className = 'ls-upd-msg is-error';
+		els.msg.innerHTML =
+			'<div class="ls-upd-fail">' +
+				'<div class="ls-upd-fail-lead"><b>无法连接到更新服务器</b><span>' +
+					(fresh ? '已缓存本次失败，避免在短时间内重复请求 GitHub。' : '请确认路由器已连接互联网并可访问 GitHub（api.github.com）。') +
+				'</span></div>' +
+				'<div class="ls-upd-fail-grid">' +
+					'<div class="ls-upd-fail-cell"><small>上次检查</small><b>' + esc(fmtClock(fi.at)) + ' · ' + esc(checkErrorShort(fi.error || data.error)) + '</b></div>' +
+					'<div class="ls-upd-fail-cell"><small>自动重试倒计时</small><b class="num" id="ls-upd-countdown">' + esc(cd) + '</b></div>' +
+				'</div>' +
+				'<div class="ls-upd-fail-backoff' + (fresh ? '' : ' is-ready') + '"><i>' + (fresh ? '!' : 'i') + '</i>' +
+					(fresh ? '退避中 · 已跳过 ' + (fi.skipped || 0) + ' 次重复检查' : '退避已结束，可立即重新检查') +
+				'</div>' +
+			'</div>';
+		if (fresh) startBackoffCountdown(fi.until);
+		else stopBackoffCountdown();
 		state.actionsKey = '';
 		setActions({
-			sec: [{ label: '关闭', act: 'close' }],
-			primary: { label: '重试', act: 'recheck', cls: 'is-primary' }
+			sec: [{ label: '查看日志', act: 'log' }],
+			primary: { label: '立即重试', act: 'recheck', cls: 'is-primary' }
 		});
 	}
 
 	function renderByCheck(data) {
 		if (!data || !data.ok)
-			renderCheckError();
+			renderCheckError(data);
 		else if (data.has_update)
 			renderAvailable(data);
 		else
@@ -779,6 +918,7 @@ var LusionUpdater = (function () {
 	function updateTriggersForCheck() {
 		var data = state.check;
 		var has = !!(data && data.ok && data.has_update);
+		var failedFresh = !!(data && !data.ok && state.failInfo && state.failInfo.until > Date.now());
 		for (var i = 0; i < triggers.length; i++) {
 			var t = triggers[i];
 			if (t.classList.contains('ls-ver-update')) {
@@ -792,7 +932,9 @@ var LusionUpdater = (function () {
 				continue;
 			}
 			t.setAttribute('data-state', has ? 'available' : 'idle');
-			t.title = has ? uiText('发现新版本 v' + data.latest + '，点击查看', 'New version v' + data.latest + ' available, click to view') : uiText('检查主题更新', 'Check for theme updates');
+			t.title = has
+				? uiText('发现新版本 v' + data.latest + '，点击查看', 'New version v' + data.latest + ' available, click to view')
+				: (failedFresh ? uiText('检查更新失败，点击查看重试', 'Update check failed, click to retry') : uiText('检查主题更新', 'Check for theme updates'));
 			t.setAttribute('aria-label', t.title);
 			var num = t.querySelector('.ls-ver-num');
 			if (num) num.textContent = 'v' + pageVersion;
@@ -899,6 +1041,7 @@ var LusionUpdater = (function () {
 						'</div>' +
 					'</div>' +
 					'<div class="ls-upd-msg" id="ls-upd-msg" hidden></div>' +
+					'<pre class="ls-upd-log" id="ls-upd-log" hidden></pre>' +
 				'</div>' +
 				'<div class="ls-upd-actions" id="ls-upd-actions"></div>' +
 			'</div>';
@@ -944,6 +1087,7 @@ var LusionUpdater = (function () {
 			progRight: overlay.querySelector('#ls-upd-prog-right'),
 			steps: Array.prototype.slice.call(overlay.querySelectorAll('.ls-upd-step')),
 			msg: overlay.querySelector('#ls-upd-msg'),
+			log: overlay.querySelector('#ls-upd-log'),
 			actions: overlay.querySelector('#ls-upd-actions'),
 			toast: toast,
 			toastTitle: toast.querySelector('#ls-upd-toast-title'),
@@ -1031,7 +1175,15 @@ var LusionUpdater = (function () {
 			renderUpdateError(state.status);
 		} else if (state.check) {
 			state.minimized = false;
-			renderByCheck(state.check);
+			if (!state.check.ok && (!state.failInfo || state.failInfo.until <= Date.now())) {
+				renderChecking();
+				runCheck(false).then(function () {
+					if (state.modalOpen && state.modalView === 'checking')
+						renderByCheck(state.check);
+				});
+			} else {
+				renderByCheck(state.check);
+			}
 		} else {
 			state.minimized = false;
 			renderChecking();
@@ -1087,12 +1239,49 @@ var LusionUpdater = (function () {
 			cancelUpdate();
 			return;
 		}
+		if (act === 'log') {
+			toggleFailLog();
+			return;
+		}
 		if (act === 'recheck') {
+			stopBackoffCountdown();
 			renderChecking();
 			runCheck(true).then(function () {
 				if (state.modalOpen && state.modalView === 'checking')
 					renderByCheck(state.check);
 			});
+		}
+	}
+
+	function toggleFailLog() {
+		if (!els || !els.log) return;
+		var btn = els.actions ? els.actions.querySelector('[data-upd-act="log"]') : null;
+		if (!els.log.hidden) {
+			els.log.hidden = true;
+			if (btn) btn.textContent = '查看日志';
+			return;
+		}
+		var lines = state.failInfo && Array.isArray(state.failInfo.log) ? state.failInfo.log.slice() : [];
+		function render(devText) {
+			var parts = [];
+			if (lines.length) parts.push(lines.join('\n'));
+			var dev = String(devText || '').trim();
+			if (dev) {
+				var tail = dev.split(/\r?\n/).slice(-12).join('\n');
+				parts.push('--- /tmp/lusion-update.log ---\n' + tail);
+			}
+			if (!parts.length) parts.push('暂无更新检查日志');
+			els.log.textContent = parts.join('\n\n');
+			els.log.hidden = false;
+			if (btn) btn.textContent = '收起日志';
+		}
+		if (fs && fs.read) {
+			fs.read('/tmp/lusion-update.log').then(function (txt) {
+				var val = typeof txt === 'string' ? txt : (txt && txt.data ? txt.data : '');
+				render(val);
+			}).catch(function () { render(''); });
+		} else {
+			render('');
 		}
 	}
 
@@ -1302,19 +1491,34 @@ var LusionUpdater = (function () {
 
 	function runCheck(force) {
 		if (state.checkPending) return state.checkPending;
+		if (!force) {
+			var cachedFail = readFailObj();
+			if (cachedFail && (Date.now() - Number(cachedFail.t)) < FAIL_BACKOFF_MS) {
+				var failData = useCachedFailure(cachedFail, true);
+				state.check = failData;
+				updateTriggersForCheck();
+				return Promise.resolve(failData);
+			}
+		}
 		state.checkPending = exec(force ? ['check', 'force'] : ['check']).then(function (data) {
 			state.checkPending = null;
 			if (!data || !data.current) {
 				data = { ok: false, error: 'network', current: pageVersion, latest: '', has_update: false, notes: '', published_at: '' };
 			}
 			state.check = data;
-			if (data.ok) writeCache(data);
+			if (data.ok) {
+				writeCache(data);
+				clearFailCache();
+			} else {
+				recordFail(data);
+			}
 			updateTriggersForCheck();
 			return data;
 		}).catch(function () {
 			state.checkPending = null;
 			var data = { ok: false, error: 'network', current: pageVersion, latest: '', has_update: false, notes: '', published_at: '' };
 			state.check = data;
+			recordFail(data);
 			updateTriggersForCheck();
 			return data;
 		});
@@ -1345,6 +1549,12 @@ var LusionUpdater = (function () {
 				updateTriggersForCheck();
 				return;
 			}
+			var cachedFail = readFailObj();
+			if (cachedFail && (Date.now() - Number(cachedFail.t)) < FAIL_BACKOFF_MS) {
+				state.check = useCachedFailure(cachedFail, true);
+				updateTriggersForCheck();
+				return;
+			}
 			runCheck(false);
 		}).catch(function () {
 			// Older helper without status command: fall back to checking.
@@ -1353,7 +1563,13 @@ var LusionUpdater = (function () {
 				state.check = cached;
 				updateTriggersForCheck();
 			} else {
-				runCheck(false);
+				var cachedFail = readFailObj();
+				if (cachedFail && (Date.now() - Number(cachedFail.t)) < FAIL_BACKOFF_MS) {
+					state.check = useCachedFailure(cachedFail, true);
+					updateTriggersForCheck();
+				} else {
+					runCheck(false);
+				}
 			}
 		});
 	}

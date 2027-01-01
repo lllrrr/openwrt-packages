@@ -200,9 +200,9 @@ const login_token = (type(authtoken) == 'string' && length(authtoken)) ? authtok
 							cyber:   { light: ['#10b981', '#06b6d4'], dark: ['#10b981', '#06b6d4'] },
 							'volt-lime': { light: ['#65a30d', '#0d9488'], dark: ['#65a30d', '#0d9488'] },
 							slate:   { light: ['#64748b', '#94a3b8'], dark: ['#64748b', '#94a3b8'] },
-							magenta: { light: ['#db2777', '#7c3aed'], dark: ['#db2777', '#7c3aed'] },
-							cobalt:  { light: ['#2563eb', '#0284c7'], dark: ['#2563eb', '#0284c7'] },
-							thermal: { light: ['#dc2626', '#d97706'], dark: ['#dc2626', '#d97706'] }
+							magenta: { light: ['#b4552d', '#5a5fc0'], dark: ['#b4552d', '#5a5fc0'] },
+							cobalt:  { light: ['#be4b73', '#0e7490'], dark: ['#be4b73', '#0e7490'] },
+							thermal: { light: ['#c2410c', '#0f766e'], dark: ['#c2410c', '#0f766e'] }
 						};
 						var presetId = (s.palette === 'lava' || s.palette === 'solar-amber') ? 'volt-lime' : s.palette;
 						var p4 = P4[presetId] || P4.aurora;

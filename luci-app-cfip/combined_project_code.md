@@ -1,471 +1,1405 @@
 # Complete Project Codebase
-Generated on: Sun Dec 13 03:43:39 UTC 2026
+Generated on: Fri Jan  1 16:59:10 UTC 2027
 
-## File: root/usr/libexec/cfip/common.sh
+## File: tests/test_cfip.sh
 ````sh
 #!/bin/sh
+set -eu
 
-export CFIP_RUN_DIR="${CFIP_RUN_DIR:-/var/run/cfip}"
-export CFIP_LOG_FILE="${CFIP_LOG_FILE:-/var/log/cfip.log}"
-export CFIP_STATE_FILE="${CFIP_RUN_DIR}/state.json"
-export CFIP_RESULTS_FILE="${CFIP_RUN_DIR}/results.json"
-export CFIP_LOCK_DIR="${CFIP_LOCK_DIR:-/var/lock/cfip.lock}"
-export CFIP_BYPASS_HOOKS_FILE="${CFIP_RUN_DIR}/bypass_chains.txt"
-export CFIP_MAX_LOG_BYTES="${CFIP_MAX_LOG_BYTES:-5242880}"
-export CFIP_DIRECT_ACTIVE="none"
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TMP_TEST_DIR="/tmp/cfip_test.$$"
+mkdir -p "$TMP_TEST_DIR/bin" "$TMP_TEST_DIR/run" "$TMP_TEST_DIR/etc"
 
-cfip_init_dirs() {
-	mkdir -p "$CFIP_RUN_DIR" "$(dirname "$CFIP_LOG_FILE")" "$(dirname "$CFIP_LOCK_DIR")"
+cleanup() {
+	rm -rf "$TMP_TEST_DIR"
 }
+trap cleanup EXIT INT TERM
 
-cfip_redact_text() {
-	local text="$1"
-	local secret="${CFIP_SECRET_TOKEN:-}"
-	printf '%s' "$text" | awk -v tok="$secret" '
-	{
-		line = $0
-		if (tok != "" && length(tok) > 3) {
-			while ((idx = index(line, tok)) > 0) {
-				line = substr(line, 1, idx - 1) "<REDACTED>" substr(line, idx + length(tok))
-			}
-		}
-		gsub(/(github_pat_|ghp_|gho_|ghu_|ghs_)[A-Za-z0-9_]+/, "<REDACTED>", line)
-		gsub(/Authorization:[[:space:]]*(Bearer|token)[[:space:]]+[^[:space:]]+/, "Authorization: Bearer <REDACTED>", line)
-		print line
-	}'
-}
+cat > "$TMP_TEST_DIR/bin/uci" <<'EOF'
+#!/bin/sh
+[ "${1:-}" = "-q" ] && shift
+cmd="${1:-}"; shift || true
+arg="${1:-}"; shift || true
+if [ "$cmd" = "get" ] && [ -f "${MOCK_UCI_FILE:-}" ]; then
+	key="${arg#cfip.main.}"
+	awk -F'=' -v k="$key" '$1 == k {
+		v = substr($0, length(k) + 2)
+		gsub(/\\n/, "\n", v)
+		print v
+	}' "$MOCK_UCI_FILE"
+elif [ "$cmd" = "set" ] && [ -n "${MOCK_UCI_FILE:-}" ]; then
+	key="${arg%%=*}"
+	val="${arg#*=}"
+	key="${key#cfip.main.}"
+	esc="$(printf '%s' "$val" | awk '{ gsub(/\r/,""); printf "%s%s", (NR>1?"\\n":""), $0 }')"
+	tmp="${MOCK_UCI_FILE}.tmp.$$"
+	touch "$MOCK_UCI_FILE"
+	awk -F'=' -v k="$key" '$1 != k' "$MOCK_UCI_FILE" > "$tmp"
+	printf '%s=%s\n' "$key" "$esc" >> "$tmp"
+	mv "$tmp" "$MOCK_UCI_FILE"
+elif [ "$cmd" = "commit" ]; then
+	exit 0
+fi
+EOF
+chmod +x "$TMP_TEST_DIR/bin/uci"
 
-cfip_log() {
-	local level="$1"
-	shift
-	local msg="$*"
-	local ts safe_msg fsize
-	cfip_init_dirs
-	ts="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo 'unknown-time')"
-
-	if [ -f "$CFIP_LOG_FILE" ]; then
-		fsize="$(wc -c < "$CFIP_LOG_FILE" 2>/dev/null || echo 0)"
-		if [ "${fsize:-0}" -ge "$CFIP_MAX_LOG_BYTES" ]; then
-			: > "$CFIP_LOG_FILE"
-			printf '[%s] [INFO] Log exceeded %s bytes and was auto-cleared\n' "$ts" "$CFIP_MAX_LOG_BYTES" >> "$CFIP_LOG_FILE"
-		fi
-	fi
-
-	safe_msg="$(cfip_redact_text "$msg")"
-	printf '[%s] [%s] %s\n' "$ts" "$level" "$safe_msg" >> "$CFIP_LOG_FILE"
-}
-
-cfip_uci_get() {
-	local key="$1"
-	local def="${2:-}"
-	local val
-	val="$(uci -q get "cfip.main.${key}" 2>/dev/null || true)"
-	if [ -n "$val" ]; then
-		printf '%s' "$val"
-	else
-		printf '%s' "$def"
-	fi
-}
-
-cfip_uci_get_list() {
-	local key="$1"
-	uci -q get "cfip.main.${key}" 2>/dev/null || true
-}
-
-cfip_get_github_proxy() {
-	local preset custom
-	preset="$(cfip_uci_get github_proxy_preset '')"
-	custom="$(cfip_uci_get github_api_proxy '')"
-	case "$preset" in
-		"")
-			if [ -n "$custom" ]; then
-				printf '%s' "$custom"
-			fi
-			;;
-		custom)
-			printf '%s' "$custom"
-			;;
-		*)
-			printf '%s' "$preset"
-			;;
+cat > "$TMP_TEST_DIR/bin/jsonfilter" <<'EOF'
+#!/bin/sh
+file=""
+expr=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-i) file="$2"; shift 2 ;;
+		-e) expr="$2"; shift 2 ;;
+		*) shift ;;
 	esac
+done
+node -e '
+const fs = require("fs");
+const raw = process.argv[1] ? fs.readFileSync(process.argv[1], "utf8") : fs.readFileSync(0, "utf8");
+const obj = JSON.parse(raw);
+const path = process.argv[2].replace(/^@\./, "").split(".");
+let cur = obj;
+for (const p of path) { if (cur && p in cur) cur = cur[p]; else process.exit(1); }
+if (typeof cur === "object") console.log(JSON.stringify(cur));
+else console.log(String(cur));
+' "$file" "$expr"
+EOF
+chmod +x "$TMP_TEST_DIR/bin/jsonfilter"
+
+mkdir -p "$TMP_TEST_DIR/libubox"
+cat > "$TMP_TEST_DIR/libubox/jshn.sh" <<'EOF'
+_JSHN_FILE=""
+json_init() {
+	_JSHN_FILE="/tmp/jshn_mock.$$.js"
+	echo "const root = {}; const stack = [root];" > "$_JSHN_FILE"
 }
-
-cfip_get_speed_url() {
-	local preset custom
-	preset="$(cfip_uci_get speed_url_preset '')"
-	custom="$(cfip_uci_get speed_url 'https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg')"
-	case "$preset" in
-		""|custom)
-			printf '%s' "$custom"
-			;;
-		*)
-			printf '%s' "$preset"
-			;;
-	esac
+json_add_string() {
+	node -e 'console.log("stack[stack.length-1]["+JSON.stringify(process.argv[1])+"]="+JSON.stringify(process.argv[2])+";")' "$1" "$2" >> "$_JSHN_FILE"
 }
-
-cfip_detect_wan_dev() {
-	local iface dev
-	iface="$(cfip_uci_get direct_iface '')"
-	if [ -n "$iface" ] && [ "$iface" != "auto" ]; then
-		printf '%s' "$iface"
-		return 0
-	fi
-	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
-		dev="$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
-		if [ -z "$dev" ]; then
-			dev="$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@.device' 2>/dev/null || true)"
-		fi
-		if [ -n "$dev" ]; then
-			printf '%s' "$dev"
-			return 0
-		fi
-	fi
-	if command -v ip >/dev/null 2>&1; then
-		dev="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev" && $(i+1) !~ /^(tun|utun|tap|mihomo|sing)/){print $(i+1); exit}}')"
-		if [ -n "$dev" ]; then
-			printf '%s' "$dev"
-			return 0
-		fi
-	fi
-	printf ''
+json_add_int() {
+	node -e 'console.log("stack[stack.length-1]["+JSON.stringify(process.argv[1])+"]="+Number(process.argv[2])+";")' "$1" "$2" >> "$_JSHN_FILE"
 }
-
-cfip_cleanup_proxy_chain_hooks() {
-	command -v nft >/dev/null 2>&1 || return 0
-	cfip_init_dirs
-	local hooks_src fam tbl chn h
-	hooks_src="${CFIP_BYPASS_HOOKS_FILE}.scan.$$"
-	if [ -s "$CFIP_BYPASS_HOOKS_FILE" ]; then
-		cp "$CFIP_BYPASS_HOOKS_FILE" "$hooks_src"
-	else
-		nft list chains 2>/dev/null | awk '
-		/^table / { fam=$2; tbl=$3; next }
-		/^[[:space:]]*chain / { chn=$2; next }
-		/hook output/ {
-			if (tbl != "fw4" && tbl != "cfip_direct") {
-				print fam " " tbl " " chn
-			}
-		}' > "$hooks_src"
-	fi
-	while read -r fam tbl chn; do
-		[ -z "$fam" ] && continue
-		nft -a list chain "$fam" "$tbl" "$chn" 2>/dev/null | \
-			awk '/cfip_direct_bypass/ { for(i=1;i<=NF;i++) if($i=="handle") print $(i+1) }' | \
-			while read -r h; do
-				[ -n "$h" ] && nft delete rule "$fam" "$tbl" "$chn" handle "$h" 2>/dev/null || true
-			done
-	done < "$hooks_src"
-	rm -f "$hooks_src" "$CFIP_BYPASS_HOOKS_FILE"
+json_add_boolean() {
+	node -e 'console.log("stack[stack.length-1]["+JSON.stringify(process.argv[1])+"]="+(process.argv[2]==="1"?"true":"false")+";")' "$1" "$2" >> "$_JSHN_FILE"
 }
-
-cfip_direct_enter() {
-	local nft_bypass="$1"
-	CFIP_DIRECT_ACTIVE="env"
-	unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY ftp_proxy FTP_PROXY || true
-
-	[ "$nft_bypass" = "1" ] || return 0
-	command -v nft >/dev/null 2>&1 || return 0
-	if [ ! -w /sys/fs/cgroup/cgroup.procs ]; then
-		cfip_log WARN "/sys/fs/cgroup/cgroup.procs not writable; cgroupv2 bypass inactive"
-		return 0
-	fi
-
-	cfip_cleanup_proxy_chain_hooks
-	nft delete table inet cfip_direct 2>/dev/null || true
-	if command -v ip >/dev/null 2>&1; then
-		while ip -4 rule del fwmark 0x6366 lookup main 2>/dev/null; do :; done
-		while ip -6 rule del fwmark 0x6366 lookup main 2>/dev/null; do :; done
-	fi
-
-	local cg_dir="/sys/fs/cgroup/cfip_direct"
-	mkdir -p "$cg_dir" 2>/dev/null || return 0
-	if printf '%s\n' "$$" > "${cg_dir}/cgroup.procs" 2>/dev/null; then
-		local cg_rel cg_level
-		cg_rel="$(awk -F: '$1 == "0" {print $3; exit}' /proc/self/cgroup 2>/dev/null || true)"
-		cg_level="$(printf '%s' "$cg_rel" | awk -F'/' '{print NF - 1}')"
-		if [ -z "$cg_level" ] || [ "$cg_level" -lt 1 ]; then
-			cg_level=1
-		fi
-
-		if nft -f - <<EOF 2>/dev/null
-table inet cfip_direct {
-	chain out_route {
-		type route hook output priority mangle + 10; policy accept;
-		socket cgroupv2 level ${cg_level} "cfip_direct" meta mark set 0x6366 accept
-	}
+json_add_array() {
+	node -e 'console.log("{ const a=[]; stack[stack.length-1]["+JSON.stringify(process.argv[1])+"]=a; stack.push(a); }")' "$1" >> "$_JSHN_FILE"
+}
+json_close_array() {
+	echo "stack.pop();" >> "$_JSHN_FILE"
+}
+json_add_object() {
+	node -e 'console.log("{ const o={}; if(Array.isArray(stack[stack.length-1])) stack[stack.length-1].push(o); else stack[stack.length-1]["+JSON.stringify(process.argv[1])+"]=o; stack.push(o); }")' "$1" >> "$_JSHN_FILE"
+}
+json_close_object() {
+	echo "stack.pop();" >> "$_JSHN_FILE"
+}
+json_dump() {
+	echo "console.log(JSON.stringify(root));" >> "$_JSHN_FILE"
+	node "$_JSHN_FILE"
+	rm -f "$_JSHN_FILE"
 }
 EOF
-		then
-			nft list chains 2>/dev/null | awk '
-			/^table / { fam=$2; tbl=$3; next }
-			/^[[:space:]]*chain / { chn=$2; next }
-			/hook output/ {
-				if (tbl != "fw4" && tbl != "cfip_direct") {
-					print fam " " tbl " " chn
-				}
-			}' > "$CFIP_BYPASS_HOOKS_FILE"
 
-			local hooked=0 fam tbl chn
-			while read -r fam tbl chn; do
-				[ -z "$fam" ] && continue
-				if nft insert rule "$fam" "$tbl" "$chn" socket cgroupv2 level "${cg_level}" '"cfip_direct"' return comment '"cfip_direct_bypass"' 2>/dev/null; then
-					hooked=$((hooked + 1))
-				fi
-			done < "$CFIP_BYPASS_HOOKS_FILE"
+export PATH="$TMP_TEST_DIR/bin:$PATH"
+export CFIP_RUN_DIR="$TMP_TEST_DIR/run"
+export CFIP_LOG_FILE="$TMP_TEST_DIR/cfip.log"
+export CFIP_LOCK_DIR="$TMP_TEST_DIR/cfip.lock"
+export MOCK_UCI_FILE="$TMP_TEST_DIR/uci.kv"
 
-			if command -v ip >/dev/null 2>&1; then
-				ip -4 rule add pref 50 fwmark 0x6366 lookup main 2>/dev/null || true
-				ip -6 rule add pref 50 fwmark 0x6366 lookup main 2>/dev/null || true
+sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/common.sh" > "$TMP_TEST_DIR/common.sh"
+sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/probe.sh" > "$TMP_TEST_DIR/probe.sh"
+sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/gh_sync.sh" > "$TMP_TEST_DIR/gh_sync.sh"
+cp "$REPO_ROOT/root/usr/libexec/cfip/sources.sh" "$TMP_TEST_DIR/sources.sh"
+
+# shellcheck disable=SC1091
+. "$TMP_TEST_DIR/common.sh"
+# shellcheck disable=SC1091
+. "$TMP_TEST_DIR/sources.sh"
+# shellcheck disable=SC1091
+. "$TMP_TEST_DIR/probe.sh"
+# shellcheck disable=SC1091
+. "$TMP_TEST_DIR/gh_sync.sh"
+
+# Test 1: Mixed source auto-detection & deduplication
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+out=""
+prev=""
+for arg in "$@"; do
+	case "$prev" in -o) out="$arg" ;; esac
+	prev="$arg"
+done
+printf '1.0.0.1:443#SG\n104.16.0.0/13\n[2606:4700::1]:443#US\n' > "$out"
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+
+printf 'include_cf_v4=0\ninclude_cf_v6=0\ncustom_ips=# comment\\n1.1.1.1:443#HK\\n1.1.1.1\\n104.16.0.0/13 # cf\\nhttps://example.com/list.txt # sub\\nbad_entry\n' > "$MOCK_UCI_FILE"
+SRC_OUT="$TMP_TEST_DIR/src.txt"
+if ! cfip_collect_sources "$SRC_OUT"; then
+	echo "FAIL Test 1: cfip_collect_sources returned non-zero"
+	exit 1
+fi
+LINE_COUNT="$(wc -l < "$SRC_OUT" | tr -d ' ')"
+if [ "$LINE_COUNT" != "4" ]; then
+	echo "FAIL Test 1: expected 4 unique sources, got $LINE_COUNT"
+	exit 1
+fi
+echo "PASS Test 1: mixed source auto-detection (IP:PORT, IPv6, CIDR, URL) & deduplication"
+
+# Test 2: Token redaction in logs
+export CFIP_SECRET_TOKEN="super_secret_token_999"
+cfip_log INFO "Uploading with token super_secret_token_999 and github_pat_ABC123XYZ"
+if grep -q "super_secret_token_999" "$CFIP_LOG_FILE" || grep -q "github_pat_ABC123XYZ" "$CFIP_LOG_FILE"; then
+	echo "FAIL Test 2: secret leaked in log!"
+	exit 1
+fi
+echo "PASS Test 2: token redaction"
+
+# Test 3: Circuit breaker
+EXISTING_OUT="$TMP_TEST_DIR/best_ips.txt"
+echo "1.1.1.1" > "$EXISTING_OUT"
+EMPTY_CSV="$TMP_TEST_DIR/empty.csv"
+echo "IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區" > "$EMPTY_CSV"
+if cfip_format_results "$EMPTY_CSV" 10 "ip_only" "$TMP_TEST_DIR/new.txt" "$TMP_TEST_DIR/new.json"; then
+	echo "FAIL Test 3: empty CSV should trigger circuit breaker failure"
+	exit 1
+fi
+echo "PASS Test 3: circuit breaker protects existing output"
+
+# Test 4: Pure AWK Shell Sort (descending speed, ascending latency tie-break)
+VALID_CSV="$TMP_TEST_DIR/valid.csv"
+cat > "$VALID_CSV" <<'EOF'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.107,4,4,0.00%,217.12,9.34,DUB
+172.64.78.141,4,4,0.00%,231.46,25.93,DUB
+172.64.78.30,4,4,0.00%,263.97,40.61,SIN
+172.64.78.208,4,4,0.00%,173.46,22.59,LAX
+172.64.78.31,4,4,0.00%,190.00,40.61,SIN
+EOF
+if ! cfip_format_results "$VALID_CSV" 5 "ip_comment" "$TMP_TEST_DIR/fmt.txt" "$TMP_TEST_DIR/fmt.json" 1; then
+	echo "FAIL Test 4: cfip_format_results failed on valid CSV"
+	exit 1
+fi
+FIRST_LINE="$(head -n 1 "$TMP_TEST_DIR/fmt.txt")"
+if [ "$FIRST_LINE" != "172.64.78.31#SIN(新加坡):190ms | 40.61 MB/s" ]; then
+	echo "FAIL Test 4: expected 172.64.78.31 ranked 1st, got: $FIRST_LINE"
+	exit 1
+fi
+echo "PASS Test 4: pure AWK Shell Sort strict speed descending sort & tie-breaking"
+
+# Test 5: /24 subnet expansion & deduplicated CSV merge
+EXP_IN="$TMP_TEST_DIR/exp_in.csv"
+cat > "$EXP_IN" <<'EOF'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+103.31.4.213,4,4,0.00%,217.17,12.51,ORD
+103.31.4.99,4,4,0.00%,220.00,10.00,ORD
+172.65.90.30,4,4,0.00%,263.97,40.61,SIN
+EOF
+EXP_OUT="$TMP_TEST_DIR/exp_ips.txt"
+cfip_expand_subnets_24 "$EXP_IN" "$EXP_OUT" 0
+if [ "$(wc -l < "$EXP_OUT" | tr -d ' ')" != "508" ]; then
+	echo "FAIL Test 5: expected 508 expanded IPs for two /24 subnets"
+	exit 1
+fi
+echo "PASS Test 5: /24 subnet expansion & deduplication"
+
+# Test 6: Pass 2 and Pass 3 merge (replaces TCP ping latency/colo with Pass 2 true HTTP latency/colo)
+PASS2_RAW="$TMP_TEST_DIR/p2_raw.csv"
+cat > "$PASS2_RAW" <<'EOF'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,148.50,0.00,NRT
+172.64.78.20,4,4,0.00%,152.00,0.00,KIX
+EOF
+PASS3_RAW="$TMP_TEST_DIR/p3_raw.csv"
+cat > "$PASS3_RAW" <<'EOF'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,88.00,42.50,N/A
+172.64.78.20,4,4,0.00%,92.00,31.20,N/A
+EOF
+MERGED_OUT="$TMP_TEST_DIR/p2_p3_merged.csv"
+cfip_merge_pass2_pass3 "$PASS2_RAW" "$PASS3_RAW" "$MERGED_OUT"
+LINE1="$(sed -n '2p' "$MERGED_OUT")"
+if [ "$LINE1" != "172.64.78.10,4,4,0.00%,148.50,42.50,NRT" ]; then
+	echo "FAIL Test 6: expected merged row to have Pass 2 HTTP latency (148.50) + Pass 3 download speed (42.50) + colo (NRT), got: $LINE1"
+	cat "$MERGED_OUT"
+	exit 1
+fi
+echo "PASS Test 6: Pass 2 HTTP latency/colo + Pass 3 download speed seamless merge"
+
+# Test 7: Full 3-Pass Pipeline Execution & Cooldown checks before Pass 2 and Pass 3
+THREE_PASS_LOG="$TMP_TEST_DIR/3pass_calls.log"
+: > "$THREE_PASS_LOG"
+export THREE_PASS_LOG
+
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+printf '101'
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+
+MOCK_3PASS_CFST="$TMP_TEST_DIR/bin/mock_3pass_cfst"
+cat > "$MOCK_3PASS_CFST" <<'EOF'
+#!/bin/sh
+out=""
+url=""
+dd="0"
+httping="0"
+prev=""
+for arg in "$@"; do
+	case "$prev" in
+		-o) out="$arg" ;;
+		-url) url="$arg" ;;
+	esac
+	[ "$arg" = "-dd" ] && dd="1"
+	[ "$arg" = "-httping" ] && httping="1"
+	prev="$arg"
+done
+printf '%s|%s|%s\n' "$dd" "$httping" "$url" >> "$THREE_PASS_LOG"
+if [ "$url" = "https://speed.cloudflare.com/__down?bytes=0" ]; then
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,150.00,0.00,NRT
+172.64.78.20,4,4,0.00%,160.00,0.00,KIX
+CSV
+else
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,90.00,38.50,N/A
+172.64.78.20,4,4,0.00%,95.00,29.80,N/A
+CSV
+fi
+EOF
+chmod +x "$MOCK_3PASS_CFST"
+
+WORKER_URL="https://speed.myworker.com/cfip-secret/200mb.bin"
+cat > "$MOCK_UCI_FILE" <<EOF
+probe_mode=cfst
+cfst_bin=${MOCK_3PASS_CFST}
+direct_connect=0
+auto_expand_24=1
+pass2_delay=1
+httping=1
+colo_mode=blacklist
+cfcolo=HKG,MFM
+auto_switch_speed_url=0
+speed_url_preset=${WORKER_URL}
+verify_domain=https://ws.example.com/ws
+verify_ws=1
+filter_zero_speed=1
+top_n=10
+output_format=ip_comment
+EOF
+
+SRC_T7="$TMP_TEST_DIR/src_t7.txt"
+printf '172.64.78.0/24\n' > "$SRC_T7"
+if ! cfip_run_probe "$SRC_T7" "$TMP_TEST_DIR/t7_out.txt" "$TMP_TEST_DIR/t7_out.json"; then
+	echo "FAIL Test 7: cfip_run_probe 3-pass execution failed"
+	cat "$CFIP_LOG_FILE"
+	exit 1
+fi
+
+if ! grep -q "before Pass 2 depth scan" "$CFIP_LOG_FILE" || ! grep -q "before Pass 3 download test" "$CFIP_LOG_FILE"; then
+	echo "FAIL Test 7: expected cooldown logs both before Pass 2 and before Pass 3"
+	cat "$CFIP_LOG_FILE"
+	exit 1
+fi
+
+FINAL_TXT="$(head -n 1 "$TMP_TEST_DIR/t7_out.txt")"
+if [ "$FINAL_TXT" != "172.64.78.10#NRT(東京):150ms | 38.50 MB/s" ]; then
+	echo "FAIL Test 7: expected final output to have Pass 2 HTTP latency (150ms) + Pass 3 speed (38.50 MB/s) + NRT(東京), got: $FINAL_TXT"
+	cat "$TMP_TEST_DIR/t7_out.txt"
+	exit 1
+fi
+echo "PASS Test 7: full 3-Pass pipeline verified with dual cooldowns (before Pass 2 & Pass 3)"
+
+# Test 8: Manual GitHub sync force flag & insecure proxy rejection
+T8_FILE="$TMP_TEST_DIR/t8_best.txt"
+printf '1.1.1.1\n' > "$T8_FILE"
+cat > "$MOCK_UCI_FILE" <<'EOF'
+github_enabled=0
+github_repo=owner/repo
+github_branch=main
+github_path=best_ips.txt
+github_token=ghp_testtoken123456
+github_upload_proxy=http://insecure.example.com
+EOF
+if cfip_sync_github "$T8_FILE" 1; then
+	echo "FAIL Test 8: insecure http:// github_upload_proxy should be rejected"
+	exit 1
+fi
+
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+out=""
+method="GET"
+prev=""
+for arg in "$@"; do
+	case "$prev" in
+		-o) out="$arg" ;;
+		-X) method="$arg" ;;
+	esac
+	prev="$arg"
+done
+if [ "$method" = "PUT" ]; then
+	printf '{"commit":{"sha":"abcdef1234567"}}' > "$out"
+	printf '200'
+else
+	printf '{"sha":"oldsha","content":""}' > "$out"
+	printf '200'
+fi
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+cat > "$MOCK_UCI_FILE" <<'EOF'
+github_enabled=0
+github_repo=owner/repo
+github_branch=main
+github_path=best_ips.txt
+github_token=ghp_testtoken123456
+github_upload_proxy=https://secure-proxy.example.com
+skip_unchanged=0
+EOF
+if ! cfip_sync_github "$T8_FILE" 1; then
+	echo "FAIL Test 8: forced manual sync with https:// proxy should succeed even when github_enabled=0"
+	exit 1
+fi
+echo "PASS Test 8: manual GitHub sync force=1 and HTTPS proxy validation"
+
+# Test 9: Pass 2 failure does not trigger fallback; no TCPing downgrade; Pass 3 fallback preserves Pass 2 colo/latency
+T9_CALLS="$TMP_TEST_DIR/t9_calls.log"
+: > "$T9_CALLS"
+export T9_CALLS
+MOCK_T9_CFST="$TMP_TEST_DIR/bin/mock_t9_cfst"
+cat > "$MOCK_T9_CFST" <<'EOF'
+#!/bin/sh
+out=""
+url=""
+src=""
+httping="0"
+colo=""
+prev=""
+for arg in "$@"; do
+	case "$prev" in
+		-f) src="$arg" ;;
+		-o) out="$arg" ;;
+		-url) url="$arg" ;;
+		-cfcolo) colo="$arg" ;;
+	esac
+	[ "$arg" = "-httping" ] && httping="1"
+	prev="$arg"
+done
+printf '%s|%s|%s\n' "$httping" "$colo" "$url" >> "$T9_CALLS"
+case "$src" in
+	*expand24*)
+		printf 'IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區\n' > "$out"
+		exit 1
+		;;
+	*pass1_src*)
+		cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,142.00,0.00,NRT
+CSV
+		;;
+	*)
+		cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,85.00,33.00,N/A
+CSV
+		;;
+esac
+EOF
+chmod +x "$MOCK_T9_CFST"
+
+cat > "$MOCK_UCI_FILE" <<EOF
+probe_mode=cfst
+cfst_bin=${MOCK_T9_CFST}
+direct_connect=0
+auto_expand_24=1
+pass2_delay=0
+httping=1
+colo_mode=whitelist
+cfcolo=NRT
+auto_switch_speed_url=1
+speed_url_preset=https://fail.example.com/200mb.bin
+verify_domain=
+filter_zero_speed=1
+top_n=5
+output_format=ip_comment
+EOF
+SRC_T9="$TMP_TEST_DIR/src_t9.txt"
+printf '172.64.78.0/24\n' > "$SRC_T9"
+if cfip_run_probe "$SRC_T9" "$TMP_TEST_DIR/t9_out.txt" "$TMP_TEST_DIR/t9_out.json"; then
+	echo "FAIL Test 9: Pass 2 failure should trigger circuit breaker without TCPing downgrade or full-CIDR fallback"
+	exit 1
+fi
+T9_COUNT="$(wc -l < "$T9_CALLS" | tr -d ' ')"
+if [ "$T9_COUNT" != "2" ]; then
+	echo "FAIL Test 9: expected exactly 2 cfst invocations (Pass 1 + Pass 2, no TCPing fallback, no smart retry), got $T9_COUNT"
+	cat "$T9_CALLS"
+	exit 1
+fi
+
+cat > "$MOCK_T9_CFST" <<'EOF'
+#!/bin/sh
+out=""
+url=""
+dd="0"
+prev=""
+for arg in "$@"; do
+	case "$prev" in
+		-o) out="$arg" ;;
+		-url) url="$arg" ;;
+	esac
+	[ "$arg" = "-dd" ] && dd="1"
+	prev="$arg"
+done
+if [ "$url" = "https://speed.cloudflare.com/__down?bytes=0" ]; then
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,142.00,0.00,NRT
+CSV
+elif [ "$dd" = "1" ]; then
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,142.00,0.00,NRT
+CSV
+elif [ "$url" = "https://fail.example.com/200mb.bin" ]; then
+	printf 'IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區\n' > "$out"
+	exit 1
+else
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,75.00,45.20,N/A
+CSV
+fi
+EOF
+chmod +x "$MOCK_T9_CFST"
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+printf '200'
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+if ! cfip_run_probe "$SRC_T9" "$TMP_TEST_DIR/t9_ok.txt" "$TMP_TEST_DIR/t9_ok.json"; then
+	echo "FAIL Test 9b: Pass 3 fallback retry should succeed"
+	exit 1
+fi
+T9_LINE="$(head -n 1 "$TMP_TEST_DIR/t9_ok.txt")"
+if [ "$T9_LINE" != "172.64.78.10#NRT(東京):142ms | 45.20 MB/s" ]; then
+	echo "FAIL Test 9b: expected Pass 2 latency (142ms) & colo (NRT(東京)) preserved after fallback retry, got: $T9_LINE"
+	exit 1
+fi
+echo "PASS Test 9: no TCPing downgrade, Pass 2 failure isolation, and Pass 3 fallback merge"
+
+# Test 10: IPv6 CIDR sampling, wss:// verify_domain, and curl probe port/status handling
+SRC_T10="$TMP_TEST_DIR/src_t10.txt"
+printf '2400:cb00::/32\n104.16.0.0/13\n' > "$SRC_T10"
+SAMP_T10="$TMP_TEST_DIR/samp_t10.txt"
+cfip_sample_candidates_from_sources "$SRC_T10" "$SAMP_T10" 8
+if ! grep -q ':' "$SAMP_T10" || ! grep -q '\.' "$SAMP_T10"; then
+	echo "FAIL Test 10: expected both IPv6 and IPv4 candidates sampled from mixed CIDRs"
+	cat "$SAMP_T10"
+	exit 1
+fi
+
+RESOLVE_LOG="$TMP_TEST_DIR/curl_resolve.log"
+: > "$RESOLVE_LOG"
+export RESOLVE_LOG
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+prev=""
+res=""
+for arg in "$@"; do
+	case "$prev" in --resolve) res="$arg" ;; esac
+	prev="$arg"
+done
+printf '%s\n' "$res" >> "$RESOLVE_LOG"
+case "$res" in
+	*:104.16.0.1) printf '403 0.050 5000000' ;;
+	*) printf '200 0.120 10485760' ;;
+esac
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+CURL_SRC="$TMP_TEST_DIR/curl_src.txt"
+printf '104.16.0.1\n104.16.0.2\n' > "$CURL_SRC"
+CURL_CSV="$TMP_TEST_DIR/curl_raw.csv"
+cfip_probe_curl "$CURL_SRC" "$CURL_CSV" 1 500 0 "https://custom.example.com:8443/test.bin" 5 0 "" "" "blacklist"
+if ! grep -q 'custom.example.com:8443:' "$RESOLVE_LOG"; then
+	echo "FAIL Test 10: cfip_probe_curl should use custom port 8443 in --resolve"
+	exit 1
+fi
+if grep -q '104.16.0.1' "$CURL_CSV" || ! grep -q '104.16.0.2' "$CURL_CSV"; then
+	echo "FAIL Test 10: cfip_probe_curl should reject HTTP 403 (104.16.0.1) and keep HTTP 200 (104.16.0.2)"
+	cat "$CURL_CSV"
+	exit 1
+fi
+
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+for arg in "$@"; do last="$arg"; done
+case "$last" in
+	https://ws.example.com/chat) printf '101' ;;
+	*) printf '000' ;;
+esac
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+VFY_CSV="$TMP_TEST_DIR/vfy.csv"
+cat > "$VFY_CSV" <<'EOF'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+104.16.0.2,4,4,0.00%,120.00,10.00,SJC
+EOF
+if ! cfip_verify_domain_csv "$VFY_CSV" "wss://ws.example.com/chat" 1 5 0 "" 1 0 0; then
+	echo "FAIL Test 10: wss:// verify_domain should map to https:// and pass HTTP 101"
+	exit 1
+fi
+echo "PASS Test 10: IPv6 CIDR sampling, curl port/status validation, and wss:// verification"
+
+# Test 11: auto_expand_24=0 STILL separates probe (CF trace + WS) from download (Worker URL only gets lowest-latency candidates)
+: > "$THREE_PASS_LOG"
+: > "$CFIP_LOG_FILE"
+CURL_T11_LOG="$TMP_TEST_DIR/curl_t11.log"
+: > "$CURL_T11_LOG"
+export CURL_T11_LOG
+
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+res=""
+prev=""
+for arg in "$@"; do
+	case "$prev" in --resolve) res="$arg" ;; esac
+	prev="$arg"
+done
+printf '%s\n' "$res" >> "$CURL_T11_LOG"
+case "$res" in
+	*:172.64.78.10) printf '403' ;;
+	*) printf '101' ;;
+esac
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+
+cat > "$MOCK_3PASS_CFST" <<'EOF'
+#!/bin/sh
+out=""
+url=""
+dd="0"
+httping="0"
+dn="0"
+prev=""
+for arg in "$@"; do
+	case "$prev" in
+		-o) out="$arg" ;;
+		-url) url="$arg" ;;
+		-dn) dn="$arg" ;;
+	esac
+	[ "$arg" = "-dd" ] && dd="1"
+	[ "$arg" = "-httping" ] && httping="1"
+	prev="$arg"
+done
+printf '%s|%s|%s|%s\n' "$dd" "$httping" "$dn" "$url" >> "$THREE_PASS_LOG"
+if [ "$dd" = "1" ]; then
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.10,4,4,0.00%,140.00,0.00,NRT
+172.64.78.20,4,4,0.00%,155.00,0.00,KIX
+CSV
+else
+	cat > "$out" <<'CSV'
+IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
+172.64.78.20,4,4,0.00%,92.00,44.80,N/A
+CSV
+fi
+EOF
+chmod +x "$MOCK_3PASS_CFST"
+
+cat > "$MOCK_UCI_FILE" <<EOF
+probe_mode=cfst
+cfst_bin=${MOCK_3PASS_CFST}
+direct_connect=0
+auto_expand_24=0
+pass2_delay=1
+httping=1
+colo_mode=blacklist
+cfcolo=HKG,MFM
+auto_switch_speed_url=0
+speed_url_preset=${WORKER_URL}
+verify_domain=https://ws.example.com/ws
+verify_ws=1
+filter_zero_speed=1
+top_n=2
+output_format=ip_comment
+EOF
+
+SRC_T11="$TMP_TEST_DIR/src_t11.txt"
+printf '172.64.78.10\n172.64.78.20\n' > "$SRC_T11"
+if ! cfip_run_probe "$SRC_T11" "$TMP_TEST_DIR/t11_out.txt" "$TMP_TEST_DIR/t11_out.json"; then
+	echo "FAIL Test 11: cfip_run_probe (auto_expand_24=0 separated mode) failed"
+	cat "$CFIP_LOG_FILE"
+	exit 1
+fi
+
+T11_C1="$(sed -n '1p' "$THREE_PASS_LOG")"
+T11_C2="$(sed -n '2p' "$THREE_PASS_LOG")"
+T11_CNT="$(wc -l < "$THREE_PASS_LOG" | tr -d ' ')"
+if [ "$T11_CNT" != "2" ] || [ "$T11_C1" != "1|1|0|https://speed.cloudflare.com/__down?bytes=0" ] || [ "$T11_C2" != "0|0|1|${WORKER_URL}" ]; then
+	echo "FAIL Test 11: expected Pass 1 (-dd -httping on CF 0-byte) then Pass 2 (download-only -dn 1 on Worker); got count=$T11_CNT, c1=$T11_C1, c2=$T11_C2"
+	cat "$THREE_PASS_LOG"
+	exit 1
+fi
+if ! grep -q "before Pass 2 download test" "$CFIP_LOG_FILE" || ! grep -q "Skipping redundant post-download domain check" "$CFIP_LOG_FILE"; then
+	echo "FAIL Test 11: expected cooldown before Pass 2 download test and skip of redundant post-download domain check"
+	cat "$CFIP_LOG_FILE"
+	exit 1
+fi
+T11_LINE="$(head -n 1 "$TMP_TEST_DIR/t11_out.txt")"
+if [ "$T11_LINE" != "172.64.78.20#KIX(大阪):155ms | 44.80 MB/s" ]; then
+	echo "FAIL Test 11: expected 172.64.78.20 (403-rejected 172.64.78.10 excluded) with Pass 1 HTTP latency 155ms, got: $T11_LINE"
+	cat "$TMP_TEST_DIR/t11_out.txt"
+	exit 1
+fi
+echo "PASS Test 11: auto_expand_24=0 separated 2-Pass pipeline protects Worker quota and preserves HTTPing/WS verification"
+
+````
+
+## File: install-mirror.sh
+````sh
+#!/bin/sh
+set -eu
+
+REPO="${REPO:-sammy0101/luci-app-cfip}"
+MIRROR="${MIRROR:-https://ghfast.top/}"
+MIRROR_POOL="${MIRROR} https://gh-proxy.org/ https://gh-proxy.com/ https://ghproxy.net/"
+
+TMP_HTML="/tmp/cfip_rel.$$.html"
+TMP_ASSETS="/tmp/cfip_assets.$$.html"
+TMP_MAKE="/tmp/cfip_mk.$$"
+TMP_PEM="/tmp/cfip_pub.$$.pem"
+TMP_APK="/tmp/luci-app-cfip.$$.apk"
+
+cleanup() {
+	rm -f "$TMP_HTML" "$TMP_ASSETS" "$TMP_MAKE" "$TMP_PEM" "$TMP_APK"
+}
+trap cleanup EXIT INT TERM
+
+ACTIVE_MIRROR=""
+TAG=""
+APK_URL=""
+PEM_URL=""
+
+echo "[1/4] Resolving latest release via GitHub mirror..."
+for cand_m in $MIRROR_POOL; do
+	m="${cand_m%/}/"
+	if wget -qO "$TMP_HTML" "${m}https://github.com/${REPO}/releases/latest" 2>/dev/null; then
+		TAG="$(awk '
+		match($0, /releases\/tag\/(v?[0-9][0-9A-Za-z._-]*)/) {
+			s = substr($0, RSTART + 13, RLENGTH - 13)
+			sub(/["'\''?#].*/, "", s)
+			if (s != "") { print s; exit }
+		}' "$TMP_HTML")"
+		if [ -n "$TAG" ]; then
+			ACTIVE_MIRROR="$m"
+			break
+		fi
+	fi
+done
+
+if [ -n "$TAG" ] && [ -n "$ACTIVE_MIRROR" ]; then
+	if wget -qO "$TMP_ASSETS" "${ACTIVE_MIRROR}https://github.com/${REPO}/releases/expanded_assets/${TAG}" 2>/dev/null; then
+		APK_PATH="$(awk -v repo="$REPO" '
+		match($0, "/" repo "/releases/download/[^\"'\''<> ]+\\.apk") {
+			print substr($0, RSTART, RLENGTH); exit
+		}' "$TMP_ASSETS")"
+		PEM_PATH="$(awk -v repo="$REPO" '
+		match($0, "/" repo "/releases/download/[^\"'\''<> ]+/luci-app-cfip\\.pem") {
+			print substr($0, RSTART, RLENGTH); exit
+		}' "$TMP_ASSETS")"
+		[ -n "$APK_PATH" ] && APK_URL="https://github.com${APK_PATH}"
+		[ -n "$PEM_PATH" ] && PEM_URL="https://github.com${PEM_PATH}"
+	fi
+	if [ -z "$APK_URL" ]; then
+		VER="${TAG#v}"
+		APK_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip-${VER}-r1.apk"
+		PEM_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip.pem"
+	fi
+fi
+
+if [ -z "$APK_URL" ]; then
+	for cand_m in $MIRROR_POOL; do
+		m="${cand_m%/}/"
+		if wget -qO "$TMP_MAKE" "${m}https://raw.githubusercontent.com/${REPO}/main/Makefile" 2>/dev/null; then
+			VER="$(awk -F':=' '/^PKG_VERSION:=/{gsub(/[[:space:]]/, "", $2); print $2; exit}' "$TMP_MAKE")"
+			REL="$(awk -F':=' '/^PKG_RELEASE:=/{gsub(/[[:space:]]/, "", $2); print $2; exit}' "$TMP_MAKE")"
+			if [ -n "$VER" ]; then
+				ACTIVE_MIRROR="$m"
+				APK_URL="https://github.com/${REPO}/releases/download/v${VER}/luci-app-cfip-${VER}-r${REL:-1}.apk"
+				PEM_URL="https://github.com/${REPO}/releases/download/v${VER}/luci-app-cfip.pem"
+				break
 			fi
-			CFIP_DIRECT_ACTIVE="cgroupv2_nft"
-			cfip_log INFO "Direct bypass active: cgroupv2 (level=${cg_level}), hooked ${hooked} proxy output chains + ip rule"
-		else
-			printf '%s\n' "$$" > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
-			rmdir "$cg_dir" 2>/dev/null || true
-			cfip_log WARN "nftables socket cgroupv2 unsupported (install kmod-nft-socket if proxy intercepts cfst)"
 		fi
-	fi
-}
+	done
+fi
 
-cfip_direct_leave() {
-	cfip_cleanup_proxy_chain_hooks
-	if [ -w /sys/fs/cgroup/cgroup.procs ]; then
-		printf '%s\n' "$$" > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
-	fi
-	rmdir /sys/fs/cgroup/cfip_direct 2>/dev/null || true
-	if command -v nft >/dev/null 2>&1; then
-		nft delete table inet cfip_direct 2>/dev/null || true
-	fi
-	if command -v ip >/dev/null 2>&1; then
-		while ip -4 rule del fwmark 0x6366 lookup main 2>/dev/null; do :; done
-		while ip -6 rule del fwmark 0x6366 lookup main 2>/dev/null; do :; done
-	fi
-	CFIP_DIRECT_ACTIVE="none"
-}
+if [ -z "$APK_URL" ] || [ -z "$ACTIVE_MIRROR" ]; then
+	echo "ERROR: Failed to resolve latest release via all GitHub mirrors."
+	exit 1
+fi
 
-cfip_base64_encode() {
-	if command -v base64 >/dev/null 2>&1; then
-		if base64 -w 0 </dev/null >/dev/null 2>&1; then
-			base64 -w 0
-		else
-			base64 | tr -d '\n'
-		fi
-	elif command -v openssl >/dev/null 2>&1; then
-		openssl base64 -A
+echo "Using mirror: ${ACTIVE_MIRROR}"
+
+if [ -n "$PEM_URL" ]; then
+	echo "[2/4] Importing APK signing public key..."
+	mkdir -p /etc/apk/keys
+	if wget -qO "$TMP_PEM" "${ACTIVE_MIRROR}${PEM_URL}" 2>/dev/null && grep -q "BEGIN PUBLIC KEY" "$TMP_PEM"; then
+		mv "$TMP_PEM" /etc/apk/keys/luci-app-cfip.pem
+		grep -qxF '/etc/apk/keys/luci-app-cfip.pem' /etc/sysupgrade.conf 2>/dev/null || \
+			echo '/etc/apk/keys/luci-app-cfip.pem' >> /etc/sysupgrade.conf
 	else
-		awk '
-		BEGIN {
-			b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-			for (i = 0; i < 256; i++) ord[sprintf("%c", i)] = i
-		}
-		{
-			data = data $0 "\n"
-		}
-		END {
-			n = length(data)
-			out = ""
-			for (i = 1; i <= n; i += 3) {
-				c1 = ord[substr(data, i, 1)]
-				c2 = (i + 1 <= n) ? ord[substr(data, i + 1, 1)] : 0
-				c3 = (i + 2 <= n) ? ord[substr(data, i + 2, 1)] : 0
-				v = c1 * 65536 + c2 * 256 + c3
-				out = out substr(b64, int(v / 262144) + 1, 1)
-				out = out substr(b64, (int(v / 4096) % 64) + 1, 1)
-				out = out ((i + 1 <= n) ? substr(b64, (int(v / 64) % 64) + 1, 1) : "=")
-				out = out ((i + 2 <= n) ? substr(b64, (v % 64) + 1, 1) : "=")
-			}
-			printf "%s", out
-		}'
+		echo "WARNING: Downloaded .pem file invalid or unavailable; skipping key import."
 	fi
+fi
+
+echo "[3/4] Downloading package: ${APK_URL}"
+wget -O "$TMP_APK" "${ACTIVE_MIRROR}${APK_URL}"
+
+echo "[4/4] Installing package via apk..."
+apk update
+if [ -f /etc/apk/keys/luci-app-cfip.pem ] && [ -n "$PEM_URL" ]; then
+	apk add "$TMP_APK"
+else
+	apk add --allow-untrusted "$TMP_APK"
+fi
+
+/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+/etc/init.d/cfip enable >/dev/null 2>&1 || true
+/etc/init.d/cfip reload >/dev/null 2>&1 || /etc/init.d/cfip start >/dev/null 2>&1 || true
+echo "Done! Refresh LuCI and open: Services -> CF IP 優選"
+
+````
+
+## File: Makefile
+````/Makefile
+include $(TOPDIR)/rules.mk
+
+PKG_NAME:=luci-app-cfip
+PKG_VERSION:=1.0.1
+PKG_RELEASE:=1
+PKG_LICENSE:=GPL-3.0-or-later
+PKG_MAINTAINER:=cfip
+
+LUCI_TITLE:=LuCI support for Cloudflare IP Optimizer and GitHub Sync
+LUCI_DEPENDS:=+luci-base +curl +ca-bundle +jshn
+LUCI_PKGARCH:=all
+
+include $(TOPDIR)/feeds/luci/luci.mk
+
+# call BuildPackage - OpenWrt buildroot signature
+
+````
+
+## File: .github/workflows/combine-code.yml
+````yml
+name: Generate All Codebase to MD
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'combined_project_code.md' # 避免此檔案自身更新引發無限循環
+  workflow_dispatch: # 支援在 GitHub 網頁上手動觸發執行
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Combine All Files into MD
+        run: |
+          OUT_FILE="combined_project_code.md"
+          echo "# Complete Project Codebase" > "$OUT_FILE"
+          echo "Generated on: $(date)" >> "$OUT_FILE"
+          echo "" >> "$OUT_FILE"
+
+          # 遍歷專案內的所有檔案，排除依賴、Git 歷史、打包產物及二進位檔案
+          find . -type f \
+            -not -path "*/node_modules/*" \
+            -not -path "*/.git/*" \
+            -not -path "*/dist/*" \
+            -not -name "package-lock.json" \
+            -not -name "yarn.lock" \
+            -not -name "pnpm-lock.yaml" \
+            -not -name "$OUT_FILE" \
+            -not -name "*.png" \
+            -not -name "*.jpg" \
+            -not -name "*.jpeg" \
+            -not -name "*.gif" \
+            -not -name "*.ico" \
+            -not -name "*.woff*" \
+            -not -name "*.ttf" | while read -r file; do
+              
+              # 取得相對路徑與副檔名
+              rel_path="${file#./}"
+              ext="${file##*.}"
+              
+              # 如果無副檔名，清除變數避免格式混亂
+              if [ "$ext" = "$rel_path" ]; then
+                ext=""
+              fi
+              
+              # 寫入檔案標題
+              echo "## File: $rel_path" >> "$OUT_FILE"
+              # 使用四個反單引號（````）包裹，防止內部程式碼的三個反單引號造成排版衝突
+              echo "\`\`\`\`$ext" >> "$OUT_FILE"
+              cat "$file" >> "$OUT_FILE"
+              echo "" >> "$OUT_FILE"
+              echo "\`\`\`\`" >> "$OUT_FILE"
+              echo "" >> "$OUT_FILE"
+          done
+
+      - name: Commit and Push changes
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add combined_project_code.md
+          
+          if git diff --staged --quiet; then
+            echo "No changes in codebase."
+          else
+            git commit -m "docs: auto-generate complete codebase [skip ci]"
+            git push origin main
+          fi
+
+````
+
+## File: .github/workflows/ci.yml
+````yml
+name: Build & Test luci-app-cfip
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish GitHub Release after build"
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (e.g. v1.0.2; leave empty to use Makefile PKG_VERSION)"
+        required: false
+        type: string
+        default: ""
+      openwrt_version:
+        description: "OpenWrt SDK version (use 'latest' for newest stable release)"
+        required: false
+        type: string
+        default: "latest"
+
+permissions:
+  contents: write
+
+env:
+  OPENWRT_FALLBACK_VERSION: "25.12.7"
+  OPENWRT_TARGET: "x86"
+  OPENWRT_SUBTARGET: "64"
+  PKG_NAME: "luci-app-cfip"
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install lint and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck jq nodejs dash
+
+      - name: Validate JSON files (menu.d & acl.d)
+        run: |
+          jq empty root/usr/share/luci/menu.d/luci-app-cfip.json
+          jq empty root/usr/share/rpcd/acl.d/luci-app-cfip.json
+
+      - name: Syntax check LuCI JS view
+        run: |
+          node --check htdocs/luci-static/resources/view/cfip/main.js
+
+      - name: Syntax check and lint shell scripts
+        run: |
+          for f in install.sh install-mirror.sh root/etc/init.d/cfip root/etc/uci-defaults/99_cfip root/usr/libexec/rpcd/luci.cfip root/usr/libexec/cfip/*.sh tests/test_cfip.sh; do
+            echo "Checking $f"
+            dash -n "$f"
+          done
+          shellcheck -s dash install.sh install-mirror.sh root/usr/libexec/rpcd/luci.cfip root/usr/libexec/cfip/*.sh tests/test_cfip.sh
+
+      - name: Run unit and circuit-breaker tests
+        run: |
+          dash tests/test_cfip.sh
+
+  build-apk:
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          path: src-repo
+
+      - name: Install OpenWrt SDK prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib \
+            gettext git libncurses5-dev libssl-dev python3-setuptools rsync swig \
+            unzip zlib1g-dev file wget zstd jq openssl
+
+      - name: Resolve latest OpenWrt SDK version
+        env:
+          INPUT_OPENWRT_VER: ${{ inputs.openwrt_version }}
+        run: |
+          VER="${INPUT_OPENWRT_VER:-latest}"
+          if [ -z "$VER" ] || [ "$VER" = "latest" ]; then
+            VER="$(curl -fsSL --http1.1 --retry 3 --retry-delay 2 "https://downloads.openwrt.org/.versions.json" 2>/dev/null | jq -r '.stable_version // empty' 2>/dev/null || true)"
+            if [ -z "$VER" ]; then
+              VER="$(curl -fsSL --http1.1 --retry 3 --retry-delay 2 "https://downloads.openwrt.org/releases/" 2>/dev/null | grep -Eo 'href="[0-9]+\.[0-9]+\.[0-9]+/' | sed -E 's/^href="([^/]+)\//\1/' | sort -V | tail -n 1 || true)"
+            fi
+            if [ -z "$VER" ]; then
+              VER="${OPENWRT_FALLBACK_VERSION}"
+            fi
+          fi
+          if ! printf '%s' "$VER" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?(-rc[0-9]+)?$'; then
+            echo "ERROR: Invalid resolved OpenWrt version '$VER'"
+            exit 1
+          fi
+          echo "OPENWRT_VER=${VER}" >> "$GITHUB_ENV"
+          echo "Resolved OpenWrt SDK version: ${VER}"
+
+      - name: Download and verify OpenWrt ${{ env.OPENWRT_VER }} x86/64 SDK
+        run: |
+          BASE_URL="https://downloads.openwrt.org/releases/${OPENWRT_VER}/targets/${OPENWRT_TARGET}/${OPENWRT_SUBTARGET}"
+          curl -fsSL --http1.1 --retry 5 --retry-delay 3 --retry-all-errors "${BASE_URL}/sha256sums" -o sha256sums
+          SDK_TAR=$(awk '/openwrt-sdk-.*-x86-64.*\.(tar\.zst|tar\.xz)$/{print $2; exit}' sha256sums | sed 's/^\*//')
+          if [ -z "$SDK_TAR" ]; then
+            echo "Failed to resolve SDK filename from sha256sums"
+            exit 1
+          fi
+          echo "Resolved SDK: ${SDK_TAR}"
+          EXPECTED_SHA=$(awk -v f="${SDK_TAR}" '$2 == f || $2 == "*" f {print $1; exit}' sha256sums)
+          if [ -z "$EXPECTED_SHA" ]; then
+            echo "Failed to resolve SHA256 for ${SDK_TAR}"
+            exit 1
+          fi
+          curl -fsSL --http1.1 --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 15 --max-time 600 "${BASE_URL}/${SDK_TAR}" -o "${SDK_TAR}"
+          echo "${EXPECTED_SHA}  ${SDK_TAR}" | sha256sum -c -
+          mkdir -p openwrt-sdk
+          tar -xf "${SDK_TAR}" -C openwrt-sdk --strip-components=1
+          rm -f "${SDK_TAR}"
+
+      - name: Configure feeds and stage luci-app-cfip
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          cd openwrt-sdk
+          ./scripts/feeds update base packages luci
+          ./scripts/feeds install -a
+          mkdir -p "package/${PKG_NAME}"
+          rsync -a --exclude='.git' --exclude='.github' --exclude='tests' --exclude='install.sh' --exclude='install-mirror.sh' ../src-repo/ "package/${PKG_NAME}/"
+          RAW_TAG="${INPUT_RELEASE_TAG}"
+          if [ -z "$RAW_TAG" ] && [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            RAW_TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          if [ -n "$RAW_TAG" ]; then
+            BUILD_VER="${RAW_TAG#v}"
+            if ! printf '%s' "$BUILD_VER" | grep -Eq '^[0-9]+(\.[0-9]+)*(-r[0-9]+)?$'; then
+              echo "ERROR: Invalid version from tag '$RAW_TAG'"
+              exit 1
+            fi
+            BUILD_VER="${BUILD_VER%%-r*}"
+            sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${BUILD_VER}/" "package/${PKG_NAME}/Makefile"
+          fi
+          FINAL_VER=$(awk -F':=' '/^PKG_VERSION:=/{print $2; exit}' "package/${PKG_NAME}/Makefile")
+          echo "RESOLVED_TAG=v${FINAL_VER}" >> "$GITHUB_ENV"
+          echo "Building package version: ${FINAL_VER}"
+          chmod +x "package/${PKG_NAME}/root/etc/init.d/cfip"
+          chmod +x "package/${PKG_NAME}/root/etc/uci-defaults/99_cfip"
+          chmod +x "package/${PKG_NAME}/root/usr/libexec/rpcd/luci.cfip"
+          chmod +x "package/${PKG_NAME}/root/usr/libexec/cfip/"*.sh
+
+      - name: Build APK package
+        run: |
+          cd openwrt-sdk
+          cat > .config <<EOF
+          CONFIG_ALL_NONSHARED=n
+          CONFIG_ALL_KMODS=n
+          CONFIG_ALL=n
+          CONFIG_AUTOREMOVE=n
+          CONFIG_PACKAGE_${PKG_NAME}=m
+          EOF
+          make defconfig
+          make "package/${PKG_NAME}/compile" -j"$(nproc)" V=s
+          mkdir -p ../dist
+          find bin/ -type f \( -name "${PKG_NAME}*.apk" -o -name "${PKG_NAME}*.ipk" \) -exec cp -v {} ../dist/ \;
+          ls -la ../dist/
+          if ! ls ../dist/${PKG_NAME}*.apk >/dev/null 2>&1; then
+            echo "ERROR: No .apk package produced!"
+            exit 1
+          fi
+
+      - name: Sign APK package with OpenWrt apk adbsign
+        env:
+          APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
+        run: |
+          APK_BIN="$(pwd)/openwrt-sdk/staging_dir/host/bin/apk"
+          if [ ! -x "$APK_BIN" ]; then
+            echo "ERROR: host apk tool not found at $APK_BIN"
+            exit 1
+          fi
+          KEY_DIR="$(pwd)/sign_keys"
+          PUB_DIR="$(pwd)/pub_keys"
+          mkdir -p "$KEY_DIR" "$PUB_DIR"
+          chmod 0700 "$KEY_DIR"
+          if [ -n "$APK_SIGN_KEY" ]; then
+            printf '%s\n' "$APK_SIGN_KEY" > "${KEY_DIR}/private.pem"
+            echo "Using persistent APK_SIGN_KEY from GitHub Secrets"
+          else
+            echo "WARNING: secrets.APK_SIGN_KEY is not set; generating ephemeral keypair for this build"
+            openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "${KEY_DIR}/private.pem"
+          fi
+          chmod 0600 "${KEY_DIR}/private.pem"
+          openssl pkey -in "${KEY_DIR}/private.pem" -pubout -out "${PUB_DIR}/luci-app-cfip.pem"
+          cp "${PUB_DIR}/luci-app-cfip.pem" dist/luci-app-cfip.pem
+          for pkg in dist/${PKG_NAME}*.apk; do
+            echo "Signing $pkg..."
+            "$APK_BIN" adbsign --allow-untrusted --sign-key "${KEY_DIR}/private.pem" "$pkg"
+            VERIFY_OUT="$("$APK_BIN" verify --keys-dir "$PUB_DIR" "$pkg" 2>&1)"
+            echo "$VERIFY_OUT"
+            if printf '%s' "$VERIFY_OUT" | grep -qiE 'UNTRUSTED|ERROR|bad signature'; then
+              echo "ERROR: Signature verification failed for $pkg"
+              exit 1
+            fi
+          done
+          rm -rf "$KEY_DIR"
+
+      - name: Upload APK & Public Key Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: luci-app-cfip-openwrt-${{ env.OPENWRT_VER }}
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || env.RESOLVED_TAG }}
+          files: dist/*
+          generate_release_notes: true
+
+````
+
+## File: install.sh
+````sh
+#!/bin/sh
+set -eu
+
+REPO="${REPO:-sammy0101/luci-app-cfip}"
+MIRROR="${MIRROR:-}"
+if [ -n "$MIRROR" ]; then
+	MIRROR="${MIRROR%/}/"
+fi
+
+TMP_JSON="/tmp/cfip_rel.$$.json"
+TMP_HTML="/tmp/cfip_rel.$$.html"
+TMP_ASSETS="/tmp/cfip_assets.$$.html"
+TMP_PEM="/tmp/cfip_pub.$$.pem"
+TMP_APK="/tmp/luci-app-cfip.$$.apk"
+
+cleanup() {
+	rm -f "$TMP_JSON" "$TMP_HTML" "$TMP_ASSETS" "$TMP_PEM" "$TMP_APK"
 }
+trap cleanup EXIT INT TERM
 
-cfip_write_state() {
-	local running="$1"
-	local phase="$2"
-	local last_run="$3"
-	local last_count="$4"
-	local last_sync_status="$5"
-	local last_sync_time="$6"
-	local last_error="$7"
-	local tmp_file="${CFIP_STATE_FILE}.tmp.$$"
+APK_URL=""
+PEM_URL=""
 
-	case "$running" in
-		1|true) running=1 ;;
-		*) running=0 ;;
-	esac
-	case "$last_count" in
-		''|*[!0-9]*) last_count=0 ;;
-	esac
+echo "[1/4] Fetching latest release metadata from GitHub..."
+if wget -qO "$TMP_JSON" "${MIRROR}https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null; then
+	APK_URL="$(awk -F'"' '/"browser_download_url":/ && $4 ~ /\.apk$/ {print $4; exit}' "$TMP_JSON")"
+	PEM_URL="$(awk -F'"' '/"browser_download_url":/ && $4 ~ /luci-app-cfip\.pem$/ {print $4; exit}' "$TMP_JSON")"
+fi
 
-	cfip_init_dirs
-	# shellcheck disable=SC1091
-	. /usr/share/libubox/jshn.sh
-	json_init
-	json_add_boolean "running" "$running"
-	json_add_string "phase" "$phase"
-	json_add_string "last_run" "$last_run"
-	json_add_int "last_count" "$last_count"
-	json_add_string "last_sync_status" "$last_sync_status"
-	json_add_string "last_sync_time" "$last_sync_time"
-	json_add_string "last_error" "$(cfip_redact_text "$last_error")"
-	json_dump > "$tmp_file"
-	mv "$tmp_file" "$CFIP_STATE_FILE"
-}
-
-cfip_acquire_lock() {
-	local pid_file="${CFIP_LOCK_DIR}/pid"
-	if mkdir "$CFIP_LOCK_DIR" 2>/dev/null; then
-		printf '%s\n' "$$" > "$pid_file"
-		return 0
-	fi
-	if [ ! -s "$pid_file" ]; then
-		sleep 1
-	fi
-	if [ -f "$pid_file" ]; then
-		local old_pid
-		old_pid="$(cat "$pid_file" 2>/dev/null || true)"
-		if [ -z "$old_pid" ] || ! kill -0 "$old_pid" 2>/dev/null; then
-			rm -rf "$CFIP_LOCK_DIR"
-			if mkdir "$CFIP_LOCK_DIR" 2>/dev/null; then
-				printf '%s\n' "$$" > "$pid_file"
-				return 0
+if [ -z "$APK_URL" ]; then
+	if wget -qO "$TMP_HTML" "${MIRROR}https://github.com/${REPO}/releases/latest" 2>/dev/null; then
+		TAG="$(awk '
+		match($0, /releases\/tag\/(v?[0-9][0-9A-Za-z._-]*)/) {
+			s = substr($0, RSTART + 13, RLENGTH - 13)
+			sub(/["'\''?#].*/, "", s)
+			if (s != "") { print s; exit }
+		}' "$TMP_HTML")"
+		if [ -n "$TAG" ]; then
+			if wget -qO "$TMP_ASSETS" "${MIRROR}https://github.com/${REPO}/releases/expanded_assets/${TAG}" 2>/dev/null; then
+				APK_PATH="$(awk -v repo="$REPO" '
+				match($0, "/" repo "/releases/download/[^\"'\''<> ]+\\.apk") {
+					print substr($0, RSTART, RLENGTH); exit
+				}' "$TMP_ASSETS")"
+				PEM_PATH="$(awk -v repo="$REPO" '
+				match($0, "/" repo "/releases/download/[^\"'\''<> ]+/luci-app-cfip\\.pem") {
+					print substr($0, RSTART, RLENGTH); exit
+				}' "$TMP_ASSETS")"
+				[ -n "$APK_PATH" ] && APK_URL="https://github.com${APK_PATH}"
+				[ -n "$PEM_PATH" ] && PEM_URL="https://github.com${PEM_PATH}"
+			fi
+			if [ -z "$APK_URL" ]; then
+				VER="${TAG#v}"
+				APK_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip-${VER}-r1.apk"
+				PEM_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip.pem"
 			fi
 		fi
-	elif [ -d "$CFIP_LOCK_DIR" ]; then
-		rm -rf "$CFIP_LOCK_DIR"
-		if mkdir "$CFIP_LOCK_DIR" 2>/dev/null; then
-			printf '%s\n' "$$" > "$pid_file"
-			return 0
-		fi
 	fi
-	return 1
-}
+fi
 
-cfip_release_lock() {
-	local owner_pid="${1:-}"
-	if [ -n "$owner_pid" ] && [ -f "${CFIP_LOCK_DIR}/pid" ]; then
-		local cur_pid
-		cur_pid="$(cat "${CFIP_LOCK_DIR}/pid" 2>/dev/null || true)"
-		if [ -n "$cur_pid" ] && [ "$cur_pid" != "$owner_pid" ]; then
-			return 0
-		fi
+if [ -z "$APK_URL" ]; then
+	echo "ERROR: Could not find .apk asset in latest release."
+	exit 1
+fi
+
+if [ -n "$PEM_URL" ]; then
+	echo "[2/4] Importing APK signing public key..."
+	mkdir -p /etc/apk/keys
+	if wget -qO "$TMP_PEM" "${MIRROR}${PEM_URL}" 2>/dev/null && grep -q "BEGIN PUBLIC KEY" "$TMP_PEM"; then
+		mv "$TMP_PEM" /etc/apk/keys/luci-app-cfip.pem
+		grep -qxF '/etc/apk/keys/luci-app-cfip.pem' /etc/sysupgrade.conf 2>/dev/null || \
+			echo '/etc/apk/keys/luci-app-cfip.pem' >> /etc/sysupgrade.conf
+	else
+		echo "WARNING: Downloaded .pem file invalid or unavailable; skipping key import."
 	fi
-	rm -rf "$CFIP_LOCK_DIR"
-}
+fi
 
-cfip_collect_descendants() {
-	local root_pid="$1"
-	[ -n "$root_pid" ] || return 0
-	cat /proc/[0-9]*/status 2>/dev/null | awk -v root="$root_pid" '
-	BEGIN {
-		target[root] = 1
-	}
-	/^Pid:/ { pid = $2 }
-	/^PPid:/ {
-		ppid = $2
-		if (pid != "" && ppid != "") parent[pid] = ppid
-	}
-	END {
-		changed = 1
-		while (changed) {
-			changed = 0
-			for (p in parent) {
-				if (!(p in target) && (parent[p] in target)) {
-					target[p] = 1
-					changed = 1
-				}
-			}
-		}
-		for (p in target) {
-			if (p != root) print p
-		}
-	}'
-}
+echo "[3/4] Downloading package: ${APK_URL}"
+wget -O "$TMP_APK" "${MIRROR}${APK_URL}"
 
-cfip_reconcile_stale_state() {
-	[ -s "$CFIP_STATE_FILE" ] || return 0
-	local running pid_file run_pid=""
-	running="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.running' 2>/dev/null || echo 0)"
-	if [ "$running" != "1" ] && [ "$running" != "true" ]; then
+echo "[4/4] Installing package via apk..."
+apk update
+if [ -f /etc/apk/keys/luci-app-cfip.pem ] && [ -n "$PEM_URL" ]; then
+	apk add "$TMP_APK"
+else
+	apk add --allow-untrusted "$TMP_APK"
+fi
+
+/etc/init.d/rpcd reload >/dev/null 2>&1 || true
+/etc/init.d/cfip enable >/dev/null 2>&1 || true
+/etc/init.d/cfip reload >/dev/null 2>&1 || /etc/init.d/cfip start >/dev/null 2>&1 || true
+echo "Done! Refresh LuCI and open: Services -> CF IP 優選"
+
+````
+
+## File: root/usr/libexec/rpcd/luci.cfip
+````cfip
+#!/bin/sh
+
+# shellcheck disable=SC1091
+. /usr/share/libubox/jshn.sh
+# shellcheck disable=SC1091
+. /usr/libexec/cfip/common.sh
+
+cfip_download_cfst() {
+	local arch="$1"
+	local bin_path proxy dl_url tmp_tgz tmp_dir extracted found_files
+
+	case "$arch" in
+		amd64|arm64|armv7|armv6|armv5|386|mips|mipsle|mips64|mips64le) ;;
+		*)
+			json_init
+			json_add_boolean "ok" 0
+			json_add_string "message" "Unsupported architecture"
+			json_dump
+			return 0
+			;;
+	esac
+
+	bin_path="$(cfip_uci_get cfst_bin '/usr/bin/cfst')"
+	proxy="$(cfip_get_github_proxy)"
+
+	dl_url="https://github.com/XIU2/CloudflareSpeedTest/releases/latest/download/cfst_linux_${arch}.tar.gz"
+	if [ -n "$proxy" ]; then
+		dl_url="${proxy%/}/${dl_url}"
+	fi
+
+	tmp_tgz="/tmp/cfst_dl.$$.tar.gz"
+	tmp_dir="/tmp/cfst_ext.$$"
+	mkdir -p "$tmp_dir" "$(dirname "$bin_path")"
+
+	if ! curl -fsSL --connect-timeout 15 --max-time 120 "$dl_url" -o "$tmp_tgz" >/dev/null 2>&1; then
+		rm -rf "$tmp_tgz" "$tmp_dir"
+		cfip_log ERROR "Failed to download cfst ($arch) from $dl_url"
+		json_init
+		json_add_boolean "ok" 0
+		json_add_string "message" "Download failed; check network or proxy"
+		json_dump
 		return 0
 	fi
-	pid_file="${CFIP_LOCK_DIR}/pid"
-	if [ -f "$pid_file" ]; then
-		run_pid="$(cat "$pid_file" 2>/dev/null || true)"
-	fi
-	if [ -n "$run_pid" ] && kill -0 "$run_pid" 2>/dev/null; then
+
+	if ! tar -xzf "$tmp_tgz" -C "$tmp_dir" >/dev/null 2>&1; then
+		rm -rf "$tmp_tgz" "$tmp_dir"
+		cfip_log ERROR "Failed to extract cfst archive"
+		json_init
+		json_add_boolean "ok" 0
+		json_add_string "message" "Archive extraction failed"
+		json_dump
 		return 0
 	fi
 
-	if [ -d /sys/fs/cgroup/cfip_direct ] || [ -s "$CFIP_BYPASS_HOOKS_FILE" ]; then
-		cfip_direct_leave
+	extracted="$(find "$tmp_dir" -type f \( -name "cfst" -o -name "CloudflareST" \) | head -n 1)"
+	if [ -z "$extracted" ]; then
+		extracted="$(find "$tmp_dir" -type f -name "cfst_*" ! -name "*.sh" ! -name "*.txt" ! -name "*.md" ! -name "*.csv" ! -name "*.tar.gz" | head -n 1)"
 	fi
-	cfip_release_lock
-	rm -f "${CFIP_RUN_DIR}/stop_requested"
 
-	local prev_run prev_cnt prev_sync prev_sync_ts
-	prev_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
-	prev_cnt="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
-	prev_sync="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
-	prev_sync_ts="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
-	cfip_write_state 0 "idle" "${prev_run:-}" "${prev_cnt:-0}" "${prev_sync:-never}" "${prev_sync_ts:-}" "Previous task exited unexpectedly"
-	cfip_log WARN "Cleared stale running state (process ${run_pid:-unknown} no longer exists)"
+	if [ -z "$extracted" ]; then
+		found_files="$(find "$tmp_dir" -type f | tr '\n' ' ')"
+		cfip_log ERROR "cfst binary not found in archive; files: ${found_files:-none}"
+		rm -rf "$tmp_tgz" "$tmp_dir"
+		json_init
+		json_add_boolean "ok" 0
+		json_add_string "message" "cfst binary not found in archive (${found_files:-empty})"
+		json_dump
+		return 0
+	fi
+
+	chmod 0755 "$extracted"
+	mv "$extracted" "$bin_path"
+	rm -rf "$tmp_tgz" "$tmp_dir"
+	cfip_log INFO "Installed cfst ($arch) to $bin_path via ${proxy:-direct}"
+
+	json_init
+	json_add_boolean "ok" 1
+	json_add_string "message" "Installed cfst ($arch) to $bin_path"
+	json_dump
 }
 
-cfip_stop_task() {
-	local pid_file="${CFIP_LOCK_DIR}/pid"
-	local run_pid="" desc_pids="" cg_pids="" p waited=0
+case "$1" in
+	list)
+		cat <<-EOF
+		{
+			"get_status": {},
+			"get_results": {},
+			"get_log": {},
+			"run_now": {},
+			"stop_now": {},
+			"sync_github": {},
+			"download_cfst": { "arch": "str" },
+			"clear_log": {}
+		}
+		EOF
+		;;
+	call)
+		read -r input || true
+		case "$2" in
+			get_status)
+				cfip_reconcile_stale_state
+				cfst_bin="$(cfip_uci_get cfst_bin '/usr/bin/cfst')"
+				out_file="$(cfip_uci_get output_file '/etc/cfip/best_ips.txt')"
+				direct_connect="$(cfip_uci_get direct_connect '1')"
+				case "$direct_connect" in
+					1|true) direct_connect=1 ;;
+					*) direct_connect=0 ;;
+				esac
+				wan_dev="$(cfip_detect_wan_dev)"
+				cfst_ready=0
+				[ -x "$cfst_bin" ] && cfst_ready=1
 
-	cfip_init_dirs
-	: > "${CFIP_RUN_DIR}/stop_requested"
+				running=0
+				phase="idle"
+				last_run=""
+				last_count=0
+				last_sync_status="never"
+				last_sync_time=""
+				last_error=""
 
-	if [ -f "$pid_file" ]; then
-		run_pid="$(cat "$pid_file" 2>/dev/null || true)"
-	fi
+				if [ -s "$CFIP_STATE_FILE" ]; then
+					running="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.running' 2>/dev/null || echo 0)"
+					[ "$running" = "true" ] && running=1
+					[ "$running" = "false" ] && running=0
+					phase="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.phase' 2>/dev/null || echo 'idle')"
+					last_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
+					last_count="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo 0)"
+					case "$last_count" in ''|*[!0-9]*) last_count=0 ;; esac
+					last_sync_status="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
+					last_sync_time="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
+					last_error="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_error' 2>/dev/null || echo '')"
+				fi
 
-	if [ -n "$run_pid" ] && kill -0 "$run_pid" 2>/dev/null; then
-		desc_pids="$(cfip_collect_descendants "$run_pid")"
-		if [ -r /sys/fs/cgroup/cfip_direct/cgroup.procs ]; then
-			cg_pids="$(cat /sys/fs/cgroup/cfip_direct/cgroup.procs 2>/dev/null || true)"
-			desc_pids="${desc_pids} ${cg_pids}"
-		fi
-		for p in $desc_pids; do
-			[ -n "$p" ] && [ "$p" != "$$" ] && kill -TERM "$p" 2>/dev/null || true
-		done
-		kill -TERM "$run_pid" 2>/dev/null || true
-
-		while [ "$waited" -lt 3 ] && kill -0 "$run_pid" 2>/dev/null; do
-			sleep 1
-			waited=$((waited + 1))
-		done
-
-		if kill -0 "$run_pid" 2>/dev/null; then
-			for p in $desc_pids; do
-				[ -n "$p" ] && [ "$p" != "$$" ] && kill -KILL "$p" 2>/dev/null || true
-			done
-			kill -KILL "$run_pid" 2>/dev/null || true
-			sleep 1
-		else
-			for p in $desc_pids; do
-				[ -n "$p" ] && [ "$p" != "$$" ] && kill -0 "$p" 2>/dev/null && kill -KILL "$p" 2>/dev/null || true
-			done
-		fi
-	fi
-
-	cfip_direct_leave
-	cfip_release_lock
-	rm -f "${CFIP_RUN_DIR}/stop_requested"
-
-	local prev_run prev_cnt prev_sync prev_sync_ts
-	prev_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
-	prev_cnt="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
-	prev_sync="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
-	prev_sync_ts="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
-	cfip_write_state 0 "idle" "${prev_run:-}" "${prev_cnt:-0}" "${prev_sync:-never}" "${prev_sync_ts:-}" "Stopped by user"
-	cfip_log WARN "Task stopped manually by user"
-}
+				json_init
+				json_add_boolean "running" "$running"
+				json_add_string "phase" "$phase"
+				json_add_boolean "cfst_ready" "$cfst_ready"
+				json_add_string "cfst_bin" "$cfst_bin"
+				json_add_string "output_file" "$out_file"
+				json_add_boolean "direct_connect" "$direct_connect"
+				json_add_string "wan_dev" "$wan_dev"
+				json_add_string "last_run" "$last_run"
+				json_add_int "last_count" "${last_count:-0}"
+				json_add_string "last_sync_status" "$last_sync_status"
+				json_add_string "last_sync_time" "$last_sync_time"
+				json_add_string "last_error" "$last_error"
+				json_dump
+				;;
+			get_results)
+				if [ -s "$CFIP_RESULTS_FILE" ]; then
+					cat "$CFIP_RESULTS_FILE"
+				else
+					echo '{"updated_at":"","count":0,"items":[]}'
+				fi
+				;;
+			get_log)
+				content=""
+				if [ -f "$CFIP_LOG_FILE" ]; then
+					content="$(tail -n 250 "$CFIP_LOG_FILE" 2>/dev/null || true)"
+				fi
+				json_init
+				json_add_string "log" "$content"
+				json_dump
+				;;
+			run_now)
+				/usr/libexec/cfip/run.sh force </dev/null >/dev/null 2>&1 &
+				json_init
+				json_add_boolean "started" 1
+				json_add_string "message" "Optimization started in background"
+				json_dump
+				;;
+			stop_now)
+				cfip_stop_task
+				json_init
+				json_add_boolean "ok" 1
+				json_add_string "message" "Optimization task stopped"
+				json_dump
+				;;
+			sync_github)
+				/usr/libexec/cfip/run.sh sync_only </dev/null >/dev/null 2>&1 &
+				json_init
+				json_add_boolean "started" 1
+				json_add_string "message" "GitHub sync started in background"
+				json_dump
+				;;
+			download_cfst)
+				req_arch="$(printf '%s' "$input" | jsonfilter -e '@.arch' 2>/dev/null || true)"
+				[ -z "$req_arch" ] && req_arch="$(cfip_uci_get cfst_arch 'amd64')"
+				cfip_download_cfst "$req_arch"
+				;;
+			clear_log)
+				: > "$CFIP_LOG_FILE" 2>/dev/null || true
+				json_init
+				json_add_boolean "ok" 1
+				json_dump
+				;;
+			*)
+				echo '{"error":"Method not found"}'
+				;;
+		esac
+		;;
+esac
 
 ````
 
@@ -588,177 +1522,6 @@ cfip_sync_github() {
 		return 1
 	fi
 }
-
-````
-
-## File: root/usr/libexec/cfip/run.sh
-````sh
-#!/bin/sh
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-# shellcheck disable=SC1091
-. "${SCRIPT_DIR}/common.sh"
-# shellcheck disable=SC1091
-. "${SCRIPT_DIR}/sources.sh"
-# shellcheck disable=SC1091
-. "${SCRIPT_DIR}/probe.sh"
-# shellcheck disable=SC1091
-. "${SCRIPT_DIR}/gh_sync.sh"
-
-MODE="${1:-full}"
-
-cfip_init_dirs
-cfip_reconcile_stale_state
-
-if ! cfip_acquire_lock; then
-	cfip_log WARN "Another cfip task is already running; skipping"
-	exit 0
-fi
-
-rm -f "${CFIP_RUN_DIR}/stop_requested"
-
-OUTPUT_FILE="$(cfip_uci_get output_file '/etc/cfip/best_ips.txt')"
-mkdir -p "$(dirname "$OUTPUT_FILE")"
-
-PREV_LAST_RUN="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
-PREV_COUNT="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
-PREV_SYNC_STATUS="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
-PREV_SYNC_TIME="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
-STATE_FINALIZED=0
-
-# shellcheck disable=SC2329
-cfip_cleanup_run() {
-	cfip_direct_leave
-	if [ "$STATE_FINALIZED" -eq 0 ]; then
-		if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
-			cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" "Stopped by user"
-		else
-			cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" "Task interrupted"
-		fi
-	fi
-	rm -f "${CFIP_RUN_DIR}/stop_requested"
-	cfip_release_lock "$$"
-}
-trap cfip_cleanup_run EXIT INT TERM
-
-if [ "$MODE" = "sync_only" ]; then
-	cfip_write_state 1 "syncing" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
-	cfip_log INFO "Starting manual GitHub sync of $OUTPUT_FILE"
-	if cfip_sync_github "$OUTPUT_FILE" 1; then
-		SYNC_RC=0
-		SYNC_STATUS="success"
-		SYNC_TIME="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
-		LAST_ERR=""
-	else
-		SYNC_RC=$?
-		if [ "$SYNC_RC" -eq 2 ]; then
-			SYNC_STATUS="unchanged"
-			SYNC_TIME="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
-			LAST_ERR=""
-		else
-			SYNC_STATUS="failed"
-			SYNC_TIME="$PREV_SYNC_TIME"
-			LAST_ERR="GitHub sync failed; check log"
-		fi
-	fi
-	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$SYNC_STATUS" "$SYNC_TIME" "$LAST_ERR"
-	STATE_FINALIZED=1
-	exit 0
-fi
-
-ENABLED="$(cfip_uci_get enabled '1')"
-if [ "$ENABLED" != "1" ] && [ "$MODE" != "force" ]; then
-	cfip_log INFO "cfip is disabled in UCI; exiting"
-	STATE_FINALIZED=1
-	exit 0
-fi
-
-if [ "$MODE" = "full" ]; then
-	cfip_log INFO "Starting scheduled cfip optimization run"
-fi
-
-cfip_write_state 1 "collecting_sources" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
-
-SRC_FILE="${CFIP_RUN_DIR}/sources.$$.txt"
-TMP_OUT="${CFIP_RUN_DIR}/best_ips.$$.tmp"
-TMP_JSON="${CFIP_RUN_DIR}/results.$$.tmp.json"
-
-if ! cfip_collect_sources "$SRC_FILE"; then
-	cfip_log ERROR "No IP sources available; aborting"
-	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" "No IP sources available"
-	STATE_FINALIZED=1
-	rm -f "$SRC_FILE"
-	exit 1
-fi
-
-if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
-	rm -f "$SRC_FILE"
-	exit 0
-fi
-
-cfip_write_state 1 "probing" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
-
-if ! cfip_run_probe "$SRC_FILE" "$TMP_OUT" "$TMP_JSON"; then
-	if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
-		rm -f "$SRC_FILE" "$TMP_OUT" "$TMP_JSON"
-		exit 0
-	fi
-	cfip_log ERROR "Circuit breaker triggered: 0 valid IPs found. Keeping existing $OUTPUT_FILE and skipping GitHub sync"
-	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "skipped_empty" "$PREV_SYNC_TIME" "0 valid IPs found; previous list preserved"
-	STATE_FINALIZED=1
-	rm -f "$SRC_FILE" "$TMP_OUT" "$TMP_JSON"
-	exit 1
-fi
-
-rm -f "$SRC_FILE"
-
-if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
-	rm -f "$TMP_OUT" "$TMP_JSON"
-	exit 0
-fi
-
-NEW_COUNT="$(jsonfilter -i "$TMP_JSON" -e '@.count' 2>/dev/null || echo '0')"
-case "$NEW_COUNT" in ''|*[!0-9]*) NEW_COUNT=0 ;; esac
-if [ "$NEW_COUNT" -le 0 ] || [ ! -s "$TMP_OUT" ]; then
-	cfip_log ERROR "Circuit breaker triggered: invalid output count ($NEW_COUNT)"
-	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "skipped_empty" "$PREV_SYNC_TIME" "Invalid output count"
-	STATE_FINALIZED=1
-	rm -f "$TMP_OUT" "$TMP_JSON"
-	exit 1
-fi
-
-mv "$TMP_OUT" "$OUTPUT_FILE"
-mv "$TMP_JSON" "$CFIP_RESULTS_FILE"
-NOW_TS="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
-cfip_log INFO "Updated $OUTPUT_FILE with $NEW_COUNT best IPs"
-
-cfip_write_state 1 "syncing" "$NOW_TS" "$NEW_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
-
-GH_ENABLED="$(cfip_uci_get github_enabled '0')"
-SYNC_STATUS="$PREV_SYNC_STATUS"
-SYNC_TIME="$PREV_SYNC_TIME"
-LAST_ERR=""
-
-if [ "$GH_ENABLED" = "1" ]; then
-	cfip_sync_github "$OUTPUT_FILE" 0
-	SYNC_RC=$?
-	if [ "$SYNC_RC" -eq 0 ]; then
-		SYNC_STATUS="success"
-		SYNC_TIME="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
-	elif [ "$SYNC_RC" -eq 2 ]; then
-		SYNC_STATUS="unchanged"
-		SYNC_TIME="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
-	else
-		SYNC_STATUS="failed"
-		LAST_ERR="GitHub upload failed; see log"
-	fi
-else
-	SYNC_STATUS="disabled"
-fi
-
-cfip_write_state 0 "idle" "$NOW_TS" "$NEW_COUNT" "$SYNC_STATUS" "$SYNC_TIME" "$LAST_ERR"
-STATE_FINALIZED=1
-exit 0
 
 ````
 
@@ -2619,210 +3382,642 @@ cfip_collect_sources() {
 
 ````
 
-## File: root/usr/libexec/rpcd/luci.cfip
-````cfip
+## File: root/usr/libexec/cfip/common.sh
+````sh
 #!/bin/sh
 
-# shellcheck disable=SC1091
-. /usr/share/libubox/jshn.sh
-# shellcheck disable=SC1091
-. /usr/libexec/cfip/common.sh
+export CFIP_RUN_DIR="${CFIP_RUN_DIR:-/var/run/cfip}"
+export CFIP_LOG_FILE="${CFIP_LOG_FILE:-/var/log/cfip.log}"
+export CFIP_STATE_FILE="${CFIP_RUN_DIR}/state.json"
+export CFIP_RESULTS_FILE="${CFIP_RUN_DIR}/results.json"
+export CFIP_LOCK_DIR="${CFIP_LOCK_DIR:-/var/lock/cfip.lock}"
+export CFIP_BYPASS_HOOKS_FILE="${CFIP_RUN_DIR}/bypass_chains.txt"
+export CFIP_MAX_LOG_BYTES="${CFIP_MAX_LOG_BYTES:-5242880}"
+export CFIP_DIRECT_ACTIVE="none"
 
-cfip_download_cfst() {
-	local arch="$1"
-	local bin_path proxy dl_url tmp_tgz tmp_dir extracted found_files
-
-	case "$arch" in
-		amd64|arm64|armv7|armv6|armv5|386|mips|mipsle|mips64|mips64le) ;;
-		*)
-			json_init
-			json_add_boolean "ok" 0
-			json_add_string "message" "Unsupported architecture"
-			json_dump
-			return 0
-			;;
-	esac
-
-	bin_path="$(cfip_uci_get cfst_bin '/usr/bin/cfst')"
-	proxy="$(cfip_get_github_proxy)"
-
-	dl_url="https://github.com/XIU2/CloudflareSpeedTest/releases/latest/download/cfst_linux_${arch}.tar.gz"
-	if [ -n "$proxy" ]; then
-		dl_url="${proxy%/}/${dl_url}"
-	fi
-
-	tmp_tgz="/tmp/cfst_dl.$$.tar.gz"
-	tmp_dir="/tmp/cfst_ext.$$"
-	mkdir -p "$tmp_dir" "$(dirname "$bin_path")"
-
-	if ! curl -fsSL --connect-timeout 15 --max-time 120 "$dl_url" -o "$tmp_tgz" >/dev/null 2>&1; then
-		rm -rf "$tmp_tgz" "$tmp_dir"
-		cfip_log ERROR "Failed to download cfst ($arch) from $dl_url"
-		json_init
-		json_add_boolean "ok" 0
-		json_add_string "message" "Download failed; check network or proxy"
-		json_dump
-		return 0
-	fi
-
-	if ! tar -xzf "$tmp_tgz" -C "$tmp_dir" >/dev/null 2>&1; then
-		rm -rf "$tmp_tgz" "$tmp_dir"
-		cfip_log ERROR "Failed to extract cfst archive"
-		json_init
-		json_add_boolean "ok" 0
-		json_add_string "message" "Archive extraction failed"
-		json_dump
-		return 0
-	fi
-
-	extracted="$(find "$tmp_dir" -type f \( -name "cfst" -o -name "CloudflareST" \) | head -n 1)"
-	if [ -z "$extracted" ]; then
-		extracted="$(find "$tmp_dir" -type f -name "cfst_*" ! -name "*.sh" ! -name "*.txt" ! -name "*.md" ! -name "*.csv" ! -name "*.tar.gz" | head -n 1)"
-	fi
-
-	if [ -z "$extracted" ]; then
-		found_files="$(find "$tmp_dir" -type f | tr '\n' ' ')"
-		cfip_log ERROR "cfst binary not found in archive; files: ${found_files:-none}"
-		rm -rf "$tmp_tgz" "$tmp_dir"
-		json_init
-		json_add_boolean "ok" 0
-		json_add_string "message" "cfst binary not found in archive (${found_files:-empty})"
-		json_dump
-		return 0
-	fi
-
-	chmod 0755 "$extracted"
-	mv "$extracted" "$bin_path"
-	rm -rf "$tmp_tgz" "$tmp_dir"
-	cfip_log INFO "Installed cfst ($arch) to $bin_path via ${proxy:-direct}"
-
-	json_init
-	json_add_boolean "ok" 1
-	json_add_string "message" "Installed cfst ($arch) to $bin_path"
-	json_dump
+cfip_init_dirs() {
+	mkdir -p "$CFIP_RUN_DIR" "$(dirname "$CFIP_LOG_FILE")" "$(dirname "$CFIP_LOCK_DIR")"
 }
 
-case "$1" in
-	list)
-		cat <<-EOF
-		{
-			"get_status": {},
-			"get_results": {},
-			"get_log": {},
-			"run_now": {},
-			"stop_now": {},
-			"sync_github": {},
-			"download_cfst": { "arch": "str" },
-			"clear_log": {}
+cfip_redact_text() {
+	local text="$1"
+	local secret="${CFIP_SECRET_TOKEN:-}"
+	printf '%s' "$text" | awk -v tok="$secret" '
+	{
+		line = $0
+		if (tok != "" && length(tok) > 3) {
+			while ((idx = index(line, tok)) > 0) {
+				line = substr(line, 1, idx - 1) "<REDACTED>" substr(line, idx + length(tok))
+			}
 		}
-		EOF
-		;;
-	call)
-		read -r input || true
-		case "$2" in
-			get_status)
-				cfip_reconcile_stale_state
-				cfst_bin="$(cfip_uci_get cfst_bin '/usr/bin/cfst')"
-				out_file="$(cfip_uci_get output_file '/etc/cfip/best_ips.txt')"
-				direct_connect="$(cfip_uci_get direct_connect '1')"
-				case "$direct_connect" in
-					1|true) direct_connect=1 ;;
-					*) direct_connect=0 ;;
-				esac
-				wan_dev="$(cfip_detect_wan_dev)"
-				cfst_ready=0
-				[ -x "$cfst_bin" ] && cfst_ready=1
+		gsub(/(github_pat_|ghp_|gho_|ghu_|ghs_)[A-Za-z0-9_]+/, "<REDACTED>", line)
+		gsub(/Authorization:[[:space:]]*(Bearer|token)[[:space:]]+[^[:space:]]+/, "Authorization: Bearer <REDACTED>", line)
+		print line
+	}'
+}
 
-				running=0
-				phase="idle"
-				last_run=""
-				last_count=0
-				last_sync_status="never"
-				last_sync_time=""
-				last_error=""
+cfip_log() {
+	local level="$1"
+	shift
+	local msg="$*"
+	local ts safe_msg fsize
+	cfip_init_dirs
+	ts="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo 'unknown-time')"
 
-				if [ -s "$CFIP_STATE_FILE" ]; then
-					running="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.running' 2>/dev/null || echo 0)"
-					[ "$running" = "true" ] && running=1
-					[ "$running" = "false" ] && running=0
-					phase="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.phase' 2>/dev/null || echo 'idle')"
-					last_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
-					last_count="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo 0)"
-					case "$last_count" in ''|*[!0-9]*) last_count=0 ;; esac
-					last_sync_status="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
-					last_sync_time="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
-					last_error="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_error' 2>/dev/null || echo '')"
-				fi
+	if [ -f "$CFIP_LOG_FILE" ]; then
+		fsize="$(wc -c < "$CFIP_LOG_FILE" 2>/dev/null || echo 0)"
+		if [ "${fsize:-0}" -ge "$CFIP_MAX_LOG_BYTES" ]; then
+			: > "$CFIP_LOG_FILE"
+			printf '[%s] [INFO] Log exceeded %s bytes and was auto-cleared\n' "$ts" "$CFIP_MAX_LOG_BYTES" >> "$CFIP_LOG_FILE"
+		fi
+	fi
 
-				json_init
-				json_add_boolean "running" "$running"
-				json_add_string "phase" "$phase"
-				json_add_boolean "cfst_ready" "$cfst_ready"
-				json_add_string "cfst_bin" "$cfst_bin"
-				json_add_string "output_file" "$out_file"
-				json_add_boolean "direct_connect" "$direct_connect"
-				json_add_string "wan_dev" "$wan_dev"
-				json_add_string "last_run" "$last_run"
-				json_add_int "last_count" "${last_count:-0}"
-				json_add_string "last_sync_status" "$last_sync_status"
-				json_add_string "last_sync_time" "$last_sync_time"
-				json_add_string "last_error" "$last_error"
-				json_dump
-				;;
-			get_results)
-				if [ -s "$CFIP_RESULTS_FILE" ]; then
-					cat "$CFIP_RESULTS_FILE"
-				else
-					echo '{"updated_at":"","count":0,"items":[]}'
+	safe_msg="$(cfip_redact_text "$msg")"
+	printf '[%s] [%s] %s\n' "$ts" "$level" "$safe_msg" >> "$CFIP_LOG_FILE"
+}
+
+cfip_uci_get() {
+	local key="$1"
+	local def="${2:-}"
+	local val
+	val="$(uci -q get "cfip.main.${key}" 2>/dev/null || true)"
+	if [ -n "$val" ]; then
+		printf '%s' "$val"
+	else
+		printf '%s' "$def"
+	fi
+}
+
+cfip_uci_get_list() {
+	local key="$1"
+	uci -q get "cfip.main.${key}" 2>/dev/null || true
+}
+
+cfip_get_github_proxy() {
+	local preset custom
+	preset="$(cfip_uci_get github_proxy_preset '')"
+	custom="$(cfip_uci_get github_api_proxy '')"
+	case "$preset" in
+		"")
+			if [ -n "$custom" ]; then
+				printf '%s' "$custom"
+			fi
+			;;
+		custom)
+			printf '%s' "$custom"
+			;;
+		*)
+			printf '%s' "$preset"
+			;;
+	esac
+}
+
+cfip_get_speed_url() {
+	local preset custom
+	preset="$(cfip_uci_get speed_url_preset '')"
+	custom="$(cfip_uci_get speed_url 'https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg')"
+	case "$preset" in
+		""|custom)
+			printf '%s' "$custom"
+			;;
+		*)
+			printf '%s' "$preset"
+			;;
+	esac
+}
+
+cfip_detect_wan_dev() {
+	local iface dev
+	iface="$(cfip_uci_get direct_iface '')"
+	if [ -n "$iface" ] && [ "$iface" != "auto" ]; then
+		printf '%s' "$iface"
+		return 0
+	fi
+	if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		dev="$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null || true)"
+		if [ -z "$dev" ]; then
+			dev="$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@.device' 2>/dev/null || true)"
+		fi
+		if [ -n "$dev" ]; then
+			printf '%s' "$dev"
+			return 0
+		fi
+	fi
+	if command -v ip >/dev/null 2>&1; then
+		dev="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev" && $(i+1) !~ /^(tun|utun|tap|mihomo|sing)/){print $(i+1); exit}}')"
+		if [ -n "$dev" ]; then
+			printf '%s' "$dev"
+			return 0
+		fi
+	fi
+	printf ''
+}
+
+cfip_cleanup_proxy_chain_hooks() {
+	command -v nft >/dev/null 2>&1 || return 0
+	cfip_init_dirs
+	local hooks_src fam tbl chn h
+	hooks_src="${CFIP_BYPASS_HOOKS_FILE}.scan.$$"
+	if [ -s "$CFIP_BYPASS_HOOKS_FILE" ]; then
+		cp "$CFIP_BYPASS_HOOKS_FILE" "$hooks_src"
+	else
+		nft list chains 2>/dev/null | awk '
+		/^table / { fam=$2; tbl=$3; next }
+		/^[[:space:]]*chain / { chn=$2; next }
+		/hook output/ {
+			if (tbl != "fw4" && tbl != "cfip_direct") {
+				print fam " " tbl " " chn
+			}
+		}' > "$hooks_src"
+	fi
+	while read -r fam tbl chn; do
+		[ -z "$fam" ] && continue
+		nft -a list chain "$fam" "$tbl" "$chn" 2>/dev/null | \
+			awk '/cfip_direct_bypass/ { for(i=1;i<=NF;i++) if($i=="handle") print $(i+1) }' | \
+			while read -r h; do
+				[ -n "$h" ] && nft delete rule "$fam" "$tbl" "$chn" handle "$h" 2>/dev/null || true
+			done
+	done < "$hooks_src"
+	rm -f "$hooks_src" "$CFIP_BYPASS_HOOKS_FILE"
+}
+
+cfip_direct_enter() {
+	local nft_bypass="$1"
+	CFIP_DIRECT_ACTIVE="env"
+	unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY ftp_proxy FTP_PROXY || true
+
+	[ "$nft_bypass" = "1" ] || return 0
+	command -v nft >/dev/null 2>&1 || return 0
+	if [ ! -w /sys/fs/cgroup/cgroup.procs ]; then
+		cfip_log WARN "/sys/fs/cgroup/cgroup.procs not writable; cgroupv2 bypass inactive"
+		return 0
+	fi
+
+	cfip_cleanup_proxy_chain_hooks
+	nft delete table inet cfip_direct 2>/dev/null || true
+	if command -v ip >/dev/null 2>&1; then
+		while ip -4 rule del fwmark 0x6366 lookup main 2>/dev/null; do :; done
+		while ip -6 rule del fwmark 0x6366 lookup main 2>/dev/null; do :; done
+	fi
+
+	local cg_dir="/sys/fs/cgroup/cfip_direct"
+	mkdir -p "$cg_dir" 2>/dev/null || return 0
+	if printf '%s\n' "$$" > "${cg_dir}/cgroup.procs" 2>/dev/null; then
+		local cg_rel cg_level
+		cg_rel="$(awk -F: '$1 == "0" {print $3; exit}' /proc/self/cgroup 2>/dev/null || true)"
+		cg_level="$(printf '%s' "$cg_rel" | awk -F'/' '{print NF - 1}')"
+		if [ -z "$cg_level" ] || [ "$cg_level" -lt 1 ]; then
+			cg_level=1
+		fi
+
+		if nft -f - <<EOF 2>/dev/null
+table inet cfip_direct {
+	chain out_route {
+		type route hook output priority mangle + 10; policy accept;
+		socket cgroupv2 level ${cg_level} "cfip_direct" meta mark set 0x6366 accept
+	}
+}
+EOF
+		then
+			nft list chains 2>/dev/null | awk '
+			/^table / { fam=$2; tbl=$3; next }
+			/^[[:space:]]*chain / { chn=$2; next }
+			/hook output/ {
+				if (tbl != "fw4" && tbl != "cfip_direct") {
+					print fam " " tbl " " chn
+				}
+			}' > "$CFIP_BYPASS_HOOKS_FILE"
+
+			local hooked=0 fam tbl chn
+			while read -r fam tbl chn; do
+				[ -z "$fam" ] && continue
+				if nft insert rule "$fam" "$tbl" "$chn" socket cgroupv2 level "${cg_level}" '"cfip_direct"' return comment '"cfip_direct_bypass"' 2>/dev/null; then
+					hooked=$((hooked + 1))
 				fi
-				;;
-			get_log)
-				content=""
-				if [ -f "$CFIP_LOG_FILE" ]; then
-					content="$(tail -n 250 "$CFIP_LOG_FILE" 2>/dev/null || true)"
-				fi
-				json_init
-				json_add_string "log" "$content"
-				json_dump
-				;;
-			run_now)
-				/usr/libexec/cfip/run.sh force </dev/null >/dev/null 2>&1 &
-				json_init
-				json_add_boolean "started" 1
-				json_add_string "message" "Optimization started in background"
-				json_dump
-				;;
-			stop_now)
-				cfip_stop_task
-				json_init
-				json_add_boolean "ok" 1
-				json_add_string "message" "Optimization task stopped"
-				json_dump
-				;;
-			sync_github)
-				/usr/libexec/cfip/run.sh sync_only </dev/null >/dev/null 2>&1 &
-				json_init
-				json_add_boolean "started" 1
-				json_add_string "message" "GitHub sync started in background"
-				json_dump
-				;;
-			download_cfst)
-				req_arch="$(printf '%s' "$input" | jsonfilter -e '@.arch' 2>/dev/null || true)"
-				[ -z "$req_arch" ] && req_arch="$(cfip_uci_get cfst_arch 'amd64')"
-				cfip_download_cfst "$req_arch"
-				;;
-			clear_log)
-				: > "$CFIP_LOG_FILE" 2>/dev/null || true
-				json_init
-				json_add_boolean "ok" 1
-				json_dump
-				;;
-			*)
-				echo '{"error":"Method not found"}'
-				;;
-		esac
-		;;
-esac
+			done < "$CFIP_BYPASS_HOOKS_FILE"
+
+			if command -v ip >/dev/null 2>&1; then
+				ip -4 rule add pref 50 fwmark 0x6366 lookup main 2>/dev/null || true
+				ip -6 rule add pref 50 fwmark 0x6366 lookup main 2>/dev/null || true
+			fi
+			CFIP_DIRECT_ACTIVE="cgroupv2_nft"
+			cfip_log INFO "Direct bypass active: cgroupv2 (level=${cg_level}), hooked ${hooked} proxy output chains + ip rule"
+		else
+			printf '%s\n' "$$" > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+			rmdir "$cg_dir" 2>/dev/null || true
+			cfip_log WARN "nftables socket cgroupv2 unsupported (install kmod-nft-socket if proxy intercepts cfst)"
+		fi
+	fi
+}
+
+cfip_direct_leave() {
+	cfip_cleanup_proxy_chain_hooks
+	if [ -w /sys/fs/cgroup/cgroup.procs ]; then
+		printf '%s\n' "$$" > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+	fi
+	rmdir /sys/fs/cgroup/cfip_direct 2>/dev/null || true
+	if command -v nft >/dev/null 2>&1; then
+		nft delete table inet cfip_direct 2>/dev/null || true
+	fi
+	if command -v ip >/dev/null 2>&1; then
+		while ip -4 rule del fwmark 0x6366 lookup main 2>/dev/null; do :; done
+		while ip -6 rule del fwmark 0x6366 lookup main 2>/dev/null; do :; done
+	fi
+	CFIP_DIRECT_ACTIVE="none"
+}
+
+cfip_base64_encode() {
+	if command -v base64 >/dev/null 2>&1; then
+		if base64 -w 0 </dev/null >/dev/null 2>&1; then
+			base64 -w 0
+		else
+			base64 | tr -d '\n'
+		fi
+	elif command -v openssl >/dev/null 2>&1; then
+		openssl base64 -A
+	else
+		awk '
+		BEGIN {
+			b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+			for (i = 0; i < 256; i++) ord[sprintf("%c", i)] = i
+		}
+		{
+			data = data $0 "\n"
+		}
+		END {
+			n = length(data)
+			out = ""
+			for (i = 1; i <= n; i += 3) {
+				c1 = ord[substr(data, i, 1)]
+				c2 = (i + 1 <= n) ? ord[substr(data, i + 1, 1)] : 0
+				c3 = (i + 2 <= n) ? ord[substr(data, i + 2, 1)] : 0
+				v = c1 * 65536 + c2 * 256 + c3
+				out = out substr(b64, int(v / 262144) + 1, 1)
+				out = out substr(b64, (int(v / 4096) % 64) + 1, 1)
+				out = out ((i + 1 <= n) ? substr(b64, (int(v / 64) % 64) + 1, 1) : "=")
+				out = out ((i + 2 <= n) ? substr(b64, (v % 64) + 1, 1) : "=")
+			}
+			printf "%s", out
+		}'
+	fi
+}
+
+cfip_write_state() {
+	local running="$1"
+	local phase="$2"
+	local last_run="$3"
+	local last_count="$4"
+	local last_sync_status="$5"
+	local last_sync_time="$6"
+	local last_error="$7"
+	local tmp_file="${CFIP_STATE_FILE}.tmp.$$"
+
+	case "$running" in
+		1|true) running=1 ;;
+		*) running=0 ;;
+	esac
+	case "$last_count" in
+		''|*[!0-9]*) last_count=0 ;;
+	esac
+
+	cfip_init_dirs
+	# shellcheck disable=SC1091
+	. /usr/share/libubox/jshn.sh
+	json_init
+	json_add_boolean "running" "$running"
+	json_add_string "phase" "$phase"
+	json_add_string "last_run" "$last_run"
+	json_add_int "last_count" "$last_count"
+	json_add_string "last_sync_status" "$last_sync_status"
+	json_add_string "last_sync_time" "$last_sync_time"
+	json_add_string "last_error" "$(cfip_redact_text "$last_error")"
+	json_dump > "$tmp_file"
+	mv "$tmp_file" "$CFIP_STATE_FILE"
+}
+
+cfip_acquire_lock() {
+	local pid_file="${CFIP_LOCK_DIR}/pid"
+	if mkdir "$CFIP_LOCK_DIR" 2>/dev/null; then
+		printf '%s\n' "$$" > "$pid_file"
+		return 0
+	fi
+	if [ ! -s "$pid_file" ]; then
+		sleep 1
+	fi
+	if [ -f "$pid_file" ]; then
+		local old_pid
+		old_pid="$(cat "$pid_file" 2>/dev/null || true)"
+		if [ -z "$old_pid" ] || ! kill -0 "$old_pid" 2>/dev/null; then
+			rm -rf "$CFIP_LOCK_DIR"
+			if mkdir "$CFIP_LOCK_DIR" 2>/dev/null; then
+				printf '%s\n' "$$" > "$pid_file"
+				return 0
+			fi
+		fi
+	elif [ -d "$CFIP_LOCK_DIR" ]; then
+		rm -rf "$CFIP_LOCK_DIR"
+		if mkdir "$CFIP_LOCK_DIR" 2>/dev/null; then
+			printf '%s\n' "$$" > "$pid_file"
+			return 0
+		fi
+	fi
+	return 1
+}
+
+cfip_release_lock() {
+	local owner_pid="${1:-}"
+	if [ -n "$owner_pid" ] && [ -f "${CFIP_LOCK_DIR}/pid" ]; then
+		local cur_pid
+		cur_pid="$(cat "${CFIP_LOCK_DIR}/pid" 2>/dev/null || true)"
+		if [ -n "$cur_pid" ] && [ "$cur_pid" != "$owner_pid" ]; then
+			return 0
+		fi
+	fi
+	rm -rf "$CFIP_LOCK_DIR"
+}
+
+cfip_collect_descendants() {
+	local root_pid="$1"
+	[ -n "$root_pid" ] || return 0
+	cat /proc/[0-9]*/status 2>/dev/null | awk -v root="$root_pid" '
+	BEGIN {
+		target[root] = 1
+	}
+	/^Pid:/ { pid = $2 }
+	/^PPid:/ {
+		ppid = $2
+		if (pid != "" && ppid != "") parent[pid] = ppid
+	}
+	END {
+		changed = 1
+		while (changed) {
+			changed = 0
+			for (p in parent) {
+				if (!(p in target) && (parent[p] in target)) {
+					target[p] = 1
+					changed = 1
+				}
+			}
+		}
+		for (p in target) {
+			if (p != root) print p
+		}
+	}'
+}
+
+cfip_reconcile_stale_state() {
+	[ -s "$CFIP_STATE_FILE" ] || return 0
+	local running pid_file run_pid=""
+	running="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.running' 2>/dev/null || echo 0)"
+	if [ "$running" != "1" ] && [ "$running" != "true" ]; then
+		return 0
+	fi
+	pid_file="${CFIP_LOCK_DIR}/pid"
+	if [ -f "$pid_file" ]; then
+		run_pid="$(cat "$pid_file" 2>/dev/null || true)"
+	fi
+	if [ -n "$run_pid" ] && kill -0 "$run_pid" 2>/dev/null; then
+		return 0
+	fi
+
+	if [ -d /sys/fs/cgroup/cfip_direct ] || [ -s "$CFIP_BYPASS_HOOKS_FILE" ]; then
+		cfip_direct_leave
+	fi
+	cfip_release_lock
+	rm -f "${CFIP_RUN_DIR}/stop_requested"
+
+	local prev_run prev_cnt prev_sync prev_sync_ts
+	prev_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
+	prev_cnt="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
+	prev_sync="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
+	prev_sync_ts="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
+	cfip_write_state 0 "idle" "${prev_run:-}" "${prev_cnt:-0}" "${prev_sync:-never}" "${prev_sync_ts:-}" "Previous task exited unexpectedly"
+	cfip_log WARN "Cleared stale running state (process ${run_pid:-unknown} no longer exists)"
+}
+
+cfip_stop_task() {
+	local pid_file="${CFIP_LOCK_DIR}/pid"
+	local run_pid="" desc_pids="" cg_pids="" p waited=0
+
+	cfip_init_dirs
+	: > "${CFIP_RUN_DIR}/stop_requested"
+
+	if [ -f "$pid_file" ]; then
+		run_pid="$(cat "$pid_file" 2>/dev/null || true)"
+	fi
+
+	if [ -n "$run_pid" ] && kill -0 "$run_pid" 2>/dev/null; then
+		desc_pids="$(cfip_collect_descendants "$run_pid")"
+		if [ -r /sys/fs/cgroup/cfip_direct/cgroup.procs ]; then
+			cg_pids="$(cat /sys/fs/cgroup/cfip_direct/cgroup.procs 2>/dev/null || true)"
+			desc_pids="${desc_pids} ${cg_pids}"
+		fi
+		for p in $desc_pids; do
+			[ -n "$p" ] && [ "$p" != "$$" ] && kill -TERM "$p" 2>/dev/null || true
+		done
+		kill -TERM "$run_pid" 2>/dev/null || true
+
+		while [ "$waited" -lt 3 ] && kill -0 "$run_pid" 2>/dev/null; do
+			sleep 1
+			waited=$((waited + 1))
+		done
+
+		if kill -0 "$run_pid" 2>/dev/null; then
+			for p in $desc_pids; do
+				[ -n "$p" ] && [ "$p" != "$$" ] && kill -KILL "$p" 2>/dev/null || true
+			done
+			kill -KILL "$run_pid" 2>/dev/null || true
+			sleep 1
+		else
+			for p in $desc_pids; do
+				[ -n "$p" ] && [ "$p" != "$$" ] && kill -0 "$p" 2>/dev/null && kill -KILL "$p" 2>/dev/null || true
+			done
+		fi
+	fi
+
+	cfip_direct_leave
+	cfip_release_lock
+	rm -f "${CFIP_RUN_DIR}/stop_requested"
+
+	local prev_run prev_cnt prev_sync prev_sync_ts
+	prev_run="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
+	prev_cnt="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
+	prev_sync="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
+	prev_sync_ts="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
+	cfip_write_state 0 "idle" "${prev_run:-}" "${prev_cnt:-0}" "${prev_sync:-never}" "${prev_sync_ts:-}" "Stopped by user"
+	cfip_log WARN "Task stopped manually by user"
+}
+
+````
+
+## File: root/usr/libexec/cfip/run.sh
+````sh
+#!/bin/sh
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "${SCRIPT_DIR}/common.sh"
+# shellcheck disable=SC1091
+. "${SCRIPT_DIR}/sources.sh"
+# shellcheck disable=SC1091
+. "${SCRIPT_DIR}/probe.sh"
+# shellcheck disable=SC1091
+. "${SCRIPT_DIR}/gh_sync.sh"
+
+MODE="${1:-full}"
+
+cfip_init_dirs
+cfip_reconcile_stale_state
+
+if ! cfip_acquire_lock; then
+	cfip_log WARN "Another cfip task is already running; skipping"
+	exit 0
+fi
+
+rm -f "${CFIP_RUN_DIR}/stop_requested"
+
+OUTPUT_FILE="$(cfip_uci_get output_file '/etc/cfip/best_ips.txt')"
+mkdir -p "$(dirname "$OUTPUT_FILE")"
+
+PREV_LAST_RUN="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_run' 2>/dev/null || echo '')"
+PREV_COUNT="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_count' 2>/dev/null || echo '0')"
+PREV_SYNC_STATUS="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_status' 2>/dev/null || echo 'never')"
+PREV_SYNC_TIME="$(jsonfilter -i "$CFIP_STATE_FILE" -e '@.last_sync_time' 2>/dev/null || echo '')"
+STATE_FINALIZED=0
+
+# shellcheck disable=SC2329
+cfip_cleanup_run() {
+	cfip_direct_leave
+	if [ "$STATE_FINALIZED" -eq 0 ]; then
+		if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+			cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" "Stopped by user"
+		else
+			cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" "Task interrupted"
+		fi
+	fi
+	rm -f "${CFIP_RUN_DIR}/stop_requested"
+	cfip_release_lock "$$"
+}
+trap cfip_cleanup_run EXIT INT TERM
+
+if [ "$MODE" = "sync_only" ]; then
+	cfip_write_state 1 "syncing" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
+	cfip_log INFO "Starting manual GitHub sync of $OUTPUT_FILE"
+	if cfip_sync_github "$OUTPUT_FILE" 1; then
+		SYNC_RC=0
+		SYNC_STATUS="success"
+		SYNC_TIME="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
+		LAST_ERR=""
+	else
+		SYNC_RC=$?
+		if [ "$SYNC_RC" -eq 2 ]; then
+			SYNC_STATUS="unchanged"
+			SYNC_TIME="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
+			LAST_ERR=""
+		else
+			SYNC_STATUS="failed"
+			SYNC_TIME="$PREV_SYNC_TIME"
+			LAST_ERR="GitHub sync failed; check log"
+		fi
+	fi
+	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$SYNC_STATUS" "$SYNC_TIME" "$LAST_ERR"
+	STATE_FINALIZED=1
+	exit 0
+fi
+
+ENABLED="$(cfip_uci_get enabled '1')"
+if [ "$ENABLED" != "1" ] && [ "$MODE" != "force" ]; then
+	cfip_log INFO "cfip is disabled in UCI; exiting"
+	STATE_FINALIZED=1
+	exit 0
+fi
+
+if [ "$MODE" = "full" ]; then
+	cfip_log INFO "Starting scheduled cfip optimization run"
+fi
+
+cfip_write_state 1 "collecting_sources" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
+
+SRC_FILE="${CFIP_RUN_DIR}/sources.$$.txt"
+TMP_OUT="${CFIP_RUN_DIR}/best_ips.$$.tmp"
+TMP_JSON="${CFIP_RUN_DIR}/results.$$.tmp.json"
+
+if ! cfip_collect_sources "$SRC_FILE"; then
+	cfip_log ERROR "No IP sources available; aborting"
+	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" "No IP sources available"
+	STATE_FINALIZED=1
+	rm -f "$SRC_FILE"
+	exit 1
+fi
+
+if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+	rm -f "$SRC_FILE"
+	exit 0
+fi
+
+cfip_write_state 1 "probing" "$PREV_LAST_RUN" "$PREV_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
+
+if ! cfip_run_probe "$SRC_FILE" "$TMP_OUT" "$TMP_JSON"; then
+	if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+		rm -f "$SRC_FILE" "$TMP_OUT" "$TMP_JSON"
+		exit 0
+	fi
+	cfip_log ERROR "Circuit breaker triggered: 0 valid IPs found. Keeping existing $OUTPUT_FILE and skipping GitHub sync"
+	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "skipped_empty" "$PREV_SYNC_TIME" "0 valid IPs found; previous list preserved"
+	STATE_FINALIZED=1
+	rm -f "$SRC_FILE" "$TMP_OUT" "$TMP_JSON"
+	exit 1
+fi
+
+rm -f "$SRC_FILE"
+
+if [ -f "${CFIP_RUN_DIR}/stop_requested" ]; then
+	rm -f "$TMP_OUT" "$TMP_JSON"
+	exit 0
+fi
+
+NEW_COUNT="$(jsonfilter -i "$TMP_JSON" -e '@.count' 2>/dev/null || echo '0')"
+case "$NEW_COUNT" in ''|*[!0-9]*) NEW_COUNT=0 ;; esac
+if [ "$NEW_COUNT" -le 0 ] || [ ! -s "$TMP_OUT" ]; then
+	cfip_log ERROR "Circuit breaker triggered: invalid output count ($NEW_COUNT)"
+	cfip_write_state 0 "idle" "$PREV_LAST_RUN" "$PREV_COUNT" "skipped_empty" "$PREV_SYNC_TIME" "Invalid output count"
+	STATE_FINALIZED=1
+	rm -f "$TMP_OUT" "$TMP_JSON"
+	exit 1
+fi
+
+mv "$TMP_OUT" "$OUTPUT_FILE"
+mv "$TMP_JSON" "$CFIP_RESULTS_FILE"
+NOW_TS="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
+cfip_log INFO "Updated $OUTPUT_FILE with $NEW_COUNT best IPs"
+
+cfip_write_state 1 "syncing" "$NOW_TS" "$NEW_COUNT" "$PREV_SYNC_STATUS" "$PREV_SYNC_TIME" ""
+
+GH_ENABLED="$(cfip_uci_get github_enabled '0')"
+SYNC_STATUS="$PREV_SYNC_STATUS"
+SYNC_TIME="$PREV_SYNC_TIME"
+LAST_ERR=""
+
+if [ "$GH_ENABLED" = "1" ]; then
+	cfip_sync_github "$OUTPUT_FILE" 0
+	SYNC_RC=$?
+	if [ "$SYNC_RC" -eq 0 ]; then
+		SYNC_STATUS="success"
+		SYNC_TIME="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
+	elif [ "$SYNC_RC" -eq 2 ]; then
+		SYNC_STATUS="unchanged"
+		SYNC_TIME="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo '')"
+	else
+		SYNC_STATUS="failed"
+		LAST_ERR="GitHub upload failed; see log"
+	fi
+else
+	SYNC_STATUS="disabled"
+fi
+
+cfip_write_state 0 "idle" "$NOW_TS" "$NEW_COUNT" "$SYNC_STATUS" "$SYNC_TIME" "$LAST_ERR"
+STATE_FINALIZED=1
+exit 0
 
 ````
 
@@ -2874,54 +4069,6 @@ esac
 		}
 	}
 }
-
-````
-
-## File: root/etc/config/cfip
-````/root/etc/config/cfip
-config cfip 'main'
-	option enabled '1'
-	option direct_connect '1'
-	option direct_nft_bypass '1'
-	option direct_iface ''
-	option probe_mode 'auto'
-	option cfst_bin '/usr/bin/cfst'
-	option cfst_arch 'amd64'
-	option httping '0'
-	option colo_mode 'blacklist'
-	option cfcolo ''
-	option verify_domain ''
-	option verify_ws '1'
-	option auto_expand_24 '1'
-	option pass2_delay '15'
-	option auto_save_24 '0'
-	option speed_url_preset 'https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg'
-	option speed_url 'https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg'
-	option auto_switch_speed_url '1'
-	option threads '200'
-	option min_latency '1'
-	option max_latency '250'
-	option min_speed '0'
-	option filter_zero_speed '1'
-	option top_n '10'
-	option output_format 'ip_only'
-	option output_file '/etc/cfip/best_ips.txt'
-	option include_cf_v4 '1'
-	option include_cf_v6 '0'
-	option custom_ips ''
-	option cron_enabled '0'
-	option cron_preset '0 */6 * * *'
-	option cron_expr '0 */6 * * *'
-	option github_proxy_preset ''
-	option github_api_proxy ''
-	option github_enabled '0'
-	option github_repo ''
-	option github_branch 'main'
-	option github_path 'best_ips.txt'
-	option github_token ''
-	option github_upload_proxy ''
-	option commit_message 'chore(cfip): update best Cloudflare IPs'
-	option skip_unchanged '1'
 
 ````
 
@@ -3016,6 +4163,54 @@ service_triggers() {
 
 ````
 
+## File: root/etc/config/cfip
+````/root/etc/config/cfip
+config cfip 'main'
+	option enabled '1'
+	option direct_connect '1'
+	option direct_nft_bypass '1'
+	option direct_iface ''
+	option probe_mode 'auto'
+	option cfst_bin '/usr/bin/cfst'
+	option cfst_arch 'amd64'
+	option httping '0'
+	option colo_mode 'blacklist'
+	option cfcolo ''
+	option verify_domain ''
+	option verify_ws '1'
+	option auto_expand_24 '1'
+	option pass2_delay '15'
+	option auto_save_24 '0'
+	option speed_url_preset 'https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg'
+	option speed_url 'https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg'
+	option auto_switch_speed_url '1'
+	option threads '200'
+	option min_latency '1'
+	option max_latency '250'
+	option min_speed '0'
+	option filter_zero_speed '1'
+	option top_n '10'
+	option output_format 'ip_only'
+	option output_file '/etc/cfip/best_ips.txt'
+	option include_cf_v4 '1'
+	option include_cf_v6 '0'
+	option custom_ips ''
+	option cron_enabled '0'
+	option cron_preset '0 */6 * * *'
+	option cron_expr '0 */6 * * *'
+	option github_proxy_preset ''
+	option github_api_proxy ''
+	option github_enabled '0'
+	option github_repo ''
+	option github_branch 'main'
+	option github_path 'best_ips.txt'
+	option github_token ''
+	option github_upload_proxy ''
+	option commit_message 'chore(cfip): update best Cloudflare IPs'
+	option skip_unchanged '1'
+
+````
+
 ## File: root/etc/uci-defaults/99_cfip
 ````/root/etc/uci-defaults/99_cfip
 #!/bin/sh
@@ -3039,778 +4234,18 @@ exit 0
 
 ````
 
-## File: Makefile
-````/Makefile
-include $(TOPDIR)/rules.mk
+## File: GLOSSARY.md
+````md
+# Domain Glossary (`luci-app-cfip`)
 
-PKG_NAME:=luci-app-cfip
-PKG_VERSION:=1.0.1
-PKG_RELEASE:=1
-PKG_LICENSE:=GPL-3.0-or-later
-PKG_MAINTAINER:=cfip
-
-LUCI_TITLE:=LuCI support for Cloudflare IP Optimizer and GitHub Sync
-LUCI_DEPENDS:=+luci-base +curl +ca-bundle +jshn
-LUCI_PKGARCH:=all
-
-include $(TOPDIR)/feeds/luci/luci.mk
-
-# call BuildPackage - OpenWrt buildroot signature
-
-````
-
-## File: install.sh
-````sh
-#!/bin/sh
-set -eu
-
-REPO="${REPO:-sammy0101/luci-app-cfip}"
-MIRROR="${MIRROR:-}"
-if [ -n "$MIRROR" ]; then
-	MIRROR="${MIRROR%/}/"
-fi
-
-TMP_JSON="/tmp/cfip_rel.$$.json"
-TMP_HTML="/tmp/cfip_rel.$$.html"
-TMP_ASSETS="/tmp/cfip_assets.$$.html"
-TMP_PEM="/tmp/cfip_pub.$$.pem"
-TMP_APK="/tmp/luci-app-cfip.$$.apk"
-
-cleanup() {
-	rm -f "$TMP_JSON" "$TMP_HTML" "$TMP_ASSETS" "$TMP_PEM" "$TMP_APK"
-}
-trap cleanup EXIT INT TERM
-
-APK_URL=""
-PEM_URL=""
-
-echo "[1/4] Fetching latest release metadata from GitHub..."
-if wget -qO "$TMP_JSON" "${MIRROR}https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null; then
-	APK_URL="$(awk -F'"' '/"browser_download_url":/ && $4 ~ /\.apk$/ {print $4; exit}' "$TMP_JSON")"
-	PEM_URL="$(awk -F'"' '/"browser_download_url":/ && $4 ~ /luci-app-cfip\.pem$/ {print $4; exit}' "$TMP_JSON")"
-fi
-
-if [ -z "$APK_URL" ]; then
-	if wget -qO "$TMP_HTML" "${MIRROR}https://github.com/${REPO}/releases/latest" 2>/dev/null; then
-		TAG="$(awk '
-		match($0, /releases\/tag\/(v?[0-9][0-9A-Za-z._-]*)/) {
-			s = substr($0, RSTART + 13, RLENGTH - 13)
-			sub(/["'\''?#].*/, "", s)
-			if (s != "") { print s; exit }
-		}' "$TMP_HTML")"
-		if [ -n "$TAG" ]; then
-			if wget -qO "$TMP_ASSETS" "${MIRROR}https://github.com/${REPO}/releases/expanded_assets/${TAG}" 2>/dev/null; then
-				APK_PATH="$(awk -v repo="$REPO" '
-				match($0, "/" repo "/releases/download/[^\"'\''<> ]+\\.apk") {
-					print substr($0, RSTART, RLENGTH); exit
-				}' "$TMP_ASSETS")"
-				PEM_PATH="$(awk -v repo="$REPO" '
-				match($0, "/" repo "/releases/download/[^\"'\''<> ]+/luci-app-cfip\\.pem") {
-					print substr($0, RSTART, RLENGTH); exit
-				}' "$TMP_ASSETS")"
-				[ -n "$APK_PATH" ] && APK_URL="https://github.com${APK_PATH}"
-				[ -n "$PEM_PATH" ] && PEM_URL="https://github.com${PEM_PATH}"
-			fi
-			if [ -z "$APK_URL" ]; then
-				VER="${TAG#v}"
-				APK_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip-${VER}-r1.apk"
-				PEM_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip.pem"
-			fi
-		fi
-	fi
-fi
-
-if [ -z "$APK_URL" ]; then
-	echo "ERROR: Could not find .apk asset in latest release."
-	exit 1
-fi
-
-if [ -n "$PEM_URL" ]; then
-	echo "[2/4] Importing APK signing public key..."
-	mkdir -p /etc/apk/keys
-	if wget -qO "$TMP_PEM" "${MIRROR}${PEM_URL}" 2>/dev/null && grep -q "BEGIN PUBLIC KEY" "$TMP_PEM"; then
-		mv "$TMP_PEM" /etc/apk/keys/luci-app-cfip.pem
-		grep -qxF '/etc/apk/keys/luci-app-cfip.pem' /etc/sysupgrade.conf 2>/dev/null || \
-			echo '/etc/apk/keys/luci-app-cfip.pem' >> /etc/sysupgrade.conf
-	else
-		echo "WARNING: Downloaded .pem file invalid or unavailable; skipping key import."
-	fi
-fi
-
-echo "[3/4] Downloading package: ${APK_URL}"
-wget -O "$TMP_APK" "${MIRROR}${APK_URL}"
-
-echo "[4/4] Installing package via apk..."
-apk update
-if [ -f /etc/apk/keys/luci-app-cfip.pem ] && [ -n "$PEM_URL" ]; then
-	apk add "$TMP_APK"
-else
-	apk add --allow-untrusted "$TMP_APK"
-fi
-
-/etc/init.d/rpcd reload >/dev/null 2>&1 || true
-/etc/init.d/cfip enable >/dev/null 2>&1 || true
-/etc/init.d/cfip reload >/dev/null 2>&1 || /etc/init.d/cfip start >/dev/null 2>&1 || true
-echo "Done! Refresh LuCI and open: Services -> CF IP 優選"
-
-````
-
-## File: tests/test_cfip.sh
-````sh
-#!/bin/sh
-set -eu
-
-REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TMP_TEST_DIR="/tmp/cfip_test.$$"
-mkdir -p "$TMP_TEST_DIR/bin" "$TMP_TEST_DIR/run" "$TMP_TEST_DIR/etc"
-
-cleanup() {
-	rm -rf "$TMP_TEST_DIR"
-}
-trap cleanup EXIT INT TERM
-
-cat > "$TMP_TEST_DIR/bin/uci" <<'EOF'
-#!/bin/sh
-[ "${1:-}" = "-q" ] && shift
-cmd="${1:-}"; shift || true
-arg="${1:-}"; shift || true
-if [ "$cmd" = "get" ] && [ -f "${MOCK_UCI_FILE:-}" ]; then
-	key="${arg#cfip.main.}"
-	awk -F'=' -v k="$key" '$1 == k {
-		v = substr($0, length(k) + 2)
-		gsub(/\\n/, "\n", v)
-		print v
-	}' "$MOCK_UCI_FILE"
-elif [ "$cmd" = "set" ] && [ -n "${MOCK_UCI_FILE:-}" ]; then
-	key="${arg%%=*}"
-	val="${arg#*=}"
-	key="${key#cfip.main.}"
-	esc="$(printf '%s' "$val" | awk '{ gsub(/\r/,""); printf "%s%s", (NR>1?"\\n":""), $0 }')"
-	tmp="${MOCK_UCI_FILE}.tmp.$$"
-	touch "$MOCK_UCI_FILE"
-	awk -F'=' -v k="$key" '$1 != k' "$MOCK_UCI_FILE" > "$tmp"
-	printf '%s=%s\n' "$key" "$esc" >> "$tmp"
-	mv "$tmp" "$MOCK_UCI_FILE"
-elif [ "$cmd" = "commit" ]; then
-	exit 0
-fi
-EOF
-chmod +x "$TMP_TEST_DIR/bin/uci"
-
-cat > "$TMP_TEST_DIR/bin/jsonfilter" <<'EOF'
-#!/bin/sh
-file=""
-expr=""
-while [ $# -gt 0 ]; do
-	case "$1" in
-		-i) file="$2"; shift 2 ;;
-		-e) expr="$2"; shift 2 ;;
-		*) shift ;;
-	esac
-done
-node -e '
-const fs = require("fs");
-const raw = process.argv[1] ? fs.readFileSync(process.argv[1], "utf8") : fs.readFileSync(0, "utf8");
-const obj = JSON.parse(raw);
-const path = process.argv[2].replace(/^@\./, "").split(".");
-let cur = obj;
-for (const p of path) { if (cur && p in cur) cur = cur[p]; else process.exit(1); }
-if (typeof cur === "object") console.log(JSON.stringify(cur));
-else console.log(String(cur));
-' "$file" "$expr"
-EOF
-chmod +x "$TMP_TEST_DIR/bin/jsonfilter"
-
-mkdir -p "$TMP_TEST_DIR/libubox"
-cat > "$TMP_TEST_DIR/libubox/jshn.sh" <<'EOF'
-_JSHN_FILE=""
-json_init() {
-	_JSHN_FILE="/tmp/jshn_mock.$$.js"
-	echo "const root = {}; const stack = [root];" > "$_JSHN_FILE"
-}
-json_add_string() {
-	node -e 'console.log("stack[stack.length-1]["+JSON.stringify(process.argv[1])+"]="+JSON.stringify(process.argv[2])+";")' "$1" "$2" >> "$_JSHN_FILE"
-}
-json_add_int() {
-	node -e 'console.log("stack[stack.length-1]["+JSON.stringify(process.argv[1])+"]="+Number(process.argv[2])+";")' "$1" "$2" >> "$_JSHN_FILE"
-}
-json_add_boolean() {
-	node -e 'console.log("stack[stack.length-1]["+JSON.stringify(process.argv[1])+"]="+(process.argv[2]==="1"?"true":"false")+";")' "$1" "$2" >> "$_JSHN_FILE"
-}
-json_add_array() {
-	node -e 'console.log("{ const a=[]; stack[stack.length-1]["+JSON.stringify(process.argv[1])+"]=a; stack.push(a); }")' "$1" >> "$_JSHN_FILE"
-}
-json_close_array() {
-	echo "stack.pop();" >> "$_JSHN_FILE"
-}
-json_add_object() {
-	node -e 'console.log("{ const o={}; if(Array.isArray(stack[stack.length-1])) stack[stack.length-1].push(o); else stack[stack.length-1]["+JSON.stringify(process.argv[1])+"]=o; stack.push(o); }")' "$1" >> "$_JSHN_FILE"
-}
-json_close_object() {
-	echo "stack.pop();" >> "$_JSHN_FILE"
-}
-json_dump() {
-	echo "console.log(JSON.stringify(root));" >> "$_JSHN_FILE"
-	node "$_JSHN_FILE"
-	rm -f "$_JSHN_FILE"
-}
-EOF
-
-export PATH="$TMP_TEST_DIR/bin:$PATH"
-export CFIP_RUN_DIR="$TMP_TEST_DIR/run"
-export CFIP_LOG_FILE="$TMP_TEST_DIR/cfip.log"
-export CFIP_LOCK_DIR="$TMP_TEST_DIR/cfip.lock"
-export MOCK_UCI_FILE="$TMP_TEST_DIR/uci.kv"
-
-sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/common.sh" > "$TMP_TEST_DIR/common.sh"
-sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/probe.sh" > "$TMP_TEST_DIR/probe.sh"
-sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/gh_sync.sh" > "$TMP_TEST_DIR/gh_sync.sh"
-cp "$REPO_ROOT/root/usr/libexec/cfip/sources.sh" "$TMP_TEST_DIR/sources.sh"
-
-# shellcheck disable=SC1091
-. "$TMP_TEST_DIR/common.sh"
-# shellcheck disable=SC1091
-. "$TMP_TEST_DIR/sources.sh"
-# shellcheck disable=SC1091
-. "$TMP_TEST_DIR/probe.sh"
-# shellcheck disable=SC1091
-. "$TMP_TEST_DIR/gh_sync.sh"
-
-# Test 1: Mixed source auto-detection & deduplication
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-out=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in -o) out="$arg" ;; esac
-	prev="$arg"
-done
-printf '1.0.0.1:443#SG\n104.16.0.0/13\n[2606:4700::1]:443#US\n' > "$out"
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-
-printf 'include_cf_v4=0\ninclude_cf_v6=0\ncustom_ips=# comment\\n1.1.1.1:443#HK\\n1.1.1.1\\n104.16.0.0/13 # cf\\nhttps://example.com/list.txt # sub\\nbad_entry\n' > "$MOCK_UCI_FILE"
-SRC_OUT="$TMP_TEST_DIR/src.txt"
-if ! cfip_collect_sources "$SRC_OUT"; then
-	echo "FAIL Test 1: cfip_collect_sources returned non-zero"
-	exit 1
-fi
-LINE_COUNT="$(wc -l < "$SRC_OUT" | tr -d ' ')"
-if [ "$LINE_COUNT" != "4" ]; then
-	echo "FAIL Test 1: expected 4 unique sources, got $LINE_COUNT"
-	exit 1
-fi
-echo "PASS Test 1: mixed source auto-detection (IP:PORT, IPv6, CIDR, URL) & deduplication"
-
-# Test 2: Token redaction in logs
-export CFIP_SECRET_TOKEN="super_secret_token_999"
-cfip_log INFO "Uploading with token super_secret_token_999 and github_pat_ABC123XYZ"
-if grep -q "super_secret_token_999" "$CFIP_LOG_FILE" || grep -q "github_pat_ABC123XYZ" "$CFIP_LOG_FILE"; then
-	echo "FAIL Test 2: secret leaked in log!"
-	exit 1
-fi
-echo "PASS Test 2: token redaction"
-
-# Test 3: Circuit breaker
-EXISTING_OUT="$TMP_TEST_DIR/best_ips.txt"
-echo "1.1.1.1" > "$EXISTING_OUT"
-EMPTY_CSV="$TMP_TEST_DIR/empty.csv"
-echo "IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區" > "$EMPTY_CSV"
-if cfip_format_results "$EMPTY_CSV" 10 "ip_only" "$TMP_TEST_DIR/new.txt" "$TMP_TEST_DIR/new.json"; then
-	echo "FAIL Test 3: empty CSV should trigger circuit breaker failure"
-	exit 1
-fi
-echo "PASS Test 3: circuit breaker protects existing output"
-
-# Test 4: Pure AWK Shell Sort (descending speed, ascending latency tie-break)
-VALID_CSV="$TMP_TEST_DIR/valid.csv"
-cat > "$VALID_CSV" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.107,4,4,0.00%,217.12,9.34,DUB
-172.64.78.141,4,4,0.00%,231.46,25.93,DUB
-172.64.78.30,4,4,0.00%,263.97,40.61,SIN
-172.64.78.208,4,4,0.00%,173.46,22.59,LAX
-172.64.78.31,4,4,0.00%,190.00,40.61,SIN
-EOF
-if ! cfip_format_results "$VALID_CSV" 5 "ip_comment" "$TMP_TEST_DIR/fmt.txt" "$TMP_TEST_DIR/fmt.json" 1; then
-	echo "FAIL Test 4: cfip_format_results failed on valid CSV"
-	exit 1
-fi
-FIRST_LINE="$(head -n 1 "$TMP_TEST_DIR/fmt.txt")"
-if [ "$FIRST_LINE" != "172.64.78.31#SIN(新加坡):190ms | 40.61 MB/s" ]; then
-	echo "FAIL Test 4: expected 172.64.78.31 ranked 1st, got: $FIRST_LINE"
-	exit 1
-fi
-echo "PASS Test 4: pure AWK Shell Sort strict speed descending sort & tie-breaking"
-
-# Test 5: /24 subnet expansion & deduplicated CSV merge
-EXP_IN="$TMP_TEST_DIR/exp_in.csv"
-cat > "$EXP_IN" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-103.31.4.213,4,4,0.00%,217.17,12.51,ORD
-103.31.4.99,4,4,0.00%,220.00,10.00,ORD
-172.65.90.30,4,4,0.00%,263.97,40.61,SIN
-EOF
-EXP_OUT="$TMP_TEST_DIR/exp_ips.txt"
-cfip_expand_subnets_24 "$EXP_IN" "$EXP_OUT" 0
-if [ "$(wc -l < "$EXP_OUT" | tr -d ' ')" != "508" ]; then
-	echo "FAIL Test 5: expected 508 expanded IPs for two /24 subnets"
-	exit 1
-fi
-echo "PASS Test 5: /24 subnet expansion & deduplication"
-
-# Test 6: Pass 2 and Pass 3 merge (replaces TCP ping latency/colo with Pass 2 true HTTP latency/colo)
-PASS2_RAW="$TMP_TEST_DIR/p2_raw.csv"
-cat > "$PASS2_RAW" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.10,4,4,0.00%,148.50,0.00,NRT
-172.64.78.20,4,4,0.00%,152.00,0.00,KIX
-EOF
-PASS3_RAW="$TMP_TEST_DIR/p3_raw.csv"
-cat > "$PASS3_RAW" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.10,4,4,0.00%,88.00,42.50,N/A
-172.64.78.20,4,4,0.00%,92.00,31.20,N/A
-EOF
-MERGED_OUT="$TMP_TEST_DIR/p2_p3_merged.csv"
-cfip_merge_pass2_pass3 "$PASS2_RAW" "$PASS3_RAW" "$MERGED_OUT"
-LINE1="$(sed -n '2p' "$MERGED_OUT")"
-if [ "$LINE1" != "172.64.78.10,4,4,0.00%,148.50,42.50,NRT" ]; then
-	echo "FAIL Test 6: expected merged row to have Pass 2 HTTP latency (148.50) + Pass 3 download speed (42.50) + colo (NRT), got: $LINE1"
-	cat "$MERGED_OUT"
-	exit 1
-fi
-echo "PASS Test 6: Pass 2 HTTP latency/colo + Pass 3 download speed seamless merge"
-
-# Test 7: Full 3-Pass Pipeline Execution & Cooldown checks before Pass 2 and Pass 3
-THREE_PASS_LOG="$TMP_TEST_DIR/3pass_calls.log"
-: > "$THREE_PASS_LOG"
-export THREE_PASS_LOG
-
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-printf '101'
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-
-MOCK_3PASS_CFST="$TMP_TEST_DIR/bin/mock_3pass_cfst"
-cat > "$MOCK_3PASS_CFST" <<'EOF'
-#!/bin/sh
-out=""
-url=""
-dd="0"
-httping="0"
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-		-url) url="$arg" ;;
-	esac
-	[ "$arg" = "-dd" ] && dd="1"
-	[ "$arg" = "-httping" ] && httping="1"
-	prev="$arg"
-done
-printf '%s|%s|%s\n' "$dd" "$httping" "$url" >> "$THREE_PASS_LOG"
-if [ "$url" = "https://speed.cloudflare.com/__down?bytes=0" ]; then
-	cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.10,4,4,0.00%,150.00,0.00,NRT
-172.64.78.20,4,4,0.00%,160.00,0.00,KIX
-CSV
-else
-	cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.10,4,4,0.00%,90.00,38.50,N/A
-172.64.78.20,4,4,0.00%,95.00,29.80,N/A
-CSV
-fi
-EOF
-chmod +x "$MOCK_3PASS_CFST"
-
-WORKER_URL="https://speed.myworker.com/cfip-secret/200mb.bin"
-cat > "$MOCK_UCI_FILE" <<EOF
-probe_mode=cfst
-cfst_bin=${MOCK_3PASS_CFST}
-direct_connect=0
-auto_expand_24=1
-pass2_delay=1
-httping=1
-colo_mode=blacklist
-cfcolo=HKG,MFM
-auto_switch_speed_url=0
-speed_url_preset=${WORKER_URL}
-verify_domain=https://ws.example.com/ws
-verify_ws=1
-filter_zero_speed=1
-top_n=10
-output_format=ip_comment
-EOF
-
-SRC_T7="$TMP_TEST_DIR/src_t7.txt"
-printf '172.64.78.0/24\n' > "$SRC_T7"
-if ! cfip_run_probe "$SRC_T7" "$TMP_TEST_DIR/t7_out.txt" "$TMP_TEST_DIR/t7_out.json"; then
-	echo "FAIL Test 7: cfip_run_probe 3-pass execution failed"
-	cat "$CFIP_LOG_FILE"
-	exit 1
-fi
-
-if ! grep -q "before Pass 2 depth scan" "$CFIP_LOG_FILE" || ! grep -q "before Pass 3 download test" "$CFIP_LOG_FILE"; then
-	echo "FAIL Test 7: expected cooldown logs both before Pass 2 and before Pass 3"
-	cat "$CFIP_LOG_FILE"
-	exit 1
-fi
-
-FINAL_TXT="$(head -n 1 "$TMP_TEST_DIR/t7_out.txt")"
-if [ "$FINAL_TXT" != "172.64.78.10#NRT(東京):150ms | 38.50 MB/s" ]; then
-	echo "FAIL Test 7: expected final output to have Pass 2 HTTP latency (150ms) + Pass 3 speed (38.50 MB/s) + NRT(東京), got: $FINAL_TXT"
-	cat "$TMP_TEST_DIR/t7_out.txt"
-	exit 1
-fi
-echo "PASS Test 7: full 3-Pass pipeline verified with dual cooldowns (before Pass 2 & Pass 3)"
-
-# Test 8: Manual GitHub sync force flag & insecure proxy rejection
-T8_FILE="$TMP_TEST_DIR/t8_best.txt"
-printf '1.1.1.1\n' > "$T8_FILE"
-cat > "$MOCK_UCI_FILE" <<'EOF'
-github_enabled=0
-github_repo=owner/repo
-github_branch=main
-github_path=best_ips.txt
-github_token=ghp_testtoken123456
-github_upload_proxy=http://insecure.example.com
-EOF
-if cfip_sync_github "$T8_FILE" 1; then
-	echo "FAIL Test 8: insecure http:// github_upload_proxy should be rejected"
-	exit 1
-fi
-
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-out=""
-method="GET"
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-		-X) method="$arg" ;;
-	esac
-	prev="$arg"
-done
-if [ "$method" = "PUT" ]; then
-	printf '{"commit":{"sha":"abcdef1234567"}}' > "$out"
-	printf '200'
-else
-	printf '{"sha":"oldsha","content":""}' > "$out"
-	printf '200'
-fi
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-cat > "$MOCK_UCI_FILE" <<'EOF'
-github_enabled=0
-github_repo=owner/repo
-github_branch=main
-github_path=best_ips.txt
-github_token=ghp_testtoken123456
-github_upload_proxy=https://secure-proxy.example.com
-skip_unchanged=0
-EOF
-if ! cfip_sync_github "$T8_FILE" 1; then
-	echo "FAIL Test 8: forced manual sync with https:// proxy should succeed even when github_enabled=0"
-	exit 1
-fi
-echo "PASS Test 8: manual GitHub sync force=1 and HTTPS proxy validation"
-
-# Test 9: Pass 2 failure does not trigger fallback; no TCPing downgrade; Pass 3 fallback preserves Pass 2 colo/latency
-T9_CALLS="$TMP_TEST_DIR/t9_calls.log"
-: > "$T9_CALLS"
-export T9_CALLS
-MOCK_T9_CFST="$TMP_TEST_DIR/bin/mock_t9_cfst"
-cat > "$MOCK_T9_CFST" <<'EOF'
-#!/bin/sh
-out=""
-url=""
-src=""
-httping="0"
-colo=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-f) src="$arg" ;;
-		-o) out="$arg" ;;
-		-url) url="$arg" ;;
-		-cfcolo) colo="$arg" ;;
-	esac
-	[ "$arg" = "-httping" ] && httping="1"
-	prev="$arg"
-done
-printf '%s|%s|%s\n' "$httping" "$colo" "$url" >> "$T9_CALLS"
-case "$src" in
-	*expand24*)
-		printf 'IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區\n' > "$out"
-		exit 1
-		;;
-	*pass1_src*)
-		cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.10,4,4,0.00%,142.00,0.00,NRT
-CSV
-		;;
-	*)
-		cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.10,4,4,0.00%,85.00,33.00,N/A
-CSV
-		;;
-esac
-EOF
-chmod +x "$MOCK_T9_CFST"
-
-cat > "$MOCK_UCI_FILE" <<EOF
-probe_mode=cfst
-cfst_bin=${MOCK_T9_CFST}
-direct_connect=0
-auto_expand_24=1
-pass2_delay=0
-httping=1
-colo_mode=whitelist
-cfcolo=NRT
-auto_switch_speed_url=1
-speed_url_preset=https://fail.example.com/200mb.bin
-verify_domain=
-filter_zero_speed=1
-top_n=5
-output_format=ip_comment
-EOF
-SRC_T9="$TMP_TEST_DIR/src_t9.txt"
-printf '172.64.78.0/24\n' > "$SRC_T9"
-if cfip_run_probe "$SRC_T9" "$TMP_TEST_DIR/t9_out.txt" "$TMP_TEST_DIR/t9_out.json"; then
-	echo "FAIL Test 9: Pass 2 failure should trigger circuit breaker without TCPing downgrade or full-CIDR fallback"
-	exit 1
-fi
-T9_COUNT="$(wc -l < "$T9_CALLS" | tr -d ' ')"
-if [ "$T9_COUNT" != "2" ]; then
-	echo "FAIL Test 9: expected exactly 2 cfst invocations (Pass 1 + Pass 2, no TCPing fallback, no smart retry), got $T9_COUNT"
-	cat "$T9_CALLS"
-	exit 1
-fi
-
-cat > "$MOCK_T9_CFST" <<'EOF'
-#!/bin/sh
-out=""
-url=""
-dd="0"
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-		-url) url="$arg" ;;
-	esac
-	[ "$arg" = "-dd" ] && dd="1"
-	prev="$arg"
-done
-if [ "$url" = "https://speed.cloudflare.com/__down?bytes=0" ]; then
-	cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.10,4,4,0.00%,142.00,0.00,NRT
-CSV
-elif [ "$dd" = "1" ]; then
-	cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.10,4,4,0.00%,142.00,0.00,NRT
-CSV
-elif [ "$url" = "https://fail.example.com/200mb.bin" ]; then
-	printf 'IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區\n' > "$out"
-	exit 1
-else
-	cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.10,4,4,0.00%,75.00,45.20,N/A
-CSV
-fi
-EOF
-chmod +x "$MOCK_T9_CFST"
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-printf '200'
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-if ! cfip_run_probe "$SRC_T9" "$TMP_TEST_DIR/t9_ok.txt" "$TMP_TEST_DIR/t9_ok.json"; then
-	echo "FAIL Test 9b: Pass 3 fallback retry should succeed"
-	exit 1
-fi
-T9_LINE="$(head -n 1 "$TMP_TEST_DIR/t9_ok.txt")"
-if [ "$T9_LINE" != "172.64.78.10#NRT(東京):142ms | 45.20 MB/s" ]; then
-	echo "FAIL Test 9b: expected Pass 2 latency (142ms) & colo (NRT(東京)) preserved after fallback retry, got: $T9_LINE"
-	exit 1
-fi
-echo "PASS Test 9: no TCPing downgrade, Pass 2 failure isolation, and Pass 3 fallback merge"
-
-# Test 10: IPv6 CIDR sampling, wss:// verify_domain, and curl probe port/status handling
-SRC_T10="$TMP_TEST_DIR/src_t10.txt"
-printf '2400:cb00::/32\n104.16.0.0/13\n' > "$SRC_T10"
-SAMP_T10="$TMP_TEST_DIR/samp_t10.txt"
-cfip_sample_candidates_from_sources "$SRC_T10" "$SAMP_T10" 8
-if ! grep -q ':' "$SAMP_T10" || ! grep -q '\.' "$SAMP_T10"; then
-	echo "FAIL Test 10: expected both IPv6 and IPv4 candidates sampled from mixed CIDRs"
-	cat "$SAMP_T10"
-	exit 1
-fi
-
-RESOLVE_LOG="$TMP_TEST_DIR/curl_resolve.log"
-: > "$RESOLVE_LOG"
-export RESOLVE_LOG
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-prev=""
-res=""
-for arg in "$@"; do
-	case "$prev" in --resolve) res="$arg" ;; esac
-	prev="$arg"
-done
-printf '%s\n' "$res" >> "$RESOLVE_LOG"
-case "$res" in
-	*:104.16.0.1) printf '403 0.050 5000000' ;;
-	*) printf '200 0.120 10485760' ;;
-esac
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-CURL_SRC="$TMP_TEST_DIR/curl_src.txt"
-printf '104.16.0.1\n104.16.0.2\n' > "$CURL_SRC"
-CURL_CSV="$TMP_TEST_DIR/curl_raw.csv"
-cfip_probe_curl "$CURL_SRC" "$CURL_CSV" 1 500 0 "https://custom.example.com:8443/test.bin" 5 0 "" "" "blacklist"
-if ! grep -q 'custom.example.com:8443:' "$RESOLVE_LOG"; then
-	echo "FAIL Test 10: cfip_probe_curl should use custom port 8443 in --resolve"
-	exit 1
-fi
-if grep -q '104.16.0.1' "$CURL_CSV" || ! grep -q '104.16.0.2' "$CURL_CSV"; then
-	echo "FAIL Test 10: cfip_probe_curl should reject HTTP 403 (104.16.0.1) and keep HTTP 200 (104.16.0.2)"
-	cat "$CURL_CSV"
-	exit 1
-fi
-
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-for arg in "$@"; do last="$arg"; done
-case "$last" in
-	https://ws.example.com/chat) printf '101' ;;
-	*) printf '000' ;;
-esac
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-VFY_CSV="$TMP_TEST_DIR/vfy.csv"
-cat > "$VFY_CSV" <<'EOF'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-104.16.0.2,4,4,0.00%,120.00,10.00,SJC
-EOF
-if ! cfip_verify_domain_csv "$VFY_CSV" "wss://ws.example.com/chat" 1 5 0 "" 1 0 0; then
-	echo "FAIL Test 10: wss:// verify_domain should map to https:// and pass HTTP 101"
-	exit 1
-fi
-echo "PASS Test 10: IPv6 CIDR sampling, curl port/status validation, and wss:// verification"
-
-# Test 11: auto_expand_24=0 STILL separates probe (CF trace + WS) from download (Worker URL only gets lowest-latency candidates)
-: > "$THREE_PASS_LOG"
-: > "$CFIP_LOG_FILE"
-CURL_T11_LOG="$TMP_TEST_DIR/curl_t11.log"
-: > "$CURL_T11_LOG"
-export CURL_T11_LOG
-
-cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
-#!/bin/sh
-res=""
-prev=""
-for arg in "$@"; do
-	case "$prev" in --resolve) res="$arg" ;; esac
-	prev="$arg"
-done
-printf '%s\n' "$res" >> "$CURL_T11_LOG"
-case "$res" in
-	*:172.64.78.10) printf '403' ;;
-	*) printf '101' ;;
-esac
-EOF
-chmod +x "$TMP_TEST_DIR/bin/curl"
-
-cat > "$MOCK_3PASS_CFST" <<'EOF'
-#!/bin/sh
-out=""
-url=""
-dd="0"
-httping="0"
-dn="0"
-prev=""
-for arg in "$@"; do
-	case "$prev" in
-		-o) out="$arg" ;;
-		-url) url="$arg" ;;
-		-dn) dn="$arg" ;;
-	esac
-	[ "$arg" = "-dd" ] && dd="1"
-	[ "$arg" = "-httping" ] && httping="1"
-	prev="$arg"
-done
-printf '%s|%s|%s|%s\n' "$dd" "$httping" "$dn" "$url" >> "$THREE_PASS_LOG"
-if [ "$dd" = "1" ]; then
-	cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.10,4,4,0.00%,140.00,0.00,NRT
-172.64.78.20,4,4,0.00%,155.00,0.00,KIX
-CSV
-else
-	cat > "$out" <<'CSV'
-IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地區
-172.64.78.20,4,4,0.00%,92.00,44.80,N/A
-CSV
-fi
-EOF
-chmod +x "$MOCK_3PASS_CFST"
-
-cat > "$MOCK_UCI_FILE" <<EOF
-probe_mode=cfst
-cfst_bin=${MOCK_3PASS_CFST}
-direct_connect=0
-auto_expand_24=0
-pass2_delay=1
-httping=1
-colo_mode=blacklist
-cfcolo=HKG,MFM
-auto_switch_speed_url=0
-speed_url_preset=${WORKER_URL}
-verify_domain=https://ws.example.com/ws
-verify_ws=1
-filter_zero_speed=1
-top_n=2
-output_format=ip_comment
-EOF
-
-SRC_T11="$TMP_TEST_DIR/src_t11.txt"
-printf '172.64.78.10\n172.64.78.20\n' > "$SRC_T11"
-if ! cfip_run_probe "$SRC_T11" "$TMP_TEST_DIR/t11_out.txt" "$TMP_TEST_DIR/t11_out.json"; then
-	echo "FAIL Test 11: cfip_run_probe (auto_expand_24=0 separated mode) failed"
-	cat "$CFIP_LOG_FILE"
-	exit 1
-fi
-
-T11_C1="$(sed -n '1p' "$THREE_PASS_LOG")"
-T11_C2="$(sed -n '2p' "$THREE_PASS_LOG")"
-T11_CNT="$(wc -l < "$THREE_PASS_LOG" | tr -d ' ')"
-if [ "$T11_CNT" != "2" ] || [ "$T11_C1" != "1|1|0|https://speed.cloudflare.com/__down?bytes=0" ] || [ "$T11_C2" != "0|0|1|${WORKER_URL}" ]; then
-	echo "FAIL Test 11: expected Pass 1 (-dd -httping on CF 0-byte) then Pass 2 (download-only -dn 1 on Worker); got count=$T11_CNT, c1=$T11_C1, c2=$T11_C2"
-	cat "$THREE_PASS_LOG"
-	exit 1
-fi
-if ! grep -q "before Pass 2 download test" "$CFIP_LOG_FILE" || ! grep -q "Skipping redundant post-download domain check" "$CFIP_LOG_FILE"; then
-	echo "FAIL Test 11: expected cooldown before Pass 2 download test and skip of redundant post-download domain check"
-	cat "$CFIP_LOG_FILE"
-	exit 1
-fi
-T11_LINE="$(head -n 1 "$TMP_TEST_DIR/t11_out.txt")"
-if [ "$T11_LINE" != "172.64.78.20#KIX(大阪):155ms | 44.80 MB/s" ]; then
-	echo "FAIL Test 11: expected 172.64.78.20 (403-rejected 172.64.78.10 excluded) with Pass 1 HTTP latency 155ms, got: $T11_LINE"
-	cat "$TMP_TEST_DIR/t11_out.txt"
-	exit 1
-fi
-echo "PASS Test 11: auto_expand_24=0 separated 2-Pass pipeline protects Worker quota and preserves HTTPing/WS verification"
+| 術語 (Term) | 定義 (Definition) | 對應檔案 / UCI 鍵名 |
+| :--- | :--- | :--- |
+| **IP Source (IP 源)** | 提供候選 Cloudflare IP / CIDR 的來源（內建官方 IPv4/IPv6 段、本地自訂文字清單、遠端 HTTP/HTTPS 訂閱 URL）。 | `/usr/libexec/cfip/sources.sh`, `cfip.main.custom_ips`, `cfip.main.source_urls` |
+| **Probe Engine (測速引擎)** | 執行延遲測試與下載頻寬篩選的核心模組，支援 `CloudflareST (cfst)` 與內建 `curl` 降級模式。 | `/usr/libexec/cfip/probe.sh`, `cfip.main.probe_mode` |
+| **Best IP List (優選清單)** | 依延遲與速度排序並截取前 `top_n` 筆有效 IP 後生成的最終產物。 | `/etc/cfip/best_ips.txt`, `/var/run/cfip/results.json` |
+| **Circuit Breaker (熔斷保護)** | 當優選結果為 0 筆有效 IP 時，保留舊有清單並中止 GitHub 遠端覆蓋的安全機制。 | `/usr/libexec/cfip/run.sh` |
+| **GitHub Sync (遠端同步)** | 透過 GitHub REST Contents API（含遠端 `sha` 查詢與差異略過）將優選清單推送至指定倉庫分支。 | `/usr/libexec/cfip/gh_sync.sh` |
+| **APK Package (25.12 套件)** | 符合 OpenWrt 25.12+ `apk-tools v3` 規範的可安裝套件檔。 | `luci-app-cfip-*.apk` |
 
 ````
 
@@ -3834,7 +4269,7 @@ echo "PASS Test 11: auto_expand_24=0 separated 2-Pass pipeline protects Worker q
 - **探測與下載完全分離（保護測速源與 Worker 額度）**：
   - **CloudflareST (`cfst`)**：介面一鍵下載/更新（支援全架構），內建 6 組 GitHub 下載加速鏡像與自定義地址。
   - **分離測速管線**：無論是否開啟「自動展開 `/24`」，前段延遲（Ping / HTTPing）、機房篩選（`-cfcolo`）與自訂網域 WS 驗證**一律先走 Cloudflare 官方 0 流量端點 / 驗證網域**；通過後才抽取延遲最低的少量 Top 候選 IP，使用你指定的測速 URL（如自建 Worker）實測下載頻寬。
-  - **自建 Cloudflare Workers 助手**：測速 URL 欄位旁附設 **`?`** 按鈕，提供免改代碼版 `worker.js`（環境變數設定 `SECRET_PATH`）、隨機路徑產生器與一鍵複製教學。
+  - **自建 Cloudflare Workers 助手**：測速 URL 欄位旁附設 **`?`** 按鈕，提供免改代碼版 `worker.js`（環境變數設定 `SECRET_PATH`）、隨機路徑產生器與一鍵複製教學（註：大流量非 HTML 傳輸存在遭 Cloudflare 封鎖網域之風險，請勿綁定主力網域，相關風險須自行承擔）。
   - **智慧跨源換源重測**：出現下載失敗或配額/限流時，自動依 `-dn` 實際測速缺口計算失敗數量（不誤判未測速的 `0.00` 候選列），跳過同主機來源並先以輕量預檢排除 `403`/`404`/`429`/`5xx` 失效源。
   - **內建 `curl` 備援模式**：無需外部二進制檔即可透過 `curl --resolve --interface` 測試 TLS TTFB、下載速度並解析 `CF-RAY` 機房。
   - **HTTPing 與機房對照表**：支援 `-httping` 與 `-cfcolo` 黑/白名單篩選，輸入框旁附設 **`?`** 互動視窗（含 300+ 個全球機房中英文代碼，支援搜尋、點擊勾選與一鍵排除不支援 AI 地區）。
@@ -3954,300 +4389,6 @@ apk del luci-app-cfip
 ```sh
 dash tests/test_cfip.sh
 ```
-
-````
-
-## File: .github/workflows/combine-code.yml
-````yml
-name: Generate All Codebase to MD
-
-on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - 'combined_project_code.md' # 避免此檔案自身更新引發無限循環
-  workflow_dispatch: # 支援在 GitHub 網頁上手動觸發執行
-
-permissions:
-  contents: write
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Combine All Files into MD
-        run: |
-          OUT_FILE="combined_project_code.md"
-          echo "# Complete Project Codebase" > "$OUT_FILE"
-          echo "Generated on: $(date)" >> "$OUT_FILE"
-          echo "" >> "$OUT_FILE"
-
-          # 遍歷專案內的所有檔案，排除依賴、Git 歷史、打包產物及二進位檔案
-          find . -type f \
-            -not -path "*/node_modules/*" \
-            -not -path "*/.git/*" \
-            -not -path "*/dist/*" \
-            -not -name "package-lock.json" \
-            -not -name "yarn.lock" \
-            -not -name "pnpm-lock.yaml" \
-            -not -name "$OUT_FILE" \
-            -not -name "*.png" \
-            -not -name "*.jpg" \
-            -not -name "*.jpeg" \
-            -not -name "*.gif" \
-            -not -name "*.ico" \
-            -not -name "*.woff*" \
-            -not -name "*.ttf" | while read -r file; do
-              
-              # 取得相對路徑與副檔名
-              rel_path="${file#./}"
-              ext="${file##*.}"
-              
-              # 如果無副檔名，清除變數避免格式混亂
-              if [ "$ext" = "$rel_path" ]; then
-                ext=""
-              fi
-              
-              # 寫入檔案標題
-              echo "## File: $rel_path" >> "$OUT_FILE"
-              # 使用四個反單引號（````）包裹，防止內部程式碼的三個反單引號造成排版衝突
-              echo "\`\`\`\`$ext" >> "$OUT_FILE"
-              cat "$file" >> "$OUT_FILE"
-              echo "" >> "$OUT_FILE"
-              echo "\`\`\`\`" >> "$OUT_FILE"
-              echo "" >> "$OUT_FILE"
-          done
-
-      - name: Commit and Push changes
-        run: |
-          git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git config --local user.name "github-actions[bot]"
-          git add combined_project_code.md
-          
-          if git diff --staged --quiet; then
-            echo "No changes in codebase."
-          else
-            git commit -m "docs: auto-generate complete codebase [skip ci]"
-            git push origin main
-          fi
-
-````
-
-## File: .github/workflows/ci.yml
-````yml
-name: Build & Test luci-app-cfip
-
-on:
-  workflow_dispatch:
-    inputs:
-      publish_release:
-        description: "Publish GitHub Release after build"
-        required: false
-        type: boolean
-        default: false
-      release_tag:
-        description: "Release tag (e.g. v1.0.2; leave empty to use Makefile PKG_VERSION)"
-        required: false
-        type: string
-        default: ""
-
-permissions:
-  contents: write
-
-env:
-  OPENWRT_VERSION: "25.12.6"
-  OPENWRT_TARGET: "x86"
-  OPENWRT_SUBTARGET: "64"
-  PKG_NAME: "luci-app-cfip"
-
-jobs:
-  lint-and-test:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install lint and test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y shellcheck jq nodejs dash
-
-      - name: Validate JSON files (menu.d & acl.d)
-        run: |
-          jq empty root/usr/share/luci/menu.d/luci-app-cfip.json
-          jq empty root/usr/share/rpcd/acl.d/luci-app-cfip.json
-
-      - name: Syntax check LuCI JS view
-        run: |
-          node --check htdocs/luci-static/resources/view/cfip/main.js
-
-      - name: Syntax check and lint shell scripts
-        run: |
-          for f in install.sh root/etc/init.d/cfip root/etc/uci-defaults/99_cfip root/usr/libexec/rpcd/luci.cfip root/usr/libexec/cfip/*.sh tests/test_cfip.sh; do
-            echo "Checking $f"
-            dash -n "$f"
-          done
-          shellcheck -s dash install.sh root/usr/libexec/rpcd/luci.cfip root/usr/libexec/cfip/*.sh tests/test_cfip.sh
-
-      - name: Run unit and circuit-breaker tests
-        run: |
-          dash tests/test_cfip.sh
-
-  build-apk:
-    needs: lint-and-test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          path: src-repo
-
-      - name: Install OpenWrt SDK prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib \
-            gettext git libncurses5-dev libssl-dev python3-setuptools rsync swig \
-            unzip zlib1g-dev file wget zstd jq openssl
-
-      - name: Download and verify OpenWrt 25.12.6 x86/64 SDK
-        run: |
-          BASE_URL="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/${OPENWRT_TARGET}/${OPENWRT_SUBTARGET}"
-          curl -fsSL "${BASE_URL}/sha256sums" -o sha256sums
-          SDK_TAR=$(awk '/openwrt-sdk-.*-x86-64.*\.(tar\.zst|tar\.xz)$/{print $2; exit}' sha256sums | sed 's/^\*//')
-          if [ -z "$SDK_TAR" ]; then
-            echo "Failed to resolve SDK filename from sha256sums"
-            exit 1
-          fi
-          echo "Resolved SDK: ${SDK_TAR}"
-          EXPECTED_SHA=$(awk -v f="${SDK_TAR}" '$2 == f || $2 == "*" f {print $1; exit}' sha256sums)
-          if [ -z "$EXPECTED_SHA" ]; then
-            echo "Failed to resolve SHA256 for ${SDK_TAR}"
-            exit 1
-          fi
-          curl -fsSL "${BASE_URL}/${SDK_TAR}" -o "${SDK_TAR}"
-          echo "${EXPECTED_SHA}  ${SDK_TAR}" | sha256sum -c -
-          mkdir -p openwrt-sdk
-          tar -xf "${SDK_TAR}" -C openwrt-sdk --strip-components=1
-          rm -f "${SDK_TAR}"
-
-      - name: Configure feeds and stage luci-app-cfip
-        env:
-          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          cd openwrt-sdk
-          ./scripts/feeds update base packages luci
-          ./scripts/feeds install -a
-          mkdir -p "package/${PKG_NAME}"
-          rsync -a --exclude='.git' --exclude='.github' --exclude='tests' --exclude='install.sh' ../src-repo/ "package/${PKG_NAME}/"
-          RAW_TAG="${INPUT_RELEASE_TAG}"
-          if [ -z "$RAW_TAG" ] && [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
-            RAW_TAG="${GITHUB_REF#refs/tags/}"
-          fi
-          if [ -n "$RAW_TAG" ]; then
-            BUILD_VER="${RAW_TAG#v}"
-            if ! printf '%s' "$BUILD_VER" | grep -Eq '^[0-9]+(\.[0-9]+)*(-r[0-9]+)?$'; then
-              echo "ERROR: Invalid version from tag '$RAW_TAG'"
-              exit 1
-            fi
-            BUILD_VER="${BUILD_VER%%-r*}"
-            sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${BUILD_VER}/" "package/${PKG_NAME}/Makefile"
-          fi
-          FINAL_VER=$(awk -F':=' '/^PKG_VERSION:=/{print $2; exit}' "package/${PKG_NAME}/Makefile")
-          echo "RESOLVED_TAG=v${FINAL_VER}" >> "$GITHUB_ENV"
-          echo "Building package version: ${FINAL_VER}"
-          chmod +x "package/${PKG_NAME}/root/etc/init.d/cfip"
-          chmod +x "package/${PKG_NAME}/root/etc/uci-defaults/99_cfip"
-          chmod +x "package/${PKG_NAME}/root/usr/libexec/rpcd/luci.cfip"
-          chmod +x "package/${PKG_NAME}/root/usr/libexec/cfip/"*.sh
-
-      - name: Build APK package
-        run: |
-          cd openwrt-sdk
-          cat > .config <<EOF
-          CONFIG_ALL_NONSHARED=n
-          CONFIG_ALL_KMODS=n
-          CONFIG_ALL=n
-          CONFIG_AUTOREMOVE=n
-          CONFIG_PACKAGE_${PKG_NAME}=m
-          EOF
-          make defconfig
-          make "package/${PKG_NAME}/compile" -j"$(nproc)" V=s
-          mkdir -p ../dist
-          find bin/ -type f \( -name "${PKG_NAME}*.apk" -o -name "${PKG_NAME}*.ipk" \) -exec cp -v {} ../dist/ \;
-          ls -la ../dist/
-          if ! ls ../dist/${PKG_NAME}*.apk >/dev/null 2>&1; then
-            echo "ERROR: No .apk package produced!"
-            exit 1
-          fi
-
-      - name: Sign APK package with OpenWrt apk adbsign
-        env:
-          APK_SIGN_KEY: ${{ secrets.APK_SIGN_KEY }}
-        run: |
-          APK_BIN="$(pwd)/openwrt-sdk/staging_dir/host/bin/apk"
-          if [ ! -x "$APK_BIN" ]; then
-            echo "ERROR: host apk tool not found at $APK_BIN"
-            exit 1
-          fi
-          KEY_DIR="$(pwd)/sign_keys"
-          PUB_DIR="$(pwd)/pub_keys"
-          mkdir -p "$KEY_DIR" "$PUB_DIR"
-          chmod 0700 "$KEY_DIR"
-          if [ -n "$APK_SIGN_KEY" ]; then
-            printf '%s\n' "$APK_SIGN_KEY" > "${KEY_DIR}/private.pem"
-            echo "Using persistent APK_SIGN_KEY from GitHub Secrets"
-          else
-            echo "WARNING: secrets.APK_SIGN_KEY is not set; generating ephemeral keypair for this build"
-            openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "${KEY_DIR}/private.pem"
-          fi
-          chmod 0600 "${KEY_DIR}/private.pem"
-          openssl pkey -in "${KEY_DIR}/private.pem" -pubout -out "${PUB_DIR}/luci-app-cfip.pem"
-          cp "${PUB_DIR}/luci-app-cfip.pem" dist/luci-app-cfip.pem
-          for pkg in dist/${PKG_NAME}*.apk; do
-            echo "Signing $pkg..."
-            "$APK_BIN" adbsign --allow-untrusted --sign-key "${KEY_DIR}/private.pem" "$pkg"
-            VERIFY_OUT="$("$APK_BIN" verify --keys-dir "$PUB_DIR" "$pkg" 2>&1)"
-            echo "$VERIFY_OUT"
-            if printf '%s' "$VERIFY_OUT" | grep -qiE 'UNTRUSTED|ERROR|bad signature'; then
-              echo "ERROR: Signature verification failed for $pkg"
-              exit 1
-            fi
-          done
-          rm -rf "$KEY_DIR"
-
-      - name: Upload APK & Public Key Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: luci-app-cfip-openwrt-25.12.6
-          path: dist/*
-
-      - name: Publish GitHub Release
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.publish_release }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || env.RESOLVED_TAG }}
-          files: dist/*
-          generate_release_notes: true
-
-````
-
-## File: GLOSSARY.md
-````md
-# Domain Glossary (`luci-app-cfip`)
-
-| 術語 (Term) | 定義 (Definition) | 對應檔案 / UCI 鍵名 |
-| :--- | :--- | :--- |
-| **IP Source (IP 源)** | 提供候選 Cloudflare IP / CIDR 的來源（內建官方 IPv4/IPv6 段、本地自訂文字清單、遠端 HTTP/HTTPS 訂閱 URL）。 | `/usr/libexec/cfip/sources.sh`, `cfip.main.custom_ips`, `cfip.main.source_urls` |
-| **Probe Engine (測速引擎)** | 執行延遲測試與下載頻寬篩選的核心模組，支援 `CloudflareST (cfst)` 與內建 `curl` 降級模式。 | `/usr/libexec/cfip/probe.sh`, `cfip.main.probe_mode` |
-| **Best IP List (優選清單)** | 依延遲與速度排序並截取前 `top_n` 筆有效 IP 後生成的最終產物。 | `/etc/cfip/best_ips.txt`, `/var/run/cfip/results.json` |
-| **Circuit Breaker (熔斷保護)** | 當優選結果為 0 筆有效 IP 時，保留舊有清單並中止 GitHub 遠端覆蓋的安全機制。 | `/usr/libexec/cfip/run.sh` |
-| **GitHub Sync (遠端同步)** | 透過 GitHub REST Contents API（含遠端 `sha` 查詢與差異略過）將優選清單推送至指定倉庫分支。 | `/usr/libexec/cfip/gh_sync.sh` |
-| **APK Package (25.12 套件)** | 符合 OpenWrt 25.12+ `apk-tools v3` 規範的可安裝套件檔。 | `luci-app-cfip-*.apk` |
 
 ````
 
@@ -4710,6 +4851,10 @@ function showWorkerModal() {
 
 	ui.showModal(_('自建 Cloudflare Workers 測速端點（免改代碼版・免費額度教學）'), [
 		E('div', { 'style': 'max-height:70vh; overflow-y:auto; padding-right:4px; overscroll-behavior:contain;' }, [
+			E('div', { 'style': 'margin:0 0 10px 0; padding:8px 10px; border-left:4px solid #c82333; background:rgba(200,35,51,0.1); border-radius:3px; line-height:1.55;' }, [
+				E('strong', { 'style': 'color:#dc3545;' }, _('⚠️ 風險提示（封網域風險自行承擔）：')),
+				E('span', {}, _('透過 Cloudflare Workers 傳輸大量非 HTML 二進制測速串流（尤其搭配 *.dpdns.org 等免費二級域名）可能觸發 Cloudflare 條款（Section 2.8）或網路濫用風控，導致該網域或端點遭 HTTP 403 封鎖（Website Access Blocked）。請勿綁定重要主力網域；採用自建測速即代表相關封鎖風險由使用者自行承擔，日常建議優先使用內建的 Parallels / 社群 CDN 測速源。'))
+			]),
 			E('p', { 'style': 'margin-top:0; margin-bottom:8px;' },
 				_('此 Worker 腳本所有設定皆改為讀取 Cloudflare 環境變數，貼上部署一次後代碼永遠不用修改。本插件已將「延遲 / HTTPing / 網域 WS 探測」與「大檔下載測速」完全分離：前段探測一律走 Cloudflare 官方端點，最後僅抽取延遲最低的少量候選 IP 呼叫你的 Worker 下載（無論是否開啟「自動展開 /24」，每次都只消耗約 25–60 次請求，免費額度每日 10 萬次完全夠用）。')),
 			E('h4', { 'style': 'margin:10px 0 6px 0;' }, _('部署步驟（4 步完成）')),
@@ -4732,9 +4877,9 @@ function showWorkerModal() {
 				E('li', {}, [
 					_('進入 '),
 					E('strong', {}, 'Settings → Domains & Routes → Add → Custom Domain'),
-					_('，綁定你自己的子網域（例如 '),
+					_('，綁定獨立測速子網域（例如 '),
 					E('code', {}, 'speed.yourdomain.com'),
-					_('，切勿使用會被污染的 *.workers.dev）。')
+					_('，切勿使用 *.workers.dev，亦勿使用主力網域或 *.dpdns.org 等高風控免費域名）。')
 				]),
 				E('li', {}, [
 					_('回到本插件：將「下載測速 URL 來源」設為「自定義測速 URL」，填入 '),
@@ -5374,7 +5519,7 @@ return view.extend({
 		o.default = '200';
 
 		o = s.taboption('general', form.ListValue, 'speed_url_preset', _('下載測速 URL 來源（須為 Cloudflare CDN）'),
-			_('僅可使用套用 Cloudflare CDN 的網址（Steam / Microsoft / Apple 不走 Cloudflare CDN 會回 403）。推薦 Parallels 或自建 Worker（點擊右側「?」查看教學與免改代碼腳本）。'));
+			_('僅可使用套用 Cloudflare CDN 的網址（Steam / Microsoft / Apple 不走 Cloudflare CDN 會回 403）。推薦 Parallels 或社群 200MB 源；若欲自建 Worker 請點擊右側「?」查看教學與腳本（有封鎖網域風險，請自行承擔）。'));
 		o.value('https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg', _('Parallels v17 官方 DMG (Cloudflare CDN 300MB・推薦)'));
 		o.value('https://download.parallels.com/desktop/v18/18.0.1-53056/ParallelsDesktop-18.0.1-53056.dmg', _('Parallels v18 官方 DMG (Cloudflare CDN ~300MB+)'));
 		o.value('https://download.parallels.com/desktop/v15/15.1.5-47309/ParallelsDesktop-15.1.5-47309.dmg', _('Parallels v15 官方 DMG (Cloudflare CDN 200MB)'));
@@ -5514,121 +5659,6 @@ return view.extend({
 		});
 	}
 });
-
-````
-
-## File: install-mirror.sh
-````sh
-#!/bin/sh
-set -eu
-
-REPO="${REPO:-sammy0101/luci-app-cfip}"
-MIRROR="${MIRROR:-https://ghfast.top/}"
-MIRROR_POOL="${MIRROR} https://gh-proxy.org/ https://gh-proxy.com/ https://ghproxy.net/"
-
-TMP_HTML="/tmp/cfip_rel.$$.html"
-TMP_ASSETS="/tmp/cfip_assets.$$.html"
-TMP_MAKE="/tmp/cfip_mk.$$"
-TMP_PEM="/tmp/cfip_pub.$$.pem"
-TMP_APK="/tmp/luci-app-cfip.$$.apk"
-
-cleanup() {
-	rm -f "$TMP_HTML" "$TMP_ASSETS" "$TMP_MAKE" "$TMP_PEM" "$TMP_APK"
-}
-trap cleanup EXIT INT TERM
-
-ACTIVE_MIRROR=""
-TAG=""
-APK_URL=""
-PEM_URL=""
-
-echo "[1/4] Resolving latest release via GitHub mirror..."
-for cand_m in $MIRROR_POOL; do
-	m="${cand_m%/}/"
-	if wget -qO "$TMP_HTML" "${m}https://github.com/${REPO}/releases/latest" 2>/dev/null; then
-		TAG="$(awk '
-		match($0, /releases\/tag\/(v?[0-9][0-9A-Za-z._-]*)/) {
-			s = substr($0, RSTART + 13, RLENGTH - 13)
-			sub(/["'\''?#].*/, "", s)
-			if (s != "") { print s; exit }
-		}' "$TMP_HTML")"
-		if [ -n "$TAG" ]; then
-			ACTIVE_MIRROR="$m"
-			break
-		fi
-	fi
-done
-
-if [ -n "$TAG" ] && [ -n "$ACTIVE_MIRROR" ]; then
-	if wget -qO "$TMP_ASSETS" "${ACTIVE_MIRROR}https://github.com/${REPO}/releases/expanded_assets/${TAG}" 2>/dev/null; then
-		APK_PATH="$(awk -v repo="$REPO" '
-		match($0, "/" repo "/releases/download/[^\"'\''<> ]+\\.apk") {
-			print substr($0, RSTART, RLENGTH); exit
-		}' "$TMP_ASSETS")"
-		PEM_PATH="$(awk -v repo="$REPO" '
-		match($0, "/" repo "/releases/download/[^\"'\''<> ]+/luci-app-cfip\\.pem") {
-			print substr($0, RSTART, RLENGTH); exit
-		}' "$TMP_ASSETS")"
-		[ -n "$APK_PATH" ] && APK_URL="https://github.com${APK_PATH}"
-		[ -n "$PEM_PATH" ] && PEM_URL="https://github.com${PEM_PATH}"
-	fi
-	if [ -z "$APK_URL" ]; then
-		VER="${TAG#v}"
-		APK_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip-${VER}-r1.apk"
-		PEM_URL="https://github.com/${REPO}/releases/download/${TAG}/luci-app-cfip.pem"
-	fi
-fi
-
-if [ -z "$APK_URL" ]; then
-	for cand_m in $MIRROR_POOL; do
-		m="${cand_m%/}/"
-		if wget -qO "$TMP_MAKE" "${m}https://raw.githubusercontent.com/${REPO}/main/Makefile" 2>/dev/null; then
-			VER="$(awk -F':=' '/^PKG_VERSION:=/{gsub(/[[:space:]]/, "", $2); print $2; exit}' "$TMP_MAKE")"
-			REL="$(awk -F':=' '/^PKG_RELEASE:=/{gsub(/[[:space:]]/, "", $2); print $2; exit}' "$TMP_MAKE")"
-			if [ -n "$VER" ]; then
-				ACTIVE_MIRROR="$m"
-				APK_URL="https://github.com/${REPO}/releases/download/v${VER}/luci-app-cfip-${VER}-r${REL:-1}.apk"
-				PEM_URL="https://github.com/${REPO}/releases/download/v${VER}/luci-app-cfip.pem"
-				break
-			fi
-		fi
-	done
-fi
-
-if [ -z "$APK_URL" ] || [ -z "$ACTIVE_MIRROR" ]; then
-	echo "ERROR: Failed to resolve latest release via all GitHub mirrors."
-	exit 1
-fi
-
-echo "Using mirror: ${ACTIVE_MIRROR}"
-
-if [ -n "$PEM_URL" ]; then
-	echo "[2/4] Importing APK signing public key..."
-	mkdir -p /etc/apk/keys
-	if wget -qO "$TMP_PEM" "${ACTIVE_MIRROR}${PEM_URL}" 2>/dev/null && grep -q "BEGIN PUBLIC KEY" "$TMP_PEM"; then
-		mv "$TMP_PEM" /etc/apk/keys/luci-app-cfip.pem
-		grep -qxF '/etc/apk/keys/luci-app-cfip.pem' /etc/sysupgrade.conf 2>/dev/null || \
-			echo '/etc/apk/keys/luci-app-cfip.pem' >> /etc/sysupgrade.conf
-	else
-		echo "WARNING: Downloaded .pem file invalid or unavailable; skipping key import."
-	fi
-fi
-
-echo "[3/4] Downloading package: ${APK_URL}"
-wget -O "$TMP_APK" "${ACTIVE_MIRROR}${APK_URL}"
-
-echo "[4/4] Installing package via apk..."
-apk update
-if [ -f /etc/apk/keys/luci-app-cfip.pem ] && [ -n "$PEM_URL" ]; then
-	apk add "$TMP_APK"
-else
-	apk add --allow-untrusted "$TMP_APK"
-fi
-
-/etc/init.d/rpcd reload >/dev/null 2>&1 || true
-/etc/init.d/cfip enable >/dev/null 2>&1 || true
-/etc/init.d/cfip reload >/dev/null 2>&1 || /etc/init.d/cfip start >/dev/null 2>&1 || true
-echo "Done! Refresh LuCI and open: Services -> CF IP 優選"
 
 ````
 

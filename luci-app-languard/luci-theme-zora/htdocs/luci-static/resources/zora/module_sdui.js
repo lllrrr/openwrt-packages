@@ -9,6 +9,10 @@
 
 var esc = dom.esc;
 var toast = zrpc.toast;
+var CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block;" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+var TOGGLE_CHECK_SVG = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="display:block;" aria-hidden="true"><polyline points="2.2 6.3 4.8 8.9 9.8 3.2"/></svg>';
+var DEFAULT_MAX_IPS = 32;
+var DEFAULT_MAX_MACS = 128;
 
 function L(zh, en) { return zi18n.isEn() ? en : zh; }
 function asArr(v) { return Array.isArray(v) ? v : []; }
@@ -46,6 +50,313 @@ function toneColorVar(tone) {
 
 function isIpv4(s) {
 	return /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(String(s || '').trim());
+}
+
+function normalizeMac(raw) {
+	var s = String(raw == null ? '' : raw).trim().toLowerCase();
+	if (!/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$|^(?:[0-9a-f]{2}-){5}[0-9a-f]{2}$/.test(s)) return '';
+	s = s.replace(/-/g, ':');
+	if (s === '00:00:00:00:00:00' || s === 'ff:ff:ff:ff:ff:ff') return '';
+	return s;
+}
+
+function isMac(s) {
+	return !!normalizeMac(s);
+}
+
+function ipv4ToNum(ip) {
+	if (!isIpv4(ip)) return 0xffffffff;
+	var p = String(ip).trim().split('.');
+	return (((Number(p[0]) << 24) >>> 0) + (Number(p[1]) << 16) + (Number(p[2]) << 8) + Number(p[3])) >>> 0;
+}
+
+function normalizeLanDevices(listRes, ctrl) {
+	var raw = [];
+	if (listRes && Array.isArray(listRes.devices) && listRes.devices.length) raw = listRes.devices;
+	else if (listRes && Array.isArray(listRes.items) && listRes.items.length) raw = listRes.items;
+	else if (Array.isArray(listRes) && listRes.length) raw = listRes;
+	else if (ctrl && ctrl.cache && Array.isArray(ctrl.cache.devices) && ctrl.cache.devices.length) raw = ctrl.cache.devices;
+	else if (ctrl && ctrl.ov && Array.isArray(ctrl.ov.devInv) && ctrl.ov.devInv.length) raw = ctrl.ov.devInv;
+	else if (ctrl && ctrl.ov && ctrl.ov.trafficClients && Array.isArray(ctrl.ov.trafficClients.devices) && ctrl.ov.trafficClients.devices.length) raw = ctrl.ov.trafficClients.devices;
+
+	var byKey = Object.create(null);
+	var order = [];
+	for (var i = 0; i < raw.length; i++) {
+		var d = raw[i];
+		if (!d || typeof d !== 'object') continue;
+		var ip = isIpv4(d.ip) ? String(d.ip).trim() : '';
+		var mac = normalizeMac(d.mac);
+		if (!ip && !mac) continue;
+		var rawName = String(d.alias || d.name || '').trim();
+		var host = String(d.host || d.hostname || '').trim();
+		var vendor = String(d.vendor || '').trim();
+		var online = d.online !== false;
+		var name = rawName || host || vendor || ip || mac;
+		var named = !!((rawName && rawName !== ip && rawName.toLowerCase() !== mac) || (host && host !== ip && host.toLowerCase() !== mac));
+		var key = mac ? ('m:' + mac) : ('i:' + ip);
+		var item = { ip: ip, mac: mac, name: name, host: host, vendor: vendor, online: online, _named: named };
+		var prev = byKey[key];
+		if (!prev) {
+			byKey[key] = item;
+			order.push(key);
+		} else {
+			var preferOnline = item.online && !prev.online;
+			var preferName = (item.online === prev.online) && item._named && !prev._named;
+			var preferIp = (item.online === prev.online) && (item._named === prev._named) && !!item.ip && !prev.ip;
+			if (preferOnline || preferName || preferIp) byKey[key] = item;
+		}
+	}
+	var out = [];
+	for (var j = 0; j < order.length; j++) {
+		var rec = byKey[order[j]];
+		out.push({ ip: rec.ip, mac: rec.mac, name: rec.name, host: rec.host, vendor: rec.vendor, online: rec.online });
+	}
+	return out;
+}
+
+function clampPickerMax(f, type) {
+	var defMax = type === 'list_mac' ? DEFAULT_MAX_MACS : DEFAULT_MAX_IPS;
+	var raw = (f && f.max_items != null) ? f.max_items : (f ? f.max : null);
+	var n = Number(raw);
+	if (!isFinite(n) || n < 1) return defMax;
+	return Math.max(1, Math.min(512, Math.floor(n)));
+}
+
+function normalizePickerToken(raw, type) {
+	var s = String(raw == null ? '' : raw).trim();
+	if (!s) return '';
+	if (type === 'list_mac') return normalizeMac(s);
+	return isIpv4(s) ? s : '';
+}
+
+function parsePickerInitial(raw, type, maxItems) {
+	var parts = Array.isArray(raw) ? raw : String(raw == null ? '' : raw).split(/[\s,;，；]+/);
+	var out = [], seen = Object.create(null);
+	for (var i = 0; i < parts.length; i++) {
+		var norm = normalizePickerToken(parts[i], type);
+		if (!norm || seen[norm]) continue;
+		seen[norm] = true;
+		out.push(norm);
+		if (maxItems > 0 && out.length >= maxItems) break;
+	}
+	return out;
+}
+
+function buildDeviceLookup(lanDevices, type) {
+	var isMacMode = type === 'list_mac';
+	var map = Object.create(null);
+	var list = asArr(lanDevices);
+	for (var i = 0; i < list.length; i++) {
+		var d = list[i];
+		if (!d || typeof d !== 'object') continue;
+		var val = isMacMode ? normalizeMac(d.mac) : (isIpv4(d.ip) ? String(d.ip).trim() : '');
+		if (!val) continue;
+		var prev = map[val];
+		if (!prev || (d.online && !prev.online)) map[val] = d;
+	}
+	return map;
+}
+
+function renderPickerChipsHtml(picker, lanDevices) {
+	var p = asObj(picker);
+	var type = p.type === 'list_mac' ? 'list_mac' : 'list_ip';
+	var selected = asArr(p.selected);
+	if (!selected.length) {
+		var defHint = type === 'list_mac'
+			? L('未选择设备，点击下方局域网设备或输入 MAC 添加', 'No devices selected — pick from LAN below or enter a MAC')
+			: L('未选择设备，点击下方局域网设备或输入 IPv4 添加', 'No devices selected — pick from LAN below or enter an IPv4');
+		return '<span class="zora-field-hint">' + esc(p.emptyHint || defHint) + '</span>';
+	}
+	var key = String(p.key || '');
+	var devMap = buildDeviceLookup(lanDevices, type);
+	return selected.map(function(val) {
+		var dev = devMap[val];
+		var devName = (dev && dev.name && dev.name.toLowerCase() !== val.toLowerCase()) ? dev.name : '';
+		var tipParts = [];
+		if (devName) tipParts.push(devName);
+		if (dev && dev.ip && dev.ip !== val) tipParts.push(dev.ip);
+		tipParts.push(val);
+		if (dev && dev.mac && dev.mac !== val) tipParts.push(dev.mac);
+		if (dev && dev.vendor && dev.vendor !== devName) tipParts.push(dev.vendor);
+		return '<span class="z-chip" data-sdui-picker-sel="' + esc(key) + '" data-sdui-picker-val="' + esc(val) + '">' +
+			'<span title="' + esc(tipParts.join(' · ')) + '" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">' +
+				(devName ? (esc(devName) + ' · ') : '') +
+				'<span class="mono">' + esc(val) + '</span>' +
+			'</span>' +
+			'<button type="button" class="zora-chip-x" data-sdui-picker-rm="' + esc(key) + '" data-sdui-picker-val="' + esc(val) + '" aria-label="' + esc(L('移除', 'Remove')) + '">' + CLOSE_SVG + '</button>' +
+		'</span>';
+	}).join('');
+}
+
+function renderPickerPoolHtml(picker, lanDevices) {
+	var p = asObj(picker);
+	var type = p.type === 'list_mac' ? 'list_mac' : 'list_ip';
+	var isMacMode = type === 'list_mac';
+	var key = String(p.key || '');
+	var selected = asArr(p.selected);
+	var selMap = Object.create(null);
+	for (var i = 0; i < selected.length; i++) selMap[selected[i]] = true;
+
+	var q = String(p.filter || '').trim().toLowerCase();
+	var byVal = Object.create(null);
+	var vals = [];
+	var devs = asArr(lanDevices);
+	for (var j = 0; j < devs.length; j++) {
+		var d = devs[j];
+		if (!d || typeof d !== 'object') continue;
+		var val = isMacMode ? normalizeMac(d.mac) : (isIpv4(d.ip) ? String(d.ip).trim() : '');
+		if (!val) continue;
+		if (q) {
+			var hay = (String(d.name || '') + ' ' + String(d.host || '') + ' ' + String(d.vendor || '') + ' ' + String(d.ip || '') + ' ' + String(d.mac || '')).toLowerCase();
+			if (hay.indexOf(q) === -1) continue;
+		}
+		var prev = byVal[val];
+		if (!prev) {
+			byVal[val] = { dev: d, val: val };
+			vals.push(val);
+		} else if (d.online && !prev.dev.online) {
+			byVal[val] = { dev: d, val: val };
+		}
+	}
+
+	var list = vals.map(function(v) { return byVal[v]; });
+	list.sort(function(a, b) {
+		var sa = selMap[a.val] ? 0 : 1, sb = selMap[b.val] ? 0 : 1;
+		if (sa !== sb) return sa - sb;
+		var oa = a.dev.online ? 0 : 1, ob = b.dev.online ? 0 : 1;
+		if (oa !== ob) return oa - ob;
+		var na = ipv4ToNum(a.dev.ip), nb = ipv4ToNum(b.dev.ip);
+		if (na !== nb) return na - nb;
+		return String(a.dev.name || a.val).localeCompare(String(b.dev.name || b.val));
+	});
+
+	if (!list.length) {
+		var emptyMsg = isMacMode
+			? (q ? L('未匹配到局域网设备，可直接输入 MAC 回车添加', 'No matching LAN devices — enter a MAC above to add') : L('暂无局域网设备，可直接输入 MAC 回车添加', 'No LAN devices loaded — enter a MAC above to add'))
+			: (q ? L('未匹配到局域网设备，可直接输入 IPv4 回车添加', 'No matching LAN devices — enter an IPv4 above to add') : L('暂无局域网设备，可直接输入 IPv4 回车添加', 'No LAN devices loaded — enter an IPv4 above to add'));
+		return '<div class="z-empty is-inline" style="width:100%;">' + esc(emptyMsg) + '</div>';
+	}
+
+	return list.map(function(entry) {
+		var dev = entry.dev;
+		var val = entry.val;
+		var on = !!selMap[val];
+		var hasName = !!(dev.name && dev.name.toLowerCase() !== val.toLowerCase());
+		var tipParts = [];
+		if (hasName) tipParts.push(dev.name);
+		if (dev.ip && dev.ip !== val) tipParts.push(dev.ip);
+		tipParts.push(val);
+		if (dev.mac && dev.mac !== val) tipParts.push(dev.mac);
+		if (dev.vendor && dev.vendor !== dev.name) tipParts.push(dev.vendor);
+		var dotCls = dev.online ? 'z-status-dot is-ok' : 'z-status-dot is-muted';
+		var dotStyle = dev.online ? ' style="background:var(--ok);"' : '';
+		var dotAndLabel = hasName
+			? ('<span class="' + dotCls + '"' + dotStyle + ' aria-hidden="true"></span><span style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(dev.name) + '</span>' +
+				'<span class="mono" style="opacity:0.78;flex-shrink:0;">' + esc(val) + '</span>')
+			: ('<span class="' + dotCls + '"' + dotStyle + ' aria-hidden="true"></span><span class="mono">' + esc(val) + '</span>');
+		return '<button type="button" class="micro-pill zora-toggle-chip' + (on ? ' is-on' : '') + '" data-sdui-picker-toggle="' + esc(key) + '" data-sdui-picker-val="' + esc(val) + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + esc(tipParts.join(' · ')) + '">' +
+			'<span class="zora-toggle-box" aria-hidden="true">' + TOGGLE_CHECK_SVG + '</span>' +
+			dotAndLabel +
+		'</button>';
+	}).join('');
+}
+
+function findByAttr(root, attr, val) {
+	if (!root || typeof root.querySelectorAll !== 'function') return null;
+	var els = root.querySelectorAll('[' + attr + ']');
+	for (var i = 0; i < els.length; i++) {
+		if (els[i].getAttribute(attr) === val) return els[i];
+	}
+	return null;
+}
+
+function syncPickerDom(cardEl, cur, key, opts) {
+	if (!cardEl || !cur || !cur.pickers) return;
+	var p = cur.pickers[key];
+	if (!p) return;
+	if (!(opts && opts.poolOnly)) {
+		var hid = findByAttr(cardEl, 'data-sdui-field', key);
+		if (hid) hid.value = p.selected.join(', ');
+		var cnt = p.selected.length;
+		var cntEl = findByAttr(cardEl, 'data-sdui-picker-count', key);
+		if (cntEl) {
+			cntEl.textContent = cnt + ' / ' + p.max;
+			cntEl.hidden = cnt === 0;
+		}
+		var clrEl = findByAttr(cardEl, 'data-sdui-picker-clear', key);
+		if (clrEl) {
+			clrEl.hidden = cnt === 0;
+			clrEl.disabled = cnt === 0;
+		}
+		var chipsEl = findByAttr(cardEl, 'data-sdui-picker-chips', key);
+		if (chipsEl) chipsEl.innerHTML = renderPickerChipsHtml(p, cur.lanDevices);
+	}
+	var poolEl = findByAttr(cardEl, 'data-sdui-picker-pool', key);
+	if (poolEl) poolEl.innerHTML = renderPickerPoolHtml(p, cur.lanDevices);
+}
+
+function refreshPickersForDevices(cardEl, cur) {
+	if (!cardEl || !cur || cur.closed || !cur.pickers) return;
+	var keys = Object.keys(cur.pickers);
+	for (var i = 0; i < keys.length; i++) {
+		var key = keys[i];
+		var p = cur.pickers[key];
+		if (!p) continue;
+		var chipsEl = findByAttr(cardEl, 'data-sdui-picker-chips', key);
+		if (chipsEl) chipsEl.innerHTML = renderPickerChipsHtml(p, cur.lanDevices);
+		var poolEl = findByAttr(cardEl, 'data-sdui-picker-pool', key);
+		if (poolEl) poolEl.innerHTML = renderPickerPoolHtml(p, cur.lanDevices);
+	}
+}
+
+function addPickerManualInput(cardEl, cur, key) {
+	if (!cardEl || !cur || !cur.pickers) return;
+	var p = cur.pickers[key];
+	if (!p) return;
+	var inp = findByAttr(cardEl, 'data-sdui-picker-filter', key);
+	var raw = String((inp ? inp.value : p.filter) || '').trim();
+	if (!raw) return;
+	var parts = raw.split(/[\s,;，；]+/);
+	var valid = [], invalid = [], seen = Object.create(null);
+	for (var i = 0; i < parts.length; i++) {
+		var tok = parts[i].trim();
+		if (!tok) continue;
+		var norm = normalizePickerToken(tok, p.type);
+		if (!norm) { invalid.push(tok); continue; }
+		if (seen[norm]) continue;
+		seen[norm] = true;
+		valid.push(norm);
+	}
+	if (invalid.length > 0 || !valid.length) {
+		var bad = invalid[0] || raw;
+		toast(p.type === 'list_mac'
+			? L('请输入有效的 MAC 地址：' + bad, 'Enter a valid MAC address: ' + bad)
+			: L('请输入有效的 IPv4 地址：' + bad, 'Enter a valid IPv4 address: ' + bad), 'warn');
+		return;
+	}
+	var existing = Object.create(null);
+	for (var j = 0; j < p.selected.length; j++) existing[p.selected[j]] = true;
+	var toAdd = [];
+	for (var k = 0; k < valid.length; k++) {
+		if (!existing[valid[k]]) toAdd.push(valid[k]);
+	}
+	if (!toAdd.length) {
+		toast(p.type === 'list_mac'
+			? L('该 MAC 已在列表中', 'MAC is already selected')
+			: L('该 IPv4 已在列表中', 'IPv4 is already selected'), 'info');
+		if (inp) inp.value = '';
+		p.filter = '';
+		syncPickerDom(cardEl, cur, key, { poolOnly: true });
+		return;
+	}
+	if (p.selected.length + toAdd.length > p.max) {
+		toast(L('最多可选择 ' + p.max + ' 项', 'At most ' + p.max + ' items allowed'), 'warn');
+		return;
+	}
+	for (var m = 0; m < toAdd.length; m++) p.selected.push(toAdd[m]);
+	if (inp) inp.value = '';
+	p.filter = '';
+	syncPickerDom(cardEl, cur, key);
 }
 
 function isSafeInspectIp(s) {
@@ -267,7 +578,7 @@ function actionBtnClass(tone) {
 	return 'btn-tactile is-xs';
 }
 
-function renderFieldsHtml(fields, actRegistry) {
+function renderFieldsHtml(fields, actRegistry, pickerMap, lanDevices) {
 	var arr = asArr(fields);
 	if (!arr.length) return '';
 	var rows = [];
@@ -332,15 +643,40 @@ function renderFieldsHtml(fields, actRegistry) {
 					(desc ? '<span class="zora-field-hint">' + esc(desc) + '</span>' : '') +
 				'</label>'
 			);
-		} else if (type === 'list_ip') {
-			var listVal = Array.isArray(f.value) ? f.value.map(function(x) { return String(x || '').trim(); }).filter(Boolean).join(', ') : String(f.value || '');
-			var phIp = pickText(f.placeholder) || '192.168.1.10, 192.168.1.20';
+		} else if (type === 'list_ip' || type === 'list_mac') {
+			var maxItems = clampPickerMax(f, type);
+			var selected = parsePickerInitial(f.value, type, maxItems);
+			var emptyHint = pickText(f.empty) || '';
+			var pickerObj = { key: key, type: type, max: maxItems, selected: selected, filter: '', emptyHint: emptyHint };
+			if (pickerMap) pickerMap[key] = pickerObj;
+			var selLen = selected.length;
+			var defPh = type === 'list_mac'
+				? L('搜索设备名 / IP / MAC，或输入 aa:bb:cc:dd:ee:ff 回车添加…', 'Search name / IP / MAC, or type aa:bb:cc:dd:ee:ff and press Enter…')
+				: L('搜索设备名 / IP / MAC，或输入 IPv4 回车添加…', 'Search name / IP / MAC, or type IPv4 and press Enter…');
+			var phVal = pickText(f.placeholder) || defPh;
+			var ariaFilter = type === 'list_mac'
+				? L('搜索局域网设备或输入 MAC', 'Search LAN devices or enter MAC')
+				: L('搜索局域网设备或输入 IPv4', 'Search LAN devices or enter IPv4');
 			rows.push(
-				'<label class="zora-field">' +
-					'<span>' + esc(lbl) + '</span>' +
-					'<input type="text" class="zora-input mono" data-sdui-field="' + esc(key) + '" data-sdui-type="list_ip" value="' + esc(listVal) + '" placeholder="' + esc(phIp) + '">' +
+				'<section class="zora-field" data-sdui-picker="' + esc(key) + '" data-sdui-picker-type="' + type + '" style="gap:8px;width:100%;min-width:0;">' +
+					'<input type="hidden" data-sdui-field="' + esc(key) + '" data-sdui-type="' + type + '" data-sdui-max="' + maxItems + '" value="' + esc(selected.join(', ')) + '">' +
+					'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0;">' +
+						'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;">' +
+							'<span>' + esc(lbl) + '</span>' +
+							'<span class="badge-pill is-xs mono tabular" data-sdui-picker-count="' + esc(key) + '"' + (selLen ? '' : ' hidden') + '>' + esc(selLen + ' / ' + maxItems) + '</span>' +
+						'</div>' +
+						'<button type="button" class="btn-ghost is-xs" data-sdui-picker-clear="' + esc(key) + '"' + (selLen ? '' : ' hidden disabled') + '>' + esc(L('清空', 'Clear')) + '</button>' +
+					'</div>' +
+					'<div class="zora-chip-list zora-ag-sel-chips" data-sdui-picker-chips="' + esc(key) + '">' + renderPickerChipsHtml(pickerObj, lanDevices) + '</div>' +
+					'<div class="zora-ag-editor">' +
+						'<div style="display:flex;gap:6px;align-items:center;min-width:0;">' +
+							'<input type="text" class="zora-input" data-sdui-picker-filter="' + esc(key) + '" autocomplete="off" style="flex:1 1 auto;min-width:0;" placeholder="' + esc(phVal) + '" aria-label="' + esc(ariaFilter) + '">' +
+							'<button type="button" class="btn-ghost is-sm" data-sdui-picker-add="' + esc(key) + '" style="flex-shrink:0;">' + esc(L('添加', 'Add')) + '</button>' +
+						'</div>' +
+						'<div class="zora-ag-pool" data-sdui-picker-pool="' + esc(key) + '" style="max-height:148px;">' + renderPickerPoolHtml(pickerObj, lanDevices) + '</div>' +
+					'</div>' +
 					(desc ? '<span class="zora-field-hint">' + esc(desc) + '</span>' : '') +
-				'</label>'
+				'</section>'
 			);
 		} else {
 			var tVal = f.value == null ? '' : String(f.value);
@@ -439,20 +775,31 @@ function collectFormPayload(formEl) {
 			if (maxStr != null && maxStr !== '' && n > Number(maxStr))
 				return { error: L('字段「' + key + '」不能大于 ' + maxStr, 'Field "' + key + '" must be ≤ ' + maxStr) };
 			payload[key] = n;
-		} else if (type === 'list_ip') {
+		} else if (type === 'list_ip' || type === 'list_mac') {
 			var rawList = String(el.value || '').trim();
-			var ips = [];
+			var maxAttrVal = el.getAttribute('data-sdui-max');
+			var maxCap = (maxAttrVal != null && maxAttrVal !== '' && isFinite(Number(maxAttrVal)) && Number(maxAttrVal) > 0) ? Math.floor(Number(maxAttrVal)) : 0;
+			var items = [];
 			if (rawList) {
 				var tokens = rawList.split(/[\s,;，；]+/);
 				var seen = Object.create(null);
 				for (var j = 0; j < tokens.length; j++) {
-					var ip = tokens[j].trim();
-					if (!ip) continue;
-					if (!isIpv4(ip)) return { error: L('无效的 IPv4 地址：' + ip, 'Invalid IPv4 address: ' + ip) };
-					if (!seen[ip]) { seen[ip] = true; ips.push(ip); }
+					var tok = tokens[j].trim();
+					if (!tok) continue;
+					if (type === 'list_ip') {
+						if (!isIpv4(tok)) return { error: L('无效的 IPv4 地址：' + tok, 'Invalid IPv4 address: ' + tok) };
+						if (!seen[tok]) { seen[tok] = true; items.push(tok); }
+					} else {
+						var normMac = normalizeMac(tok);
+						if (!normMac) return { error: L('无效的 MAC 地址：' + tok, 'Invalid MAC address: ' + tok) };
+						if (!seen[normMac]) { seen[normMac] = true; items.push(normMac); }
+					}
 				}
 			}
-			payload[key] = ips;
+			if (maxCap > 0 && items.length > maxCap) {
+				return { error: L('字段「' + key + '」最多允许 ' + maxCap + ' 项', 'Field "' + key + '" allows at most ' + maxCap + ' items') };
+			}
+			payload[key] = items;
 		} else {
 			payload[key] = String(el.value == null ? '' : el.value);
 		}
@@ -493,7 +840,9 @@ function openConfig(ctrl, cardEl, modMeta) {
 		timer: null,
 		pollMs: 5000,
 		schema: null,
-		actions: []
+		actions: [],
+		lanDevices: normalizeLanDevices(null, ctrl),
+		pickers: Object.create(null)
 	};
 	cardEl._sduiState = state;
 	if (ctrl) ctrl._sduiCard = cardEl;
@@ -561,9 +910,11 @@ function openConfig(ctrl, cardEl, modMeta) {
 		var writeAction = String(cfg.write_action || '').trim();
 		var hasSaveFields = fields.some(function(f) { return f && String(f.type || '').toLowerCase() !== 'action' && f.key; });
 		var actions = [];
-		var fieldsHtml = renderFieldsHtml(fields, actions);
+		var pickers = Object.create(null);
+		var fieldsHtml = renderFieldsHtml(fields, actions, pickers, state.lanDevices);
 		var sectionsHtml = renderSectionsHtml(sections, actions);
 		state.actions = actions;
+		state.pickers = pickers;
 
 		var formBlock = '';
 		if (fieldsHtml) {
@@ -612,6 +963,12 @@ function openConfig(ctrl, cardEl, modMeta) {
 		if (liveBox || pillEl) renderCard(schema, liveBox, pillEl, inspectOpts);
 	};
 
+	state.isAlive = isAlive;
+	state.fetchSchema = fetchSchema;
+	state.paintFull = paintFull;
+	state.schedulePoll = schedulePoll;
+	state.refreshOverviewWidget = refreshOverviewWidget;
+
 	if (!cardEl._sduiClickBound && typeof cardEl.addEventListener === 'function') {
 		cardEl._sduiClickBound = true;
 		cardEl.addEventListener('click', function(ev) {
@@ -619,6 +976,59 @@ function openConfig(ctrl, cardEl, modMeta) {
 			if (!cur || cur.closed) return;
 			var t = ev.target;
 			if (!t || !t.closest) return;
+
+			var clrBtn = t.closest('[data-sdui-picker-clear]');
+			if (clrBtn && cardEl.contains(clrBtn)) {
+				ev.preventDefault();
+				var clrKey = clrBtn.getAttribute('data-sdui-picker-clear');
+				var clrP = cur.pickers && cur.pickers[clrKey];
+				if (!clrP || !clrP.selected.length) return;
+				clrP.selected = [];
+				syncPickerDom(cardEl, cur, clrKey);
+				return;
+			}
+
+			var rmBtn = t.closest('[data-sdui-picker-rm]');
+			if (rmBtn && cardEl.contains(rmBtn)) {
+				ev.preventDefault();
+				var rmKey = rmBtn.getAttribute('data-sdui-picker-rm');
+				var rmP = cur.pickers && cur.pickers[rmKey];
+				if (!rmP) return;
+				var rmVal = normalizePickerToken(rmBtn.getAttribute('data-sdui-picker-val'), rmP.type);
+				if (!rmVal) return;
+				rmP.selected = rmP.selected.filter(function(x) { return x !== rmVal; });
+				syncPickerDom(cardEl, cur, rmKey);
+				return;
+			}
+
+			var togBtn = t.closest('[data-sdui-picker-toggle]');
+			if (togBtn && cardEl.contains(togBtn)) {
+				ev.preventDefault();
+				var togKey = togBtn.getAttribute('data-sdui-picker-toggle');
+				var togP = cur.pickers && cur.pickers[togKey];
+				if (!togP) return;
+				var togVal = normalizePickerToken(togBtn.getAttribute('data-sdui-picker-val'), togP.type);
+				if (!togVal) return;
+				var pos = togP.selected.indexOf(togVal);
+				if (pos >= 0) {
+					togP.selected.splice(pos, 1);
+				} else {
+					if (togP.selected.length >= togP.max) {
+						toast(L('最多可选择 ' + togP.max + ' 项', 'At most ' + togP.max + ' items allowed'), 'warn');
+						return;
+					}
+					togP.selected.push(togVal);
+				}
+				syncPickerDom(cardEl, cur, togKey);
+				return;
+			}
+
+			var addBtn = t.closest('[data-sdui-picker-add]');
+			if (addBtn && cardEl.contains(addBtn)) {
+				ev.preventDefault();
+				addPickerManualInput(cardEl, cur, addBtn.getAttribute('data-sdui-picker-add'));
+				return;
+			}
 
 			var sw = t.closest('button.zora-switch[data-sdui-field]');
 			if (sw && cardEl.contains(sw)) {
@@ -644,11 +1054,11 @@ function openConfig(ctrl, cardEl, modMeta) {
 					if (res && (res.success === false || res.ok === false))
 						throw new Error(res.error || res.message || L('保存失败', 'Save failed'));
 					toast(L('配置已保存', 'Configuration saved'), 'ok');
-					refreshOverviewWidget();
-					return fetchSchema().then(function(fresh) {
-						if (!isAlive() || cur.token !== tok) return;
-						paintFull(fresh);
-						schedulePoll();
+					cur.refreshOverviewWidget();
+					return cur.fetchSchema().then(function(fresh) {
+						if (!cur.isAlive() || cur.token !== tok) return;
+						cur.paintFull(fresh);
+						cur.schedulePoll();
 					});
 				}).catch(function(err) {
 					toast(L('保存失败: ', 'Save failed: ') + ((err && err.message) || ''), 'danger');
@@ -672,11 +1082,11 @@ function openConfig(ctrl, cardEl, modMeta) {
 						if (res && (res.success === false || res.ok === false))
 							throw new Error(res.error || res.message || L('操作失败', 'Action failed'));
 						toast(L('已执行：' + act.label, 'Completed: ' + act.label), 'ok');
-						refreshOverviewWidget();
-						return fetchSchema().then(function(fresh) {
-							if (!isAlive() || cur.token !== tok2) return;
-							paintFull(fresh);
-							schedulePoll();
+						cur.refreshOverviewWidget();
+						return cur.fetchSchema().then(function(fresh) {
+							if (!cur.isAlive() || cur.token !== tok2) return;
+							cur.paintFull(fresh);
+							cur.schedulePoll();
 						});
 					}).catch(function(err) {
 						toast(L('操作失败: ', 'Action failed: ') + ((err && err.message) || ''), 'danger');
@@ -700,7 +1110,49 @@ function openConfig(ctrl, cardEl, modMeta) {
 		});
 	}
 
+	if (!cardEl._sduiInputBound && typeof cardEl.addEventListener === 'function') {
+		cardEl._sduiInputBound = true;
+		cardEl.addEventListener('input', function(ev) {
+			var cur = cardEl._sduiState;
+			if (!cur || cur.closed) return;
+			var t = ev && ev.target;
+			var inp = (t && t.closest) ? t.closest('[data-sdui-picker-filter]') : null;
+			if (!inp || !cardEl.contains(inp)) return;
+			var key = inp.getAttribute('data-sdui-picker-filter');
+			var p = cur.pickers && cur.pickers[key];
+			if (!p) return;
+			p.filter = String(inp.value || '');
+			syncPickerDom(cardEl, cur, key, { poolOnly: true });
+		});
+	}
+
+	if (!cardEl._sduiKeyBound && typeof cardEl.addEventListener === 'function') {
+		cardEl._sduiKeyBound = true;
+		cardEl.addEventListener('keydown', function(ev) {
+			var cur = cardEl._sduiState;
+			if (!cur || cur.closed) return;
+			if (!ev || ev.key !== 'Enter') return;
+			var t = ev.target;
+			var inp = (t && t.closest) ? t.closest('[data-sdui-picker-filter]') : null;
+			if (!inp || !cardEl.contains(inp)) return;
+			ev.preventDefault();
+			addPickerManualInput(cardEl, cur, inp.getAttribute('data-sdui-picker-filter'));
+		});
+	}
+
 	var initTok = state.token;
+	if (typeof zrpc.callList === 'function') {
+		var listPromise;
+		try { listPromise = Promise.resolve(zrpc.callList('0')); } catch (e) { listPromise = null; }
+		if (listPromise) {
+			listPromise.then(function(listRes) {
+				if (!isAlive() || state.token !== initTok) return;
+				state.lanDevices = normalizeLanDevices(listRes, ctrl);
+				refreshPickersForDevices(cardEl, state);
+			}).catch(function() {});
+		}
+	}
+
 	return fetchSchema().then(function(schema) {
 		if (!isAlive() || state.token !== initTok) return;
 		paintFull(schema);
@@ -715,6 +1167,12 @@ return baseclass.extend({
 	pickText: pickText,
 	toneClass: toneClass,
 	unwrapSchema: unwrapSchema,
+	isIpv4: isIpv4,
+	normalizeMac: normalizeMac,
+	isMac: isMac,
+	ipv4ToNum: ipv4ToNum,
+	normalizeLanDevices: normalizeLanDevices,
+	collectFormPayload: collectFormPayload,
 	renderCard: renderCard,
 	openConfig: openConfig,
 	closeConfig: closeConfig

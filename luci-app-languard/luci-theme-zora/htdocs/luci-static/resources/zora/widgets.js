@@ -3756,7 +3756,8 @@ return baseclass.extend({
 							'<span class="zora-proto-tag ' + protoCls + ' mono"' + protoTitle + '>' + esc(proto) + '</span><span style="opacity:0.35;flex-shrink:0;">·</span>' +
 							'<span class="z-status ' + routeStatusCls + '" style="min-width:0;max-width:100%;" title="' + esc(routeText) + '"><span class="z-status-dot" aria-hidden="true"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(routeText) + '</span></span>' +
 							(dstGeo ? ('<span style="opacity:0.35;flex-shrink:0;">·</span><span class="zora-lf-geo zora-muted-note" style="font-size:inherit;" title="' + esc(dstGeo) + '">' + dstGeoHtml + '</span>') : '') +
-							'<span style="opacity:0.35;flex-shrink:0;">·</span><span class="mono zora-muted-note tabular" style="flex-shrink:0;" title="' + esc(bytesTip) + '">' + fmtBytes(f.bytes || 0) + '</span>' + rateEl + '</div>' +
+							'<span style="opacity:0.35;flex-shrink:0;">·</span><span class="mono zora-muted-note tabular" style="flex-shrink:0;" title="' + esc(bytesTip) + '">' + fmtBytes(f.bytes || 0) + '</span></div>' +
+						rateEl +
 						/* space #13: native compact icon actions replace the old overflow menu */
 						'<div class="zora-lf-acts" style="flex-shrink:0;">' +
 							'<button type="button" class="btn-ghost is-xs is-bare is-ico zora-act-ico" data-lf-blockdom="' + idx + '"' + (!dom ? (' disabled aria-label="' + esc(L('屏蔽域名（纯 IP 连接不可用）', 'Block host (unavailable for pure IP flow)')) + '" title="' + (en ? 'Pure IP flow — no hostname to block' : '纯 IP 连接，无域名可屏蔽') + '"') : (' aria-label="' + esc(L('屏蔽域名 ', 'Block host ') + dom) + '" title="' + (en ? 'Add hostname to Dnsmasq blocklist (undo in Settings → Guard → Domains)' : '将该域名加入 Dnsmasq 拦截表（可在 设置 → 防护 → 域名拦截 中取消）') + '"')) + '>' + ACT_ICO_BLOCK_HOST + '</button>' +

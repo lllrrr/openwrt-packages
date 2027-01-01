@@ -53,14 +53,65 @@
 		{ mac: '02:11:22:33:44:05', ip: '192.168.10.31', host: 'PS5-Console', vendor: 'Sony', device_type: 'console', icon: 'gamepad', online: true, trusted: true, blocked: false, group: 'Living', d_dn: 240000, d_up: 78000, p_dn: 310000, p_up: 62000, direct: 1620000000, proxy: 480000000, always_online: false },
 		{ mac: '02:11:22:33:44:06', ip: '192.168.10.42', host: 'iPad-Air', vendor: 'Apple', device_type: 'tablet', icon: 'tablet', online: false, trusted: true, blocked: false, group: 'Family', d_dn: 0, d_up: 0, p_dn: 0, p_up: 0, direct: 310000000, proxy: 520000000, always_online: false },
 		{ mac: '02:11:22:33:44:07', ip: '192.168.10.55', host: 'HomePod-Mini', vendor: 'Apple', device_type: 'speaker', icon: 'speaker', online: true, trusted: true, blocked: false, group: 'IoT', d_dn: 48000, d_up: 16000, p_dn: 0, p_up: 0, direct: 112000000, proxy: 0, always_online: true },
-		{ mac: '02:11:22:33:44:08', ip: '192.168.10.61', host: 'Desk-Camera', vendor: 'Aqara', device_type: 'camera', icon: 'camera', online: true, trusted: true, blocked: true, block_source: 'curfew', group: 'IoT', d_dn: 0, d_up: 0, p_dn: 0, p_up: 0, direct: 28500000, proxy: 0, always_online: true }
+		{ mac: '02:11:22:33:44:08', ip: '192.168.10.61', host: 'Desk-Camera', vendor: 'Aqara', device_type: 'camera', icon: 'camera', online: true, trusted: true, blocked: true, block_source: 'curfew', group: 'IoT', d_dn: 0, d_up: 0, p_dn: 0, p_up: 0, direct: 28500000, proxy: 0, always_online: true },
+		{ mac: '02:11:22:33:44:09', ip: '192.168.10.72', host: 'Nintendo-Switch', vendor: 'Nintendo', device_type: 'console', icon: 'gamepad', online: false, trusted: true, blocked: false, group: 'Living', d_dn: 0, d_up: 0, p_dn: 0, p_up: 0, direct: 194000000, proxy: 120000000, always_online: false },
+		{ mac: '02:11:22:33:44:10', ip: '192.168.10.78', host: 'Kindle-Scribe', vendor: 'Amazon', device_type: 'tablet', icon: 'tablet', online: false, trusted: true, blocked: false, group: 'Family', d_dn: 0, d_up: 0, p_dn: 0, p_up: 0, direct: 42000000, proxy: 18000000, always_online: false }
 	];
 
-	var GROUPS = [
-		{ id: '1', name: 'IoT', policy: 'wan_only', macs: ['02:11:22:33:44:07', '02:11:22:33:44:08'], blocked: true, blocked_until: 0, schedules: [] },
-		{ id: '2', name: 'Living', policy: 'isolate', macs: ['02:11:22:33:44:03', '02:11:22:33:44:05'], blocked: false, blocked_until: 0, schedules: [{ id: 's1', name: 'Weekday Night', days: [1, 2, 3, 4, 5], start: '00:30', stop: '06:30', enabled: true, mode: 'weekly' }] },
-		{ id: '3', name: 'Family', policy: 'wan_only', macs: ['02:11:22:33:44:02', '02:11:22:33:44:06'], blocked: false, blocked_until: 0, schedules: [] }
+	var CURFEW_POLICIES = [
+		{
+			id: 1, name: '儿童宵禁', preset: 'kids', block: true, block_scope: 'wan_only', block_action: 'reject',
+			allow_dhcp: true, allow_dns: true, allow_ping: true, allow_lan_fwd: true, allow_local_ports: '',
+			allow_dests: ['192.168.10.25'], lan_isolate: false,
+			soft_limit: { down_mbps: 5, up_mbps: 2, ct_limit: 0 },
+			blocked_app_groups: ['preset:game', 'ag_kids'], blocked_apps: ['YouTube'], ports: []
+		},
+		{
+			id: 2, name: 'IoT 仅留基础', preset: 'iot', block: true, block_scope: 'infra_only', block_action: 'drop',
+			allow_dhcp: true, allow_dns: true, allow_ping: true, allow_lan_fwd: false, allow_local_ports: '8123, 1883',
+			allow_dests: ['192.168.10.1', '192.168.10.25'], lan_isolate: true,
+			soft_limit: null,
+			blocked_app_groups: [], blocked_apps: [],
+			ports: [{ port: '554', proto: 'tcp', direction: 'forward' }]
+		},
+		{
+			id: 3, name: '游戏娱乐限流', preset: 'guest', block: false, block_scope: 'wan_only', block_action: 'reject',
+			allow_dhcp: true, allow_dns: true, allow_ping: true, allow_lan_fwd: true, allow_local_ports: '',
+			allow_dests: [], lan_isolate: false,
+			soft_limit: { down_mbps: 20, up_mbps: 10, ct_limit: 200 },
+			blocked_app_groups: ['ag_games'], blocked_apps: [],
+			ports: [{ port: '3074', proto: 'udp', direction: 'forward' }]
+		}
 	];
+	var NEXT_POLICY_ID = 4;
+
+	var CURFEW_SCHEDULES = [
+		{ id: 1, name: '工作日夜间', mode: 'weekly', days: [1, 2, 3, 4, 5], month_days: [], start: '23:00', stop: '07:00', start_at: '', end_at: '', enabled: true, is_template: true, active: false, expired: false },
+		{ id: 2, name: '周末宵禁', mode: 'weekly', days: [0, 6], month_days: [], start: '00:30', stop: '07:30', start_at: '', end_at: '', enabled: true, is_template: true, active: false, expired: false },
+		{ id: 3, name: '月初检修窗', mode: 'monthly', days: [], month_days: [1, 15], start: '02:00', stop: '05:00', start_at: '', end_at: '', enabled: true, is_template: true, active: false, expired: false },
+		{ id: 4, name: '考试周专注', mode: 'once', days: [], month_days: [], start: '', stop: '', start_at: '2027-01-10T19:00', end_at: '2027-01-17T22:00', enabled: true, is_template: true, active: false, expired: false }
+	];
+	var NEXT_SCHED_ID = 5;
+
+	var GROUPS = [
+		{
+			id: '1', name: 'IoT', policy: 'infra_only', macs: ['02:11:22:33:44:07', '02:11:22:33:44:08'],
+			blocked: true, blocked_until: 0, curfew_snooze_until: 0, lan_isolate_mode: 'always',
+			schedules: [], rules: [{ id: 'r1', policy_id: 2, when: 'always', schedule_id: 0, until: 0 }]
+		},
+		{
+			id: '2', name: 'Living', policy: 'wan_only', macs: ['02:11:22:33:44:03', '02:11:22:33:44:05', '02:11:22:33:44:09'],
+			blocked: false, blocked_until: 0, curfew_snooze_until: 0, lan_isolate_mode: 'off',
+			schedules: [1], rules: [{ id: 'r2', policy_id: 3, when: 'schedule', schedule_id: 1, until: 0 }]
+		},
+		{
+			id: '3', name: 'Family', policy: 'wan_only', macs: ['02:11:22:33:44:02', '02:11:22:33:44:06', '02:11:22:33:44:10'],
+			blocked: false, blocked_until: 0, curfew_snooze_until: 0, lan_isolate_mode: 'off',
+			schedules: [1, 2], rules: [{ id: 'r3', policy_id: 1, when: 'schedule', schedule_id: 1, until: 0 }, { id: 'r4', policy_id: 1, when: 'schedule', schedule_id: 2, until: 0 }]
+		}
+	];
+	var NEXT_GROUP_ID = 4;
+	var NEXT_GROUP_RULE_ID = 5;
 
 	var APPS = [
 		{ name: 'YouTube', app: 'YouTube', class: 'streaming', icon: 'youtube', bytes: 4820000000, mode: 'proxy', direct: 0, proxy: 4820000000, dd: 0, du: 0, pd: 4580000000, pu: 240000000, dn_bytes: 4580000000, up_bytes: 240000000, dev_count: 4, hits: 1640, mins: 186 },
@@ -163,11 +214,56 @@
 	];
 
 	var QOS_RULES = [
-		{ id: '1', ip: '192.168.10.31', app: 'PS5-Console', dscp: 'ef', cls: 'ef', tag: 'PS5-Console · udp/3074', active_now: true, packets: 128420, bytes: 28420000 },
-		{ id: '2', ip: '192.168.10.11', app: 'Zoom', dscp: 'cs4', cls: 'cs4', tag: 'Zoom · udp/8801', active_now: true, packets: 34210, bytes: 19640000 },
-		{ id: '3', ip: '192.168.10.11', app: 'STUN', dscp: 'af41', cls: 'af41', tag: 'STUN · udp/3478', active_now: true, packets: 18420, bytes: 9120000 },
-		{ id: '4', ip: '192.168.10.25', app: 'Home-NAS', dscp: 'cs1', cls: 'cs1', tag: 'Home-NAS · tcp/22', active_now: true, packets: 12480, bytes: 8210000 }
+		{ id: '1', ip: '192.168.10.31', app: 'Steam', dscp: 'ef', cls: 'ef', action: 'dscp', ips: 6, tag: 'qos:Steam@192.168.10.31', active_now: true, packets: 128420, bytes: 28420000 },
+		{ id: '2', ip: '192.168.10.11', app: 'Zoom', dscp: 'cs4', cls: 'cs4', action: 'dscp', ips: 4, tag: 'qos:Zoom@192.168.10.11', active_now: true, packets: 34210, bytes: 19640000 },
+		{ id: '3', ip: '192.168.10.20', app: 'YouTube', dscp: 'af41', cls: 'af41', action: 'dscp', ips: 8, tag: 'qos:YouTube@192.168.10.20', active_now: true, packets: 18420, bytes: 9120000 },
+		{ id: '4', ip: '192.168.10.25', app: 'Docker', dscp: 'cs1', cls: 'cs1', action: 'dscp', ips: 3, tag: 'qos:Docker@192.168.10.25', active_now: true, packets: 12480, bytes: 8210000 }
 	];
+	var NEXT_QOS_ID = 5;
+
+	var GAME_QOS_STATE = {
+		enabled: true,
+		interval: 10,
+		devices: [
+			{ ip: '192.168.10.31', dscp: 'ef', mode: 'and', max_len: 400, extra_ports: '3074, 27015-27030', note: 'PS5 联机低延迟' },
+			{ ip: '192.168.10.11', dscp: 'cs4', mode: 'ports', max_len: 0, extra_ports: '8801, 3478-3481', note: 'Zoom 会议/串流' },
+			{ ip: '192.168.10.25', dscp: 'cs1', mode: 'ports', max_len: 0, extra_ports: 'tcp:51413, 6881-6889', note: 'NAS 后台下载低优' }
+		],
+		hits: {
+			'192.168.10.31:ef': 184260,
+			'192.168.10.11:cs4': 42180,
+			'192.168.10.25:cs1': 96410
+		}
+	};
+
+	var STORAGE_STATE = {
+		sqlite_only: true,
+		storage_tier: 'balanced',
+		policy: {
+			traffic_days: 90,
+			app_days: 90,
+			presence_days: 30,
+			dns_log_max: 2000,
+			flow_log_max: 2000,
+			evlog_max: 1000,
+			timeslice_2s_minutes: 5,
+			timeslice_bucket_sec: 60,
+			timeslice_1m_hours: 24,
+			timeslice_1m_max_flows: 50,
+			timeslice_archive_days: 14
+		},
+		items: [
+			{ id: 'history_db', location: 'flash', path: '/etc/zora/history.db', bytes: 18420000, rows: 148200, retention: '90d hourly + 365d daily', cleanable: true },
+			{ id: 'logs_db', location: 'flash', path: '/etc/zora/logs.db', bytes: 6840000, rows: 12480, max_rows: 50000, retention: '30d rolling', cleanable: true },
+			{ id: 'timeslice_archive', location: 'flash', path: '/etc/zora/timeslice-blobs.db', bytes: 4120000, days: 14, retention: '14d rolling', cleanable: true },
+			{ id: 'wan_pulse', location: 'tmpfs', path: '/tmp/zora/wan_pulse.ring', bytes: 164000, rows: 1440, retention: '24h slots', cleanable: true },
+			{ id: 'dnshits', location: 'tmpfs', path: '/tmp/zora/dnshits.ring', bytes: 248000, rows: 720, retention: '30d hourly + 500 recent', cleanable: true },
+			{ id: 'sec', location: 'tmpfs', path: '/tmp/zora/security.ring', bytes: 96000, rows: 312, retention: '500 events', cleanable: true },
+			{ id: 'dns_log', location: 'tmpfs', path: '/tmp/zora/dns_log.ring', bytes: 512000, rows: 1840, max_rows: 2000, retention: 'rolling ≤ 512 KB', cleanable: true },
+			{ id: 'flow_log', location: 'tmpfs', path: '/tmp/zora/flow_log.ring', bytes: 628000, rows: 1620, max_rows: 2000, retention: 'rolling ≤ 1024 KB', cleanable: true },
+			{ id: 'evlog', location: 'tmpfs', path: '/tmp/zora/evlog.ring', bytes: 84000, rows: 246, max_rows: 1000, retention: '1000 events', cleanable: true }
+		]
+	};
 
 	/* RFC 5737 TEST-NET attackers for realistic Security card & logs. */
 	var ATTACK_POOL = [
@@ -344,14 +440,32 @@
 		};
 	}
 
+	function buildStunResult() {
+		return {
+			success: true, running: true, ok: true, fullcone: true,
+			verdict: 'Fullcone (NAT1)', ok_count: 3, total_count: 3, proxied_count: 0, unique_ports: 1,
+			results: [
+				{ region: 'CN', server: 'stun.miwifi.com:3478', host: 'stun.miwifi.com', port: 3478, ok: true, proxied: false, mapped: '203.0.113.42:49210' },
+				{ region: 'CN', server: 'stun.qq.com:3478', host: 'stun.qq.com', port: 3478, ok: true, proxied: false, mapped: '203.0.113.42:49210' },
+				{ region: 'Global', server: 'stun.cloudflare.com:3478', host: 'stun.cloudflare.com', port: 3478, ok: true, proxied: false, mapped: '203.0.113.42:49210' }
+			]
+		};
+	}
+
 	function buildSysHealth() {
 		var now = NOW(), rng = makeRng(Math.floor(now / 2));
 		var cpu = 11 + Math.round(rng() * 9), memUsed = 392, memTotal = 2048;
+		var memBuffers = 64, memCached = 412, memAvail = memTotal - memUsed;
 		var wp = wanAt(now);
 		return {
 			success: true, running: true,
 			system: { cpu_pct: cpu, load1: 0.44, load5: 0.39, load15: 0.33, uptime_s: now - BOOT_TS, uptime_sec: now - BOOT_TS, oom_count: 0, cpu_cores: 4, temp_c: 44 },
-			memory: { used_kb: memUsed * 1024, total_kb: memTotal * 1024, pct: Math.round(memUsed * 1000 / memTotal) / 10 },
+			memory: {
+				used_kb: memUsed * 1024, total_kb: memTotal * 1024, rss_kb: 18432,
+				buffers_kb: memBuffers * 1024, cached_kb: memCached * 1024, avail_kb: memAvail * 1024,
+				mem_buffers: memBuffers, mem_cached: memCached, mem_avail: memAvail,
+				pct: Math.round(memUsed * 1000 / memTotal) / 10
+			},
 			conntrack: { count: 158, max: 65536, pct: 0.2 },
 			storage: { used_mb: 62, total_mb: 1024, pct: 6.1 },
 			services: [
@@ -362,14 +476,26 @@
 				{ id: 'dnsmasq', ok: true, installed: true, optional: false }
 			],
 			gateway: {
-				cpu_pct: cpu, mem_used_mb: memUsed, mem_total_mb: memTotal, temp_c: 44,
-				cpu_model: 'Intel N100 (Demo)', cpu_cores: 4, openwrt_ver: '25.12.7', kernel: '6.12.112',
+				cpu_pct: cpu, mem_used_mb: memUsed, mem_total_mb: memTotal,
+				mem_buffers: memBuffers, mem_cached: memCached, mem_avail: memAvail, temp_c: 44,
+				cpu_model: 'Intel N100 (Demo)', cpu_cores: 4, openwrt_ver: '25.12.6', kernel: '6.12.112',
 				uptime_s: now - BOOT_TS, uptime_sec: now - BOOT_TS,
-				wan_dev: 'pppoe-wan', wan_phys: 'eth1', wan_up: true, wan_ip: '203.0.113.42',
+				wan_dev: 'pppoe-wan', wan_phys: 'eth1', wan_up: true,
+				wan_ip: '203.0.113.42',
+				wan_ip6: '2001:db8:460:1::42', wan_ipv6: '2001:db8:460:1::42',
+				wan_ip6_prefix: '2001:db8:460:100::/56',
 				wan_loc: { country: 'CN', province: '上海', city: '上海', isp: 'China Telecom', cc: 'CN' },
 				wan_isp: 'China Telecom', wan_latency_ms: wp.cn_ms,
 				wan_latency: { cn_ms: wp.cn_ms, intl_ms: wp.proxy_ms, dns_ms: wp.dns_ms },
-				lan_dev: 'br-lan', lan_phys: 'eth0', lan_ip: '192.168.10.1', dnssec_proxy: true,
+				lan_dev: 'br-lan', lan_phys: 'eth0', lan_ip: '192.168.10.1',
+				lan_ip6: '2001:db8:460:100::1', lan_ipv6: '2001:db8:460:100::1',
+				dnssec_proxy: true,
+				dns_servers: [
+					{ addr: '223.5.5.5', family: 'v4' },
+					{ addr: '119.29.29.29', family: 'v4' },
+					{ addr: '2400:3200::1', family: 'v6' }
+				],
+				stun: buildStunResult(),
 				services: [
 					{ id: 'honk', ok: true, installed: true, optional: true },
 					{ id: 'qosmate', ok: true, installed: true, optional: true },
@@ -389,10 +515,12 @@
 			devices_blocked: DEVICES.filter(function (d) { return d.blocked; }).length,
 			ips_blocked: 142, ips_auto: 18,
 			logins_ok_today: 8, logins_fail_today: 26, logins_fail_24h: 34, arp_24h: 4,
-			schedules: 1, schedules_active: 0, groups: GROUPS.length, ports: 2, channels: 2,
+			schedules: CURFEW_SCHEDULES.length,
+			schedules_active: CURFEW_SCHEDULES.filter(function (s) { return !!s.active; }).length,
+			groups: GROUPS.length, ports: 2, channels: 2,
 			auto_enabled: true, threshold: 5, window: 600, ttl: 86400,
 			health_ok: true, health_failing: [], trusted: DEVICES.length, pending: 0,
-			panic_on: false, ipv6_on: true,
+			panic_on: false, ipv6_on: true, ipv6_addr: '2001:db8:460:1::42',
 			adblock_feature: true, adblock_enabled: true, adblock_count: 113068,
 			proxy_active: true
 		};
@@ -730,6 +858,7 @@
 	function buildTagView() {
 		return {
 			success: true, running: true, iface: 'pppoe-wan',
+			qdisc: 'cake', diffserv: 'diffserv4', dscp_aware: true,
 			classes: [
 				{ cls: '1:11', name: 'EF/CS5', bytes: 248200000, packets: 1120400 },
 				{ cls: '1:12', name: 'CS4/AF41', bytes: 142600000, packets: 318200 },
@@ -742,12 +871,12 @@
 				{ dscp_name: 'ef', proto: 'udp', src: '192.168.10.31', dst: '203.0.113.99', dport: 3074, geo: '中国上海', cc: 'CN', bytes: 6410000 },
 				{ dscp_name: 'cs5', proto: 'udp', src: '192.168.10.31', dst: '203.0.113.49', dport: 27015, domain: 'relay.steam.example.cn', geo: '中国浙江', cc: 'CN', bytes: 2820000 },
 				{ dscp_name: 'cs4', proto: 'udp', src: '192.168.10.11', dst: '198.51.100.77', dport: 8801, domain: 'meet.zoom.example.cn', geo: '中国北京', cc: 'CN', bytes: 4120000 },
+				{ dscp_name: 'af41', proto: 'udp', src: '192.168.10.20', dst: '198.51.100.21', dport: 443, domain: 'rr1.example-video.net', geo: '新加坡', cc: 'SG', bytes: 9420000 },
+				{ dscp_name: 'af11', proto: 'tcp', src: '192.168.10.20', dst: '203.0.113.10', dport: 443, domain: 'upos-sz.example-bili.cn', geo: '中国上海', cc: 'CN', bytes: 5180000 },
+				{ dscp_name: 'cs2', proto: 'tcp', src: '192.168.10.12', dst: '203.0.113.34', dport: 443, domain: 'updates.example-apple.cn', geo: '中国北京', cc: 'CN', bytes: 4210000 },
+				{ dscp_name: 'cs1', proto: 'tcp', src: '192.168.10.25', dst: '198.51.100.88', dport: 51413, geo: '德国', cc: 'DE', bytes: 1980000 },
+				{ dscp_name: 'ef', proto: 'udp', src: '192.168.10.12', dst: '203.0.113.101', dport: 10012, geo: '中国上海', cc: 'CN', bytes: 5840000 },
 				{ dscp_name: 'af41', proto: 'udp', src: '192.168.10.11', dst: '203.0.113.15', dport: 3478, geo: '中国广东', cc: 'CN', bytes: 1840000 },
-				{ dscp_name: 'af11', proto: 'tcp', src: '192.168.10.20', dst: '203.0.113.10', dport: 443, domain: 'upos-sz.example-bili.cn', geo: '中国上海', cc: 'CN', bytes: 9420000 },
-				{ dscp_name: 'cs2', proto: 'tcp', src: '192.168.10.12', dst: '203.0.113.34', dport: 443, domain: 'updates.example-apple.cn', geo: '中国北京', cc: 'CN', bytes: 5180000 },
-				{ dscp_name: 'cs1', proto: 'tcp', src: '192.168.10.25', dst: '198.51.100.88', dport: 22, geo: '德国', cc: 'DE', bytes: 1980000 },
-				{ dscp_name: 'ef', proto: 'udp', src: '192.168.10.12', dst: '203.0.113.88', dport: 16285, domain: 'res.wx.example.cn', geo: '中国广东', cc: 'CN', bytes: 1420000 },
-				{ dscp_name: 'af41', proto: 'udp', src: '192.168.10.20', dst: '203.0.113.35', dport: 5900, domain: 'icloud.example.cn', geo: '中国上海', cc: 'CN', bytes: 980000 },
 				{ dscp_name: 'cs1', proto: 'tcp', src: '192.168.10.25', dst: '198.51.100.110', dport: 443, domain: 'registry.example-docker.io', geo: '日本', cc: 'JP', bytes: 3240000 }
 			],
 			rules: QOS_RULES
@@ -1087,14 +1216,24 @@
 		};
 	}
 
+	var PRESET_GROUPS = [
+		{ id: 'preset:game', key: 'game', zh: '游戏', en: 'Games', apps: ['Steam', '王者荣耀', '和平精英', '原神'] },
+		{ id: 'preset:video', key: 'video', zh: '影音', en: 'Video', apps: ['YouTube', 'Bilibili', 'Netflix'] },
+		{ id: 'preset:social', key: 'social', zh: '社交', en: 'Social', apps: ['微信', '小红书', 'Discord'] },
+		{ id: 'preset:music', key: 'music', zh: '音乐', en: 'Music', apps: ['Spotify', 'QQ音乐'] },
+		{ id: 'preset:ai', key: 'ai', zh: 'AI', en: 'AI', apps: ['ChatGPT'] },
+		{ id: 'preset:dev', key: 'dev', zh: '开发', en: 'Dev', apps: ['GitHub', 'Docker'] },
+		{ id: 'preset:work', key: 'work', zh: '办公', en: 'Work', apps: ['Zoom'] }
+	];
 	var APP_QUOTA_CATALOG = [
-		{ name: 'Steam', class: 'game' }, { name: '王者荣耀', class: 'game' }, { name: '和平精英', class: 'game' },
+		{ name: 'Steam', class: 'game' }, { name: '王者荣耀', class: 'game' }, { name: '和平精英', class: 'game' }, { name: '原神', class: 'game' },
 		{ name: '微信', class: 'social' }, { name: '小红书', class: 'social' }, { name: 'Discord', class: 'social' },
 		{ name: 'YouTube', class: 'video' }, { name: 'Bilibili', class: 'video' }, { name: 'Netflix', class: 'video' },
-		{ name: 'Spotify', class: 'music' }, { name: 'QQ音乐', class: 'music' }, { name: 'ChatGPT', class: 'ai' }
+		{ name: 'Spotify', class: 'music' }, { name: 'QQ音乐', class: 'music' }, { name: 'ChatGPT', class: 'ai' },
+		{ name: 'GitHub', class: 'dev' }, { name: 'Docker', class: 'dev' }, { name: 'Zoom', class: 'work' }
 	];
 	var APP_CUSTOM_GROUPS = [
-		{ id: 'ag_games', name: '游戏组', apps: ['Steam', '王者荣耀', '和平精英'] },
+		{ id: 'ag_games', name: '游戏组', apps: ['Steam', '王者荣耀', '和平精英', '原神'] },
 		{ id: 'ag_social', name: '社交组', apps: ['微信', '小红书'] },
 		{ id: 'ag_kids', name: '儿童防沉迷', apps: ['王者荣耀', '小红书', 'QQ音乐'] }
 	];
@@ -1105,7 +1244,7 @@
 			action: 'app_block', limit_kbps: 128, days: [1, 2, 3, 4, 5, 6, 7], used_min: 52
 		},
 		{
-			id: 'q_kids', name: '儿童防沉迷', enabled: true, target_type: 'group', target: 'g1',
+			id: 'q_kids', name: '儿童防沉迷', enabled: true, target_type: 'group', target: '3',
 			app_groups: ['ag_kids'], apps: ['和平精英'], daily_limit_min: 45, bonus_min: 0, warn_pct: 80,
 			action: 'limit', limit_kbps: 256, days: [1, 2, 3, 4, 5], used_min: 48
 		}
@@ -1117,6 +1256,24 @@
 		if (s.charAt(0) === '[') { try { var a = JSON.parse(s); if (Array.isArray(a)) return a.map(String).filter(Boolean); } catch (_e) {} }
 		return s.split(/[,\n]/).map(function (x) { return x.trim(); }).filter(Boolean);
 	}
+	function parseJsonParam(raw) {
+		if (raw && typeof raw === 'object') return raw;
+		if (typeof raw === 'string' && raw.trim()) {
+			try { return JSON.parse(raw); } catch (_e) {}
+		}
+		return {};
+	}
+	function resolveAppsForPolicy(pol) {
+		var set = Object.create(null);
+		var grpMap = Object.create(null);
+		PRESET_GROUPS.forEach(function (pg) { grpMap[pg.id] = pg.apps || []; });
+		APP_CUSTOM_GROUPS.forEach(function (ag) { grpMap[ag.id] = ag.apps || []; });
+		(pol.blocked_app_groups || []).forEach(function (gid) {
+			(grpMap[gid] || []).forEach(function (a) { set[a] = true; });
+		});
+		(pol.blocked_apps || []).forEach(function (a) { if (a) set[a] = true; });
+		return Object.keys(set);
+	}
 	function buildAppQuotaList() {
 		var today = new Date().toISOString().slice(0, 10);
 		var allApps = APP_QUOTA_CATALOG.map(function (x) { return x.name; });
@@ -1124,7 +1281,8 @@
 		APP_CUSTOM_GROUPS.forEach(function (g) { grpById[g.id] = g; });
 		var appGroupsOut = APP_CUSTOM_GROUPS.map(function (g) {
 			var bound = APP_QUOTA_RULES.filter(function (r) { return (r.app_groups || []).indexOf(g.id) !== -1; }).map(function (r) { return r.name || r.id; });
-			return Object.assign({}, g, { bound_rules: bound });
+			var boundPols = CURFEW_POLICIES.filter(function (pol) { return (pol.blocked_app_groups || []).indexOf(g.id) !== -1; }).map(function (pol) { return { id: pol.id, name: pol.name }; });
+			return Object.assign({}, g, { bound_rules: bound, bound_policies: boundPols });
 		});
 		var rules = APP_QUOTA_RULES.map(function (r) {
 			var eff = Math.max(1, (Number(r.daily_limit_min) || 60) + (Number(r.bonus_min) || 0));
@@ -1141,7 +1299,7 @@
 			var status = !r.enabled ? 'inactive' : (used >= eff ? 'exceeded' : (r.warn_pct > 0 && pct >= r.warn_pct ? 'warn' : 'ok'));
 			var tName = r.target;
 			if (r.target_type === 'group') {
-				var dg = GROUPS.filter(function (x) { return x.id === r.target; })[0];
+				var dg = GROUPS.filter(function (x) { return String(x.id) === String(r.target); })[0];
 				if (dg) tName = dg.name;
 			} else {
 				var d = DEVICES.filter(function (x) { return String(x.mac).toLowerCase() === String(r.target).toLowerCase(); })[0];
@@ -1154,7 +1312,11 @@
 				active_today: !!r.enabled, status: status
 			});
 		});
-		return { success: true, running: true, day: today, apps: allApps, app_catalog: APP_QUOTA_CATALOG, app_groups: appGroupsOut, rules: rules };
+		return {
+			success: true, running: true, day: today, apps: allApps,
+			app_catalog: APP_QUOTA_CATALOG, preset_groups: PRESET_GROUPS,
+			app_groups: appGroupsOut, rules: rules
+		};
 	}
 	function mutateAppGroupSet(p) {
 		var id = String(p.id || '').trim() || ('ag_' + (APP_CUSTOM_GROUPS.length + 1));
@@ -1169,6 +1331,7 @@
 		var id = String(p.id || '');
 		APP_CUSTOM_GROUPS = APP_CUSTOM_GROUPS.filter(function (g) { return g.id !== id; });
 		APP_QUOTA_RULES.forEach(function (r) { r.app_groups = (r.app_groups || []).filter(function (gid) { return gid !== id; }); });
+		CURFEW_POLICIES.forEach(function (pol) { pol.blocked_app_groups = (pol.blocked_app_groups || []).filter(function (gid) { return gid !== id; }); });
 		return buildAppQuotaList();
 	}
 	function mutateAppQuotaSet(p) {
@@ -1205,6 +1368,956 @@
 		return buildAppQuotaList();
 	}
 
+	/* ---- Policy x Time Curfew Engine (in-memory CRUD) ---- */
+	function buildPolicyList() {
+		var schedById = {};
+		CURFEW_SCHEDULES.forEach(function (s) { schedById[Number(s.id)] = s; });
+		var policies = CURFEW_POLICIES.map(function (pol) {
+			var bGroups = [], bScheds = [];
+			GROUPS.forEach(function (g) {
+				(g.rules || []).forEach(function (rl) {
+					if (Number(rl.policy_id) === Number(pol.id)) {
+						if (bGroups.indexOf(g.name) === -1) bGroups.push(g.name);
+						if (rl.when === 'schedule' && rl.schedule_id && schedById[Number(rl.schedule_id)]) {
+							var sn = schedById[Number(rl.schedule_id)].name;
+							if (bScheds.indexOf(sn) === -1) bScheds.push(sn);
+						}
+					}
+				});
+			});
+			return Object.assign({}, pol, {
+				blocked_ports: pol.ports || [],
+				block_all: !!pol.block,
+				bound_groups: bGroups,
+				bound_schedules: bScheds
+			});
+		});
+		return { success: true, running: true, policies: policies, preset_groups: PRESET_GROUPS };
+	}
+	function mutatePolicyUpsert(p, isUpdate) {
+		var body = parseJsonParam(p.policy);
+		var id = isUpdate ? Number(p.id) : NEXT_POLICY_ID++;
+		var nm = String(p.name || body.name || ('Policy ' + id)).trim();
+		var next = {
+			id: id,
+			name: nm,
+			preset: String(body.preset || ''),
+			block: !!body.block,
+			block_scope: String(body.block_scope || 'wan_only'),
+			block_action: String(body.block_action || 'reject'),
+			allow_dhcp: body.allow_dhcp !== false,
+			allow_dns: body.allow_dns !== false,
+			allow_ping: body.allow_ping !== false,
+			allow_lan_fwd: body.allow_lan_fwd !== false,
+			allow_local_ports: String(body.allow_local_ports || '').trim(),
+			allow_dests: Array.isArray(body.allow_dests) ? body.allow_dests.filter(Boolean) : splitMockList(body.allow_dests),
+			lan_isolate: !!body.lan_isolate,
+			soft_limit: (body.soft_limit && typeof body.soft_limit === 'object') ? body.soft_limit : null,
+			blocked_app_groups: Array.isArray(body.blocked_app_groups) ? body.blocked_app_groups.filter(Boolean) : [],
+			blocked_apps: Array.isArray(body.blocked_apps) ? body.blocked_apps.filter(Boolean) : [],
+			ports: Array.isArray(body.ports) ? body.ports : []
+		};
+		var idx = CURFEW_POLICIES.findIndex(function (x) { return Number(x.id) === id; });
+		if (idx >= 0) CURFEW_POLICIES[idx] = next; else CURFEW_POLICIES.push(next);
+		var res = buildPolicyList();
+		res.id = id;
+		return res;
+	}
+	function mutatePolicyDel(p) {
+		var id = Number(p.id);
+		CURFEW_POLICIES = CURFEW_POLICIES.filter(function (x) { return Number(x.id) !== id; });
+		GROUPS.forEach(function (g) {
+			g.rules = (g.rules || []).filter(function (r) { return Number(r.policy_id) !== id; });
+		});
+		return buildPolicyList();
+	}
+
+	function buildSchedList() {
+		var rules = CURFEW_SCHEDULES.map(function (s) {
+			var bGroups = [];
+			GROUPS.forEach(function (g) {
+				var hit = (g.schedules || []).some(function (sid) { return Number(sid) === Number(s.id); }) ||
+					(g.rules || []).some(function (r) { return r.when === 'schedule' && Number(r.schedule_id) === Number(s.id); });
+				if (hit && bGroups.indexOf(g.name) === -1) bGroups.push(g.name);
+			});
+			return Object.assign({}, s, { bound_groups: bGroups });
+		});
+		return { success: true, running: true, schedules: rules, rules: rules, policies: buildPolicyList().policies, preset_groups: PRESET_GROUPS };
+	}
+	function mutateSchedUpsert(p, isUpdate) {
+		var id = isUpdate ? Number(p.id) : NEXT_SCHED_ID++;
+		var mode = String(p.mode || 'weekly');
+		var days = splitMockList(p.days).map(Number).filter(function (n) { return isFinite(n) && n >= 0 && n <= 6; });
+		var mdays = splitMockList(p.month_days).map(Number).filter(function (n) { return isFinite(n) && n >= 1 && n <= 31; });
+		var idx = CURFEW_SCHEDULES.findIndex(function (x) { return Number(x.id) === id; });
+		var prev = idx >= 0 ? CURFEW_SCHEDULES[idx] : null;
+		var next = {
+			id: id,
+			name: String(p.name || (prev && prev.name) || ('Schedule ' + id)).trim(),
+			mode: mode,
+			days: mode === 'weekly' ? days : [],
+			month_days: mode === 'monthly' ? mdays : [],
+			start: mode === 'once' ? '' : String(p.start || '23:00'),
+			stop: mode === 'once' ? '' : String(p.stop || '07:00'),
+			start_at: mode === 'once' ? String(p.start_at || '') : '',
+			end_at: mode === 'once' ? String(p.end_at || '') : '',
+			enabled: prev ? !!prev.enabled : true,
+			is_template: true,
+			active: prev ? !!prev.active : false,
+			expired: false
+		};
+		if (idx >= 0) CURFEW_SCHEDULES[idx] = next; else CURFEW_SCHEDULES.push(next);
+		var res = buildSchedList();
+		res.id = id;
+		return res;
+	}
+	function mutateSchedDel(p) {
+		var id = Number(p.id);
+		CURFEW_SCHEDULES = CURFEW_SCHEDULES.filter(function (x) { return Number(x.id) !== id; });
+		GROUPS.forEach(function (g) {
+			g.schedules = (g.schedules || []).filter(function (sid) { return Number(sid) !== id; });
+			g.rules = (g.rules || []).filter(function (r) { return !(r.when === 'schedule' && Number(r.schedule_id) === id); });
+		});
+		return buildSchedList();
+	}
+	function mutateSchedToggle(p) {
+		var id = Number(p.id);
+		var on = !(p.enabled === false || p.enabled === 'false' || p.enabled === '0' || p.enabled === 0);
+		CURFEW_SCHEDULES.forEach(function (s) { if (Number(s.id) === id) s.enabled = on; });
+		return buildSchedList();
+	}
+
+	function buildGroupList() {
+		var now = NOW();
+		var polById = {}, schById = {};
+		CURFEW_POLICIES.forEach(function (pol) { polById[Number(pol.id)] = pol; });
+		CURFEW_SCHEDULES.forEach(function (sch) { schById[Number(sch.id)] = sch; });
+		var groups = GROUPS.map(function (g) {
+			var snoozeUntil = Number(g.curfew_snooze_until || 0);
+			var snoozeRem = snoozeUntil > now ? Math.max(1, Math.ceil((snoozeUntil - now) / 60)) : 0;
+			var effApps = {}, effLanIso = g.lan_isolate_mode === 'always', effSoft = null, schedActive = false;
+			var rules = (g.rules || []).filter(function (r) { return r && (r.when !== 'timed' || Number(r.until) > now); }).map(function (r) {
+				var pol = polById[Number(r.policy_id)] || null;
+				var sch = r.when === 'schedule' ? (schById[Number(r.schedule_id)] || null) : null;
+				var isOn = snoozeRem <= 0 && (r.when === 'always' || (r.when === 'timed' && Number(r.until) > now) || !!(sch && sch.enabled && sch.active));
+				if (sch && sch.enabled && sch.active) schedActive = true;
+				if (isOn && pol) {
+					if (pol.lan_isolate) effLanIso = true;
+					if (pol.soft_limit) effSoft = pol.soft_limit;
+					resolveAppsForPolicy(pol).forEach(function (a) { effApps[a] = true; });
+				}
+				return Object.assign({}, r, {
+					policy_name: pol ? pol.name : ('#' + r.policy_id),
+					schedule_name: sch ? sch.name : ''
+				});
+			});
+			var effAppsList = Object.keys(effApps);
+			return Object.assign({}, g, {
+				rules: rules,
+				curfew_snooze_until: snoozeRem > 0 ? snoozeUntil : 0,
+				snooze_until: snoozeRem > 0 ? snoozeUntil : 0,
+				snooze_remaining_min: snoozeRem,
+				schedule_active: schedActive,
+				effective_lan_isolate: snoozeRem > 0 ? false : effLanIso,
+				lan_isolate_active: snoozeRem > 0 ? false : effLanIso,
+				effective_soft_limit: snoozeRem > 0 ? null : effSoft,
+				soft_limit_active: snoozeRem <= 0 && !!effSoft,
+				effective_blocked_apps: snoozeRem > 0 ? [] : effAppsList,
+				blocked_apps: effAppsList,
+				app_block_mode: effAppsList.length ? 'always' : 'off',
+				app_block_active: snoozeRem <= 0 && effAppsList.length > 0
+			});
+		});
+		return { success: true, running: true, groups: groups };
+	}
+	function mutateGroupUpsert(p, isUpdate) {
+		var id = isUpdate ? String(p.id) : String(NEXT_GROUP_ID++);
+		var idx = GROUPS.findIndex(function (x) { return String(x.id) === id; });
+		var prev = idx >= 0 ? GROUPS[idx] : null;
+		var macs = splitMockList(p.macs);
+		var scheds = splitMockList(p.schedules).map(Number).filter(function (n) { return isFinite(n) && n > 0; });
+		var next = {
+			id: id,
+			name: String(p.name || (prev && prev.name) || ('Group ' + id)).trim(),
+			policy: String(p.policy || (prev && prev.policy) || 'wan_only'),
+			macs: macs,
+			blocked: prev ? !!prev.blocked : false,
+			blocked_until: prev ? Number(prev.blocked_until || 0) : 0,
+			curfew_snooze_until: prev ? Number(prev.curfew_snooze_until || 0) : 0,
+			lan_isolate_mode: p.lan_isolate_mode != null ? String(p.lan_isolate_mode) : ((prev && prev.lan_isolate_mode) || 'off'),
+			schedules: scheds,
+			rules: prev ? (prev.rules || []) : []
+		};
+		if (idx >= 0) GROUPS[idx] = next; else GROUPS.push(next);
+		var res = buildGroupList();
+		res.id = id;
+		return res;
+	}
+	function mutateGroupDel(p) {
+		var id = String(p.id || '');
+		GROUPS = GROUPS.filter(function (g) { return String(g.id) !== id; });
+		return buildGroupList();
+	}
+	function mutateGroupRuleAdd(p) {
+		var gid = String(p.group_id || '');
+		var g = GROUPS.filter(function (x) { return String(x.id) === gid; })[0];
+		if (!g) return { success: false, error: 'group not found' };
+		var when = String(p.when || 'always');
+		var pid = Number(p.policy_id) || 1;
+		var sid = when === 'schedule' ? (Number(p.schedule_id) || 0) : 0;
+		var mins = Number(p.minutes) || 0;
+		var until = 0;
+		if (when === 'timed') {
+			until = mins > 0 ? (NOW() + mins * 60) : (NOW() + 3600 * 8);
+		}
+		var rid = 'r' + (NEXT_GROUP_RULE_ID++);
+		g.rules = (g.rules || []).concat([{ id: rid, policy_id: pid, when: when, schedule_id: sid, until: until }]);
+		if (sid > 0 && (g.schedules || []).indexOf(sid) === -1) g.schedules = (g.schedules || []).concat([sid]);
+		var refreshed = buildGroupList().groups.filter(function (x) { return String(x.id) === gid; })[0];
+		return { success: true, id: rid, rules: refreshed ? refreshed.rules : g.rules };
+	}
+	function mutateGroupRuleDel(p) {
+		var gid = String(p.group_id || ''), rid = String(p.rule_id || '');
+		var g = GROUPS.filter(function (x) { return String(x.id) === gid; })[0];
+		if (!g) return { success: false, error: 'group not found' };
+		g.rules = (g.rules || []).filter(function (r) { return String(r.id) !== rid; });
+		var refreshed = buildGroupList().groups.filter(function (x) { return String(x.id) === gid; })[0];
+		return { success: true, rules: refreshed ? refreshed.rules : g.rules };
+	}
+	function mutateCurfewSnooze(p) {
+		var gid = String(p.id || ''), mins = Math.max(0, Number(p.minutes) || 0);
+		var g = GROUPS.filter(function (x) { return String(x.id) === gid; })[0];
+		if (!g) return { success: false, error: 'group not found' };
+		g.curfew_snooze_until = mins > 0 ? (NOW() + mins * 60) : 0;
+		return Object.assign({ success: true, snooze_until: g.curfew_snooze_until }, buildGroupList());
+	}
+
+	/* ---- Unified Custom DSCP Rules + QoS CRUD ---- */
+	function buildGameQos() {
+		return {
+			success: true, running: true,
+			enabled: GAME_QOS_STATE.enabled,
+			interval: GAME_QOS_STATE.interval,
+			devices: GAME_QOS_STATE.devices.slice(),
+			hits: Object.assign({}, GAME_QOS_STATE.hits)
+		};
+	}
+	function mutateGameQosSet(p) {
+		var en = !(p.enabled === false || p.enabled === 'false' || p.enabled === '0' || p.enabled === 0);
+		var parsedDevs = parseJsonParam(p.devices);
+		var devs = Array.isArray(parsedDevs) ? parsedDevs : GAME_QOS_STATE.devices;
+		var iv = Math.max(3, Math.min(300, Number(p.interval) || GAME_QOS_STATE.interval || 10));
+		var isDry = (p.dry_run === '1' || p.dry_run === 1 || p.dry_run === true);
+		if (isDry) {
+			var lines = devs.filter(function (d) { return d && d.ip; }).map(function (d) {
+				var dscp = String(d.dscp || 'ef').toLowerCase();
+				var ports = d.extra_ports ? (' dport { ' + d.extra_ports + ' }') : '';
+				return 'ip saddr ' + d.ip + ports + ' ip dscp set ' + dscp + ' comment "zora_custom_' + dscp + '"';
+			});
+			return { success: true, dry_run: true, rule_count: lines.length, rules: lines, preview: lines.join('\n') };
+		}
+		GAME_QOS_STATE.enabled = en;
+		GAME_QOS_STATE.interval = iv;
+		GAME_QOS_STATE.devices = devs.filter(function (d) { return d && d.ip; }).map(function (d) {
+			return {
+				ip: String(d.ip).trim(),
+				dscp: String(d.dscp || 'ef').toLowerCase(),
+				mode: String(d.mode || 'or'),
+				max_len: Number(d.max_len) || 0,
+				extra_ports: String(d.extra_ports || '').trim(),
+				note: String(d.note || '').trim()
+			};
+		});
+		return buildGameQos();
+	}
+	function mutateQosAdd(p) {
+		var ip = String(p.ip || '').trim();
+		var app = String(p.app || '').trim();
+		var dscp = String(p.dscp || 'cs0').toLowerCase();
+		var id = String(NEXT_QOS_ID++);
+		var tag = 'qos:' + (app || 'device') + (ip ? ('@' + ip) : '');
+		QOS_RULES.push({ id: id, ip: ip, app: app, dscp: dscp, cls: dscp, action: 'dscp', ips: app ? 4 : 1, tag: tag, active_now: true, packets: 0, bytes: 0 });
+		return { success: true, running: true, id: id, rules: QOS_RULES };
+	}
+	function mutateQosDel(p) {
+		QOS_RULES = QOS_RULES.filter(function (r) { return String(r.id) !== String(p.id || ''); });
+		return { success: true, running: true, rules: QOS_RULES };
+	}
+
+	/* ---- Storage & System Doctor ---- */
+	function buildStorageStatus() {
+		var flashTotal = 0, tmpfsTotal = 0;
+		STORAGE_STATE.items.forEach(function (it) {
+			if (it.location === 'tmpfs') tmpfsTotal += Number(it.bytes || 0);
+			else flashTotal += Number(it.bytes || 0);
+		});
+		return {
+			success: true, running: true,
+			sqlite_only: STORAGE_STATE.sqlite_only,
+			storage_tier: STORAGE_STATE.storage_tier,
+			flash_total_bytes: flashTotal,
+			tmpfs_total_bytes: tmpfsTotal,
+			policy: Object.assign({}, STORAGE_STATE.policy),
+			items: STORAGE_STATE.items.map(function (it) { return Object.assign({}, it); })
+		};
+	}
+	function mutateStorageClean(p) {
+		var target = String(p.target || '').toLowerCase();
+		STORAGE_STATE.items.forEach(function (it) {
+			if (it.id === target || target === 'all') {
+				it.bytes = it.location === 'flash' ? 4096 : 0;
+				if (it.rows != null) it.rows = 0;
+			}
+		});
+		return buildStorageStatus();
+	}
+	function mutateStoragePolicySet(p) {
+		var body = parseJsonParam(p.payload);
+		Object.assign(STORAGE_STATE.policy, body);
+		return { success: true, running: true, policy: Object.assign({}, STORAGE_STATE.policy) };
+	}
+	function buildDoctor() {
+		return {
+			success: true, ok: true, running: true,
+			storage_tier: STORAGE_STATE.storage_tier,
+			mem_total_mb: 2048,
+			checks: [
+				{ id: 'history_db', ok: true, detail: 'WAL quick_check ok (18.4 MB)' },
+				{ id: 'logs_db', ok: true, detail: 'WAL quick_check ok (6.8 MB)' },
+				{ id: 'flow_offloading', ok: true, detail: 'software offload disabled (eBPF TCX intact)' },
+				{ id: 'ctnetlink', ok: true, detail: 'netlink conntrack stream active' },
+				{ id: 'ebpf', ok: true, detail: 'TCX BPF_F_BEFORE attached (eth0, pppoe-wan)' },
+				{ id: 'proxy', ok: true, detail: 'Honk TPROXY active' },
+				{ id: 'storage_tier', ok: true, detail: 'balanced · 2048 MB RAM' }
+			]
+		};
+	}
+
+	/* ---- L2 Module: zora.ap.ssh v0.2.3 (Multi-AP + 802.11k/v Roaming) ---- */
+	var AP_SSH_STATE = {
+		enabled: true,
+		state: 'running',
+		aps: [
+			{ id: 'be6500-pro', name: '客厅 BE6500 Pro', model: 'Xiaomi BE6500 Pro', host: '192.168.10.2', port: 22, user: 'root', driver: 'qca_wlanconfig', key_configured: true, allow_legacy_ssh_rsa: false, enabled: true },
+			{ id: 'study-ap', name: '书房 AX3000', model: 'OpenWrt AX3000', host: '192.168.10.3', port: 22, user: 'root', driver: 'iw_nl80211', key_configured: true, allow_legacy_ssh_rsa: false, enabled: true }
+		],
+		health: [
+			{ ap_id: 'be6500-pro', status: 'online', driver: 'qca_wlanconfig', uptime_sec: 86400 * 14 + 7200, loadavg: '0.24, 0.19, 0.15', memory_used_mb: 214, memory_total_mb: 512, max_temp_c: 56.2, temperatures_c: [52.4, 56.2] },
+			{ ap_id: 'study-ap', status: 'online', driver: 'iw_nl80211', uptime_sec: 86400 * 9 + 1800, loadavg: '0.12, 0.10, 0.08', memory_used_mb: 96, memory_total_mb: 256, max_temp_c: 48.8, temperatures_c: [48.8] }
+		],
+		radios: [
+			{ ap_id: 'be6500-pro', iface: 'ath0', bssid: '02:aa:bb:01:00:01', band: '2.4GHz', ssid: 'Zora-Home', channel: 1, width_mhz: 20, txpower_dbm: 18, mode: 'AP' },
+			{ ap_id: 'be6500-pro', iface: 'ath1', bssid: '02:aa:bb:01:00:02', band: '5GHz', ssid: 'Zora-Home-5G', channel: 36, width_mhz: 160, txpower_dbm: 23, mode: 'AP', mld_addr: '02:11:22:aa:bb:01' },
+			{ ap_id: 'study-ap', iface: 'wlan0', bssid: '02:aa:bb:02:00:01', band: '2.4GHz', ssid: 'Zora-Home', channel: 11, width_mhz: 20, txpower_dbm: 17, mode: 'AP' },
+			{ ap_id: 'study-ap', iface: 'wlan1', bssid: '02:aa:bb:02:00:02', band: '5GHz', ssid: 'Zora-Home-5G', channel: 149, width_mhz: 80, txpower_dbm: 21, mode: 'AP' }
+		],
+		stations: [
+			{ ap_id: 'be6500-pro', iface: 'ath1', mac: '02:11:22:33:44:01', hostname: 'Studio-MacBook', ip: '192.168.10.11', band: '5GHz', chan: 36, rssi: -46, snr: 49, txrate_mbps: 2401, rxrate_mbps: 2161, mode: '11be EHT', rx_nss: 2, tx_nss: 2, mlo: '5G+2.4G', assoc_time_sec: 14200 },
+			{ ap_id: 'be6500-pro', iface: 'ath1', mac: '02:11:22:33:44:03', hostname: 'Apple-TV-4K', ip: '192.168.10.20', band: '5GHz', chan: 36, rssi: -51, snr: 44, txrate_mbps: 1200, rxrate_mbps: 1200, mode: '11ax HE', rx_nss: 2, tx_nss: 2, assoc_time_sec: 86400 },
+			{ ap_id: 'study-ap', iface: 'wlan1', mac: '02:11:22:33:44:02', hostname: 'iPhone-16-Pro', ip: '192.168.10.12', band: '5GHz', chan: 149, rssi: -58, snr: 37, txrate_mbps: 1200, rxrate_mbps: 1080, mode: '11ax HE', rx_nss: 2, tx_nss: 2, assoc_time_sec: 9800 },
+			{ ap_id: 'study-ap', iface: 'wlan0', mac: '02:11:22:33:44:07', hostname: 'HomePod-Mini', ip: '192.168.10.55', band: '2.4GHz', chan: 11, rssi: -61, snr: 34, txrate_mbps: 72, rxrate_mbps: 65, mode: '11n HT', rx_nss: 1, tx_nss: 1, assoc_time_sec: 61200 },
+			{ ap_id: 'be6500-pro', iface: 'ath1', mac: '02:11:22:33:44:05', hostname: 'PS5-Console', ip: '192.168.10.31', band: '5GHz', chan: 36, rssi: -70, snr: 25, txrate_mbps: 860, rxrate_mbps: 780, mode: '11ax HE', rx_nss: 2, tx_nss: 2, assoc_time_sec: 21400 },
+			{ ap_id: 'be6500-pro', iface: 'ath0', mac: '02:11:22:33:44:08', hostname: 'Desk-Camera', ip: '192.168.10.61', band: '2.4GHz', chan: 1, rssi: -81, snr: 14, txrate_mbps: 58, rxrate_mbps: 43, mode: '11ax HE', rx_nss: 1, tx_nss: 1, assoc_time_sec: 43200 }
+		],
+		roamingConfig: {
+			active_steering_enabled: true,
+			auto_steer_enabled: true,
+			single_ap_guard: true,
+			band_steering_5g: true,
+			preset: 'balanced',
+			min_rssi_5g: -75,
+			min_rssi_24g: -80,
+			min_rssi_6g: -72,
+			per_ap_thresholds: {},
+			consecutive_samples: 3,
+			cooldown_sec: 180,
+			bounce_window_sec: 45,
+			poll_sec: 15,
+			prefer_11v: true,
+			allow_kick_fallback: true,
+			auto_sync_11k: true,
+			whitelist_macs: []
+		},
+		roamingEvents: [
+			{ ts: NOW() - 240, kind: 'ap_roam', mac: '02:11:22:33:44:02', from_ap_id: 'be6500-pro', from_ap_name: '客厅 BE6500 Pro', to_ap_id: 'study-ap', to_ap_name: '书房 AX3000', from_band: '5GHz', to_band: '5GHz', from_rssi: -78, to_rssi: -58, steered: true, method: '11v_btm' },
+			{ ts: NOW() - 1680, kind: 'band_switch', mac: '02:11:22:33:44:01', from_ap_id: 'be6500-pro', from_ap_name: '客厅 BE6500 Pro', to_ap_id: 'be6500-pro', to_ap_name: '客厅 BE6500 Pro', from_band: '2.4GHz', to_band: '5GHz', from_rssi: -52, to_rssi: -46, steered: true, method: '11v_btm' },
+			{ ts: NOW() - 4920, kind: 'reconnect', mac: '02:11:22:33:44:05', to_ap_id: 'be6500-pro', to_ap_name: '客厅 BE6500 Pro', to_band: '5GHz', to_rssi: -70, steered: false, method: '' }
+		]
+	};
+
+	function buildApReadiness() {
+		var perAp = AP_SSH_STATE.aps.map(function (ap) {
+			var isQca = ap.driver === 'qca_wlanconfig';
+			var apStas = AP_SSH_STATE.stations.filter(function (s) { return s.ap_id === ap.id; }).length;
+			var rrmCnt = Math.max(1, apStas - 1);
+			return {
+				ap_id: ap.id,
+				ap_name: ap.name,
+				k11: true,
+				v11: true,
+				r11: false,
+				rrm_sta_count: rrmCnt,
+				btm_sta_count: rrmCnt,
+				hostapd_cli: true,
+				wifitool: isQca,
+				mobility_domain: '',
+				warnings: []
+			};
+		});
+		var rrmTot = perAp.reduce(function (s, x) { return s + x.rrm_sta_count; }, 0);
+		var btmTot = perAp.reduce(function (s, x) { return s + x.btm_sta_count; }, 0);
+		return {
+			k11: true,
+			v11: true,
+			r11: false,
+			rrm_sta_count: rrmTot,
+			btm_sta_count: btmTot,
+			per_ap: perAp,
+			cross_ap_warnings: []
+		};
+	}
+
+	function buildStickyClients() {
+		var cfg = AP_SSH_STATE.roamingConfig;
+		var apById = {};
+		AP_SSH_STATE.aps.forEach(function (a) { apById[a.id] = a; });
+		var wl = {};
+		(cfg.whitelist_macs || []).forEach(function (m) { wl[String(m).toLowerCase()] = true; });
+		var out = [];
+		AP_SSH_STATE.stations.forEach(function (st) {
+			var thr = st.band === '2.4GHz' ? cfg.min_rssi_24g : (st.band === '6GHz' ? cfg.min_rssi_6g : cfg.min_rssi_5g);
+			if (st.rssi != null && Number(st.rssi) < Number(thr)) {
+				var otherAp = AP_SSH_STATE.aps.filter(function (a) { return a.id !== st.ap_id; })[0] || null;
+				var otherRad = otherAp ? AP_SSH_STATE.radios.filter(function (r) { return r.ap_id === otherAp.id && r.band === st.band; })[0] : null;
+				out.push({
+					mac: st.mac,
+					ap_id: st.ap_id,
+					ap_name: (apById[st.ap_id] && apById[st.ap_id].name) || st.ap_id,
+					iface: st.iface,
+					band: st.band,
+					ssid: st.band === '5GHz' ? 'Zora-Home-5G' : 'Zora-Home',
+					rssi: st.rssi,
+					snr: st.snr,
+					threshold_dbm: thr,
+					reason: 'weak_rssi',
+					streak: cfg.consecutive_samples,
+					required_streak: cfg.consecutive_samples,
+					whitelisted: !!wl[String(st.mac).toLowerCase()],
+					cooldown_remaining_sec: 0,
+					bounce_backoff_sec: 0,
+					recommended_ap_id: otherAp ? otherAp.id : '',
+					recommended_ap_name: otherAp ? otherAp.name : '',
+					recommended_bssid: otherRad ? otherRad.bssid : '',
+					recommended_iface: otherRad ? otherRad.iface : ''
+				});
+			}
+		});
+		return out;
+	}
+
+	function handleApSshRead(act) {
+		if (act === 'ap_list') {
+			return { ok: true, aps: AP_SSH_STATE.aps.slice(), fixture_mode: false, errors: [] };
+		}
+		if (act === 'ap_health') {
+			return { ok: true, fixture_mode: false, errors: [], aps: AP_SSH_STATE.health.slice() };
+		}
+		if (act === 'ap_radios') {
+			return { ok: true, fixture_mode: false, errors: [], radios: AP_SSH_STATE.radios.slice() };
+		}
+		if (act === 'ap_stations') {
+			return { ok: true, fixture_mode: false, errors: [], stations: AP_SSH_STATE.stations.slice() };
+		}
+		if (act === 'roaming_config_get') {
+			return { ok: true, config: Object.assign({}, AP_SSH_STATE.roamingConfig) };
+		}
+		if (act === 'roaming_events') {
+			var evs = AP_SSH_STATE.roamingEvents.slice();
+			return { ok: true, events: evs, recent_events: evs, count: evs.length };
+		}
+		if (act === 'roaming_probe') {
+			var rd = buildApReadiness();
+			return Object.assign({ ok: true, readiness: rd }, rd);
+		}
+		if (act === 'roaming_status') {
+			var readiness = buildApReadiness();
+			var sticky = buildStickyClients();
+			var evList = AP_SSH_STATE.roamingEvents.slice();
+			var onlineCnt = AP_SSH_STATE.health.filter(function (h) { return h.status === 'online'; }).length;
+			return {
+				ok: true,
+				config: Object.assign({}, AP_SSH_STATE.roamingConfig),
+				readiness: readiness,
+				sticky_clients: sticky,
+				events: evList,
+				recent_events: evList,
+				event_count: evList.length,
+				online_ap_count: onlineCnt,
+				single_ap_guarded: AP_SSH_STATE.roamingConfig.single_ap_guard && onlineCnt < 2
+			};
+		}
+		return { ok: true };
+	}
+
+	function handleApSshWrite(act, rawParams) {
+		var body = parseJsonParam(rawParams);
+		if (act === 'ap_upsert') {
+			var id = String(body.id || '').trim();
+			if (!id || !body.host) return { success: false, ok: false, error: 'ap_upsert requires id and host' };
+			var next = {
+				id: id,
+				name: String(body.name || id).trim(),
+				model: String(body.model || 'OpenWrt AP'),
+				host: String(body.host).trim(),
+				port: Number(body.port) || 22,
+				user: String(body.user || 'root').trim(),
+				driver: String(body.driver || 'iw_nl80211'),
+				key_file: body.key_file || '',
+				key_configured: true,
+				allow_legacy_ssh_rsa: !!body.allow_legacy_ssh_rsa,
+				enabled: true
+			};
+			var idx = AP_SSH_STATE.aps.findIndex(function (a) { return a.id === id; });
+			if (idx >= 0) AP_SSH_STATE.aps[idx] = Object.assign({}, AP_SSH_STATE.aps[idx], next);
+			else {
+				AP_SSH_STATE.aps.push(next);
+				AP_SSH_STATE.health.push({ ap_id: id, status: 'online', driver: next.driver, uptime_sec: 3600, loadavg: '0.08, 0.06, 0.05', memory_used_mb: 72, memory_total_mb: 256, max_temp_c: 44.5, temperatures_c: [44.5] });
+			}
+			return { success: true, ok: true, id: id, data: { ok: true, id: id, aps: AP_SSH_STATE.aps.slice() } };
+		}
+		if (act === 'ap_remove') {
+			var remId = String(body.id || '').trim();
+			AP_SSH_STATE.aps = AP_SSH_STATE.aps.filter(function (a) { return a.id !== remId; });
+			AP_SSH_STATE.health = AP_SSH_STATE.health.filter(function (h) { return h.ap_id !== remId; });
+			AP_SSH_STATE.radios = AP_SSH_STATE.radios.filter(function (r) { return r.ap_id !== remId; });
+			AP_SSH_STATE.stations = AP_SSH_STATE.stations.filter(function (s) { return s.ap_id !== remId; });
+			return { success: true, ok: true, data: { ok: true, id: remId } };
+		}
+		if (act === 'roaming_config_set') {
+			AP_SSH_STATE.roamingConfig = Object.assign({}, AP_SSH_STATE.roamingConfig, body);
+			return { success: true, ok: true, data: { ok: true, config: Object.assign({}, AP_SSH_STATE.roamingConfig) } };
+		}
+		if (act === 'roaming_steer') {
+			if (!AP_SSH_STATE.roamingConfig.active_steering_enabled) {
+				return { success: false, ok: false, error: 'roaming_steer is disabled; enable active_steering_enabled first' };
+			}
+			var mac = String(body.mac || '').trim().toLowerCase();
+			var st = AP_SSH_STATE.stations.filter(function (s) { return String(s.mac).toLowerCase() === mac; })[0];
+			var apById = {};
+			AP_SSH_STATE.aps.forEach(function (a) { apById[a.id] = a; });
+			var fromApId = (st && st.ap_id) || String(body.ap_id || 'be6500-pro');
+			var targetApId = String(body.target_ap_id || '');
+			if (!targetApId || targetApId === fromApId) {
+				var alt = AP_SSH_STATE.aps.filter(function (a) { return a.id !== fromApId; })[0];
+				targetApId = alt ? alt.id : fromApId;
+			}
+			var oldRssi = st ? st.rssi : -81;
+			var method = AP_SSH_STATE.roamingConfig.prefer_11v ? '11v_btm' : 'disassoc';
+			if (st && targetApId && targetApId !== st.ap_id) {
+				var tgtRad = AP_SSH_STATE.radios.filter(function (r) { return r.ap_id === targetApId && r.band === st.band; })[0] ||
+					AP_SSH_STATE.radios.filter(function (r) { return r.ap_id === targetApId; })[0];
+				st.ap_id = targetApId;
+				if (tgtRad) { st.iface = tgtRad.iface; st.chan = tgtRad.channel; st.band = tgtRad.band; }
+				st.rssi = -56;
+				st.snr = 39;
+				st.txrate_mbps = st.band === '5GHz' ? 1200 : 144;
+				st.rxrate_mbps = st.band === '5GHz' ? 1080 : 130;
+			}
+			var ev = {
+				ts: NOW(), kind: 'steer_sent', mac: mac || '02:11:22:33:44:08',
+				from_ap_id: fromApId, from_ap_name: (apById[fromApId] && apById[fromApId].name) || fromApId,
+				to_ap_id: targetApId, to_ap_name: (apById[targetApId] && apById[targetApId].name) || targetApId,
+				from_rssi: oldRssi, to_rssi: st ? st.rssi : -56, steered: true, method: method
+			};
+			AP_SSH_STATE.roamingEvents.unshift(ev);
+			return {
+				success: true, ok: true,
+				data: { ok: true, success: true, mac: ev.mac, ap_id: fromApId, target_ap_id: targetApId, method: method, simulated: true, event: ev }
+			};
+		}
+		if (act === 'roaming_sync_neighbors') {
+			if (!AP_SSH_STATE.roamingConfig.active_steering_enabled) {
+				return { success: false, ok: false, error: 'roaming_sync_neighbors is disabled; enable active_steering_enabled first' };
+			}
+			var cnt = AP_SSH_STATE.radios.length;
+			return { success: true, ok: true, data: { ok: true, success: true, synced: cnt, synced_count: cnt, errors: [] } };
+		}
+		if (act === 'roaming_events_clear') {
+			AP_SSH_STATE.roamingEvents = [];
+			return { success: true, ok: true, data: { ok: true, cleared: true } };
+		}
+		return { success: true, ok: true, data: { ok: true } };
+	}
+
+	/* ---- L2 Module: zora.game.boost v0.1.5 (UDP Game Radar + EF DSCP + SDUI v1) ---- */
+	var GAME_BOOST_STATE = {
+		enabled: true,
+		state: 'running',
+		config: {
+			enabled: true,
+			auto_tag_ef: true,
+			wan_iface: 'auto',
+			resolved_wan_iface: 'pppoe-wan',
+			target_ips: ['192.168.10.12', '192.168.10.31']
+		},
+		qos_consumer: {
+			kind: 'qosmate',
+			active: true,
+			detail: 'QoSmate (HFSC+CAKE · EF → 1:11)'
+		},
+		ef_packets: 184260,
+		ef_bytes: 29840000,
+		active_flows: [
+			{
+				src_ip: '192.168.10.12', dst_ip: '203.0.113.101', dport: 10012,
+				dst_subnet: '203.0.113.0/24', app_name: '王者荣耀', label: '',
+				geo_cc: 'CN', geo: '中国上海',
+				tx_pps: 32.4, rx_pps: 34.8, tx_avg: 118, rx_avg: 196, rx_tx_ratio: 1.66,
+				tx_bytes: 3420000, rx_bytes: 5840000, duration_s: 492,
+				ef_tagged: true, fast_path: true, is_sibling: false
+			}
+		],
+		learned: [
+			{ id: 'lrn_1', subnet: '203.0.113.0/24', port_min: 10000, port_max: 10080, app_name: '王者荣耀', label: '', geo_cc: 'CN', geo: '中国上海', hits: 14, sample_tx_avg: 118, sample_rx_avg: 196, excluded: false },
+			{ id: 'lrn_2', subnet: '198.51.100.0/24', port_min: 17500, port_max: 17560, app_name: '和平精英', label: '', geo_cc: 'CN', geo: '中国广东', hits: 9, sample_tx_avg: 132, sample_rx_avg: 224, excluded: false },
+			{ id: 'lrn_3', subnet: '192.0.2.0/24', port_min: 22101, port_max: 22102, app_name: '原神', label: '', geo_cc: 'CN', geo: '中国上海', hits: 6, sample_tx_avg: 94, sample_rx_avg: 178, excluded: false }
+		],
+		sessions: [
+			{ id: 'ses_1', started_at: NOW() - 1860, ended_at: NOW() - 840, duration_s: 1020, src_ip: '192.168.10.12', dst_ip: '203.0.113.101', dport: 10012, dst_subnet: '203.0.113.0/24', app_name: '王者荣耀', label: '', geo_cc: 'CN', geo: '中国上海', peak_tx_pps: 36, peak_rx_pps: 42, tx_bytes: 5120000, rx_bytes: 8640000, ef_tagged: true },
+			{ id: 'ses_2', started_at: NOW() - 5400, ended_at: NOW() - 3960, duration_s: 1440, src_ip: '192.168.10.12', dst_ip: '198.51.100.140', dport: 17520, dst_subnet: '198.51.100.0/24', app_name: '和平精英', label: '', geo_cc: 'CN', geo: '中国广东', peak_tx_pps: 41, peak_rx_pps: 48, tx_bytes: 7420000, rx_bytes: 12960000, ef_tagged: true },
+			{ id: 'ses_3', started_at: NOW() - 10800, ended_at: NOW() - 8940, duration_s: 1860, src_ip: '192.168.10.31', dst_ip: '192.0.2.88', dport: 22101, dst_subnet: '192.0.2.0/24', app_name: '原神', label: '', geo_cc: 'CN', geo: '中国上海', peak_tx_pps: 28, peak_rx_pps: 34, tx_bytes: 4860000, rx_bytes: 9120000, ef_tagged: true }
+		]
+	};
+
+	function gbFmtCount(n) {
+		var v = Number(n) || 0;
+		if (v >= 1000000) return (v / 1000000).toFixed(2) + 'M';
+		if (v >= 10000) return (v / 1000).toFixed(1) + 'k';
+		return String(Math.round(v));
+	}
+	function gbFmtBytes(n) {
+		var v = Number(n) || 0;
+		if (v < 1024) return Math.round(v) + ' B';
+		if (v < 1048576) return (v / 1024).toFixed(1) + ' KB';
+		if (v < 1073741824) return (v / 1048576).toFixed(2) + ' MB';
+		return (v / 1073741824).toFixed(2) + ' GB';
+	}
+	function gbFmtDur(sec) {
+		var s = Math.max(0, Math.floor(Number(sec) || 0));
+		var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+		return h > 0 ? (h + 'h ' + m + 'm') : (m > 0 ? (m + 'm ' + r + 's') : (r + 's'));
+	}
+	function gbPushAppBadges(badges, label, appName) {
+		var lbl = String(label || '').trim(), app = String(appName || '').trim();
+		if (lbl) {
+			if (app && app === lbl) badges.push({ text: app, kind: 'app', app_class: 'game' });
+			else {
+				badges.push({ text: lbl, tone: 'accent' });
+				if (app) badges.push({ text: app, kind: 'app', app_class: 'game' });
+			}
+		} else if (app) {
+			badges.push({ text: app, kind: 'app', app_class: 'game' });
+		}
+	}
+	function gbGeoBadge(cc, geo) {
+		var c = String(cc || '').trim(), g = String(geo || '').trim();
+		if (!c && !g) return null;
+		return { text: (c && g) ? (c + ' · ' + g) : (g || c), tone: 'muted', geo_cc: c };
+	}
+	function gbNftStatus() {
+		return (GAME_BOOST_STATE.config.enabled && GAME_BOOST_STATE.config.auto_tag_ef) ? 'active' : 'disabled';
+	}
+	function buildGameBoostLive() {
+		var cfg = GAME_BOOST_STATE.config;
+		var flows = cfg.enabled ? GAME_BOOST_STATE.active_flows.map(function (f) {
+			return Object.assign({}, f, { ef_tagged: !!(cfg.auto_tag_ef && f.ef_tagged) });
+		}) : [];
+		return {
+			ok: true,
+			enabled: cfg.enabled,
+			auto_tag_ef: cfg.auto_tag_ef,
+			nft_status: gbNftStatus(),
+			wan_iface: cfg.wan_iface === 'auto' ? cfg.resolved_wan_iface : cfg.wan_iface,
+			ef_packets: GAME_BOOST_STATE.ef_packets,
+			ef_bytes: GAME_BOOST_STATE.ef_bytes,
+			qos_consumer: Object.assign({}, GAME_BOOST_STATE.qos_consumer),
+			active_flows: flows,
+			recent_sessions: GAME_BOOST_STATE.sessions.slice(0, 10)
+		};
+	}
+	function buildGameBoostUiSchema() {
+		var cfg = GAME_BOOST_STATE.config;
+		var live = buildGameBoostLive();
+		var flows = live.active_flows;
+		var qc = GAME_BOOST_STATE.qos_consumer;
+		var statusPill;
+		if (!cfg.enabled) {
+			statusPill = { text: { zh: '已停用', en: 'Paused' }, tone: 'muted' };
+		} else if (!cfg.auto_tag_ef) {
+			statusPill = flows.length
+				? { text: { zh: '对局中 · ' + flows.length + ' 流', en: 'In Match · ' + flows.length }, tone: 'ok' }
+				: { text: { zh: '仅监测', en: 'Monitor Only' }, tone: 'muted' };
+		} else if (flows.length) {
+			statusPill = { text: { zh: '对局中 · ' + flows.length + ' 流', en: 'In Match · ' + flows.length }, tone: 'ok' };
+		} else {
+			statusPill = { text: { zh: '守护中', en: 'Ready' }, tone: 'ok' };
+		}
+		var blocks = [{
+			type: 'kpi',
+			items: [
+				{ label: { zh: 'EF 命中', en: 'EF Hits' }, value: gbFmtCount(live.ef_packets), sub: gbFmtBytes(live.ef_bytes), tone: live.ef_packets > 0 ? 'ok' : '' },
+				{ label: { zh: '已学习', en: 'Learned' }, value: gbFmtCount(GAME_BOOST_STATE.learned.length), sub: { zh: '网段', en: 'subnets' } },
+				{ label: { zh: '近期对局', en: 'Matches' }, value: gbFmtCount(GAME_BOOST_STATE.sessions.length), sub: { zh: '局', en: 'sessions' } }
+			]
+		}];
+		if (flows.length) {
+			blocks.push({
+				type: 'list',
+				title: { zh: '活跃对局流', en: 'Active Match Flows' },
+				items: flows.map(function (f) {
+					var badges = [];
+					if (f.ef_tagged) badges.push({ text: 'EF', tone: 'ok' });
+					if (f.fast_path) badges.push({ text: { zh: '秒命中', en: 'Fast' }, tone: 'ok' });
+					gbPushAppBadges(badges, f.label, f.app_name);
+					var gb = gbGeoBadge(f.geo_cc, f.geo);
+					if (gb) badges.push(gb);
+					return {
+						title: f.src_ip + ' → ' + f.dst_ip + ':' + f.dport,
+						meta: f.tx_pps.toFixed(1) + '/' + f.rx_pps.toFixed(1) + ' pps · ' + Math.round(f.tx_avg) + '/' + Math.round(f.rx_avg) + ' B',
+						app_name: f.app_name, geo_cc: f.geo_cc, geo: f.geo,
+						badges: badges, inspect_ip: f.src_ip
+					};
+				})
+			});
+		}
+		blocks.push({
+			type: 'list',
+			title: { zh: '最近对局', en: 'Recent Matches' },
+			empty: { zh: '等待手游直连对局流… · 出口 ' + live.wan_iface, en: 'Waiting for mobile game UDP flows… · egress ' + live.wan_iface },
+			items: GAME_BOOST_STATE.sessions.slice(0, 3).map(function (s) {
+				var badges = [];
+				gbPushAppBadges(badges, s.label, s.app_name);
+				if (s.ef_tagged) badges.push({ text: 'EF', tone: 'ok' });
+				var gb = gbGeoBadge(s.geo_cc, s.geo);
+				if (gb) badges.push(gb);
+				var peak = Math.max(Number(s.peak_tx_pps || 0), Number(s.peak_rx_pps || 0));
+				return {
+					title: s.label ? s.label : (s.dst_ip + ':' + s.dport),
+					meta: gbFmtDur(s.duration_s) + ' · ' + Math.round(peak) + ' pps · ' + gbFmtBytes((s.tx_bytes || 0) + (s.rx_bytes || 0)),
+					app_name: s.app_name, geo_cc: s.geo_cc, geo: s.geo,
+					badges: badges, inspect_ip: s.src_ip
+				};
+			})
+		});
+		blocks.push({
+			type: 'kv',
+			rows: [{
+				key: { zh: 'QoS 消费端', en: 'QoS Consumer' },
+				value: qc.detail,
+				tone: qc.active ? 'ok' : 'warn',
+				mono: false
+			}]
+		});
+		return {
+			ok: true,
+			schema_version: 1,
+			module_id: 'zora.game.boost',
+			title: { zh: '游戏加速', en: 'Game Boost' },
+			badge: 'L2 · Game Boost',
+			description: {
+				zh: '通过 4 维实时 UDP 特征精准识别直连游戏对局五元组，写入 90 秒动态表打 DSCP EF (46) 标记；需配合下游 QoSmate 或 SQM CAKE (diffserv) 消费队列生效（非外网代理专线）。',
+				en: 'Detects direct UDP game match 5-tuples via 4-dim behavioral fingerprints and tags DSCP EF (46) in a 90s dynamic nft set; requires a downstream QoSmate or SQM CAKE (diffserv) shaper to prioritize packets.'
+			},
+			poll_sec: 3,
+			card: {
+				widget_id: 'game_boost',
+				title: { zh: '游戏加速', en: 'Game Boost' },
+				badge: 'L2 · Game Boost',
+				def_w: 6, def_h: 2, default_w: 6, default_h: 2,
+				status_pill: statusPill,
+				blocks: blocks
+			},
+			config: {
+				read_action: 'ui_schema',
+				write_action: 'config_set',
+				submit_label: { zh: '保存配置', en: 'Save Settings' },
+				fields: [
+					{ key: 'enabled', type: 'bool', label: { zh: '启用监测', en: 'Enable Monitor' }, value: cfg.enabled },
+					{ key: 'auto_tag_ef', type: 'bool', label: { zh: '精准单流 EF 加标', en: 'Surgical EF DSCP Tagging' }, value: cfg.auto_tag_ef },
+					{ key: 'target_ips', type: 'list_ip', label: { zh: '监听终端 IP', en: 'Target Client IPs' }, placeholder: '192.168.10.12', value: cfg.target_ips.slice() },
+					{ key: 'wan_iface', type: 'text', label: { zh: 'WAN 出口接口', en: 'WAN Egress Interface' }, placeholder: 'auto (' + cfg.resolved_wan_iface + ')', value: cfg.wan_iface }
+				]
+			}
+		};
+	}
+	function handleGameBoostRead(act) {
+		if (act === 'ui_schema') return buildGameBoostUiSchema();
+		if (act === 'live') return buildGameBoostLive();
+		if (act === 'status') {
+			return {
+				ok: true, enabled: GAME_BOOST_STATE.config.enabled, auto_tag_ef: GAME_BOOST_STATE.config.auto_tag_ef,
+				nft_status: gbNftStatus(), active_flows: GAME_BOOST_STATE.active_flows.length,
+				learned_count: GAME_BOOST_STATE.learned.length, sessions_count: GAME_BOOST_STATE.sessions.length,
+				ef_packets: GAME_BOOST_STATE.ef_packets, ef_bytes: GAME_BOOST_STATE.ef_bytes,
+				qos_consumer: Object.assign({}, GAME_BOOST_STATE.qos_consumer)
+			};
+		}
+		if (act === 'config_get') {
+			return { ok: true, config: Object.assign({}, GAME_BOOST_STATE.config, { target_ips: GAME_BOOST_STATE.config.target_ips.slice() }) };
+		}
+		if (act === 'learned_list') {
+			return { ok: true, items: GAME_BOOST_STATE.learned.map(function (x) { return Object.assign({}, x); }) };
+		}
+		if (act === 'sessions_list') {
+			return { ok: true, items: GAME_BOOST_STATE.sessions.map(function (x) { return Object.assign({}, x); }) };
+		}
+		return { ok: true };
+	}
+	function handleGameBoostWrite(act, rawParams) {
+		var body = parseJsonParam(rawParams);
+		if (act === 'config_set') {
+			if (typeof body.enabled === 'boolean') GAME_BOOST_STATE.config.enabled = body.enabled;
+			if (typeof body.auto_tag_ef === 'boolean') GAME_BOOST_STATE.config.auto_tag_ef = body.auto_tag_ef;
+			if (typeof body.wan_iface === 'string' && body.wan_iface.trim()) GAME_BOOST_STATE.config.wan_iface = body.wan_iface.trim();
+			if (Array.isArray(body.target_ips)) GAME_BOOST_STATE.config.target_ips = body.target_ips.map(String).filter(Boolean);
+			return { success: true, ok: true, data: { ok: true, config: Object.assign({}, GAME_BOOST_STATE.config) } };
+		}
+		if (act === 'learned_label') {
+			var lid = String(body.id || ''), lbl = String(body.label || '').trim();
+			var targetSub = '';
+			GAME_BOOST_STATE.learned.forEach(function (it) {
+				if (it.id === lid) { it.label = lbl; targetSub = it.subnet; }
+			});
+			if (targetSub) {
+				GAME_BOOST_STATE.active_flows.forEach(function (f) { if (f.dst_subnet === targetSub) f.label = lbl; });
+				GAME_BOOST_STATE.sessions.forEach(function (s) { if (s.dst_subnet === targetSub) s.label = lbl; });
+			}
+			return { success: true, ok: true, data: { ok: true, id: lid, label: lbl } };
+		}
+		if (act === 'learned_exclude') {
+			var eid = String(body.id || ''), ex = !!body.excluded;
+			GAME_BOOST_STATE.learned.forEach(function (it) { if (it.id === eid) it.excluded = ex; });
+			return { success: true, ok: true, data: { ok: true, id: eid, excluded: ex } };
+		}
+		if (act === 'learned_delete') {
+			var did = String(body.id || '');
+			GAME_BOOST_STATE.learned = GAME_BOOST_STATE.learned.filter(function (it) { return it.id !== did; });
+			return { success: true, ok: true, data: { ok: true, id: did } };
+		}
+		if (act === 'sessions_clear') {
+			GAME_BOOST_STATE.sessions = [];
+			return { success: true, ok: true, data: { ok: true, cleared: true } };
+		}
+		return { success: true, ok: true, data: { ok: true } };
+	}
+
+	/* ---- Module Registry & Official Catalog ---- */
+	function buildModuleList() {
+		return {
+			success: true,
+			modules: [
+				{
+					id: 'zora.autodirect', name: 'AutoDirect', display_name: 'AutoDirect',
+					kind: 'l1', scope: 'local', source: 'builtin', version: '4.6.0',
+					enabled: true, state: 'running', verified: true,
+					description: 'Built-in L1 passive direct-routing engine (Demo)',
+					read_actions: ['autodirect_status', 'autodirect_view'],
+					write_actions: ['autodirect_set', 'autodirect_run'],
+					limits: { mem_mb: 32, max_rss_mb: 32, rpc_timeout_ms: 2000, job_timeout_ms: 10000 }
+				},
+				{
+					id: 'zora.ap.ssh', name: 'AP SSH', display_name: 'AP SSH',
+					kind: 'l2', scope: 'remote', source: 'installed', version: '0.2.3',
+					enabled: AP_SSH_STATE.enabled, state: AP_SSH_STATE.enabled ? 'running' : 'stopped',
+					verified: true, signed: true, has_prev: true, prev_version: '0.2.2',
+					ui_module: 'zora.modules.ap_ssh', ui_entry: 'ui/index.html',
+					description: 'AP health, radio, MLO, client telemetry and multi-AP roaming steering over SSH',
+					read_actions: ['ap_list', 'ap_health', 'ap_radios', 'ap_stations', 'roaming_status', 'roaming_config_get', 'roaming_events', 'roaming_probe'],
+					write_actions: ['ap_upsert', 'ap_remove', 'sta_kick', 'led_set', 'roaming_config_set', 'roaming_steer', 'roaming_sync_neighbors', 'roaming_events_clear'],
+					limits: { mem_mb: 32, max_rss_mb: 32, rpc_timeout_ms: 5000, job_timeout_ms: 15000 }
+				},
+				{
+					id: 'zora.game.boost', name: 'Game Boost', display_name: 'Game Boost',
+					kind: 'l2', scope: 'local', source: 'installed', version: '0.1.5',
+					enabled: GAME_BOOST_STATE.enabled, state: GAME_BOOST_STATE.enabled ? 'running' : 'stopped',
+					verified: true, signed: true, has_prev: true, prev_version: '0.1.4',
+					ui_module: 'zora.modules.game_boost', ui_entry: 'ui/index.html',
+					description: 'Detect direct UDP game match flows and tag DSCP EF (46) for downstream QoSmate or SQM CAKE (diffserv) QoS queues',
+					read_actions: ['status', 'live', 'config_get', 'learned_list', 'sessions_list', 'ui_schema'],
+					write_actions: ['config_set', 'learned_label', 'learned_exclude', 'learned_delete', 'sessions_clear'],
+					limits: { mem_mb: 32, max_rss_mb: 32, rpc_timeout_ms: 2000, job_timeout_ms: 10000 }
+				}
+			]
+		};
+	}
+
+	function buildModuleCatalog() {
+		var catalogUrl = 'https://github.com/rheatin/zora-modules/releases/latest/download/index.json';
+		var sources = [{ id: 'official', name: '官方源', url: catalogUrl, enabled: true, official: true, pubkey_hex: 'ed25519:official-demo-key' }];
+		var modules = [
+			{
+				id: 'zora.ap.ssh', name: 'AP SSH', display_name: 'AP SSH',
+				kind: 'l2', scope: 'remote', version: '0.2.3', installed_version: '0.2.3',
+				update_available: false, verified: true, signed: true,
+				arch: 'x86_64', arch_supported: true, compatible: true,
+				min_zorad_version: '4.4.0', size_bytes: 946176,
+				source_id: 'official', source_name: '官方源', source_official: true,
+				description: 'AP health, radio, MLO, client telemetry and multi-AP roaming steering over SSH',
+				changelog: 'v0.2.3: Multi-AP 802.11k/v roaming telemetry, sticky client steering, per-AP RSSI overrides & MAC whitelist.',
+				versions: [
+					{ version: '0.2.3', size_bytes: 946176, verified: true, arch_supported: true, compatible: true, changelog: 'Multi-AP 802.11k/v roaming & Flow SNR highlight' },
+					{ version: '0.2.2', size_bytes: 921600, verified: true, arch_supported: true, compatible: true, changelog: 'QCA & nl80211 driver enhancements' }
+				]
+			},
+			{
+				id: 'zora.game.boost', name: 'Game Boost', display_name: 'Game Boost',
+				kind: 'l2', scope: 'local', version: '0.1.5', installed_version: '0.1.5',
+				update_available: false, verified: true, signed: true,
+				arch: 'x86_64', arch_supported: true, compatible: true,
+				min_zorad_version: '4.4.0', size_bytes: 868352,
+				source_id: 'official', source_name: '官方源', source_official: true,
+				description: 'Detect direct UDP game match flows and tag DSCP EF (46) for downstream QoSmate or SQM CAKE (diffserv) QoS queues',
+				changelog: 'v0.1.5: AppID game icons, GeoIP badges, honest QoS consumer detection & clean SDUI v1 overview card.',
+				versions: [
+					{ version: '0.1.5', size_bytes: 868352, verified: true, arch_supported: true, compatible: true, changelog: 'AppID game badges & QoS consumer probe' },
+					{ version: '0.1.4', size_bytes: 851968, verified: true, arch_supported: true, compatible: true, changelog: 'LAN device IP picker & live match monitor' }
+				]
+			}
+		];
+		return {
+			success: true, ok: true, verified: true,
+			catalog_url: catalogUrl, arch: 'x86_64', zorad_version: '4.6.0',
+			generated_at: NOW(),
+			sources: sources,
+			source_results: [{ source_id: 'official', ok: true, count: modules.length, verified: true }],
+			modules: modules
+		};
+	}
+
+	function handleModuleManage(p) {
+		var op = String(p.op || '').trim();
+		var id = String(p.id || '').trim();
+		if (op === 'catalog') return buildModuleCatalog();
+		if (op === 'catalog_sources') {
+			var cat = buildModuleCatalog();
+			return { success: true, catalog_url: cat.catalog_url, sources: cat.sources };
+		}
+		if (op === 'enable' || op === 'disable') {
+			var en = op === 'enable';
+			if (id === 'zora.ap.ssh') AP_SSH_STATE.enabled = en;
+			if (id === 'zora.game.boost') GAME_BOOST_STATE.enabled = en;
+			return Object.assign({ success: true, id: id, enabled: en, state: en ? 'running' : 'stopped' }, buildModuleList());
+		}
+		if (op === 'reload') {
+			return Object.assign({ success: true, id: id, state: 'running' }, buildModuleList());
+		}
+		if (op === 'versions') {
+			var catItem = buildModuleCatalog().modules.filter(function (m) { return m.id === id; })[0];
+			return { success: true, id: id, versions: catItem ? catItem.versions : [] };
+		}
+		return Object.assign({ success: true, demo: true }, buildModuleList());
+	}
+
 	window.__ZORA_DEMO_RPC__ = function (method, params) {
 		var p = params || {};
 		switch (method) {
@@ -1223,7 +2336,7 @@
 						proxy_ledger: { success: true, running: true, range: 'today', total_bytes: pm.total_proxy_bytes, nodes: pm.nodes },
 						ingress_radar: buildIngressRadar(),
 						autodirect: buildAutoDirect(),
-						groups_curfew: { success: true, running: true, groups: GROUPS }
+						groups_curfew: Object.assign(buildGroupList(), { policies: buildPolicyList().policies, schedules: buildSchedList().rules })
 					}
 				};
 			case 'trafficlive': return buildTrafficLive(p);
@@ -1347,8 +2460,22 @@
 				var items = BLOCKED_DOMAIN_DB.filter(function (b) { return !q || b[0].indexOf(q) !== -1; }).map(function (b) { return { domain: b[0], source: b[2], feed: b[3], feed_name: b[4] }; });
 				return { success: true, running: true, enabled: true, count: 113068, total: 113068, matched: q ? items.length : 113068, truncated: !q, max_domains: 150000, allow: ALLOW_DOMAINS, allow_count: ALLOW_DOMAINS.length, items: items };
 			case 'adguardstatus': return { success: true, running: true, enabled: true, feature_enabled: true, count: 113068, max_domains: 150000, paused: false, paused_until: 0, topology: { mode: 'honk_behind_dnsmasq', rule_mode: 'suffix' } };
-			case 'grouplist': return { success: true, running: true, groups: GROUPS };
-			case 'schedlist': return { success: true, running: true, schedules: [{ id: 's1', name: 'Weekday Night', days: [1, 2, 3, 4, 5], start: '00:30', stop: '06:30', enabled: true, mode: 'weekly', is_template: true }], rules: [{ id: 's1', name: 'Weekday Night', days: [1, 2, 3, 4, 5], start: '00:30', stop: '06:30', enabled: true, mode: 'weekly', is_template: true }] };
+			case 'grouplist': return buildGroupList();
+			case 'groupadd': return mutateGroupUpsert(p, false);
+			case 'groupset': return mutateGroupUpsert(p, true);
+			case 'groupdel': return mutateGroupDel(p);
+			case 'groupruleadd': return mutateGroupRuleAdd(p);
+			case 'groupruledel': return mutateGroupRuleDel(p);
+			case 'policylist': return buildPolicyList();
+			case 'policyadd': return mutatePolicyUpsert(p, false);
+			case 'policyset': return mutatePolicyUpsert(p, true);
+			case 'policydel': return mutatePolicyDel(p);
+			case 'schedlist': return buildSchedList();
+			case 'schedadd': return mutateSchedUpsert(p, false);
+			case 'schedset': return mutateSchedUpsert(p, true);
+			case 'scheddel': return mutateSchedDel(p);
+			case 'schedtoggle': return mutateSchedToggle(p);
+			case 'curfewsnooze': return mutateCurfewSnooze(p);
 			case 'appquotalist': return buildAppQuotaList();
 			case 'appgroupset': return mutateAppGroupSet(p);
 			case 'appgroupdel': return mutateAppGroupDel(p);
@@ -1358,8 +2485,12 @@
 			case 'portlist': return { success: true, running: true, rules: [{ id: 'p1', mac: '02:11:22:33:44:08', proto: 'udp', port: '123', note: 'NTP allow', enabled: true }, { id: 'p2', mac: '02:11:22:33:44:05', proto: 'udp', port: '3074', note: 'PSN voice', enabled: true }] };
 			case 'portpresets': return { success: true, running: true, presets: [] };
 			case 'qoslist': return { success: true, running: true, rules: QOS_RULES, levels: { ef: '1:11', cs5: '1:11', cs4: '1:12', af41: '1:12', cs0: '1:13', af11: '1:14', cs2: '1:14', cs1: '1:15' } };
+			case 'qosadd': return mutateQosAdd(p);
+			case 'qosdel': return mutateQosDel(p);
 			case 'tagview': return buildTagView();
-			case 'gameqosget': return { success: true, running: true, enabled: true, devices: [{ ip: '192.168.10.31', mode: 'and', max_len: 400, extra_ports: '10000-65535' }] };
+			case 'gameqosget': return buildGameQos();
+			case 'gameqosset': return mutateGameQosSet(p);
+			case 'stuncheck': return buildStunResult();
 			case 'ingressradar': return buildIngressRadar();
 			case 'iplist':
 				var ips = ATTACK_POOL.map(function (a) { return { ip: a[0], cc: a[1], geo: a[2], note: a[3], source: a[5], drop_packets: a[6] }; });
@@ -1379,6 +2510,7 @@
 				return { success: true };
 			case 'featuresget': return { success: true, features: Object.assign({}, FEATURES) };
 			case 'selfcheck': return { success: true, ok: true, running: true, checks: [{ id: 'nftset', ok: true, detail: 'synced' }, { id: 'demo', ok: true, msg: 'Demo mode active' }] };
+			case 'doctor': return buildDoctor();
 			case 'updatecheck': return { success: true, current: '4.6.0', latest: '4.6.0', has_update: false };
 			case 'updatestatus': return { success: true, state: 'idle' };
 			case 'wgget': return { success: true, running: true, enabled: true, listen_port: 51820, address: '10.66.0.1/24', peers: [{ name: 'Demo-Laptop', pubkey: 'DEMO_PUBKEY_PLACEHOLDER', allowed_ips: '10.66.0.2/32', online: true }, { name: 'Demo-Phone', pubkey: 'DEMO_PUBKEY_PLACEHOLDER_2', allowed_ips: '10.66.0.3/32', online: false }] };
@@ -1386,7 +2518,9 @@
 			case 'feedlist': return { success: true, running: true, feeds: [{ id: 18, name: 'AWAvenue CN Ads', kind: 'domain', enabled: true, last_count: 867 }, { id: 20, name: 'Anti-AD (CN)', kind: 'domain', enabled: true, last_count: 112201 }, { id: 22, name: 'OISD Small', kind: 'domain', enabled: true, last_count: 42180 }] };
 			case 'feedpresets': return { success: true, presets: [] };
 			case 'geoipstatus': return { success: true, ready: true, version: 'demo' };
-			case 'storagestatus': return { success: true, running: true, items: [] };
+			case 'storagestatus': return buildStorageStatus();
+			case 'storageclean': return mutateStorageClean(p);
+			case 'storagepolicyset': return mutateStoragePolicySet(p);
 			case 'evloglist': return buildEvLogList(p);
 			case 'wllist': return { success: true, items: [] };
 			case 'knownlist': return { success: true, known: DEVICES.map(function (d) { return d.mac; }), pending: [] };
@@ -1432,73 +2566,52 @@
 					return toRes(fb);
 				}).catch(function () { return toRes(fb); });
 			}
-			case 'curfew':
-				GROUPS.forEach(function (g) { if (String(g.id) === String(p.id)) g.blocked = Number(p.minutes) !== -1; });
-				return { success: true };
+			case 'curfew': {
+				var cCnt = 0, cMins = Number(p.minutes);
+				GROUPS.forEach(function (g) {
+					if (String(g.id) === String(p.id)) {
+						var blk = cMins !== -1;
+						g.blocked = blk;
+						g.blocked_until = (blk && cMins > 0) ? (NOW() + cMins * 60) : 0;
+						(g.macs || []).forEach(function (m) {
+							DEVICES.forEach(function (d) {
+								if (String(d.mac).toLowerCase() === String(m).toLowerCase()) {
+									d.blocked = blk;
+									d.block_source = blk ? 'curfew' : '';
+									if (blk) cCnt++;
+								}
+							});
+						});
+					}
+				});
+				return { success: true, blocked: cCnt };
+			}
 			case 'block':
 				DEVICES.forEach(function (d) { if (d.mac === p.mac) d.blocked = true; });
 				return { success: true };
 			case 'unblock':
 				DEVICES.forEach(function (d) { if (d.mac === p.mac) d.blocked = false; });
 				return { success: true };
-			case 'module_list':
-				return {
-					success: true,
-					modules: [
-						{ id: 'zora.autodirect', name: 'AutoDirect', kind: 'l1', scope: 'local', source: 'builtin', version: '4.6.0', enabled: true, state: 'running', verified: true, description: 'Built-in L1 passive direct-routing engine (Demo)', read_actions: ['autodirect_status', 'autodirect_view'], write_actions: ['autodirect_set', 'autodirect_run'], limits: { max_rss_mb: 32, rpc_timeout_ms: 2000, task_timeout_ms: 10000 } },
-						{ id: 'zora.ap.ssh', name: 'AP SSH', kind: 'l2', scope: 'remote', source: 'installed', version: '0.1.2', enabled: true, state: 'running', verified: true, ui_module: 'zora.modules.ap_ssh', ui_entry: 'ui/index.html', description: 'Read-only AP health, radio, MLO and client telemetry over SSH (Demo)', read_actions: ['ap_list', 'ap_health', 'ap_radios', 'ap_stations'], write_actions: ['ap_upsert', 'ap_remove', 'sta_kick', 'led_set'], limits: { max_rss_mb: 32, rpc_timeout_ms: 5000, task_timeout_ms: 15000 } }
-					]
-				};
-			case 'module_status':
-				return { success: true, id: String(p.id || 'zora.ap.ssh'), state: 'running', enabled: true, verified: true };
+			case 'module_list': return buildModuleList();
+			case 'module_catalog': return buildModuleCatalog();
+			case 'module_status': {
+				var sid = String(p.id || 'zora.ap.ssh');
+				var foundMod = buildModuleList().modules.filter(function (m) { return m.id === sid; })[0];
+				return { success: true, id: sid, state: foundMod ? foundMod.state : 'running', enabled: foundMod ? foundMod.enabled : true, verified: true };
+			}
 			case 'module_read': {
 				var mid = String(p.id || ''), act = String(p.action || '');
-				if (mid === 'zora.ap.ssh') {
-					var demoAps = [
-						{ id: 'ap-office', name: 'Office-AP-Pro', model: 'BE6500 Pro', host: '192.0.2.10', port: 22, user: 'root', driver: 'qca_wlanconfig', enabled: true, readonly: true },
-						{ id: 'ap-living', name: 'Living-AP-Lite', model: 'AX3000 Lite', host: '192.0.2.11', port: 22, user: 'root', driver: 'iw_nl80211', enabled: true, readonly: true }
-					];
-					var data = {};
-					if (act === 'ap_list') {
-						data = { aps: demoAps, fixture_mode: true, errors: [] };
-					} else if (act === 'ap_health') {
-						data = {
-							fixture_mode: true, errors: [],
-							aps: [
-								{ ap_id: 'ap-office', status: 'online', uptime_sec: 86400 * 14 + 7200, loadavg: '0.24, 0.19, 0.15', memory_used_mb: 214, memory_total_mb: 512, max_temp_c: 56.2, temperatures_c: [52.4, 56.2] },
-								{ ap_id: 'ap-living', status: 'online', uptime_sec: 86400 * 9 + 1800, loadavg: '0.12, 0.10, 0.08', memory_used_mb: 92, memory_total_mb: 256, max_temp_c: 48.8, temperatures_c: [48.8] }
-							]
-						};
-					} else if (act === 'ap_radios') {
-						data = {
-							fixture_mode: true, errors: [],
-							radios: [
-								{ ap_id: 'ap-office', iface: 'ath0', band: '2.4GHz', ssid: 'Zora-Home', channel: 6, width_mhz: 20, txpower_dbm: 18, mode: 'AP' },
-								{ ap_id: 'ap-office', iface: 'ath1', band: '5GHz', ssid: 'Zora-Home-5G', channel: 36, width_mhz: 160, txpower_dbm: 23, mode: 'AP', mld_addr: '02:11:22:aa:bb:01' },
-								{ ap_id: 'ap-living', iface: 'wlan0', band: '2.4GHz', ssid: 'Zora-Home', channel: 11, width_mhz: 20, txpower_dbm: 17, mode: 'AP' },
-								{ ap_id: 'ap-living', iface: 'wlan1', band: '5GHz', ssid: 'Zora-Home-5G', channel: 149, width_mhz: 80, txpower_dbm: 21, mode: 'AP' }
-							]
-						};
-					} else if (act === 'ap_stations') {
-						data = {
-							fixture_mode: true, errors: [],
-							stations: [
-								{ ap_id: 'ap-office', iface: 'ath1', mac: '02:11:22:33:44:01', hostname: 'Studio-MacBook', ip: '192.168.10.11', band: '5GHz', chan: 36, rssi: -46, snr: 49, txrate_mbps: 2401, rxrate_mbps: 2161, mode: '11be EHT', rx_nss: 2, tx_nss: 2, mlo: '5G+2.4G', assoc_time_sec: 14200 },
-								{ ap_id: 'ap-office', iface: 'ath1', mac: '02:11:22:33:44:02', hostname: 'iPhone-16-Pro', ip: '192.168.10.12', band: '5GHz', chan: 36, rssi: -54, snr: 41, txrate_mbps: 1200, rxrate_mbps: 1080, mode: '11ax HE', rx_nss: 2, tx_nss: 2, assoc_time_sec: 9800 },
-								{ ap_id: 'ap-office', iface: 'ath0', mac: '02:11:22:33:44:08', hostname: 'Desk-Camera', ip: '192.168.10.61', band: '2.4GHz', chan: 6, rssi: -79, snr: 17, txrate_mbps: 58, rxrate_mbps: 43, mode: '11ax HE', rx_nss: 1, tx_nss: 1, assoc_time_sec: 43200 },
-								{ ap_id: 'ap-living', iface: 'wlan1', mac: '02:11:22:33:44:03', hostname: 'Apple-TV-4K', ip: '192.168.10.20', band: '5GHz', chan: 149, rssi: -51, snr: 44, txrate_mbps: 1200, rxrate_mbps: 1200, mode: '11ax HE', rx_nss: 2, tx_nss: 2, assoc_time_sec: 86400 },
-								{ ap_id: 'ap-living', iface: 'wlan0', mac: '02:11:22:33:44:07', hostname: 'HomePod-Mini', ip: '192.168.10.55', band: '2.4GHz', chan: 11, rssi: -59, snr: 35, txrate_mbps: 72, rxrate_mbps: 65, mode: '11n HT', rx_nss: 1, tx_nss: 1, assoc_time_sec: 61200 }
-							]
-						};
-					}
-					return { success: true, id: mid, action: act, data: data };
-				}
+				if (mid === 'zora.ap.ssh') return { success: true, id: mid, action: act, data: handleApSshRead(act) };
+				if (mid === 'zora.game.boost') return { success: true, id: mid, action: act, data: handleGameBoostRead(act) };
 				return { success: true, id: mid, action: act, data: {} };
 			}
-			case 'module_write':
-				return { success: true, demo: true, message: 'Demo mode: changes are simulated in memory.' };
-			case 'module_manage':
-				return { success: true, demo: true, modules: [] };
+			case 'module_write': {
+				var wMid = String(p.id || ''), wAct = String(p.action || '');
+				if (wMid === 'zora.ap.ssh') return handleApSshWrite(wAct, p.params);
+				if (wMid === 'zora.game.boost') return handleGameBoostWrite(wAct, p.params);
+				return { success: true, ok: true, demo: true, message: 'Demo mode: changes are simulated in memory.' };
+			}
+			case 'module_manage': return handleModuleManage(p);
 			case 'rename':
 				DEVICES.forEach(function (d) { if (d.mac === p.mac && p.name) d.host = String(p.name); });
 				return { success: true };

@@ -488,7 +488,7 @@ function initZoraSelects() {
 							if (sn0 === sel || sn0.nodeType !== 1) continue;
 							if (sn0.hidden || (sn0.hasAttribute && sn0.hasAttribute('hidden'))) continue;
 							if (sn0.tagName === 'INPUT' && String(sn0.type || (sn0.getAttribute && sn0.getAttribute('type')) || '').toLowerCase() === 'hidden') continue;
-							if (/^(INPUT|BUTTON|SELECT|LABEL)$/.test(sn0.tagName)) { hasCtrlSib = true; break; }
+							if (/^(INPUT|BUTTON|SELECT|LABEL)$/.test(sn0.tagName) || (sn0.classList && sn0.classList.contains('zora-cselect-wrap'))) { hasCtrlSib = true; break; }
 						}
 					}
 				}

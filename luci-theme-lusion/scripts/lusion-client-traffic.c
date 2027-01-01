@@ -37,6 +37,7 @@ typedef struct IPRec {
     uint64_t tup, tdn, dup, ddn;
     int absolute; /* dup/ddn hold bytes/sec from kernel flowtable */
     uint64_t loc_tup, loc_tdn, loc_dup, loc_ddn;
+    uint64_t loc_rup, loc_rdn; /* local-router proxy rates from last scan */
     int has_local; /* local router <-> LAN client conntrack traffic seen */
     struct IPRec *next;
 } IPRec;
@@ -674,7 +675,13 @@ static void load_local_state(const char *path, int64_t *pts) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
     StateHdr hdr;
-    if (fread(&hdr, sizeof(hdr), 1, f) != 1 || memcmp(hdr.magic, "LCLv1\0\0\0", 8)) {
+    if (fread(&hdr, sizeof(hdr), 1, f) != 1) {
+        fclose(f);
+        return;
+    }
+    int v1 = !memcmp(hdr.magic, "LCLv1\0\0\0", 8);
+    int v2 = !memcmp(hdr.magic, "LCLv2\0\0\0", 8);
+    if (!v1 && !v2) {
         fclose(f);
         return;
     }
@@ -682,17 +689,23 @@ static void load_local_state(const char *path, int64_t *pts) {
     for (uint32_t i = 0; i < hdr.ntot; i++) {
         uint16_t len = 0;
         char ip[MAX_IP];
-        uint64_t up = 0, dn = 0;
+        uint64_t up = 0, dn = 0, rup = 0, rdn = 0;
         if (fread(&len, sizeof(len), 1, f) != 1 || len >= MAX_IP) break;
         if (fread(ip, 1, len, f) != len) break;
         ip[len] = 0;
         if (fread(&up, sizeof(up), 1, f) != 1) break;
         if (fread(&dn, sizeof(dn), 1, f) != 1) break;
+        if (v2) {
+            if (fread(&rup, sizeof(rup), 1, f) != 1) break;
+            if (fread(&rdn, sizeof(rdn), 1, f) != 1) break;
+        }
         IPRec *r = get_ip(ip);
         if (r) {
             r->loc_tup = up;
             r->loc_tdn = dn;
-            if (up > 0 || dn > 0) r->has_local = 1;
+            r->loc_rup = rup;
+            r->loc_rdn = rdn;
+            if (up > 0 || dn > 0 || rup > 0 || rdn > 0) r->has_local = 1;
         }
     }
     if (hdr.nflow > 0 && hdr.nflow < 2000000) {
@@ -722,18 +735,20 @@ static void save_local_state(const char *path, int64_t now, int first) {
     if (!sf) return;
     StateHdr hdr;
     memset(&hdr, 0, sizeof(hdr));
-    memcpy(hdr.magic, "LCLv1\0\0\0", 8);
+    memcpy(hdr.magic, "LCLv2\0\0\0", 8);
     hdr.ts = (uint64_t)now;
     fwrite(&hdr, sizeof(hdr), 1, sf);
     uint32_t ntot = 0;
     for (unsigned i = 0; i < ip_count; i++) {
         IPRec *r = ip_list[i];
-        if (r->loc_tup < 1 && r->loc_tdn < 1) continue;
+        if (r->loc_tup < 1 && r->loc_tdn < 1 && r->loc_rup < 1 && r->loc_rdn < 1) continue;
         uint16_t len = (uint16_t)strlen(r->ip);
         fwrite(&len, sizeof(len), 1, sf);
         fwrite(r->ip, 1, len, sf);
         fwrite(&r->loc_tup, sizeof(r->loc_tup), 1, sf);
         fwrite(&r->loc_tdn, sizeof(r->loc_tdn), 1, sf);
+        fwrite(&r->loc_rup, sizeof(r->loc_rup), 1, sf);
+        fwrite(&r->loc_rdn, sizeof(r->loc_rdn), 1, sf);
         ntot++;
     }
     uint32_t nflow = cur_n;
@@ -755,6 +770,21 @@ static void parse_line(char *line, int64_t pts);
 
 static void add_local_traffic(int64_t now) {
     local_dt = 1;
+    const char *lstate = getenv("LUSION_CLIENT_TRAFFIC_LOCAL_STATE");
+    if (!lstate || !*lstate) lstate = "/tmp/lusion-client-traffic.local.state";
+    long long min_interval = 12;
+    const char *interval_env = getenv("LUSION_LOCAL_MIN_INTERVAL");
+    if (interval_env && *interval_env) {
+        long long v = atoll(interval_env);
+        if (v >= 0) min_interval = v;
+    }
+    int64_t pts = 0;
+    load_local_state(lstate, &pts);
+    /* The flowtable path is cheap; the router-local proxy scan parses the
+     * whole conntrack table. Reuse the last local totals/rates until the
+     * next interval so an ordinary 6 s poll only scans every 12 s. */
+    if (min_interval > 0 && pts > 0 && now - pts < min_interval)
+        return;
     collect_local_ips();
     if (local_ip_n == 0) return;
     const char *ct = getenv("LUSION_CT_FILE");
@@ -765,10 +795,6 @@ static void add_local_traffic(int64_t now) {
         ctf = fopen(ct, "r");
     }
     if (!ctf) return;
-    const char *lstate = getenv("LUSION_CLIENT_TRAFFIC_LOCAL_STATE");
-    if (!lstate || !*lstate) lstate = "/tmp/lusion-client-traffic.local.state";
-    int64_t pts = 0;
-    load_local_state(lstate, &pts);
     cur_n = 0;
     local_mode = 1;
     char line[2048];
@@ -779,6 +805,12 @@ static void add_local_traffic(int64_t now) {
     int64_t dt = now - pts;
     if (dt < 1) dt = 1;
     local_dt = dt;
+    for (unsigned i = 0; i < ip_count; i++) {
+        IPRec *r = ip_list[i];
+        if (!r->has_local) continue;
+        r->loc_rup = first ? 0 : r->loc_dup / (uint64_t)dt;
+        r->loc_rdn = first ? 0 : r->loc_ddn / (uint64_t)dt;
+    }
     save_local_state(lstate, now, first);
 }
 
@@ -964,9 +996,9 @@ int main(void) {
             IPRec *r = ip_list[i];
             if (!r->absolute && !r->has_local) continue;
             double up = (r->absolute ? (double)r->dup : 0.0) +
-                        (double)r->loc_dup / (double)local_dt;
+                        (double)r->loc_rup;
             double dn = (r->absolute ? (double)r->ddn : 0.0) +
-                        (double)r->loc_ddn / (double)local_dt;
+                        (double)r->loc_rdn;
             uint64_t tu = (r->absolute ? r->tup : 0) + r->loc_tup;
             uint64_t td = (r->absolute ? r->tdn : 0) + r->loc_tdn;
             if (up < 1 && dn < 1 && tu < 1 && td < 1) continue;

@@ -1,0 +1,117 @@
+'use strict';
+
+import { connect as ubus_connect } from 'ubus';
+import { read_text } from '/usr/share/lusion/ucode/util.uc';
+
+const FALLBACK_CPU_FREQ = '/sys/devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq';
+const PRIMARY_CPU_FREQ = '/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq';
+
+let bus = null;
+let cache = {};
+
+function ubus() {
+	try {
+		if (!bus)
+			bus = ubus_connect();
+		return bus;
+	} catch (e) {
+		bus = null;
+		return null;
+	}
+}
+
+function call(obj, method, args) {
+	try {
+		let b = ubus();
+		if (!b)
+			return null;
+		return b.call(obj, method, args ?? {});
+	} catch (e) {
+		bus = null;
+		return null;
+	}
+}
+
+function cached(key, ttl, loader) {
+	let t = time();
+	let c = cache[key];
+	if (c && t - c.t < ttl)
+		return c.v;
+	let v = null;
+	try {
+		v = loader();
+	} catch (e) {
+		v = null;
+	}
+	if (v != null)
+		cache[key] = { t: t, v: v };
+	return v != null ? v : (c ? c.v : null);
+}
+
+function read_opt(path) {
+	let text = read_text(path);
+	return length(text) ? text : null;
+}
+
+function read_temp() {
+	for (let i = 0; i < 5; i++) {
+		let text = read_opt(sprintf('/sys/class/thermal/thermal_zone%d/temp', i));
+		if (!text)
+			continue;
+		let t = +trim(text);
+		if (t > -40000 && t < 150000)
+			return t / 1000;
+	}
+	return null;
+}
+
+function read_cpufreq() {
+	let text = read_opt(PRIMARY_CPU_FREQ);
+	if (!text)
+		text = read_opt(FALLBACK_CPU_FREQ);
+	return text ? trim(text) : null;
+}
+
+function snapshot() {
+	/* Only call external netifd objects from inside rpcd. Calling rpcd-owned
+	 * objects (system, luci-rpc) synchronously here would block the same
+	 * worker and hang the whole ubus session. */
+	let ifaces = cached('ifaces', 8, () => call('network.interface', 'dump', {}));
+	let devices = cached('devices', 8, () => call('network.device', 'status', {}));
+
+	if (type(ifaces) != 'object' || type(devices) != 'object')
+		return { ok: false };
+
+	let iface_list = [];
+	if (type(ifaces.interface) == 'array')
+		iface_list = ifaces.interface;
+
+	return {
+		ok: true,
+		ts: time(),
+		ifaces: iface_list,
+		devices: devices,
+		stat: read_text('/proc/stat'),
+		meminfo: read_text('/proc/meminfo'),
+		netdev: read_text('/proc/net/dev'),
+		ct_count: read_opt('/proc/sys/net/netfilter/nf_conntrack_count'),
+		ct_max: read_opt('/proc/sys/net/netfilter/nf_conntrack_max'),
+		flowtable: read_opt('/proc/net/nf_flowtable_summary'),
+		route: cached('route', 8, () => read_opt('/proc/net/route')),
+		cpufreq: cached('cpufreq', 5, read_cpufreq),
+		temp: cached('temp', 5, read_temp),
+		nss: cached('nss', 6, () => read_opt('/sys/kernel/debug/qca-nss-drv/stats/cpu_load_ubi')),
+		ecm: cached('ecm', 6, () => read_opt('/sys/kernel/debug/ecm/ecm_db/connection_count'))
+	};
+}
+
+const methods = {
+	snapshot: {
+		args: {},
+		call: function() {
+			return snapshot();
+		}
+	}
+};
+
+return { 'luci.lusion-overview': methods };

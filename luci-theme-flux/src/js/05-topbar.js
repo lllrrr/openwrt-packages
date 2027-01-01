@@ -467,12 +467,11 @@
     });
     return wrap;
   }
-  /* Unified status palette for every dashboard mini ring: restrained emerald
-     at normal load, amber escalation, red warning — independent of the theme's
-     rose accent so all rings speak the same visual language in both modes. */
-  const RING_OK = 'var(--flux-success)', RING_WARN = 'var(--flux-warning)', RING_ALERT = 'var(--flux-danger)';
+  /* Unified status palette for every dashboard mini ring: normal load follows
+     the live theme primary accent, escalations to fixed warning/danger tokens. */
+  const RING_OK = 'var(--theme-primary)', RING_WARN = 'var(--flux-warning)', RING_ALERT = 'var(--flux-danger)';
   function ringColor(value, warnAt, alertAt) {
-    return value > alertAt ? RING_ALERT
+    return value >= alertAt ? RING_ALERT
          : value >= warnAt ? RING_WARN
          : RING_OK;
   }

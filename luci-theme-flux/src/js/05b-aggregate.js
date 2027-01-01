@@ -30,6 +30,15 @@
     warn: 'var(--flux-warning)',
     alert: 'var(--flux-danger)'
   };
+  /* Layered half-sync palette: charts/rings follow the live theme accents,
+     while health dots and threshold escalations keep their fixed semantics. */
+  const ACCENT_PRIMARY = 'var(--theme-primary)';
+  const ACCENT_SECONDARY = 'var(--theme-secondary)';
+  const WARN = 'var(--flux-warning)';
+  const DANGER = 'var(--flux-danger)';
+  function levelColor(pct, warnAt, alertAt) {
+    return pct >= alertAt ? DANGER : pct >= warnAt ? WARN : ACCENT_PRIMARY;
+  }
 
   function on(c, id) { return c && c.on[id] !== false; }
   function keyOf(c) { return VIS_IDS.map(id => on(c, id) ? '1' : '0').join(''); }
@@ -168,7 +177,7 @@
      curve end so it stays a true circle despite preserveAspectRatio="none".
      The 70 °C threshold is expressed by the curve / dot colour instead. */
   function makeTempTrend(w, h) {
-    const ref = makeTrend('var(--flux-success)', w, h, { area: true, width: '2.6' });
+    const ref = makeTrend(ACCENT_PRIMARY, w, h, { area: true, width: '2.6' });
     ref.root.classList.add('fl-agg-temp-spark');
     ref.padX = 5; /* leave room for the live dot without clipping */
     const yOf = v => h - 2 - Math.max(0, Math.min(1, (v - TEMP_LO) / (TEMP_HI - TEMP_LO))) * (h - 4);
@@ -308,7 +317,7 @@
         slot.latLab = F.el('span', 'fl-agg-extra-lab', F._('网关延迟'));
         slot.latTxt = F.el('span', 'fl-agg-extra-val mono');
         F.add(head, [slot.latLab, slot.latTxt]);
-        slot.latSpark = makeTrend('var(--flux-success)', 100, 20);
+        slot.latSpark = makeTrend(ACCENT_SECONDARY, 100, 20);
         slot.latCaption = F.el('div', 'fl-agg-extra-cap');
         F.add(extra, [head, slot.latSpark.root, slot.latCaption]);
       } else if (id === 'clients') {
@@ -339,7 +348,7 @@
         F.add(topLine, [slot.topDevLab, slot.topDevName, slot.topDevVal]);
         F.add(extra, [bar, todayLine, topLine]);
       } else if (id === 'temp') {
-        slot.ring = U.miniRing(0, 'var(--flux-success)', '—');
+        slot.ring = U.miniRing(0, ACCENT_PRIMARY, '—');
         mid.appendChild(slot.ring);
         slot.sub = F.el('div', 'fl-agg-core-sub');
         /* Compact "负载" caption sits in the existing 22px caption row right
@@ -362,7 +371,7 @@
         slot.noSensor.hidden = true;
         F.add(extra, [slot.tempSpark.plot, foot, slot.noSensor]);
       } else if (id === 'mem') {
-        slot.ring = U.miniRing(0, 'var(--flux-success)', '0%');
+        slot.ring = U.miniRing(0, ACCENT_PRIMARY, '0%');
         mid.appendChild(slot.ring);
         slot.sub = F.el('div', 'fl-agg-core-sub');
         bot.appendChild(slot.sub);
@@ -533,8 +542,8 @@
         if (hasLat) { latHistory.push(ms); if (latHistory.length > 30) latHistory.shift(); }
         hist = latHistory;
       }
-      const latColor = !hasLat ? 'var(--flux-danger)'
-        : ms > 150 ? 'var(--flux-danger)' : ms >= 50 ? 'var(--flux-warning)' : 'var(--flux-success)';
+      const latColor = !hasLat ? DANGER
+        : ms >= 150 ? DANGER : ms >= 50 ? WARN : ACCENT_SECONDARY;
       /* Auto-fit y domain to the 15-min min/max (null lo/hi) so 1–2 ms
          gateway jitter produces a visible wave instead of a bottom flatline. */
       patchTrend(x.latSpark, hist, null, null, latColor);
@@ -595,21 +604,25 @@
       x.val.className = 'kpi-d-main' + (hot ? ' is-hot' : '');
       const bandTxt = has ? (level === 'opt' ? F._('散热良好') : level === 'norm' ? F._('温度正常')
         : level === 'warm' ? F._('温度偏高') : F._('注意散热')) : '';
-      setText(x.sub, F.fmt(F._('CPU 负载: %s · %d 核'),
-        hw.cpu != null ? hw.cpu + '%' : '—', cores) + (bandTxt ? ' · ' + bandTxt : ''));
+      /* Keep the caption short enough to never clip "温..."; the thermal band
+         stays available in the hover title together with the full load readout. */
+      const shortSub = F.fmt(F._('CPU 负载: %s · %d 核'),
+        hw.cpu != null ? hw.cpu + '%' : '—', cores);
+      setText(x.sub, shortSub);
+      x.sub.title = shortSub + (bandTxt ? ' · ' + bandTxt : '');
       /* The ring always measures CPU LOAD (not temperature), so the hero
          temperature and the ring percentage can never be conflated. */
       const cpuPct = Math.max(0, Math.min(100, Number(hw.cpu) || 0));
       const cpuRingTxt = hw.cpu != null ? Math.round(cpuPct) + '%' : '—';
       const ringTip = F.fmt(F._('CPU 负载 %s'), cpuRingTxt);
-      patchRing(x.ring, cpuPct, U.ringColor(cpuPct, 60, 80), cpuRingTxt);
+      patchRing(x.ring, cpuPct, levelColor(cpuPct, 80, 90), cpuRingTxt);
       x.ring.setAttribute('title', ringTip);
       x.ringCap.title = ringTip;
-      /* <70 °C normal / 70–85 °C amber / >=85 °C red (and >90 °C red pinned at
-         the top of the 20–90 °C domain); status CSS variables follow the mode. */
+      /* Curve, gradient area and glowing end dot share the live primary accent
+         in the normal band; 70–85 °C escalates to warning, >=85 °C to danger. */
       const tColor = !has ? 'var(--offline-track)'
-        : tv >= TEMP_ALERT ? 'var(--flux-danger)'
-        : tv >= TEMP_WARN ? 'var(--flux-warning)' : 'var(--flux-success)';
+        : tv >= TEMP_ALERT ? DANGER
+        : tv >= TEMP_WARN ? WARN : ACCENT_PRIMARY;
       let hist = Array.isArray(hw.tempHistory) ? hw.tempHistory : null;
       if (!hist) {
         if (has) { tempHistory.push(tv); if (tempHistory.length > 30) tempHistory.shift(); }
@@ -658,13 +671,17 @@
       const x = refs.slots.mem, m = U.memParts(s);
       F.valueMarkup(x.val, m.used, 'display');
       setText(x.sub, F.fmt(F._('可用: %s'), m.free) + ' / ' + m.total);
-      patchRing(x.ring, m.pct, U.ringColor(m.pct, 60, 80), m.pct.toFixed(1) + '%');
+      /* Ring and "已用" bar share one exact colour at every tier, so the card
+         never splits into a green ring above a theme-tinted bar. */
+      const memColor = levelColor(m.pct, 80, 90);
+      patchRing(x.ring, m.pct, memColor, m.pct.toFixed(1) + '%');
       const usedMB = Math.max(0, Number(hw.memUsed) || 0), totalMB = Math.max(0, Number(hw.memTotal) || 0);
       /* Cache is read ONLY from ubus system info; null => no cache segment
          and no cache number at all (never a fabricated value). */
       const rawCache = (typeof hw.memCached === 'number' && isFinite(hw.memCached)) ? hw.memCached : null;
       const cacheMB = rawCache == null ? null
         : Math.min(Math.max(0, rawCache), Math.max(0, totalMB - usedMB));
+      x.usedBar.style.background = memColor;
       x.usedBar.style.width = (totalMB > 0 ? Math.min(100, usedMB / totalMB * 100) : 0).toFixed(2) + '%';
       x.cacheBar.style.width = (totalMB > 0 && cacheMB != null ? cacheMB / totalMB * 100 : 0).toFixed(2) + '%';
       setText(x.usedTxt, F.fmt(F._('已用 %s'), m.used));

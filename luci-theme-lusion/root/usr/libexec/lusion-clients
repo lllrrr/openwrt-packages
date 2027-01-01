@@ -27,13 +27,13 @@ NOW=$(date +%s)
 : > "$TMP/state.out"
 
 # Ask the background probe to refresh stale ARP/neighbour entries at most every
-# 15 seconds. It exits immediately; whichever poll runs after it finishes sees
+# 30 seconds. It exits immediately; whichever poll runs after it finishes sees
 # fresh REACHABLE/FAILED states.
 PROBE_LAST="/tmp/lusion-client-probe.last"
 LAST=0
 [ -r "$PROBE_LAST" ] && LAST=$(cat "$PROBE_LAST" 2>/dev/null)
 case "$LAST" in ''|*[!0-9]*) LAST=0 ;; esac
-if [ $((NOW - LAST)) -ge 15 ] && [ -x /usr/libexec/lusion-client-probe ]; then
+if [ $((NOW - LAST)) -ge 30 ] && [ -x /usr/libexec/lusion-client-probe ]; then
 	echo "$NOW" > "$PROBE_LAST" 2>/dev/null
 	( /usr/libexec/lusion-client-probe </dev/null >/dev/null 2>&1 & )
 fi
@@ -62,30 +62,58 @@ for d in /sys/class/net/*; do
 	fi
 done
 
-# Rich station details (signal / rates / association time) via one ucode pass.
+# Rich station details (signal / rates / association time) are cached for 30 s;
+# the live iwinfo association list keeps presence fresh on every poll.
 # Skipped entirely on routers without wireless interfaces to keep polling cheap.
 # If the helper fails or reports no stations, fall back to iwinfo assoclist so
 # Wi-Fi clients never disappear from the list just because ubus iwinfo is broken.
+STATION_CACHE="/tmp/lusion-stations.cache"
+STATION_TTL=30
 : > "$TMP/stations_awk"
-STATIONS_OK=0
-if [ "$HAS_WIFI" = 1 ] && [ -x /usr/libexec/lusion-stations ]; then
-	if /usr/libexec/lusion-stations awk > "$TMP/stations_awk" 2>/dev/null && grep -q '^S ' "$TMP/stations_awk"; then
-		STATIONS_OK=1
-	else
-		: > "$TMP/stations_awk"
+STATIONS_LIVE=0
+if [ "$HAS_WIFI" = 1 ]; then
+	if command -v iwinfo >/dev/null 2>&1; then
+		STATIONS_LIVE=1
+		for i in $WIFI_IFS; do
+			echo wifi > "$TMP/w_$i"
+			iwinfo "$i" assoclist 2>/dev/null >> "$TMP/w_$i" || :
+		done
+	fi
+	if [ -x /usr/libexec/lusion-stations ]; then
+		CACHE_AGE=999999
+		if [ -s "$STATION_CACHE" ]; then
+			CACHE_MTIME=$(stat -c %Y "$STATION_CACHE" 2>/dev/null)
+			case "$CACHE_MTIME" in ''|*[!0-9]*) CACHE_MTIME=0 ;; esac
+			[ "$CACHE_MTIME" -gt 0 ] && CACHE_AGE=$((NOW - CACHE_MTIME))
+		fi
+		if [ ! -s "$STATION_CACHE" ] || [ "$CACHE_AGE" -ge "$STATION_TTL" ]; then
+			if /usr/libexec/lusion-stations awk > "$TMP/stations_full" 2>/dev/null && grep -q '^S ' "$TMP/stations_full"; then
+				mv "$TMP/stations_full" "$STATION_CACHE" 2>/dev/null || cp "$TMP/stations_full" "$STATION_CACHE" 2>/dev/null
+				chmod 644 "$STATION_CACHE" 2>/dev/null
+			fi
+		fi
+		if [ -s "$STATION_CACHE" ]; then
+			# Reuse only rich details; live S lines above determine presence.
+			awk '$1 == "I"' "$STATION_CACHE" > "$TMP/stations_awk" 2>/dev/null || : > "$TMP/stations_awk"
+			if [ "$STATIONS_LIVE" = 0 ]; then
+				# No iwinfo binary: fall back to the full cached snapshot (S + I).
+				awk '$1 == "S" || $1 == "I"' "$STATION_CACHE" > "$TMP/stations_awk" 2>/dev/null || : > "$TMP/stations_awk"
+				for i in $WIFI_IFS; do echo wifi > "$TMP/w_$i"; done
+			fi
+		elif [ "$STATIONS_LIVE" = 0 ]; then
+			# Last-resort fallback when neither iwinfo nor a cache is available.
+			if /usr/libexec/lusion-stations awk > "$TMP/stations_awk" 2>/dev/null && grep -q '^S ' "$TMP/stations_awk"; then
+				for i in $WIFI_IFS; do echo wifi > "$TMP/w_$i"; done
+			else
+				: > "$TMP/stations_awk"
+			fi
+		fi
+	elif [ "$STATIONS_LIVE" = 0 ]; then
+		for i in $WIFI_IFS; do
+			iwinfo "$i" assoclist 2>/dev/null > "$TMP/w_$i" || : > "$TMP/w_$i"
+		done
 	fi
 fi
-for i in $WIFI_IFS; do
-	if [ "$HAS_WIFI" = 1 ]; then
-		if [ "$STATIONS_OK" = 1 ]; then
-			# Non-empty marker so awk sees the interface as wireless even when
-			# station details came from the ucode helper.
-			echo wifi > "$TMP/w_$i"
-		else
-			iwinfo "$i" assoclist 2>/dev/null > "$TMP/w_$i" || : > "$TMP/w_$i"
-		fi
-	fi
-done
 
 # Bridge port membership + FDB snapshot per bridge.
 # QWRT/ImmortalWrt builds may ship busybox brctl without the iproute2 bridge
@@ -324,7 +352,7 @@ END {
 	ic = 0
 	for (i = 1; i <= in_n; i++) {
 		m = iorder[i]
-		if (!(m in info_json)) continue
+		if (!(m in info_json) || !(m in station)) continue
 		printf "%s\"%s\":%s", (ic++ ? "," : ""), m, info_json[m]
 	}
 	printf "},\"online\":["

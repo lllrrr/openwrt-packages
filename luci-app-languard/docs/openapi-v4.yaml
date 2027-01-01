@@ -1506,7 +1506,7 @@ components:
               $ref: '#/components/schemas/ModuleI18nText'
             fields:
               type: array
-              description: Form inputs (bool, text, number, select, list_ip, action).
+              description: Form inputs (bool, text, number, select, list_ip, list_mac, action).
               items:
                 type: object
                 properties:
@@ -1520,8 +1520,20 @@ components:
                       - number
                       - select
                       - list_ip
+                      - list_mac
                       - action
                   label:
+                    $ref: '#/components/schemas/ModuleI18nText'
+                  desc:
+                    $ref: '#/components/schemas/ModuleI18nText'
+                  hint:
+                    $ref: '#/components/schemas/ModuleI18nText'
+                  placeholder:
+                    $ref: '#/components/schemas/ModuleI18nText'
+                  max_items:
+                    type: integer
+                    minimum: 1
+                  button_label:
                     $ref: '#/components/schemas/ModuleI18nText'
                 required:
                   - type

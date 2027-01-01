@@ -254,7 +254,7 @@ html[data-mode="dark"] .flux-ms-modal {
   border-radius: 9px;
   container: mstile / inline-size;
 }
-.fl-ms-partcard { padding: 9px 10px 11px; }
+.fl-ms-partcard { padding: 9px 10px 11px; --ms-pc-gap: 2px; }
 .fl-ms-partcard[hidden] { display: none; }
 .fl-ms-pc-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -264,8 +264,10 @@ html[data-mode="dark"] .flux-ms-modal {
    a faint tech micro-pill (fs type / device short name) follows it, and
    the pct pill never shrinks.  The full Chinese purpose name / device /
    exact share live on the tile title. */
+/* One single gap token governs the path <-> tech-chip spacing on every tile;
+   no per-mount margins, padding-right or min-width overrides. */
 .fl-ms-pc-left {
-  display: inline-flex; align-items: center; gap: 4px;
+  display: inline-flex; align-items: center; gap: var(--ms-pc-gap, 2px);
   flex: 0 1 auto; min-width: 0; height: 15px;
 }
 .fl-ms-pc-path {
@@ -275,7 +277,7 @@ html[data-mode="dark"] .flux-ms-modal {
 }
 .fl-ms-pc-chip {
   display: inline-flex; align-items: center; flex: none;
-  padding: 2px 4px; border-radius: 4px;
+  padding: 2px 4px 2px 3px; border-radius: 4px;
   background: var(--ms-pill-bg); color: var(--ms-pill-fg);
   font-size: 9.5px; font-weight: 600; line-height: 1; white-space: nowrap;
 }
@@ -334,7 +336,7 @@ html[data-mode="dark"] .flux-ms-modal {
 /* per-tile width fallbacks: tighten the chip first, then drop it entirely;
    the mount path and pct pill never wrap or get clipped */
 @container mstile (max-width: 132px) {
-  .fl-ms-pc-chip { padding: 1px 3px; font-size: 9px; }
+  .fl-ms-pc-chip { padding: 1px 3px 1px 2px; font-size: 9px; }
   .fl-ms-pc-path { font-size: 10px; }
 }
 @container mstile (max-width: 108px) {

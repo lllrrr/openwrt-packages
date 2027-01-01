@@ -1427,23 +1427,19 @@ html[data-mode="dark"] .kpi-ring-track { stroke: rgba(255, 255, 255, .08); }
 .fl-uptime .fl-up-unit { font-weight: 400; color: var(--faint); opacity: .72; }
 
 /* --- Status colours for the extended ten-card set --------------------- */
-/* The FIRST card is the core health signal: its "100% 健康" keyword and live
-   dot stay a fixed emerald (--ok: #059669 day / #34d399 dark) so "fully
-   healthy" reads instantly on both white and dark surfaces. The system-load
-   hero value shares that emerald in the healthy tier, giving a two-layer
-   contrast against the secondary-tinted "运行流畅" capsule beside it. Elevated
-   load uses the amber warn token, overload the red alert token. */
-/* The first card's headline stays cold white; only the live dot and the
-   "100% 健康" keyword carry the emerald healthy ink. */
-.kpi-d-main.ok, .kpi-c-primary.is-ok .kpi-c-strong { color: var(--ink); }
+/* The FIRST card is the core health signal: ONLY its live dot keeps the fixed
+   semantic emerald (--ok / --flux-success) so "online" never reads as an alarm
+   in warm palettes. The "100%" readout and system-load hero return to neutral
+   primary text in normal tiers; elevated load uses warning, overload danger. */
+.kpi-d-main.ok, .kpi-c-primary.is-ok .kpi-c-strong { color: var(--text-primary); }
 .kpi-d-main.ok .kpi-ok-word,
-.kpi-c-primary.is-ok .kpi-ok-word { color: var(--ok); }
-/* Healthy live dot (both densities) matches the emerald health ink. */
+.kpi-c-primary.is-ok .kpi-ok-word { color: var(--text-primary); }
+/* Healthy live dot (both densities) matches the fixed semantic health ink. */
 .kpi-d-main.ok > .fl-dot,
 .kpi-c-primary.is-ok > .fl-dot { color: var(--ok); }
 /* Narrow KPI cards degrade the health headline by CARD width rather than
    viewport: drop the "健康 / OK" qualifier first (leaving "在线 · 100%"),
-   then the "在线 ·" prefix so the emerald "100%" always stays intact while
+   then the "在线 ·" prefix so the neutral "100%" always stays intact while
    the heartbeat chart keeps its shape. */
 .fl-status-card { container-type: inline-size; }
 @container (max-width: 265px) {
@@ -1463,12 +1459,12 @@ html[data-mode="dark"] .kpi-ring-track { stroke: rgba(255, 255, 255, .08); }
   50%      { opacity: .45; box-shadow: 0 0 0 4px rgba(245, 158, 11, 0); }
 }
 .fl-dot.fl-dot-warn {
-  color: #F59E0B;
-  background: #F59E0B;
+  color: var(--flux-warning);
+  background: var(--flux-warning);
   animation: flux-health-pulse 1.4s ease-in-out infinite;
 }
 .kpi-d-main.reconnecting,
-.kpi-c-primary.is-reconnecting .kpi-c-strong { color: var(--warn, #F59E0B); }
+.kpi-c-primary.is-reconnecting .kpi-c-strong { color: var(--warn); }
 @media (prefers-reduced-motion: reduce) {
   .fl-dot.fl-dot-warn { animation: none; opacity: 1; box-shadow: 0 0 0 3px rgba(245, 158, 11, .25); }
 }
@@ -1476,16 +1472,15 @@ html[data-mode="dark"] .kpi-ring-track { stroke: rgba(255, 255, 255, .08); }
    Full Cone (NAT1) is the only healthy state (emerald); restricted cone
    (NAT2/3) and unknown fall back to the regular primary ink so they read
    exactly like WAN/CPU/connections; Symmetric (NAT4) warns in muted red. */
-.kpi-c-primary.nat-full .kpi-c-strong, .kpi-d-main.nat-full { color: #10B981; }
-.kpi-c-primary.nat-sym  .kpi-c-strong, .kpi-d-main.nat-sym  { color: #EF4444; }
+.kpi-c-primary.nat-full .kpi-c-strong, .kpi-d-main.nat-full { color: var(--flux-success); }
+.kpi-c-primary.nat-sym  .kpi-c-strong, .kpi-d-main.nat-sym  { color: var(--flux-danger); }
 .kpi-c-primary.nat-plain .kpi-c-strong, .kpi-d-main.nat-plain { color: var(--text-primary); }
 .kpi-d-main.nat-full, .kpi-d-main.nat-plain, .kpi-d-main.nat-sym { font-size: 15px; font-weight: 700; }
-/* System-load hero value: a low load (ratio < 0.7) returns to the core emerald
-   signal, contrasting the secondary-tinted "运行流畅" capsule beside it;
+/* System-load hero value: normal load returns to neutral primary ink;
    elevated = amber, overloaded = red. */
-.load-good  { color: var(--ok) !important; }
-.load-warn  { color: var(--pill-warn-fg) !important; }
-.load-alert { color: var(--pill-alert-fg) !important; }
+.load-good  { color: var(--text-primary) !important; }
+.load-warn  { color: var(--flux-warning) !important; }
+.load-alert { color: var(--flux-danger) !important; }
 /* Compact load caption: "负载:" is a neutral label (core white in dark mode),
    only the numeric average inherits the tier colour above. */
 .kpi-c-primary .kpi-load-label { color: var(--ink) !important; }
@@ -3141,7 +3136,7 @@ html[data-mode="dark"] {
 .fl-agg-temp-dot {
   position: absolute;
   width: 7px; height: 7px; border-radius: 50%;
-  color: var(--flux-success); background: currentColor;
+  color: var(--theme-primary); background: currentColor;
   border: 1.5px solid var(--card-bg);
   transform: translate(-50%, -50%);
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 22%, transparent),
@@ -3318,8 +3313,10 @@ html[data-mode="dark"] {
 .fl-agg-today-rx { color: var(--rate-rx); }
 .fl-agg-today-tx { color: var(--rate-tx); }
 .fl-agg-seg-core { font-size: 10.5px; font-weight: 500; color: var(--faint); }
+/* Normal load stays neutral primary text; only warning/overload tiers take
+   semantic amber/red.  NAT healthy keeps the fixed semantic green. */
+.fl-agg-seg-txt.load-good { color: var(--text-primary); }
 .fl-agg-seg-txt.fl-agg-ok,
-.fl-agg-seg-txt.load-good,
 .fl-agg-seg-txt.nat-full { color: var(--flux-success); }
 .fl-agg-seg-txt.fl-agg-warn,
 .fl-agg-seg-txt.load-warn { color: var(--flux-warning); }
@@ -5440,7 +5437,7 @@ html[data-mode="dark"] .flux-ms-modal {
   border-radius: 9px;
   container: mstile / inline-size;
 }
-.fl-ms-partcard { padding: 9px 10px 11px; }
+.fl-ms-partcard { padding: 9px 10px 11px; --ms-pc-gap: 2px; }
 .fl-ms-partcard[hidden] { display: none; }
 .fl-ms-pc-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -5450,8 +5447,10 @@ html[data-mode="dark"] .flux-ms-modal {
    a faint tech micro-pill (fs type / device short name) follows it, and
    the pct pill never shrinks.  The full Chinese purpose name / device /
    exact share live on the tile title. */
+/* One single gap token governs the path <-> tech-chip spacing on every tile;
+   no per-mount margins, padding-right or min-width overrides. */
 .fl-ms-pc-left {
-  display: inline-flex; align-items: center; gap: 4px;
+  display: inline-flex; align-items: center; gap: var(--ms-pc-gap, 2px);
   flex: 0 1 auto; min-width: 0; height: 15px;
 }
 .fl-ms-pc-path {
@@ -5461,7 +5460,7 @@ html[data-mode="dark"] .flux-ms-modal {
 }
 .fl-ms-pc-chip {
   display: inline-flex; align-items: center; flex: none;
-  padding: 2px 4px; border-radius: 4px;
+  padding: 2px 4px 2px 3px; border-radius: 4px;
   background: var(--ms-pill-bg); color: var(--ms-pill-fg);
   font-size: 9.5px; font-weight: 600; line-height: 1; white-space: nowrap;
 }
@@ -5520,7 +5519,7 @@ html[data-mode="dark"] .flux-ms-modal {
 /* per-tile width fallbacks: tighten the chip first, then drop it entirely;
    the mount path and pct pill never wrap or get clipped */
 @container mstile (max-width: 132px) {
-  .fl-ms-pc-chip { padding: 1px 3px; font-size: 9px; }
+  .fl-ms-pc-chip { padding: 1px 3px 1px 2px; font-size: 9px; }
   .fl-ms-pc-path { font-size: 10px; }
 }
 @container mstile (max-width: 108px) {

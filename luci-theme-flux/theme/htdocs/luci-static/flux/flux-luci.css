@@ -2194,20 +2194,16 @@ body.flux-luci .fl-dashboard-core .fl-ms-tile {
   border-radius: 9px !important;
   container: mstile / inline-size !important;
 }
-body.flux-luci .fl-dashboard-core .fl-ms-partcard { padding: 9px 10px 11px !important; }
+body.flux-luci .fl-dashboard-core .fl-ms-partcard { padding: 9px 10px 11px !important; --ms-pc-gap: 2px !important; }
 body.flux-luci .fl-dashboard-core .fl-ms-pc-head {
   display: flex !important; align-items: center !important;
   justify-content: space-between !important; gap: 4px !important;
   height: 15px !important; min-width: 0 !important;
 }
-body.flux-luci .fl-dashboard-core .fl-ms-pc-left {
-  display: inline-flex !important; align-items: baseline !important;
-  gap: 5px !important; flex: 0 1 auto !important;
-  min-width: 0 !important; height: 15px !important;
-}
+/* One single gap token governs path <-> chip spacing on every tile. */
 body.flux-luci .fl-dashboard-core .fl-ms-pc-left {
   display: inline-flex !important; align-items: center !important;
-  gap: 4px !important; flex: 0 1 auto !important;
+  gap: var(--ms-pc-gap, 2px) !important; flex: 0 1 auto !important;
   min-width: 0 !important; height: 15px !important;
 }
 body.flux-luci .fl-dashboard-core .fl-ms-pc-path {
@@ -2219,7 +2215,7 @@ body.flux-luci .fl-dashboard-core .fl-ms-pc-path {
 }
 body.flux-luci .fl-dashboard-core .fl-ms-pc-chip {
   display: inline-flex !important; align-items: center !important; flex: none !important;
-  padding: 2px 4px !important; border-radius: 4px !important;
+  padding: 2px 4px 2px 3px !important; border-radius: 4px !important;
   background: var(--ms-pill-bg) !important; color: var(--ms-pill-fg) !important;
   font-size: 9.5px !important; font-weight: 600 !important;
   line-height: 1 !important; white-space: nowrap !important;
@@ -2279,7 +2275,7 @@ body.flux-luci .fl-dashboard-core .fl-ms-tile[data-sev="alert"] .fl-ms-pc-pct {
 }
 @container mstile (max-width: 132px) {
   body.flux-luci .fl-dashboard-core .fl-ms-pc-chip {
-    padding: 1px 3px !important; font-size: 9px !important;
+    padding: 1px 3px 1px 2px !important; font-size: 9px !important;
   }
   body.flux-luci .fl-dashboard-core .fl-ms-pc-path { font-size: 10px !important; }
 }

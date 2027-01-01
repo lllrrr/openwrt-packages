@@ -46,6 +46,9 @@
 				"luci.client-limits": [
 					"settings",
 					"list"
+				],
+				"luci.lusion-overview": [
+					"snapshot"
 				]
 			},
 			"file": {
@@ -192,6 +195,9 @@
 				],
 				"/usr/libexec/lusion-mwan3-exit": [
 					"exec"
+				],
+				"/tmp/lusion-update.log": [
+					"read"
 				]
 			},
 			"uci": [

@@ -455,6 +455,10 @@ function showWorkerModal() {
 
 	ui.showModal(_('自建 Cloudflare Workers 測速端點（免改代碼版・免費額度教學）'), [
 		E('div', { 'style': 'max-height:70vh; overflow-y:auto; padding-right:4px; overscroll-behavior:contain;' }, [
+			E('div', { 'style': 'margin:0 0 10px 0; padding:8px 10px; border-left:4px solid #c82333; background:rgba(200,35,51,0.1); border-radius:3px; line-height:1.55;' }, [
+				E('strong', { 'style': 'color:#dc3545;' }, _('⚠️ 風險提示（封網域風險自行承擔）：')),
+				E('span', {}, _('透過 Cloudflare Workers 傳輸大量非 HTML 二進制測速串流（尤其搭配 *.dpdns.org 等免費二級域名）可能觸發 Cloudflare 條款（Section 2.8）或網路濫用風控，導致該網域或端點遭 HTTP 403 封鎖（Website Access Blocked）。請勿綁定重要主力網域；採用自建測速即代表相關封鎖風險由使用者自行承擔，日常建議優先使用內建的 Parallels / 社群 CDN 測速源。'))
+			]),
 			E('p', { 'style': 'margin-top:0; margin-bottom:8px;' },
 				_('此 Worker 腳本所有設定皆改為讀取 Cloudflare 環境變數，貼上部署一次後代碼永遠不用修改。本插件已將「延遲 / HTTPing / 網域 WS 探測」與「大檔下載測速」完全分離：前段探測一律走 Cloudflare 官方端點，最後僅抽取延遲最低的少量候選 IP 呼叫你的 Worker 下載（無論是否開啟「自動展開 /24」，每次都只消耗約 25–60 次請求，免費額度每日 10 萬次完全夠用）。')),
 			E('h4', { 'style': 'margin:10px 0 6px 0;' }, _('部署步驟（4 步完成）')),
@@ -477,9 +481,9 @@ function showWorkerModal() {
 				E('li', {}, [
 					_('進入 '),
 					E('strong', {}, 'Settings → Domains & Routes → Add → Custom Domain'),
-					_('，綁定你自己的子網域（例如 '),
+					_('，綁定獨立測速子網域（例如 '),
 					E('code', {}, 'speed.yourdomain.com'),
-					_('，切勿使用會被污染的 *.workers.dev）。')
+					_('，切勿使用 *.workers.dev，亦勿使用主力網域或 *.dpdns.org 等高風控免費域名）。')
 				]),
 				E('li', {}, [
 					_('回到本插件：將「下載測速 URL 來源」設為「自定義測速 URL」，填入 '),
@@ -1119,7 +1123,7 @@ return view.extend({
 		o.default = '200';
 
 		o = s.taboption('general', form.ListValue, 'speed_url_preset', _('下載測速 URL 來源（須為 Cloudflare CDN）'),
-			_('僅可使用套用 Cloudflare CDN 的網址（Steam / Microsoft / Apple 不走 Cloudflare CDN 會回 403）。推薦 Parallels 或自建 Worker（點擊右側「?」查看教學與免改代碼腳本）。'));
+			_('僅可使用套用 Cloudflare CDN 的網址（Steam / Microsoft / Apple 不走 Cloudflare CDN 會回 403）。推薦 Parallels 或社群 200MB 源；若欲自建 Worker 請點擊右側「?」查看教學與腳本（有封鎖網域風險，請自行承擔）。'));
 		o.value('https://download.parallels.com/desktop/v17/17.1.1-51537/ParallelsDesktop-17.1.1-51537.dmg', _('Parallels v17 官方 DMG (Cloudflare CDN 300MB・推薦)'));
 		o.value('https://download.parallels.com/desktop/v18/18.0.1-53056/ParallelsDesktop-18.0.1-53056.dmg', _('Parallels v18 官方 DMG (Cloudflare CDN ~300MB+)'));
 		o.value('https://download.parallels.com/desktop/v15/15.1.5-47309/ParallelsDesktop-15.1.5-47309.dmg', _('Parallels v15 官方 DMG (Cloudflare CDN 200MB)'));

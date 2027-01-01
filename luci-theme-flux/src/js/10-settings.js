@@ -42,21 +42,24 @@
       light: ['#65a30d', '#0d9488'], dark: ['#65a30d', '#0d9488'] },
     { id: 'slate',   name: '深青 + 深紫', en: 'DEEP TEAL + DEEP VIOLET',
       light: ['#0f766e', '#6d28d9'], dark: ['#0f766e', '#6d28d9'] },
-    { id: 'magenta', name: '激光洋红 · 赛博紫', en: 'MAGENTA',
-      light: ['#db2777', '#7c3aed'], dark: ['#db2777', '#7c3aed'] },
-    { id: 'cobalt',  name: '深海钴蓝 · 冰川青', en: 'COBALT',
-      light: ['#2563eb', '#0284c7'], dark: ['#2563eb', '#0284c7'] },
-    { id: 'thermal', name: '深红热成像 · 琥珀', en: 'THERMAL',
-      light: ['#dc2626', '#d97706'], dark: ['#dc2626', '#d97706'] }
+    { id: 'magenta', name: '玫瑰 + 靛蓝紫', en: 'ROSE + INDIGO VIOLET',
+      light: ['#b4552d', '#5a5fc0'], dark: ['#b4552d', '#5a5fc0'] },
+    { id: 'cobalt',  name: '覆盆子 + 深青', en: 'RASPBERRY + DEEP TEAL',
+      light: ['#be4b73', '#0e7490'], dark: ['#be4b73', '#0e7490'] },
+    { id: 'thermal', name: '焦橙 + 深青', en: 'BURNT ORANGE + DEEP TEAL',
+      light: ['#c2410c', '#0f766e'], dark: ['#c2410c', '#0f766e'] }
   ];
   var PALETTE_IDS = PALETTES.map(function (p) { return p.id; });
   var ALL_PALETTE_IDS = PALETTE_IDS.concat([CUSTOM_ID]);
   /* Presets whose colour pair was replaced in place: keep the stable id but
-     migrate saved devices off the retired pair so they do not flip to custom.
-     [old light/dark pair, new pair] — both modes shared the same pair. */
+     migrate saved devices off any retired pair so they do not flip to custom.
+     [retired pair(s)..., current pair] — both modes share the same pair. */
   var LEGACY_PALETTE_PAIRS = {
     cyber: [['#10b981', '#06b6d4'], ['#1e40af', '#38bdf8']],
-    slate: [['#64748b', '#94a3b8'], ['#0f766e', '#6d28d9']]
+    slate: [['#64748b', '#94a3b8'], ['#0f766e', '#6d28d9']],
+    thermal: [['#dc2626', '#d97706'], ['#c2410c', '#0f766e']],
+    cobalt: [['#2563eb', '#0284c7'], ['#a9828e', '#1e3a5f'], ['#be4b73', '#0e7490']],
+    magenta: [['#db2777', '#7c3aed'], ['#bc5a7d', '#5a5fc0'], ['#d63d74', '#5a5fc0'], ['#b4552d', '#5a5fc0']]
   };
   /* Set when a legacy pair is migrated on load; syncFromUci then writes the
      fresh pair back to /etc/config/flux so every browser converges. */
@@ -211,14 +214,18 @@
        saved pair in memory before the custom-scheme check below, otherwise
        an upgraded device would silently jump to the eighth custom swatch. */
     var legacyPair = LEGACY_PALETTE_PAIRS[o.palette];
-    if (legacyPair && o.palette !== CUSTOM_ID) {
+    if (legacyPair && o.palette !== CUSTOM_ID && legacyPair.length > 1) {
       var lcLegacy = function (c) { return String(c == null ? '' : c).toLowerCase(); };
-      if (lcLegacy(o.primary) === legacyPair[0][0] &&
-          lcLegacy(o.secondary) === legacyPair[0][1]) {
-        o.primary = legacyPair[1][0];
-        o.secondary = legacyPair[1][1];
-        o.custom = false;
-        migrateUciOnSync = true;
+      var fresh = legacyPair[legacyPair.length - 1];
+      for (var li = 0; li < legacyPair.length - 1; li++) {
+        if (lcLegacy(o.primary) === legacyPair[li][0] &&
+            lcLegacy(o.secondary) === legacyPair[li][1]) {
+          o.primary = fresh[0];
+          o.secondary = fresh[1];
+          o.custom = false;
+          migrateUciOnSync = true;
+          break;
+        }
       }
     }
     /* Single source of truth: palette === CUSTOM_ID means the pickers are

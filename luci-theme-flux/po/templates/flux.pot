@@ -767,10 +767,10 @@ msgstr ""
 msgid "流量账本积累中：已记录 %d/7 天，满 7 天后显示完整周期"
 msgstr ""
 
-msgid "深海钴蓝 · 冰川青"
+msgid "覆盆子 + 深青"
 msgstr ""
 
-msgid "深红热成像 · 琥珀"
+msgid "焦橙 + 深青"
 msgstr ""
 
 msgid "清空搜索"
@@ -788,7 +788,7 @@ msgstr ""
 msgid "演示模式：退出已忽略"
 msgstr ""
 
-msgid "激光洋红 · 赛博紫"
+msgid "玫瑰 + 靛蓝紫"
 msgstr ""
 
 msgid "灯具"

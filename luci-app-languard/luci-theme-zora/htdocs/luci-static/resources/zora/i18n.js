@@ -20,7 +20,7 @@ var PAIRS = {
 	'card.dns_radar.title': ['域名', 'Domains'],
 	'card.groups_curfew.title': ['宵禁', 'Curfew'],
 	'card.qos.title': ['队列', 'QoS'],
-	'card.aps.title': ['无线', 'APs'],
+	'card.aps.title': ['APs', 'APs'],
 
 	// 14 Card Badges
 	'card.clients.badge': ['分流 / 终端管控', 'Split / Control'],

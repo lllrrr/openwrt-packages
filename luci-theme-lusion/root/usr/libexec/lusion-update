@@ -89,12 +89,20 @@ do_check() {
 	_force="$1"
 	_cur=$(current_version)
 	if ! fetch_release "$_force"; then
+		printf '[%s] check failed: unable to fetch %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$API_URL" >> "$LOG_FILE" 2>/dev/null
+		chmod 644 "$LOG_FILE" 2>/dev/null
 		printf '{"ok":false,"error":"network","current":"%s","latest":"","has_update":false,"notes":"","published_at":"","name":"","html_url":""}\n' "$_cur"
 		return 0
 	fi
 	if [ -x "$JSON_HELPER" ]; then
-		"$JSON_HELPER" check || printf '{"ok":false,"error":"parse","current":"%s","latest":"","has_update":false,"notes":"","published_at":"","name":"","html_url":""}\n' "$_cur"
+		if ! "$JSON_HELPER" check; then
+			printf '[%s] check failed: invalid release JSON\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" >> "$LOG_FILE" 2>/dev/null
+			chmod 644 "$LOG_FILE" 2>/dev/null
+			printf '{"ok":false,"error":"parse","current":"%s","latest":"","has_update":false,"notes":"","published_at":"","name":"","html_url":""}\n' "$_cur"
+		fi
 	else
+		printf '[%s] check failed: json helper missing\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" >> "$LOG_FILE" 2>/dev/null
+		chmod 644 "$LOG_FILE" 2>/dev/null
 		printf '{"ok":false,"error":"helper","current":"%s","latest":"","has_update":false,"notes":"","published_at":"","name":"","html_url":""}\n' "$_cur"
 	fi
 }

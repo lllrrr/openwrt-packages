@@ -25,6 +25,7 @@ var callStaticIpSave = rpc.declare({ object: 'luci.lusion', method: 'static_ip_s
 var callClientLimitSettings = rpc.declare({ object: 'luci.lusion', method: 'client_limits_get', expect: { '': {} } });
 var callSetClientLimit = rpc.declare({ object: 'luci.lusion', method: 'client_limits_set', params: [ 'mac', 'upload_bytes_per_sec', 'download_bytes_per_sec', 'connections' ], expect: { '': {} } });
 var callHomeLayoutSave = rpc.declare({ object: 'luci.lusion', method: 'home_layout_save', params: [ 'order', 'widths' ], expect: { '': {} } });
+var callOverviewSnapshot = rpc.declare({ object: 'luci.lusion-overview', method: 'snapshot', expect: { '': {} } });
 
 var CARD_KEY = 'lusion-cards-collapsed';
 var HOME_ORDER = [ 'path', 'traffic', 'resources', 'clients', 'waninfo', 'pon', 'wifi', 'ports' ];
@@ -1372,6 +1373,33 @@ var ouiLoader = null;
 
 var staticData = { board: null, cpuinfo: null, soc: null };
 
+var REFRESH_KEY = 'lusion-refresh-settings-v1';
+var DEFAULT_REFRESH_SETTINGS = { auto: true, interval: 'smart', perf: false };
+var REFRESH_INTERVALS = [ '3', '5', '10', 'smart' ];
+
+function normalizeRefreshSettings(raw) {
+	raw = raw && typeof raw === 'object' ? raw : {};
+	var interval = String(raw.interval == null ? DEFAULT_REFRESH_SETTINGS.interval : raw.interval);
+	if (REFRESH_INTERVALS.indexOf(interval) < 0) interval = DEFAULT_REFRESH_SETTINGS.interval;
+	return {
+		auto: raw.auto !== false,
+		interval: interval,
+		perf: raw.perf === true
+	};
+}
+
+function loadRefreshSettings() {
+	try {
+		return normalizeRefreshSettings(JSON.parse(localStorage.getItem(REFRESH_KEY) || 'null'));
+	} catch (e) {
+		return normalizeRefreshSettings(null);
+	}
+}
+
+function saveRefreshSettings(settings) {
+	try { localStorage.setItem(REFRESH_KEY, JSON.stringify(normalizeRefreshSettings(settings))); } catch (e) {}
+}
+
 var state = {
 	prevCpu: null,
 	prevNet: null,
@@ -1395,6 +1423,19 @@ var state = {
 	deviceNames: {},
 	deviceMeta: {},
 	clientsVisible: null,
+	clientsQuery: '',
+	clientsOnlineOnly: false,
+	clientsSort: 'default',
+	refreshSettings: loadRefreshSettings(),
+	refreshMenuOpen: false,
+	refreshBusy: false,
+	refreshBusyTimer: null,
+	refreshNextAt: 0,
+	refreshHighCpuStreak: 0,
+	refreshIntervalMs: 3000,
+	visibleCards: {},
+	snapshotOffUntil: 0,
+	lastChartAt: 0,
 	detail: null,
 	homeOrder: HOME_ORDER.slice(),
 	homeWidthsRaw: {},
@@ -1498,52 +1539,79 @@ function readStaticExec(path, key) {
 	});
 }
 
+function overviewSnapshot() {
+	if (state.snapshotOffUntil && Date.now() < state.snapshotOffUntil)
+		return Promise.resolve(null);
+	return callOverviewSnapshot().then(function (s) {
+		if (!s || s.ok !== true || !Array.isArray(s.ifaces) || !s.devices)
+			throw new Error('invalid snapshot');
+		state.snapshotOffUntil = 0;
+		return s;
+	}).catch(function () {
+		/* Older rpcd session without the new ucode object/ACL: fall back to
+		   the individual calls for a minute instead of retrying every poll. */
+		state.snapshotOffUntil = Date.now() + 60000;
+		return null;
+	});
+}
+
+function loadTempValue() {
+	return cachedCall('temp', 30000, function () {
+		return readTemps().then(function (t) {
+			if (t != null) return t;
+			return fs.exec('/usr/libexec/lusion-temp').catch(function () { return null; }).then(parseTempRes);
+		});
+	});
+}
+
 function collect(fast) {
 	state.lastCollectAt = Date.now();
 	/* Do not run the per-client traffic helper while the clients card is off-screen.
-	   Keep the original 3 s live cadence whenever it is visible (or IO is unavailable). */
+	   Keep the live cadence bounded while it is visible (or IO is unavailable).
+	   The client list and its live rates refresh every 3 s while visible; keep a
+	   longer cache only while the card is hidden so off-screen polling stays cheap. */
 	var skipTraffic = !!(fast || state.clientsVisible === false);
-	return Promise.all([
-		boardInfo(),
-		callInfo().catch(function () { return null; }),
-		callIfaces().catch(function () { return null; }),
-		callDevices().catch(function () { return null; }),
-		cachedCall('leases', 10000, function () { return callLeases(); }),
-		readText('/proc/stat'),
-		readText('/proc/meminfo'),
-		readText('/proc/net/dev'),
-		readText('/proc/sys/net/netfilter/nf_conntrack_count'),
-		readText('/proc/sys/net/netfilter/nf_conntrack_max'),
-		cachedCall('temp', 10000, function () {
-			return readTemps().then(function (t) {
-				if (t != null) return t;
-				return fs.exec('/usr/libexec/lusion-temp').catch(function () { return null; }).then(parseTempRes);
-			});
-		}),
-		cachedCall('pon', 10000, function () { return fs.exec('/usr/libexec/lusion-pon'); }),
-		/* Avoid the vendor luci.client-traffic snapshot RPC: large flowtable snapshots
-		   can crash rpcd on some targets (e.g. ZWRT/ZX279133), dropping LuCI sessions.
-		   Per-client rates come from the bundled helper below instead. */
-		Promise.resolve(null),
-		fast ? Promise.resolve(null) : cachedCall('wired', 15000, function () { return callWired(); }),
-		fast ? Promise.resolve(null) : cachedCall('usb', 15000, function () { return fs.exec('/usr/libexec/lusion-usb'); }),
-		cachedCall('wifi', 15000, function () { return fs.exec('/usr/libexec/lusion-wifi'); }),
-		readCpuFreq(),
-		fast ? Promise.resolve(null) : cachedCall('wifiTemp', 15000, function () { return fs.exec('/usr/libexec/lusion-wifi-temp'); }),
-		cachedCall('npu', 10000, function () { return fs.exec('/usr/libexec/lusion-npu').catch(function () { return null; }); }),
-		readStaticText('/proc/cpuinfo', 'cpuinfo'),
-		readStaticExec('/usr/libexec/lusion-soc', 'soc'),
-		cachedCall('hostHints', 60000, function () { return callHostHints(); }),
-		cachedCall('history', 30000, function () { return readText('/tmp/luci-client-history.json'); }),
-		cachedCall('arp', 10000, function () { return fs.exec('/usr/libexec/luci-arp'); }),
-		cachedCall('clients', 5000, function () { return fs.exec('/usr/libexec/lusion-clients'); }),
-		skipTraffic ? Promise.resolve(null) : fs.exec('/usr/libexec/lusion-client-traffic').catch(function () { return null; }),
-		readText('/proc/net/nf_flowtable_summary'),
-		cachedCall('nss', 5000, function () { return readNssLoad(); }),
-		cachedCall('ecm', 5000, function () { return readEcmCount(); }),
-		readText('/proc/net/route'),
-		fs.exec('/usr/libexec/lusion-mwan3-exit').catch(function () { return null; })
-	]).then(function (r) {
+	var clientsTtl = state.clientsVisible === false ? 12000 : 2500;
+	return overviewSnapshot().then(function (snap) {
+		var s = snap || {};
+		var tempP = snap && s.temp != null ? Promise.resolve(s.temp) : loadTempValue();
+		return Promise.all([
+			boardInfo(),
+			cachedCall('info', 9000, function () { return callInfo().catch(function () { return null; }); }),
+			snap ? s.ifaces : cachedCall('ifaces', 12000, function () { return callIfaces().catch(function () { return null; }); }),
+			snap ? s.devices : cachedCall('devices', 15000, function () { return callDevices().catch(function () { return null; }); }),
+			cachedCall('leases', 12000, function () { return callLeases(); }),
+			snap ? s.stat : readText('/proc/stat'),
+			snap ? s.meminfo : readText('/proc/meminfo'),
+			snap ? s.netdev : readText('/proc/net/dev'),
+			snap ? s.ct_count : readText('/proc/sys/net/netfilter/nf_conntrack_count'),
+			snap ? s.ct_max : readText('/proc/sys/net/netfilter/nf_conntrack_max'),
+			tempP,
+			cachedCall('pon', 27000, function () { return fs.exec('/usr/libexec/lusion-pon').catch(function () { return null; }); }),
+			/* Avoid the vendor luci.client-traffic snapshot RPC: large flowtable snapshots
+			   can crash rpcd on some targets (e.g. ZWRT/ZX279133), dropping LuCI sessions.
+			   Per-client rates come from the bundled helper below instead. */
+			Promise.resolve(null),
+			fast ? Promise.resolve(null) : cachedCall('wired', 24000, function () { return callWired().catch(function () { return null; }); }),
+			fast ? Promise.resolve(null) : cachedCall('usb', 33000, function () { return fs.exec('/usr/libexec/lusion-usb').catch(function () { return null; }); }),
+			cachedCall('wifi', 30000, function () { return fs.exec('/usr/libexec/lusion-wifi').catch(function () { return null; }); }),
+			snap ? s.cpufreq : cachedCall('cpufreq', 6000, readCpuFreq),
+			fast ? Promise.resolve(null) : cachedCall('wifiTemp', 39000, function () { return fs.exec('/usr/libexec/lusion-wifi-temp').catch(function () { return null; }); }),
+			cachedCall('npu', 18000, function () { return fs.exec('/usr/libexec/lusion-npu').catch(function () { return null; }); }),
+			readStaticText('/proc/cpuinfo', 'cpuinfo'),
+			readStaticExec('/usr/libexec/lusion-soc', 'soc'),
+			cachedCall('hostHints', 60000, function () { return callHostHints().catch(function () { return null; }); }),
+			cachedCall('history', 36000, function () { return readText('/tmp/luci-client-history.json'); }),
+			cachedCall('arp', 12000, function () { return fs.exec('/usr/libexec/luci-arp').catch(function () { return null; }); }),
+			cachedCall('clients', clientsTtl, function () { return fs.exec('/usr/libexec/lusion-clients').catch(function () { return null; }); }),
+			skipTraffic ? Promise.resolve(null) : cachedCall('traffic', 2500, function () { return fs.exec('/usr/libexec/lusion-client-traffic').catch(function () { return null; }); }),
+			snap ? s.flowtable : cachedCall('flowtable', 6000, function () { return readText('/proc/net/nf_flowtable_summary'); }),
+			snap ? s.nss : cachedCall('nss', 6000, readNssLoad),
+			snap ? s.ecm : cachedCall('ecm', 6000, readEcmCount),
+			snap ? s.route : cachedCall('route', 12000, function () { return readText('/proc/net/route'); }),
+			cachedCall('mwan3', 60000, function () { return fs.exec('/usr/libexec/lusion-mwan3-exit').catch(function () { return null; }); })
+		]);
+	}).then(function (r) {
 		var now = Date.now();
 		var d = {
 			board: r[0] || {},
@@ -1895,7 +1963,9 @@ function kpiHtml(d) {
 		'<div class="ls-kpi"><div class="ls-kpi-head"><span class="ls-ico">' + ICON.link + '</span>连接数</div>' +
 		'<div class="ls-kpi-val" id="ls-kpi-conn">' + (d.conn != null ? d.conn : '--') + ' <small>/ ' + (d.connMax != null ? d.connMax : '--') + '</small></div>' +
 		'<span class="ls-kpi-wm link" aria-hidden="true">' + ICON.link + '</span></div>' +
-		'<div class="ls-kpi"><div class="ls-kpi-head"><span class="ls-ico">' + ICON.device + '</span>在线终端</div>' +
+		'<div class="ls-kpi ls-kpi-online" role="button" tabindex="0" data-kpi-online aria-label="查看在线客户端" title="查看在线客户端">' +
+		'<span class="ls-kpi-link-tip" aria-hidden="true">点击查看在线客户端</span>' +
+		'<div class="ls-kpi-head"><span class="ls-ico">' + ICON.device + '</span>在线终端</div>' +
 		'<div class="ls-kpi-val" id="ls-kpi-leases">' + clientOnlineTotalHtml(d) + '</div>' +
 		'<span class="ls-kpi-wm online" aria-hidden="true">' + ICON.device + '</span></div>' +
 		'</section>';
@@ -1975,18 +2045,22 @@ function npuInlineHtml(d) {
 
 function resourcesBody(d) {
 	var cs = npuCpuStats(d);
+	var cpuTone = cs.pct == null ? '' : (cs.pct >= 80 ? 'danger' : (cs.pct >= 60 ? 'warn' : ''));
+	var segTone = cpuTone ? ' tone-' + cpuTone : '';
 	var segs = '';
 	for (var i = 0; i < 6; i++)
-		segs += '<span class="ls-hw-cpu-seg' + (i < cs.onSegs ? ' is-on' : '') + '"></span>';
+		segs += '<span class="ls-hw-cpu-seg' + segTone + (i < cs.onSegs ? ' is-on' : '') + '"></span>';
 	var nssHtml = '';
 	if (d.nssLoad != null && !isNaN(d.nssLoad)) {
 		var nssPct = Math.max(0, Math.min(100, Number(d.nssLoad)));
 		nssHtml = '<span class="ls-hw-nss-pill' + (nssPct > 0 ? ' is-on' : '') + '" title="NSS 协处理器负载 · QWRT cpu_load_ubi">' +
 			'<i></i>NSS <strong>' + nssPct.toFixed(0) + '%</strong></span>';
 	}
-	var cpuBlock = '<div class="ls-hw-cpu-card">' +
+	var cpuBadge = cpuTone === 'danger' ? '<span class="ls-hw-badge is-danger">过高</span>'
+		: (cpuTone === 'warn' ? '<span class="ls-hw-badge is-warn">偏高</span>' : '');
+	var cpuBlock = '<div class="ls-hw-cpu-card' + (cpuTone ? ' is-' + cpuTone : '') + '">' +
 		'<div class="ls-hw-cpu-card-top">' +
-			'<span class="ls-hw-cpu-card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>CPU 占用率</span>' +
+			'<span class="ls-hw-cpu-card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>CPU 占用率' + cpuBadge + '</span>' +
 			'<strong class="ls-hw-cpu-card-v">' + esc(cs.pctTxt) + '</strong>' +
 			nssHtml +
 		'</div>' +
@@ -2002,6 +2076,9 @@ function resourcesBody(d) {
 	var memBarW = memPct == null ? 0 : Math.min(100, Math.max(2, memPct));
 	var memTone = memPct == null ? 'down' : (memPct >= 85 ? 'danger' : (memPct >= 70 ? 'warn' : 'down'));
 	var memText = mem ? fmtPair(mem.used, mem.total) : '--';
+	var memBadge = memTone === 'danger' ? '<span class="ls-hw-badge is-danger">过高</span>'
+		: (memTone === 'warn' ? '<span class="ls-hw-badge is-warn">偏高</span>' : '');
+	var memAvail = mem && mem.total ? Math.max(0, mem.total - mem.used) : null;
 
 	var root = d.info && d.info.root ? d.info.root : null;
 	var stPct = null, stText = '--', stUsed = null, stTotal = null, stAvail = null;
@@ -2019,12 +2096,16 @@ function resourcesBody(d) {
 	var temp = d.temp != null ? d.temp : null;
 	var wifiTemp = d.wifiTemp != null ? d.wifiTemp : null;
 	var hasWifiTemp = wifiTemp != null || (d.wifi && d.wifi.length);
+	var tempAlerts = [];
 	function tempGauge(label, val) {
 		if (val == null) return '';
 		var lvl = val >= 75 ? 'danger' : (val >= 62 ? 'warn' : 'ok');
+		var badge = lvl === 'danger' ? '<span class="ls-hw-badge is-danger">过热</span>'
+			: (lvl === 'warn' ? '<span class="ls-hw-badge is-warn">偏高</span>' : '');
+		if (lvl !== 'ok') tempAlerts.push({ tone: lvl, label: label, val: val });
 		var pct = Math.max(8, Math.min(100, ((val - 20) / 70) * 100));
 		return '<div class="ls-hw-temp-gauge tone-' + lvl + '">' +
-			'<div class="ls-hw-temp-head"><span class="ls-hw-temp-k">' + label + '</span><strong class="ls-hw-temp-v">' + val.toFixed(1) + '°C</strong></div>' +
+			'<div class="ls-hw-temp-head"><span class="ls-hw-temp-k">' + label + badge + '</span><strong class="ls-hw-temp-v">' + val.toFixed(1) + '°C</strong></div>' +
 			'<div class="ls-hw-temp-track"><div class="ls-hw-temp-fill" style="clip-path:inset(0 ' + (100 - pct).toFixed(1) + '% 0 0 round 999px)"></div></div>' +
 			'</div>';
 	}
@@ -2032,12 +2113,31 @@ function resourcesBody(d) {
 	if (!tempGauges) tempGauges = '<span class="ls-hw-temp-empty">此设备未提供温度</span>';
 	var tempCls = 'ls-hw-temp-grid' + ((temp != null && hasWifiTemp) ? '' : ' is-single');
 
+	var alerts = [];
+	if (cpuTone === 'danger')
+		alerts.push({ tone: 'danger', text: 'CPU 过高：建议开启性能模式或检查占用进程' });
+	else if (cpuTone === 'warn')
+		alerts.push({ tone: 'warn', text: 'CPU 偏高：建议关注高负载任务' });
+	if (memTone === 'danger')
+		alerts.push({ tone: 'danger', text: '内存过高' + (memAvail != null ? '：可用约 ' + fmtBytes(memAvail) : '') + '，建议检查占用进程' });
+	else if (memTone === 'warn')
+		alerts.push({ tone: 'warn', text: '内存偏高' + (memAvail != null ? '：可用约 ' + fmtBytes(memAvail) : '') + '，接近预警区间' });
+	tempAlerts.forEach(function (a) {
+		if (a.tone === 'danger')
+			alerts.push({ tone: 'danger', text: '温度过热（' + a.label + ' ' + a.val.toFixed(1) + '°C）：建议检查散热与高负载任务' });
+		else
+			alerts.push({ tone: 'warn', text: '温度偏高（' + a.label + ' ' + a.val.toFixed(1) + '°C）：已接近预警阈值' });
+	});
+	var alertsHtml = alerts.length ? '<div class="ls-hw-alerts">' + alerts.map(function (a) {
+		return '<div class="ls-hw-alert is-' + a.tone + '"><i></i><span>' + esc(a.text) + '</span></div>';
+	}).join('') + '</div>' : '';
+
 	return '<div class="ls-hw">' +
 		cpuBlock +
 		npuInlineHtml(d) +
 		'<div class="ls-hw-metrics">' +
-			'<div class="ls-hw-row ls-hw-metric">' +
-				'<span class="ls-hw-label">内存</span>' +
+			'<div class="ls-hw-row ls-hw-metric' + (memTone === 'danger' ? ' is-danger' : (memTone === 'warn' ? ' is-warn' : '')) + '">' +
+				'<span class="ls-hw-label">内存' + memBadge + '</span>' +
 				'<strong class="ls-hw-pct">' + (memPct != null ? memPct.toFixed(0) + '%' : '--') + '</strong>' +
 				'<div class="ls-hw-track"><div class="ls-hw-fill tone-' + memTone + '" style="width:' + memBarW.toFixed(1) + '%"></div></div>' +
 				'<span class="ls-hw-right" title="' + esc(memText) + '">' + esc(memText) + '</span>' +
@@ -2053,6 +2153,7 @@ function resourcesBody(d) {
 				'<div class="' + tempCls + '">' + tempGauges + '</div>' +
 			'</div>' +
 		'</div>' +
+		alertsHtml +
 	'</div>';
 }
 
@@ -3607,49 +3708,230 @@ function clientOnlineTotalHtml(d) {
 	return clientOnlineCount(d) + ' <small>/ ' + list.length + ' 台</small>';
 }
 
-function clientsBody(d) {
+function clientRowMeta(c, d) {
+	var ip = pickClientIp(c);
+	var mac = c.macaddr || '';
+	var name = clientDisplayName(c);
+	var alias = mac ? deviceAlias(mac) : '';
+	var letter = String(name).replace(/[^A-Za-z0-9\u4e00-\u9fa5]/g, '').charAt(0) || '?';
+	var ic = hostIconCache[String(mac).toUpperCase()];
+	var conn = clientConnInfo(mac, d, c.online);
+	var connTxt = conn.sub ? conn.txt + ' · ' + conn.sub : conn.txt;
+	var connTitle = conn.title;
+	if (!c.online && conn.txt === '—') {
+		connTxt = '离线';
+		connTitle = '当前离线';
+	}
+	var title = name + (alias && c.hostname && alias !== c.hostname ? '（原 ' + c.hostname + '）' : '') + ' · ' + (mac || '无 MAC') + ' · ' + (c.online ? '在线' : '离线');
+	return { ip: ip, mac: mac, name: name, alias: alias, letter: letter, ic: ic, conn: conn, connTxt: connTxt, connTitle: connTitle, title: title };
+}
+
+function clientRowRateInfo(c, d, meta) {
+	var tr = c.traffic || trafficForMac(meta.mac, d);
+	var down = tr ? Number(tr.download_bytes_per_sec) || 0 : 0;
+	var up = tr ? Number(tr.upload_bytes_per_sec) || 0 : 0;
+	var rateKey = 'list-' + String(meta.mac || c.key || meta.ip || meta.name);
+	var rdown = d.pendingClient ? { v: '--', u: '' } : fmtClientRateAdaptive(down, rateKey + '-down');
+	var rup = d.pendingClient ? { v: '--', u: '' } : fmtClientRateAdaptive(up, rateKey + '-up');
+	var active = !d.pendingClient && (down + up) > 0;
+	var rateTitle = d.pendingClient ? '正在读取客户端速率…' : ('下载 ' + rdown.v + ' ' + rdown.u + ' · 上传 ' + rup.v + ' ' + rup.u);
+	return { rdown: rdown, rup: rup, active: active, rateTitle: rateTitle };
+}
+
+function clientTrafficOf(c, d) {
+	if (!c) return null;
+	return c.traffic || trafficForMac(c.macaddr, d);
+}
+
+function clientSortValue(c, d) {
+	var tr = clientTrafficOf(c, d);
+	return tr ? (Number(tr.download_bytes_per_sec) || 0) + (Number(tr.upload_bytes_per_sec) || 0) : 0;
+}
+
+function clientSearchHaystack(c, d, m) {
+	var alias = m.mac ? deviceAlias(m.mac) : '';
+	return [ m.name, c.hostname || '', alias, m.ip, m.mac, m.connTxt, m.connTitle ].join(' ').toLowerCase();
+}
+
+/* Return the visible client rows after the toolbar's search / online filter and sort.
+ * Everything here is local to the browser: the backend poll payload is unchanged. */
+function visibleClientRows(d) {
 	var rows = (d && Array.isArray(d.clients)) ? d.clients : [];
-	if (!rows.length)
+	var q = String(state.clientsQuery || '').trim().toLowerCase();
+	var parts = q ? q.split(/\s+/) : [];
+	var onlineOnly = !!state.clientsOnlineOnly;
+	var out = rows.filter(function (c) {
+		if (onlineOnly && !c.online) return false;
+		if (!parts.length) return true;
+		var meta = clientRowMeta(c, d);
+		var hay = clientSearchHaystack(c, d, meta);
+		for (var i = 0; i < parts.length; i++) {
+			if (hay.indexOf(parts[i]) < 0) return false;
+		}
+		return true;
+	});
+	if (state.clientsSort === 'rate') {
+		out.sort(function (a, b) {
+			if (a.online !== b.online) return a.online ? -1 : 1;
+			var va = clientSortValue(a, d);
+			var vb = clientSortValue(b, d);
+			if (vb !== va) return vb - va;
+			return String(clientDisplayName(a)).localeCompare(String(clientDisplayName(b)));
+		});
+	}
+	return out;
+}
+
+function clientsFilterKey() {
+	return [ String(state.clientsQuery || ''), state.clientsOnlineOnly ? '1' : '0', state.clientsSort || 'default' ].join('\u0003');
+}
+
+function clientsToolbarHtml(d) {
+	var online = clientOnlineCount(d);
+	var all = (d && Array.isArray(d.clients)) ? d.clients.length : 0;
+	var q = String(state.clientsQuery || '');
+	var sort = state.clientsSort || 'default';
+	var opts = [
+		[ 'default', '默认排序' ],
+		[ 'rate', '实时速率（高→低）' ]
+	].map(function (it) {
+		return '<option value="' + it[0] + '"' + (sort === it[0] ? ' selected' : '') + '>' + it[1] + '</option>';
+	}).join('');
+	return '<div class="ls-clients-toolbar" id="ls-clients-toolbar">' +
+		'<div class="ls-clients-search">' +
+			'<span class="ls-clients-search-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span>' +
+			'<input type="search" id="ls-clients-search" value="' + esc(q) + '" placeholder="搜索名称 / IP / MAC" autocomplete="off" spellcheck="false" aria-label="搜索客户端">' +
+			'<button type="button" class="ls-clients-search-clear" data-clients-clear aria-label="清空搜索"' + (q ? '' : ' hidden') + '>×</button>' +
+		'</div>' +
+		'<div class="ls-clients-filters" role="group" aria-label="客户端筛选">' +
+			'<button type="button" class="ls-clients-chip' + (state.clientsOnlineOnly ? ' active' : '') + '" data-clients-filter="online">仅看在线 <b>' + online + '</b></button>' +
+			'<button type="button" class="ls-clients-chip' + (!state.clientsOnlineOnly ? ' active' : '') + '" data-clients-filter="all">全部 <b>' + all + '</b></button>' +
+		'</div>' +
+		'<label class="ls-clients-sort-wrap" title="排序方式">' +
+			'<span class="ls-clients-sort-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg></span>' +
+			'<select class="ls-clients-sort" data-clients-sort aria-label="排序方式">' + opts + '</select>' +
+		'</label>' +
+	'</div>';
+}
+
+function syncClientsToolbar(root, d) {
+	if (!root || !d) return;
+	var bar = root.querySelector('#ls-clients-toolbar');
+	if (!bar) return;
+	var inp = bar.querySelector('#ls-clients-search');
+	if (inp && document.activeElement !== inp && inp.value !== state.clientsQuery)
+		inp.value = state.clientsQuery;
+	var clr = bar.querySelector('[data-clients-clear]');
+	if (clr) clr.hidden = !state.clientsQuery;
+	var online = clientOnlineCount(d);
+	var all = Array.isArray(d.clients) ? d.clients.length : 0;
+	var btns = bar.querySelectorAll('[data-clients-filter]');
+	for (var i = 0; i < btns.length; i++) {
+		var b = btns[i];
+		var isOnline = b.getAttribute('data-clients-filter') === 'online';
+		b.classList.toggle('active', isOnline === !!state.clientsOnlineOnly);
+		var cnt = b.querySelector('b');
+		if (cnt) {
+			var txt = String(isOnline ? online : all);
+			if (cnt.textContent !== txt) cnt.textContent = txt;
+		}
+	}
+	var sel = bar.querySelector('[data-clients-sort]');
+	if (sel && sel.value !== state.clientsSort)
+		sel.value = state.clientsSort;
+}
+
+function clientsStructureKey(d) {
+	var fkey = clientsFilterKey();
+	var rows = visibleClientRows(d);
+	if (!rows.length) {
+		var all = (d && Array.isArray(d.clients)) ? d.clients.length : 0;
+		return 'empty\u0003' + fkey + '\u0003' + all + '\u0003' + clientOnlineCount(d);
+	}
+	return fkey + '\u0002' + rows.map(function (c, idx) {
+		var m = clientRowMeta(c, d);
+		var ic = m.ic ? (m.ic.title || m.ic.label || m.ic.name || '1') : '';
+		return [ idx, c.key, c.online ? 1 : 0, m.ip, m.mac, m.name, m.alias, m.connTxt, m.connTitle, m.conn.icon, m.title, ic, c.hostname || '' ].join('\u0001');
+	}).join('\u0002');
+}
+
+function clientsBody(d) {
+	var allRows = (d && Array.isArray(d.clients)) ? d.clients : [];
+	if (!allRows.length)
 		return '<div class="ls-empty">暂无客户端</div>';
+
+	var rows = visibleClientRows(d);
+	if (!rows.length) {
+		return '<div class="ls-empty ls-clients-empty">没有匹配的客户端<span>试试清空搜索或切换为「全部」</span></div>';
+	}
 
 	var head = '<div class="ls-ct-head"><span>设备</span><span>IP 地址</span><span>连接方式</span><span>实时速率</span></div>';
 	var body = rows.map(function (c, idx) {
-		var ip = pickClientIp(c);
-		var mac = c.macaddr || '';
-		var name = clientDisplayName(c);
-		var alias = mac ? deviceAlias(mac) : '';
-		var letter = String(name).replace(/[^A-Za-z0-9\u4e00-\u9fa5]/g, '').charAt(0) || '?';
-		var ic = hostIconCache[String(mac).toUpperCase()];
-		var conn = clientConnInfo(mac, d, c.online);
-		var tr = c.traffic || trafficForMac(mac, d);
-		var down = tr ? Number(tr.download_bytes_per_sec) || 0 : 0;
-		var up = tr ? Number(tr.upload_bytes_per_sec) || 0 : 0;
-		var rateKey = 'list-' + String(mac || c.key || ip || name);
-		var rdown = d.pendingClient ? { v: '--', u: '' } : fmtClientRateAdaptive(down, rateKey + '-down');
-		var rup = d.pendingClient ? { v: '--', u: '' } : fmtClientRateAdaptive(up, rateKey + '-up');
-		var active = !d.pendingClient && (down + up) > 0;
-		var rateTitle = d.pendingClient ? '正在读取客户端速率…' : ('下载 ' + rdown.v + ' ' + rdown.u + ' · 上传 ' + rup.v + ' ' + rup.u);
-		var connTxt = conn.sub ? conn.txt + ' · ' + conn.sub : conn.txt;
-		var connTitle = conn.title;
-		if (!c.online && conn.txt === '—') {
-			connTxt = '离线';
-			connTitle = '当前离线';
-		}
-		var title = name + (alias && c.hostname && alias !== c.hostname ? '（原 ' + c.hostname + '）' : '') + ' · ' + (mac || '无 MAC') + ' · ' + (c.online ? '在线' : '离线');
-
-		return '<div class="ls-crow ls-crow-click' + (c.online ? '' : ' offline') + '" title="' + esc(title) + '" role="button" tabindex="0" data-client-key="' + esc(c.key) + '" aria-label="查看设备详情：' + esc(name) + '">' +
+		var m = clientRowMeta(c, d);
+		var r = clientRowRateInfo(c, d, m);
+		return '<div class="ls-crow ls-crow-click' + (c.online ? '' : ' offline') + '" title="' + esc(m.title) + '" role="button" tabindex="0" data-client-key="' + esc(c.key) + '" aria-label="查看设备详情：' + esc(m.name) + '">' +
 			'<div class="ls-crow-dev">' +
-			'<span class="ls-avatar a' + (idx % 5 + 1) + (ic ? ' has-oui' : '') + '" data-mac="' + esc(mac) + '" data-hostname="' + esc(c.hostname || '') + '"' + (ic ? ' data-icon-done="1" title="' + esc(ic.title || '') + '"' : '') + '>' +
-			(ic ? avatarIconMarkup(ic) : '<span class="ls-avatar-letter">' + esc(letter) + '</span>') + '</span>' +
-			'<span class="ls-crow-name">' + esc(name) + '</span></div>' +
-			'<span class="ls-crow-ip mono" title="' + esc(ip) + '">' + esc(ip || '--') + '</span>' +
-			'<span class="ls-crow-conn" title="' + esc(connTitle) + '"><span class="ls-crow-conn-ico">' + conn.icon + '</span>' + esc(connTxt) + '</span>' +
-			'<span class="ls-crow-rate ls-rate-stack' + (active ? ' active' : ' is-idle') + '" title="' + esc(rateTitle) + '">' +
-			'<span class="ls-rate-pill down"><span class="ls-rate-arrow">↓</span><span class="ls-rate-label">下载</span><span class="ls-rate-value">' + rdown.v + '<small>' + rdown.u + '</small></span></span>' +
-			'<span class="ls-rate-pill up"><span class="ls-rate-arrow">↑</span><span class="ls-rate-label">上传</span><span class="ls-rate-value">' + rup.v + '<small>' + rup.u + '</small></span></span></span>' +
+			'<span class="ls-avatar a' + (idx % 5 + 1) + (m.ic ? ' has-oui' : '') + '" data-mac="' + esc(m.mac) + '" data-hostname="' + esc(c.hostname || '') + '"' + (m.ic ? ' data-icon-done="1" title="' + esc(m.ic.title || '') + '"' : '') + '>' +
+			(m.ic ? avatarIconMarkup(m.ic) : '<span class="ls-avatar-letter">' + esc(m.letter) + '</span>') + '</span>' +
+			'<span class="ls-crow-name">' + esc(m.name) + '</span></div>' +
+			'<span class="ls-crow-ip mono" title="' + esc(m.ip) + '">' + esc(m.ip || '--') + '</span>' +
+			'<span class="ls-crow-conn" title="' + esc(m.connTitle) + '"><span class="ls-crow-conn-ico">' + m.conn.icon + '</span>' + esc(m.connTxt) + '</span>' +
+			'<span class="ls-crow-rate ls-rate-stack' + (r.active ? ' active' : ' is-idle') + '" title="' + esc(r.rateTitle) + '">' +
+			'<span class="ls-rate-pill down"><span class="ls-rate-arrow">↓</span><span class="ls-rate-label">下载</span><span class="ls-rate-value">' + r.rdown.v + '<small>' + r.rdown.u + '</small></span></span>' +
+			'<span class="ls-rate-pill up"><span class="ls-rate-arrow">↑</span><span class="ls-rate-label">上传</span><span class="ls-rate-value">' + r.rup.v + '<small>' + r.rup.u + '</small></span></span></span>' +
 			'</div>';
 	}).join('');
 	return '<div class="ls-ctable">' + head + body + '</div>';
+}
+
+function applyClientsRates(el, d) {
+	var rows = (d && Array.isArray(d.clients)) ? d.clients : [];
+	var byKey = {};
+	rows.forEach(function (c) { byKey[String(c.key)] = c; });
+	var nodes = el.querySelectorAll('.ls-crow[data-client-key]');
+	for (var i = 0; i < nodes.length; i++) {
+		var row = nodes[i];
+		var c = byKey[String(row.getAttribute('data-client-key'))];
+		if (!c) continue;
+		var m = clientRowMeta(c, d);
+		var r = clientRowRateInfo(c, d, m);
+		var rateEl = row.querySelector('.ls-crow-rate');
+		if (rateEl) {
+			rateEl.classList.toggle('active', r.active);
+			rateEl.classList.toggle('is-idle', !r.active);
+			if (rateEl.getAttribute('title') !== r.rateTitle)
+				rateEl.setAttribute('title', r.rateTitle);
+		}
+		var dv = row.querySelector('.ls-rate-pill.down .ls-rate-value');
+		var dh = r.rdown.v + '<small>' + r.rdown.u + '</small>';
+		if (dv && dv._lsHtml !== dh) {
+			dv.innerHTML = dh;
+			dv._lsHtml = dh;
+		}
+		var uv = row.querySelector('.ls-rate-pill.up .ls-rate-value');
+		var uh = r.rup.v + '<small>' + r.rup.u + '</small>';
+		if (uv && uv._lsHtml !== uh) {
+			uv.innerHTML = uh;
+			uv._lsHtml = uh;
+		}
+	}
+}
+
+function updateClientsBody(el, d) {
+	if (!el) return false;
+	var sig = clientsStructureKey(d);
+	if (el._lsStructKey === sig) {
+		applyClientsRates(el, d);
+		return false;
+	}
+	var cst = el.scrollTop;
+	var html = clientsBody(d);
+	el.innerHTML = html;
+	el._lsHtml = html;
+	el._lsStructKey = sig;
+	resolveClientIcons(el);
+	if (cst) el.scrollTop = cst;
+	return true;
 }
 
 function kvRow(k, v, mono, copy) {
@@ -3864,10 +4146,12 @@ function wanInfoBody(d) {
 		'</div>';
 }
 
-function ponCell(k, v, cls, barCls, widthPct) {
+function ponCell(k, v, cls, barCls, widthPct, badge, tip) {
 	var w = Math.max(8, Math.min(100, widthPct || 100));
-	return '<div class="ls-pon-cell">' +
-		'<div class="k">' + esc(k) + '</div>' +
+	var tone = (cls === 'err' || cls === 'warn') ? ' is-' + cls : '';
+	var badgeHtml = badge ? '<span class="ls-pon-badge ' + (cls || '') + '">' + esc(badge) + '</span>' : '';
+	return '<div class="ls-pon-cell' + tone + '"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' +
+		'<div class="k">' + esc(k) + badgeHtml + '</div>' +
 		'<div class="v ' + (cls || '') + '">' + esc(v) + '</div>' +
 		'<i class="ls-pon-bar ' + barCls + '" style="width:' + w.toFixed(0) + '%"></i></div>';
 }
@@ -3890,6 +4174,8 @@ function ponBody(p, twoRow) {
 	var tx = p.tx != null ? Number(p.tx) : null;
 	var loss = (rx != null && tx != null) ? tx - rx : null;
 	var rxCls = rx == null ? '' : (rx > -25 ? 'ok' : rx > -28 ? 'warn' : 'err');
+	var rxBadge = rx == null ? '' : (rxCls === 'err' ? '偏弱' : (rxCls === 'warn' ? '预警' : ''));
+	var rxBar = rxCls === 'err' ? 'red' : (rxCls === 'warn' ? 'amber' : 'green');
 	var fmtN = function (v, unit, d) { return v == null || isNaN(v) ? '--' : Number(v).toFixed(d) + ' ' + unit; };
 	var laserOff = ponLaserOff(p);
 	var stateTxt = String(p.state || '已连接');
@@ -3912,7 +4198,7 @@ function ponBody(p, twoRow) {
 		'<div class="ls-card-body">' +
 		'<div class="ls-pon-row' + (twoRow ? ' ls-pon-two' : '') + '">' +
 		ponCell('接入模式', p.mode || '--', 'mode', 'blue', 100) +
-		ponCell('收光功率', fmtN(rx, 'dBm', 1), rxCls, 'green', rxW) +
+		ponCell('收光功率', fmtN(rx, 'dBm', 1), rxCls, rxBar, rxW, rxBadge, '收光功率阈值：> -25 dBm 正常，≤ -25 dBm 预警，≤ -28 dBm 偏弱') +
 		ponCell('发光功率', fmtN(tx, 'dBm', 1), '', 'green', txW) +
 		ponCell('光衰', fmtN(loss, 'dB', 1), '', 'green', lossW) +
 		ponCell('模块温度', fmtN(p.temp, '°C', 0), '', 'green', tempW) +
@@ -4988,6 +5274,222 @@ function updatePath(root, d) {
 	paintPathValues(el, d);
 }
 
+/* ---------- refresh strategy + top-right refresh menu ---------- */
+
+function effectiveRefreshMs() {
+	var interval = state.refreshSettings && state.refreshSettings.interval;
+	var base = interval === '5' ? 5000 : (interval === '10' ? 10000 : 3000);
+	if (state.refreshSettings && state.refreshSettings.perf && state.refreshHighCpuStreak >= 2)
+		return 10000;
+	return base;
+}
+
+function setupRefreshControl(root, refreshFn) {
+	var oldMenu = document.getElementById('ls-refresh-menu');
+	if (oldMenu) oldMenu.remove();
+	var oldScrim = document.getElementById('ls-refresh-scrim');
+	if (oldScrim) oldScrim.remove();
+
+	state.refreshMenuOpen = false;
+
+	var scrim = document.createElement('div');
+	scrim.id = 'ls-refresh-scrim';
+	scrim.className = 'ls-refresh-scrim';
+	scrim.hidden = true;
+	var menu = document.createElement('div');
+	menu.id = 'ls-refresh-menu';
+	menu.className = 'ls-refresh-menu';
+	menu.hidden = true;
+	menu.setAttribute('role', 'dialog');
+	menu.setAttribute('aria-label', '刷新设置');
+	document.body.appendChild(scrim);
+	document.body.appendChild(menu);
+
+	function currentIndicator() {
+		return document.querySelector('#indicators [data-indicator="poll-status"]');
+	}
+
+	function updateIndicator() {
+		var ind = currentIndicator();
+		if (!ind) return;
+		var s = state.refreshSettings;
+		var mode = 'auto';
+		if (!s.auto) mode = 'paused';
+		else if (state.refreshMenuOpen) mode = 'open';
+		else if (state.refreshBusy) mode = 'busy';
+		ind.setAttribute('data-ls-refresh', mode);
+		ind.setAttribute('data-ls-perf', (s.perf && state.refreshHighCpuStreak >= 2) ? '1' : '0');
+		var label = !s.auto ? '刷新已暂停，点击打开刷新设置'
+			: ('刷新设置 · 每 ' + Math.round(effectiveRefreshMs() / 1000) + ' 秒');
+		ind.title = label;
+		ind.setAttribute('aria-label', label);
+	}
+
+	function renderMenu() {
+		if (!state.refreshMenuOpen) return;
+		var s = state.refreshSettings;
+		var eff = effectiveRefreshMs();
+		var perfActive = s.perf && state.refreshHighCpuStreak >= 2;
+		var cpu = state.d && state.d.cpu != null ? Math.round(state.d.cpu) : null;
+		var status;
+		if (!s.auto)
+			status = '已暂停自动刷新 · 当前数据保持不变';
+		else if (perfActive)
+			status = '性能模式已生效' + (cpu != null ? '：CPU ' + cpu + '%' : '') + ' → 每 10 秒刷新';
+		else if (s.perf)
+			status = '性能模式已开启：CPU 持续高于 75% 时自动降到 10 秒';
+		else
+			status = '当前每 ' + Math.round(eff / 1000) + ' 秒刷新';
+
+		var segs = [ [ '3', '3 秒' ], [ '5', '5 秒' ], [ '10', '10 秒' ], [ 'smart', '智能' ] ].map(function (it) {
+			var active = s.interval === it[0];
+			return '<button type="button" class="ls-rm-seg-btn' + (active ? ' active' : '') + '" data-rm-interval="' + it[0] + '" aria-pressed="' + (active ? 'true' : 'false') + '">' + it[1] + (active && it[0] === 'smart' ? ' ✓' : '') + '</button>';
+		}).join('');
+
+		menu.innerHTML =
+			'<div class="ls-rm-head"><b>刷新设置</b><span class="ls-rm-chip ' + (s.auto ? 'is-auto' : 'is-paused') + '">' + (s.auto ? '自动刷新中' : '已暂停') + '</span></div>' +
+			'<div class="ls-rm-row">' +
+				'<div><b>自动刷新</b><small>关闭后暂停前端轮询，页面数据保持不变</small></div>' +
+				'<button type="button" class="ls-rm-toggle' + (s.auto ? ' is-on' : '') + '" role="switch" aria-checked="' + (s.auto ? 'true' : 'false') + '" data-rm-auto aria-label="自动刷新"><i></i></button>' +
+			'</div>' +
+			'<div class="ls-rm-divider"></div>' +
+			'<div class="ls-rm-label">刷新间隔</div>' +
+			'<div class="ls-rm-seg">' + segs + '</div>' +
+			'<div class="ls-rm-row ls-rm-perf-row">' +
+				'<div><b>性能模式</b><small>CPU 持续高于 75% 时自动降到 10 秒</small></div>' +
+				'<button type="button" class="ls-rm-toggle' + (s.perf ? ' is-on' : '') + '" role="switch" aria-checked="' + (s.perf ? 'true' : 'false') + '" data-rm-perf aria-label="性能模式"><i></i></button>' +
+			'</div>' +
+			'<div class="ls-rm-status' + (perfActive ? ' is-perf' : '') + '">' + esc(status) + '</div>' +
+			'<div class="ls-rm-foot"><span><b>保存后立即生效</b></span><span>点击外部或 Esc 关闭</span></div>';
+	}
+
+	function positionMenu(ind) {
+		ind = ind || currentIndicator();
+		var mobile = window.innerWidth <= 600;
+		menu.classList.toggle('is-mobile', mobile);
+		scrim.hidden = !mobile;
+		if (mobile) {
+			menu.style.top = '';
+			menu.style.left = '';
+			menu.style.right = '';
+			menu.style.bottom = '';
+			return;
+		}
+		var r = ind ? ind.getBoundingClientRect() : { right: window.innerWidth - 16, bottom: 70 };
+		menu.style.top = Math.max(10, Math.round(r.bottom + 10)) + 'px';
+		menu.style.right = Math.max(10, Math.round(window.innerWidth - r.right)) + 'px';
+		menu.style.left = 'auto';
+		menu.style.bottom = 'auto';
+	}
+
+	function openMenu(ind) {
+		state.refreshMenuOpen = true;
+		positionMenu(ind);
+		renderMenu();
+		menu.hidden = false;
+		scrim.hidden = window.innerWidth > 600;
+		requestAnimationFrame(function () { menu.classList.add('is-open'); });
+		updateIndicator();
+	}
+
+	function closeMenu() {
+		if (!state.refreshMenuOpen) return;
+		state.refreshMenuOpen = false;
+		menu.classList.remove('is-open');
+		menu.hidden = true;
+		scrim.hidden = true;
+		updateIndicator();
+	}
+
+	function toggleMenu(ind) {
+		if (state.refreshMenuOpen) closeMenu();
+		else openMenu(ind);
+	}
+
+	function applySettingsChange(immediate) {
+		saveRefreshSettings(state.refreshSettings);
+		state.refreshNextAt = Date.now() + effectiveRefreshMs();
+		renderMenu();
+		updateIndicator();
+		if (immediate && state.refreshSettings.auto && root.isConnected)
+			refreshFn();
+	}
+
+	menu.addEventListener('click', function (ev) {
+		ev.stopPropagation();
+		var t = ev.target;
+		var autoBtn = t.closest ? t.closest('[data-rm-auto]') : null;
+		if (autoBtn) {
+			ev.preventDefault();
+			state.refreshSettings.auto = !state.refreshSettings.auto;
+			applySettingsChange(state.refreshSettings.auto);
+			return;
+		}
+		var perfBtn = t.closest ? t.closest('[data-rm-perf]') : null;
+		if (perfBtn) {
+			ev.preventDefault();
+			state.refreshSettings.perf = !state.refreshSettings.perf;
+			applySettingsChange(false);
+			return;
+		}
+		var seg = t.closest ? t.closest('[data-rm-interval]') : null;
+		if (seg) {
+			ev.preventDefault();
+			var val = seg.getAttribute('data-rm-interval');
+			if (REFRESH_INTERVALS.indexOf(val) >= 0) {
+				state.refreshSettings.interval = val;
+				applySettingsChange(false);
+			}
+		}
+	});
+	scrim.addEventListener('click', function () { closeMenu(); });
+
+	document.addEventListener('click', function (ev) {
+		if (state.refreshControl !== api || !root.isConnected || !state.refreshMenuOpen) return;
+		var t = ev.target;
+		var path = ev.composedPath ? ev.composedPath() : [];
+		if (menu.contains(t) || path.indexOf(menu) >= 0) return;
+		var ind = t && t.closest ? t.closest('#indicators [data-indicator="poll-status"]') : null;
+		if (ind) return;
+		closeMenu();
+	});
+	document.addEventListener('click', function (ev) {
+		if (state.refreshControl !== api || !root.isConnected) return;
+		var t = ev.target;
+		var ind = t && t.closest ? t.closest('#indicators [data-indicator="poll-status"]') : null;
+		if (!ind) return;
+		ev.preventDefault();
+		ev.stopPropagation();
+		ev.stopImmediatePropagation();
+		toggleMenu(ind);
+	}, true);
+	document.addEventListener('keydown', function (ev) {
+		if (state.refreshControl !== api || !root.isConnected) return;
+		if (ev.key === 'Escape' && state.refreshMenuOpen) {
+			ev.preventDefault();
+			closeMenu();
+		}
+	}, true);
+	window.addEventListener('resize', function () {
+		if (state.refreshControl !== api || !root.isConnected || !state.refreshMenuOpen) return;
+		positionMenu();
+	});
+
+	var api = {
+		updateIndicator: updateIndicator,
+		renderMenu: renderMenu,
+		close: closeMenu,
+		statusChanged: function () {
+			if (state.refreshMenuOpen) renderMenu();
+			updateIndicator();
+		}
+	};
+	state.refreshControl = api;
+	setTimeout(updateIndicator, 120);
+	setTimeout(updateIndicator, 900);
+	return api;
+}
+
 /* ---------- view ---------- */
 
 return view.extend({
@@ -5014,6 +5516,9 @@ return view.extend({
 		root.className = 'ls-dash';
 		root.id = 'ls-dash';
 		state.root = root;
+		state.visibleCards = {};
+		state.clientsVisible = null;
+		state.lastChartAt = 0;
 
 		var protoTxt = d.main && d.main.proto ? String(d.main.proto).toUpperCase() : '--';
 		var wifi = d.wifi || [];
@@ -5026,6 +5531,7 @@ return view.extend({
 		var trafficHtml = renderChart(trafficSamples(state.range), state.range);
 		var resourcesHtml = resourcesBody(d);
 		var clientsHtml = clientsBody(d);
+		var clientsToolbar = clientsToolbarHtml(d);
 		var wanHtml = wanInfoBody(d);
 		var ponHtml = hasPon ? ponBody(d.pon, homeWidths.pon !== 12) : '';
 		var wifiListHtml = hasWifi ? wifiListBody(wifi) : '';
@@ -5063,6 +5569,7 @@ return view.extend({
 					'<div class="ls-card-title"><span class="ls-ico">' + ICON.clients + '</span>客户端</div>' +
 					'<div class="ls-card-tools"><span class="ls-client-stat" title="在线客户端（ARP / Wi-Fi 关联） / 客户端总数"><span class="ls-client-stat-ico">' + ICON.refresh + '</span><span id="ls-client-count">' + esc(clientStatText(d)) + '</span></span>' + dragHandle() + homeWidthControl('clients') + cardToggle('clients') + '</div>' +
 				'</div>' +
+				clientsToolbar +
 				'<div class="ls-card-body" id="ls-clients-body">' + clientsHtml + '</div>' +
 			'</section>',
 			waninfo: '<section class="ls-card ' + homeWidthClass(homeWidths.waninfo) + cardOpen('waninfo') + '" data-card="waninfo">' +
@@ -5097,6 +5604,8 @@ return view.extend({
 		seedHtmlCache(root, 'ls-traffic-body', trafficHtml);
 		seedHtmlCache(root, 'ls-resources-body', resourcesHtml);
 		seedHtmlCache(root, 'ls-clients-body', clientsHtml);
+		var clientsSeedEl = root.querySelector('#ls-clients-body');
+		if (clientsSeedEl) clientsSeedEl._lsStructKey = clientsStructureKey(d);
 		seedHtmlCache(root, 'ls-wan-body', wanHtml);
 		seedHtmlCache(root, 'ls-ports-body', portsHtml);
 		var pathEl = root.querySelector('#ls-path-body');
@@ -5262,7 +5771,6 @@ return view.extend({
 			var prev = right.querySelector('#ls-topbar-layout-btn');
 			if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
 			var label = UI_EN ? 'Customize layout' : '自定义布局';
-			var shortLabel = UI_EN ? 'Layout' : '布局';
 			var btn = document.createElement('button');
 			btn.type = 'button';
 			btn.id = 'ls-topbar-layout-btn';
@@ -5270,7 +5778,7 @@ return view.extend({
 			btn.setAttribute('aria-pressed', state.layoutEditing ? 'true' : 'false');
 			btn.setAttribute('aria-label', label);
 			btn.setAttribute('title', label);
-			btn.innerHTML = ICON.grip + '<span class="ls-topbar-layout-full">' + label + '</span><span class="ls-topbar-layout-short">' + shortLabel + '</span>';
+			btn.innerHTML = ICON.grip;
 			if (menu && menu.parentNode === right)
 				right.insertBefore(btn, menu.nextSibling);
 			else
@@ -5600,8 +6108,69 @@ return view.extend({
 				setHtmlCached(body, resourcesBody(state.d || d));
 		}
 
+		function refreshClientsView() {
+			var el = root.querySelector('#ls-clients-body');
+			if (el && state.d) {
+				var cst = el.scrollTop;
+				updateClientsBody(el, state.d);
+				if (cst) el.scrollTop = cst;
+			}
+			syncClientsToolbar(root, state.d || d);
+		}
+
+		function goClientsOnline() {
+			state.clientsOnlineOnly = true;
+			var card = root.querySelector('.ls-card[data-card="clients"]');
+			if (card) {
+				if (card.classList.contains('collapsed')) {
+					card.classList.remove('collapsed');
+					var tg = card.querySelector('[data-card-toggle]');
+					if (tg) { tg.textContent = '−'; tg.setAttribute('title', '收起'); }
+					state.collapsed = state.collapsed.filter(function (n) { return n !== 'clients'; });
+					delete slowCache.traffic;
+					try { localStorage.setItem(CARD_KEY, JSON.stringify(state.collapsed)); } catch (e) {}
+					syncClientsRowFill();
+				}
+			}
+			refreshClientsView();
+			if (card) {
+				if (!card.hasAttribute('tabindex')) card.setAttribute('tabindex', '-1');
+				try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { card.scrollIntoView(); }
+				setTimeout(function () {
+					if (card.isConnected) {
+						try { card.focus({ preventScroll: true }); } catch (e) {}
+					}
+				}, 320);
+			}
+		}
+
 		/* collapse buttons + traffic range tabs */
 		root.addEventListener('click', function (ev) {
+			var kpiOnline = ev.target.closest ? ev.target.closest('[data-kpi-online]') : null;
+			if (kpiOnline) {
+				ev.preventDefault();
+				goClientsOnline();
+				return;
+			}
+			var cFilter = ev.target.closest ? ev.target.closest('[data-clients-filter]') : null;
+			if (cFilter) {
+				ev.preventDefault();
+				state.clientsOnlineOnly = cFilter.getAttribute('data-clients-filter') === 'online';
+				refreshClientsView();
+				return;
+			}
+			var cClear = ev.target.closest ? ev.target.closest('[data-clients-clear]') : null;
+			if (cClear) {
+				ev.preventDefault();
+				state.clientsQuery = '';
+				var inp = root.querySelector('#ls-clients-search');
+				if (inp) {
+					inp.value = '';
+					try { inp.focus(); } catch (e) {}
+				}
+				refreshClientsView();
+				return;
+			}
 			var natBtn = ev.target.closest ? ev.target.closest('[data-nat-refresh]') : null;
 			if (natBtn) {
 				if (!natBtn.disabled) forceRefreshNat();
@@ -5626,7 +6195,12 @@ return view.extend({
 						b.classList.toggle('active', b.getAttribute('data-range') === rg);
 					});
 					var tb = root.querySelector('#ls-traffic-body');
-					if (tb) tb.innerHTML = renderChart(trafficSamples(state.range), state.range);
+					if (tb) {
+						var th = renderChart(trafficSamples(state.range), state.range);
+						tb.innerHTML = th;
+						tb._lsHtml = th;
+						state.lastChartAt = Date.now();
+					}
 				}
 				return;
 			}
@@ -5639,7 +6213,12 @@ return view.extend({
 				btn.setAttribute('title', isClosed ? '展开' : '收起');
 				state.collapsed = state.collapsed.filter(function (n) { return n !== name; });
 				if (isClosed) state.collapsed.push(name);
+				if (name === 'clients') {
+					if (isClosed) state.clientsVisible = false;
+					else delete slowCache.traffic;
+				}
 				syncClientsRowFill();
+				if (!isClosed && state.d) update(state.d, true);
 				try { localStorage.setItem(CARD_KEY, JSON.stringify(state.collapsed)); } catch (e) {}
 				return;
 			}
@@ -5653,8 +6232,25 @@ return view.extend({
 			}
 		});
 
+		root.addEventListener('input', function (ev) {
+			if (!ev.target || ev.target.id !== 'ls-clients-search') return;
+			state.clientsQuery = ev.target.value || '';
+			refreshClientsView();
+		});
+		root.addEventListener('change', function (ev) {
+			if (!ev.target || !ev.target.matches || !ev.target.matches('[data-clients-sort]')) return;
+			state.clientsSort = ev.target.value || 'default';
+			refreshClientsView();
+		});
+
 		root.addEventListener('keydown', function (ev) {
 			if (ev.key !== 'Enter' && ev.key !== ' ') return;
+			var kpiOnline = ev.target && ev.target.closest ? ev.target.closest('[data-kpi-online]') : null;
+			if (kpiOnline && ev.target === kpiOnline) {
+				ev.preventDefault();
+				goClientsOnline();
+				return;
+			}
 			var npuTile = ev.target && ev.target.closest ? ev.target.closest('[data-npu-toggle]') : null;
 			if (npuTile && ev.target === npuTile) {
 				ev.preventDefault();
@@ -5668,8 +6264,23 @@ return view.extend({
 		});
 
 		/* live updates */
-		function update(next) {
+		function cardCanRender(name) {
+			if (state.collapsed.indexOf(name) >= 0) return false;
+			if (state.visibleCards && state.visibleCards[name] === false) return false;
+			return true;
+		}
+		function update(next, force) {
 			var $ = function (id) { return root.querySelector('#' + id); };
+			state.d = next;
+			var prevEff = effectiveRefreshMs();
+			var cpuNow = next && next.cpu != null && !isNaN(Number(next.cpu)) ? Number(next.cpu) : null;
+			state.refreshHighCpuStreak = (cpuNow != null && cpuNow >= 75) ? Math.min(99, state.refreshHighCpuStreak + 1) : 0;
+			var nextEff = effectiveRefreshMs();
+			if (nextEff !== prevEff) {
+				state.refreshNextAt = Date.now() + nextEff;
+				state.refreshIntervalMs = nextEff;
+			}
+			if (state.refreshControl) state.refreshControl.statusChanged();
 			var rx = fmtRate(next.rx, 'kpi-rx'), tx = fmtRate(next.tx, 'kpi-tx');
 			var el, html;
 
@@ -5681,25 +6292,28 @@ return view.extend({
 				var statTxt = clientStatText(next);
 				if (el.textContent !== statTxt) el.textContent = statTxt;
 			}
-			if ((el = $('ls-traffic-body'))) setHtmlCached(el, renderChart(trafficSamples(state.range), state.range));
-			if ((el = $('ls-resources-body'))) setHtmlCached(el, resourcesBody(next));
-			if ((el = $('ls-clients-body'))) {
-				var cst = el.scrollTop;
-				if (setHtmlCached(el, clientsBody(next))) {
-					resolveClientIcons(el);
-					if (cst) el.scrollTop = cst;
+			syncClientsToolbar(root, next);
+			if ((el = $('ls-traffic-body')) && cardCanRender('traffic')) {
+				var now = Date.now();
+				if (force || !state.lastChartAt || now - state.lastChartAt >= 5000) {
+					setHtmlCached(el, renderChart(trafficSamples(state.range), state.range));
+					state.lastChartAt = now;
 				}
 			}
-			if ((el = $('ls-wan-body'))) setHtmlCached(el, wanInfoBody(next));
+			if ((el = $('ls-resources-body')) && cardCanRender('resources'))
+				setHtmlCached(el, resourcesBody(next));
+			if ((el = $('ls-clients-body')) && cardCanRender('clients'))
+				updateClientsBody(el, next);
+			if ((el = $('ls-wan-body')) && cardCanRender('waninfo'))
+				setHtmlCached(el, wanInfoBody(next));
 			if ((el = $('ls-wan-proto'))) {
 				var pcls = 'ls-pill ' + (next.up ? 'ok' : 'err');
 				if (el.className !== pcls) el.className = pcls;
 				setHtmlCached(el, '<i class="ls-dot"></i>' + esc(next.main && next.main.proto ? String(next.main.proto).toUpperCase() : '--'));
 			}
-			state.d = next;
 			syncClientDetail(next);
-			updatePath(root, next);
-			if ((el = $('ls-ports-body'))) {
+			if (cardCanRender('path')) updatePath(root, next);
+			if ((el = $('ls-ports-body')) && cardCanRender('ports')) {
 				setHtmlCached(el, portList(next));
 				/* Port tile HTML only changes on link state; rates update every poll. */
 				refreshPortTip();
@@ -5709,7 +6323,7 @@ return view.extend({
 			if (ponCard && !state.layoutEditing) {
 				if (next.pon) {
 					ponCard.classList.remove('ls-hidden');
-					setHtmlCached(ponCard, ponBody(next.pon, homeWidthValue('pon') !== 12));
+					if (cardCanRender('pon')) setHtmlCached(ponCard, ponBody(next.pon, homeWidthValue('pon') !== 12));
 				} else {
 					ponCard.classList.add('ls-hidden');
 					ponCard.innerHTML = '';
@@ -5717,7 +6331,7 @@ return view.extend({
 				}
 			}
 			var wifiBodyEl = $('ls-wifi-body');
-			if (wifiBodyEl && next.wifi) setHtmlCached(wifiBodyEl, wifiListBody(next.wifi));
+			if (wifiBodyEl && next.wifi && cardCanRender('wifi')) setHtmlCached(wifiBodyEl, wifiListBody(next.wifi));
 			var wifiPill = $('ls-wifi-pill');
 			if (wifiPill && next.wifi) {
 				var winfo = wifiStatusInfo(next.wifi);
@@ -5735,6 +6349,9 @@ return view.extend({
 				return Promise.resolve();
 			}
 			refreshing = true;
+			var busyStart = Date.now();
+			state.refreshBusy = true;
+			if (state.refreshControl) state.refreshControl.updateIndicator();
 			return collect().then(function (next) {
 				update(next);
 				if (next.board && next.board.hostname) {
@@ -5752,16 +6369,28 @@ return view.extend({
 					}
 				}
 			}).catch(function () {}).then(function () {
-				refreshing = false;
-				if (refreshQueued && root.isConnected) {
-					refreshQueued = false;
-					return refresh();
+				var done = function () {
+					refreshing = false;
+					state.refreshBusy = false;
+					if (state.refreshControl) state.refreshControl.updateIndicator();
+					if (refreshQueued && root.isConnected) {
+						refreshQueued = false;
+						return refresh();
+					}
+				};
+				var left = Math.max(0, 420 - (Date.now() - busyStart));
+				if (left) {
+					return new Promise(function (resolve) {
+						setTimeout(function () { resolve(done()); }, left);
+					});
 				}
+				return done();
 			});
 		}
-		/* Client traffic snapshots are the heaviest RPC (~58 KB). Start hidden
-		   when an observer is available, skip them off-screen, and refresh
-		   immediately once the client card comes back into view. */
+		setupRefreshControl(root, refresh);
+		/* Client traffic snapshots are the heaviest helper. Start hidden when an
+		   observer is available, skip them off-screen, and refresh immediately
+		   once the client card comes back into view. */
 		if (window.IntersectionObserver) {
 			var clientBody = root.querySelector('#ls-clients-body');
 			if (clientBody) {
@@ -5777,19 +6406,50 @@ return view.extend({
 					}
 				}, { rootMargin: '120px' }).observe(clientBody);
 			}
+			/* Skip rebuilding collapsed/off-screen card bodies; when a card
+			   scrolls back into view repaint it from the latest snapshot
+			   without issuing an extra router poll. */
+			var visibleTimer = null;
+			var cardObserver = new IntersectionObserver(function (entries) {
+				var reveal = false;
+				entries.forEach(function (entry) {
+					var id = entry.target && entry.target.getAttribute ? entry.target.getAttribute('data-card') : '';
+					if (!id) return;
+					var was = state.visibleCards[id];
+					var nowVis = !!entry.isIntersecting;
+					state.visibleCards[id] = nowVis;
+					if (was === false && nowVis === true) reveal = true;
+				});
+				if (reveal && state.d) {
+					clearTimeout(visibleTimer);
+					visibleTimer = setTimeout(function () {
+						if (root.isConnected && state.d) update(state.d, true);
+					}, 50);
+				}
+			}, { rootMargin: '160px' });
+			var cardNodes = root.querySelectorAll('.ls-card[data-card]');
+			for (var ci = 0; ci < cardNodes.length; ci++) cardObserver.observe(cardNodes[ci]);
 		}
-		poll.add(function () {
+		function pollTick() {
+			if (!root.isConnected) return Promise.resolve();
+			if (state.refreshControl) state.refreshControl.updateIndicator();
 			/* Do not burn router CPU while the dashboard tab is in the background. */
-			if (document.hidden)
-				return Promise.resolve();
-			/* poll.add runs immediately once; skip that duplicate of the initial collect. */
-			if (Date.now() - state.lastCollectAt < 2000)
-				return Promise.resolve();
+			if (document.hidden) return Promise.resolve();
+			if (!state.refreshSettings.auto) return Promise.resolve();
+			var now = Date.now();
+			if (!state.refreshNextAt)
+				state.refreshNextAt = (state.lastCollectAt || now) + effectiveRefreshMs();
+			if (now < state.refreshNextAt) return Promise.resolve();
+			var ms = effectiveRefreshMs();
+			state.refreshIntervalMs = ms;
+			state.refreshNextAt = now + ms;
 			return refresh();
-		}, POLL_SECONDS);
+		}
+		poll.add(pollTick, 1);
 		document.addEventListener('visibilitychange', function () {
-			if (!document.hidden && root.isConnected)
-				refresh();
+			if (document.hidden || !root.isConnected || !state.refreshSettings.auto) return;
+			state.refreshNextAt = Date.now() + effectiveRefreshMs();
+			refresh();
 		});
 		/* The first collect only renders the fast path; fill slow cards right
 		   after the first frame so it never blocks first paint. */

@@ -14,7 +14,7 @@ const OUT = path.join(ROOT, 'dist', 'luci-theme-flux');
 
 /* Bumped whenever the bundled frontend changes, so preview.html and the
  * LuCI iframe both request a fresh URL (defeats browser/proxy caching). */
-const ASSET_VER = '1.3.0';
+const ASSET_VER = '1.3.1';
 
 function read(p) { return fs.readFileSync(p, 'utf8'); }
 function write(p, s) {
@@ -194,7 +194,7 @@ local hostname = tostring(sys.hostname() or "OpenWrt"):gsub("<[^>]*>", "")
 local ver = ""
 local vf = io.open("/usr/share/flux/version")
 if vf then ver = vf:read("*l") or ""; vf:close() end
-if not ver:match("^[0-9A-Za-z._-]+$") then ver = "1.3.0" end
+if not ver:match("^[0-9A-Za-z._-]+$") then ver = "1.3.1" end
 local icon_rev = ver
 local rf = io.open("/www" .. tostring(media or "/luci-static/flux") .. "/icon-rev", "r")
 if rf then
@@ -449,7 +449,7 @@ if (fs.existsSync(PO_SRC)) {
 const makefile = `include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-theme-flux
-PKG_VERSION:=1.3.0
+PKG_VERSION:=1.3.1
 PKG_RELEASE:=1
 LUCI_TITLE:=Modern geek telemetry dashboard theme
 LUCI_DEPENDS:=+luci-base

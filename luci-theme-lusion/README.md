@@ -2,7 +2,7 @@
 
 > 融合 [MaoFan（猫点饭）](https://github.com/huladabang/luci-theme-maofan) 的柔和卡片 / 移动端体验 与 [Carbon](https://github.com/mrjoechen/luci-theme-carbon) 的极简悬浮侧栏 / 深浅色体系，为 OpenWrt / ImmortalWrt（23.05+ ucode LuCI）打造的现代主题。
 
-- 当前版本：**v0.3.6**（按功能里程碑更新版本号，日常小改动不再单独递增版本）
+- 当前版本：**v0.3.7**（按功能里程碑更新版本号，日常小改动不再单独递增版本）
 - 作者：[@cheneylaw](https://github.com/cheneylaw)
 - 协议：[Apache-2.0](LICENSE)
 
@@ -93,13 +93,13 @@ wget -qO- https://raw.githubusercontent.com/cheneylaw/luci-theme-lusion/main/ins
 
 ```sh
 # opkg 固件（OpenWrt 24.10 及更早）
-opkg install /tmp/luci-theme-lusion_0.3.6-1_all.ipk
+opkg install /tmp/luci-theme-lusion_0.3.7-1_all.ipk
 
 # apk 固件（OpenWrt 25.12+ / ZWRT 25.12 等，未签名本地包需 --allow-untrusted）
-apk add --allow-untrusted /tmp/luci-theme-lusion-0.3.6-r1.apk
+apk add --allow-untrusted /tmp/luci-theme-lusion-0.3.7-r1.apk
 
 # 或直接解压文件包
-tar -xzf lusion-files-v0.3.6.tar.gz -C /
+tar -xzf lusion-files-v0.3.7.tar.gz -C /
 /etc/uci-defaults/85_luci-theme-lusion
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache
 ```
@@ -238,12 +238,14 @@ APK_BIN=/path/to/apk ./scripts/build-ipk.py   # 生成 dist/*.ipk、dist/*.apk�
 
 ---
 
-## 📝 当前版本说明（v0.3.6）
+## 📝 当前版本说明（v0.3.7）
 
-- 首页 KPI 卡片视觉优化：下载 / 上传 / 连接数卡片加入淡色语义图标水印（暗色模式提高水印可见度），移除下载 / 上传卡片底部说明文字与连接数下方进度条；在线终端以「在线台数 / 总台数」形式显示（如 20 / 21 台），右侧加入绿色终端图标水印，不再显示在线率百分比与状态胶囊；四张 KPI 均采用标题 + 数值 + 右侧水印结构，PC 与移动端等高、数值底部对齐并收紧卡片高度；
-- 客户端列表实时上传 / 下载速率展示精简为单行双速率：去掉原胶囊底色与文字标签，保留下载 / 上传箭头和数值，单位继续按 `B/s → KB/s → MB/s → GB/s` 自适应；
-- 包含 v0.3.5 的客户端速率自适应单位与迟滞防抖、ARP 映射修复（仅使用完整 ARP 表项）以及路由器本机代理 / 内网穿透流量统计修复；
-- 沿用此前版本已有能力：内核 flowtable IPv4 / IPv6 客户端流量统计、PR #15 移除厂商 `snapshot` RPC 的防崩溃改动、10 套主题色调与占用条联动、物理接口新图标，以及登录背景上传、在线更新、自定义首页布局、PON / WiFi 卡片自适应与移动端 dock 导航等。
+- 首页刷新设置：刷新按钮调整为 34×34 并与日/夜模式按钮等高，点击弹出刷新设置菜单，支持自动刷新开关、3 / 5 / 10 秒与智能间隔、性能模式（CPU 持续高于 75% 自动降到 10 秒），默认保持 3 秒；暂停刷新后页面数据保持不变；
+- 客户端列表增强：新增名称 / IP / MAC 搜索、仅看在线 / 全部筛选与实时速率排序；PC 端为 4 列表格（设备 / IP 地址 / 连接方式 / 实时速率），累计下载 / 累计上传仅保留在客户端详情页；≤900px 使用移动端紧凑卡片，手机桌面模式与 PC 保持 4 列表格；
+- 首页 KPI 与状态预警：在线终端改为「在线台数 / 总台数」显示并支持点击直达客户端卡片、固定「仅看在线」；CPU / 内存 / 温度 / PON 光功率支持阈值高亮、文字预警与暗色适配；
+- 在线更新增强：点击版本号打开在线更新对话框，支持失败 5 分钟退避、倒计时、已跳过次数、查看日志和立即重试，失败缓存跨刷新保留；
+- 性能与稳定性：新增 `luci.lusion-overview` 聚合快照 RPC，降低客户端探测、本机代理流量扫描与 Wi-Fi 站点信息查询开销，同时保持客户端列表可见时每 3 秒刷新；修复窄屏工具栏排序控件与文字重叠、客户端列表与主题断点不一致等问题，累计流量保留在客户端详情页；
+- 沿用此前能力：KPI 卡片视觉与语义水印、客户端列表单行双速率及自适应单位防抖、内核 flowtable IPv4 / IPv6 流量统计、PR #15 防崩溃改动、10 套主题色调、物理接口新图标、登录背景上传、自定义首页布局、PON / WiFi 卡片自适应与移动端 dock 导航等。
 
 ---
 
