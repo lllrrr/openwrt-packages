@@ -8,242 +8,6 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-msgid "%s of %s planned"
-msgstr ""
-
-msgid "%s of %s queries"
-msgstr ""
-
-msgid "- running"
-msgstr ""
-msgid "01 Routing share (exclusive)"
-msgstr ""
-
-msgid "02 Upstream stats (success rate)"
-msgstr ""
-
-msgid "03 Cache statistics by instance"
-msgstr ""
-
-msgid "04 Abroad-to-CN & dynamic learning"
-msgstr ""
-
-msgid "4 hours"
-msgstr ""
-
-msgid "Abroad / prewarm"
-msgstr ""
-
-msgid "Abroad forwarder (incl. Quad9)"
-msgstr ""
-
-msgid "All percentages state their own denominator. Cumulative metrics and window samples are never mixed."
-msgstr ""
-
-
-msgid "Another prewarm pass is already running; try again after it finishes."
-msgstr ""
-msgid "Blocked"
-msgstr ""
-
-msgid "CN request (Apple direct)"
-msgstr ""
-
-
-msgid "Cache entries refilled before expiry"
-msgstr ""
-msgid "Cache statistics (detail + total)"
-msgstr ""
-msgid "Configuration saved and the core reloaded in place."
-msgstr ""
-
-msgid "Core repository, runtime paths, proxy and API credentials."
-msgstr ""
-
-
-msgid "DNS replies (answered)"
-msgstr ""
-msgid "Domestic forwarder"
-msgstr ""
-msgid "Fixed domain list and dynamic warm keeper."
-msgstr ""
-
-
-msgid "Foreign replies rechecked domestically in this window"
-msgstr ""
-
-msgid "Fresh hit rate"
-msgstr ""
-
-msgid "Geo data"
-msgstr ""
-
-msgid "Geo data and runtime data files."
-msgstr ""
-
-
-msgid "Hijack rules are active, but OxiDNS is listening on only one protocol on the target port. LAN DNS on the other protocol may fail."
-msgstr ""
-msgid "Hit rate (incl. stale)"
-msgstr ""
-
-msgid "Hit rate / fresh hit rate / stale share use cache_lookup_total (cumulative); cache share uses the recorder sample."
-msgstr ""
-msgid "Install, update, repair and remove the OxiDNS core with SHA-256 verification."
-msgstr ""
-
-
-msgid "Internal"
-msgstr ""
-
-msgid "Internal forwarder"
-msgstr ""
-
-
-msgid "Last warm pass time"
-msgstr ""
-msgid "Learned-domain hits"
-msgstr ""
-
-msgid "Mutually exclusive; Other = blocked / local / internal. Privacy-chain queries are excluded, but their Quad9 upstream requests are folded into Abroad."
-msgstr ""
-msgid "One screen of OxiDNS health: core and service status, key metrics, prewarm and cache overview, upstream health and recent errors."
-msgstr ""
-
-
-msgid "Outbound-to-CN triggered"
-msgstr ""
-
-
-msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed)."
-msgstr ""
-msgid "Privacy-chain queries are excluded; Quad9 upstream requests are folded into Abroad."
-msgstr ""
-msgid "Redirect DNS queries from selected networks to OxiDNS."
-msgstr ""
-
-
-msgid "Requests served directly via learned CN domains"
-msgstr ""
-
-msgid "Role"
-msgstr ""
-msgid "Routing share, upstream success rate, cache statistics and abroad-to-CN learning, derived from query records and core metrics."
-msgstr ""
-
-msgid "Save & Reload"
-msgstr ""
-
-msgid "Save & Reload applies the config in place without restarting DNS; faster, but startup-only settings such as log.level need Save & Restart."
-msgstr ""
-
-msgid "Save & Restart fully restarts OxiDNS so startup-only settings such as log.level take effect."
-msgstr ""
-
-msgid "Saving configuration and reloading the core in place..."
-msgstr ""
-
-
-msgid "Selected recorder window, max 10,000 / 24h"
-msgstr ""
-
-msgid "Stale share of hits"
-msgstr ""
-
-msgid "Statistics"
-msgstr ""
-
-msgid "Success / query per upstream"
-msgstr ""
-
-msgid "Success rate = upstream success / upstream query. Quad9 chain folded into abroad."
-msgstr ""
-
-
-msgid "The dynamic warm keeper flag must be true or false."
-msgstr ""
-
-msgid "The prewarm enabled flag must be true or false."
-msgstr ""
-
-msgid "The prewarm helper is not installed on this device."
-msgstr ""
-
-msgid "The prewarm pass failed."
-msgstr ""
-msgid "These credentials are now active. Copy them before closing this dialog."
-msgstr ""
-msgid "Total requests"
-msgstr ""
-msgid "Upstream probes, query execution path and live logs for resolving DNS issues."
-msgstr ""
-
-
-msgid "Upstream stats"
-msgstr ""
-
-
-msgid "WebUI credentials generated and activated."
-msgstr ""
-
-
-msgid "(click any row to view its execution path)"
-msgstr ""
-
-msgid "/ total"
-msgstr ""
-
-msgid "Done"
-msgstr ""
-msgid "Weighted upstream success"
-msgstr ""
-
-msgid "YAML configuration editing, DNS hijack, API credentials and core management."
-msgstr ""
-
-
-msgid "entries"
-msgstr ""
-
-msgid "failed:"
-msgstr ""
-
-msgid "items"
-msgstr ""
-
-msgid "once; the schedule is unchanged."
-msgstr ""
-
-msgid "records"
-msgstr ""
-
-msgid "runtime set."
-msgstr ""
-
-msgid "to \""
-msgstr ""
-
-msgid "to runtime domain set \""
-msgstr ""
-
-msgid "Copied to clipboard."
-msgstr ""
-
-msgid "Copy credentials"
-msgstr ""
-
-msgid "Copy failed; select the values manually."
-msgstr ""
-
-msgid "The OxiDNS core was restarted to apply the credentials."
-msgstr ""
-
-msgid "The credential file is incomplete; generate new credentials."
-msgstr ""
-
-msgid "The credential file was updated, but the OxiDNS service could not be restarted; restart it manually."
-msgstr ""
-
 msgid "\". Runtime only; restored after a config reload."
 msgstr ""
 
@@ -256,6 +20,12 @@ msgstr ""
 msgid "%d of %d lines"
 msgstr ""
 
+msgid "%s of %s planned"
+msgstr ""
+
+msgid "%s of %s queries"
+msgstr ""
+
 msgid "%s pipeline mismatches"
 msgstr ""
 
@@ -265,10 +35,19 @@ msgstr ""
 msgid "%s, %s"
 msgstr ""
 
+msgid "(click any row to view its execution path)"
+msgstr ""
+
+msgid "- running"
+msgstr ""
+
 msgid "."
 msgstr ""
 
 msgid ". Runtime only; restored on service restart or config reload."
+msgstr ""
+
+msgid "/ total"
 msgstr ""
 
 msgid "0 = follow the OxiDNS listener in config.yaml (currently %s)."
@@ -277,10 +56,28 @@ msgstr ""
 msgid "0 = startup-only: one initial pass plus up to two short catch-up passes if the network is late; no periodic warming afterwards."
 msgstr ""
 
+msgid "01 Routing share (exclusive)"
+msgstr ""
+
+msgid "02 Upstream stats (success rate)"
+msgstr ""
+
+msgid "03 Cache statistics by instance"
+msgstr ""
+
+msgid "04 Abroad-to-CN & dynamic learning"
+msgstr ""
+
 msgid "1 hour"
 msgstr ""
 
 msgid "127.0.0.1 (local listener)"
+msgstr ""
+
+msgid "30 min"
+msgstr ""
+
+msgid "4 hours"
 msgstr ""
 
 msgid "5353"
@@ -307,7 +104,13 @@ msgstr ""
 msgid "Abroad"
 msgstr ""
 
+msgid "Abroad / prewarm"
+msgstr ""
+
 msgid "Abroad cache"
+msgstr ""
+
+msgid "Abroad forwarder (incl. Quad9)"
 msgstr ""
 
 msgid "Abroad request"
@@ -331,10 +134,19 @@ msgstr ""
 msgid "Add rule"
 msgstr ""
 
+msgid "Address"
+msgstr ""
+
 msgid "Advanced: manual target"
 msgstr ""
 
 msgid "All"
+msgstr ""
+
+msgid "All four checks passed; warm pool published and first warm pass started"
+msgstr ""
+
+msgid "All percentages state their own denominator. Cumulative metrics and window samples are never mixed."
 msgstr ""
 
 msgid "All statuses"
@@ -349,13 +161,31 @@ msgstr ""
 msgid "Always false"
 msgstr ""
 
+msgid "Always false: every reference is forced to false, so every replied query is logged as missing. Use it to verify that the downstream \"Missing wanted answer\" log branch is actually connected."
+msgstr ""
+
 msgid "Always true"
+msgstr ""
+
+msgid "Always true: every reference is forced to true, so no reply is ever logged as missing. Use it to confirm a surge of \"Missing wanted answer\" entries was caused by this matcher itself."
+msgstr ""
+
+msgid "Another prewarm pass is already running; try again after it finishes."
 msgstr ""
 
 msgid "Answer"
 msgstr ""
 
 msgid "Answer IP"
+msgstr ""
+
+msgid "Answer completeness matcher"
+msgstr ""
+
+msgid "Answer count"
+msgstr ""
+
+msgid "Applicable"
 msgstr ""
 
 msgid "Applies when probing config.yaml upstreams."
@@ -385,10 +215,19 @@ msgstr ""
 msgid "Available"
 msgstr ""
 
+msgid "Average latency (ms)"
+msgstr ""
+
 msgid "Avg latency"
 msgstr ""
 
 msgid "Binary path"
+msgstr ""
+
+msgid "Blocked"
+msgstr ""
+
+msgid "Bootstrap"
 msgstr ""
 
 msgid "Bootstrap (optional)"
@@ -406,6 +245,9 @@ msgstr ""
 msgid "CN cache"
 msgstr ""
 
+msgid "CN request (Apple direct)"
+msgstr ""
+
 msgid "CN request (geosite hit)"
 msgstr ""
 
@@ -415,7 +257,19 @@ msgstr ""
 msgid "Cache"
 msgstr ""
 
+msgid "Cache entries refilled before expiry"
+msgstr ""
+
+msgid "Cache instance"
+msgstr ""
+
 msgid "Cache instances are managed by the OxiDNS core; hit rates and entry counts are shown on the Statistics page."
+msgstr ""
+
+msgid "Cache share"
+msgstr ""
+
+msgid "Cache statistics (detail + total)"
 msgstr ""
 
 msgid "Cancel"
@@ -430,7 +284,22 @@ msgstr ""
 msgid "Cannot parse plugin tags from the plugins configuration"
 msgstr ""
 
+msgid "Capacity used"
+msgstr ""
+
+msgid "Check & remove CN/local domains"
+msgstr ""
+
 msgid "Check Update"
+msgstr ""
+
+msgid "Checking"
+msgstr ""
+
+msgid "Checking prewarm list against CN/local routing..."
+msgstr ""
+
+msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
 msgstr ""
 
 msgid "Clear"
@@ -466,6 +335,9 @@ msgstr ""
 msgid "Completed normally"
 msgstr ""
 
+msgid "Concurrency"
+msgstr ""
+
 msgid "Config File"
 msgstr ""
 
@@ -487,10 +359,13 @@ msgstr ""
 msgid "Configuration reloaded from the device."
 msgstr ""
 
-msgid "Configuration saved, but the core API did not become ready after the restart."
+msgid "Configuration saved and the core reloaded in place."
 msgstr ""
 
 msgid "Configuration saved and the service restarted."
+msgstr ""
+
+msgid "Configuration saved, but the core API did not become ready after the restart."
 msgstr ""
 
 msgid "Configuration saved, but the core rejected the reload."
@@ -517,7 +392,16 @@ msgstr ""
 msgid "Control the OpenWrt init service for OxiDNS."
 msgstr ""
 
+msgid "Copied to clipboard."
+msgstr ""
+
 msgid "Copy"
+msgstr ""
+
+msgid "Copy credentials"
+msgstr ""
+
+msgid "Copy failed; select the values manually."
 msgstr ""
 
 msgid "Core"
@@ -553,7 +437,13 @@ msgstr ""
 msgid "Core repository"
 msgstr ""
 
+msgid "Core repository, runtime paths, proxy and API credentials."
+msgstr ""
+
 msgid "Core updates are pinned by firmware. The latest-release check is disabled; the firmware controls which version may be installed."
+msgstr ""
+
+msgid "Core uploads are disabled; enable them in Settings and grant the upload ACL groups."
 msgstr ""
 
 msgid "Could not generate credentials."
@@ -595,7 +485,13 @@ msgstr ""
 msgid "Could not refresh logs. Use Refresh to try again."
 msgstr ""
 
+msgid "Counts domains from the fixed list and active warm pool across all cache instances, not only cache_warm. cache_warm is the foreign prewarm slice and is included in the Abroad cache totals."
+msgstr ""
+
 msgid "Credentials are configured"
+msgstr ""
+
+msgid "Cumulative since core start"
 msgstr ""
 
 msgid "Current credentials"
@@ -622,6 +518,9 @@ msgstr ""
 msgid "DNS listener"
 msgstr ""
 
+msgid "DNS replies (answered)"
+msgstr ""
+
 msgid "Degraded"
 msgstr ""
 
@@ -629,6 +528,9 @@ msgid "Delete configuration file"
 msgstr ""
 
 msgid "Delete listed rules"
+msgstr ""
+
+msgid "Delete rule"
 msgstr ""
 
 msgid "Delete rules?"
@@ -647,6 +549,9 @@ msgid "Details"
 msgstr ""
 
 msgid "Diagnostics"
+msgstr ""
+
+msgid "Dial address"
 msgstr ""
 
 msgid "Dial address (optional)"
@@ -679,10 +584,22 @@ msgstr ""
 msgid "Domain contains"
 msgstr ""
 
+msgid "Domestic forwarder"
+msgstr ""
+
+msgid "Done"
+msgstr ""
+
 msgid "Download"
 msgstr ""
 
 msgid "Download all"
+msgstr ""
+
+msgid "Download and replace"
+msgstr ""
+
+msgid "Download and replace all"
 msgstr ""
 
 msgid "Download core archive"
@@ -695,6 +612,9 @@ msgid "Download release metadata"
 msgstr ""
 
 msgid "Download status unavailable:"
+msgstr ""
+
+msgid "Dynamic rules"
 msgstr ""
 
 msgid "Dynamic warm keeper status"
@@ -739,13 +659,22 @@ msgstr ""
 msgid "Enter the rules to delete"
 msgstr ""
 
+msgid "Entries / capacity"
+msgstr ""
+
 msgid "Error"
 msgstr ""
 
 msgid "Error code"
 msgstr ""
 
+msgid "Error count"
+msgstr ""
+
 msgid "Errors"
+msgstr ""
+
+msgid "Evictions"
 msgstr ""
 
 msgid "Example: http://127.0.0.1:7890"
@@ -766,6 +695,9 @@ msgstr ""
 msgid "Failed to apply DNS hijack"
 msgstr ""
 
+msgid "Failed to check the prewarm list"
+msgstr ""
+
 msgid "Failed to download the OxiDNS core archive."
 msgstr ""
 
@@ -775,6 +707,9 @@ msgstr ""
 msgid "Failed to install the uploaded core file."
 msgstr ""
 
+msgid "Failed to prune the prewarm list"
+msgstr ""
+
 msgid "Failed to read credentials"
 msgstr ""
 
@@ -782,6 +717,12 @@ msgid "Failed to read plugin config"
 msgstr ""
 
 msgid "Failed to remove the OxiDNS core."
+msgstr ""
+
+msgid "Failed to restart the OxiDNS service."
+msgstr ""
+
+msgid "Failed to rotate the WebUI credentials."
 msgstr ""
 
 msgid "Failed to save prewarm settings"
@@ -805,13 +746,25 @@ msgstr ""
 msgid "Failed to write the firewall redirect."
 msgstr ""
 
+msgid "Failure count"
+msgstr ""
+
 msgid "Fallback"
+msgstr ""
+
+msgid "Fetches the file now and replaces the target only on success; a failed download keeps the existing file."
 msgstr ""
 
 msgid "Firmware pinned release"
 msgstr ""
 
+msgid "Fixed domain list and dynamic warm keeper."
+msgstr ""
+
 msgid "Follow config (%s)"
+msgstr ""
+
+msgid "Foreign replies rechecked domestically in this window"
 msgstr ""
 
 msgid "Format: http://host:port, https://host:port, socks5://host:port, or socks5h://host:port. Use http://user:pass@host:port when authentication is required."
@@ -823,7 +776,22 @@ msgstr ""
 msgid "Forwarder"
 msgstr ""
 
+msgid "Fresh hit rate"
+msgstr ""
+
+msgid "Fresh in cache"
+msgstr ""
+
+msgid "Generate a new username and password for the built-in WebUI? The current pair stops working immediately."
+msgstr ""
+
 msgid "Generate credentials"
+msgstr ""
+
+msgid "Geo data"
+msgstr ""
+
+msgid "Geo data and runtime data files."
 msgstr ""
 
 msgid "GitHub token"
@@ -841,10 +809,25 @@ msgstr ""
 msgid "Health checks"
 msgstr ""
 
+msgid "Health checks all passed; the first warm pass has started."
+msgstr ""
+
 msgid "Health gate not ready"
 msgstr ""
 
+msgid "Hijack rules are active, but OxiDNS is listening on only one protocol on the target port. LAN DNS on the other protocol may fail."
+msgstr ""
+
 msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
+msgstr ""
+
+msgid "Hit rate (incl. stale)"
+msgstr ""
+
+msgid "Hit rate / fresh hit rate / stale share use cache_lookup_total (cumulative); cache share uses the recorder sample."
+msgstr ""
+
+msgid "Host"
 msgstr ""
 
 msgid "Hot reload"
@@ -871,7 +854,13 @@ msgstr ""
 msgid "Install the OxiDNS core before editing the configuration."
 msgstr ""
 
+msgid "Install the OxiDNS core before restarting the service."
+msgstr ""
+
 msgid "Install the OxiDNS core before using service controls."
+msgstr ""
+
+msgid "Install, update, repair and remove the OxiDNS core with SHA-256 verification."
 msgstr ""
 
 msgid "Installed"
@@ -883,7 +872,13 @@ msgstr ""
 msgid "Installing uploaded OxiDNS core..."
 msgstr ""
 
+msgid "Internal"
+msgstr ""
+
 msgid "Internal cache"
+msgstr ""
+
+msgid "Internal forwarder"
 msgstr ""
 
 msgid "Internal group"
@@ -907,10 +902,16 @@ msgstr ""
 msgid "Last cycle"
 msgstr ""
 
+msgid "Last warm pass time"
+msgstr ""
+
 msgid "Latency"
 msgstr ""
 
 msgid "Latest version"
+msgstr ""
+
+msgid "Learned-domain hits"
 msgstr ""
 
 msgid "Leave empty to probe every upstream in config.yaml."
@@ -952,6 +953,9 @@ msgstr ""
 msgid "Local answer"
 msgstr ""
 
+msgid "Local resolver not answering yet; retrying every 5s, warming starts once all checks pass"
+msgstr ""
+
 msgid "Local resolver probe failed; warming is paused"
 msgstr ""
 
@@ -964,6 +968,9 @@ msgstr ""
 msgid "LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary matching the firmware pin, check for new releases and update the core in place."
 msgstr ""
 
+msgid "Managing WebUI credentials requires the luci-app-oxidns-credentials ACL group."
+msgstr ""
+
 msgid "Manually trigger \""
 msgstr ""
 
@@ -971,6 +978,21 @@ msgid "Matcher mode unavailable:"
 msgstr ""
 
 msgid "Max upstreams"
+msgstr ""
+
+msgid "Mismatch count"
+msgstr ""
+
+msgid "Miss"
+msgstr ""
+
+msgid "Mode meanings"
+msgstr ""
+
+msgid "Mutually exclusive; Other = blocked / local / internal. Privacy-chain queries are excluded, but their Quad9 upstream requests are folded into Abroad."
+msgstr ""
+
+msgid "Neither external probe passed; retrying until TCP or UDP answers"
 msgstr ""
 
 msgid "Never"
@@ -1024,7 +1046,13 @@ msgstr ""
 msgid "Normal"
 msgstr ""
 
+msgid "Normal: judge by the real reply. Use this in production."
+msgstr ""
+
 msgid "Not applicable"
+msgstr ""
+
+msgid "Not cached"
 msgstr ""
 
 msgid "Not installed"
@@ -1048,7 +1076,16 @@ msgstr ""
 msgid "Observation"
 msgstr ""
 
+msgid "One domain per line. Blank lines and lines starting with # are ignored. CN / local domains are excluded automatically (they resolve instantly and need no warming), so this list stays foreign-only. Changes apply on the next pass; use Run now to apply immediately."
+msgstr ""
+
+msgid "One or more checks failed; all four must pass to start warming"
+msgstr ""
+
 msgid "One rule per line, e.g. example.com or full:foo.bar"
+msgstr ""
+
+msgid "One screen of OxiDNS health: core and service status, key metrics, prewarm and cache overview, upstream health and recent errors."
 msgstr ""
 
 msgid "Only the first %s are shown."
@@ -1072,7 +1109,13 @@ msgstr ""
 msgid "Other"
 msgstr ""
 
+msgid "Outbound profile"
+msgstr ""
+
 msgid "Outbound profile (optional)"
+msgstr ""
+
+msgid "Outbound-to-CN triggered"
 msgstr ""
 
 msgid "Overrides config.yaml for this run."
@@ -1102,6 +1145,9 @@ msgstr ""
 msgid "OxiDNS log output"
 msgstr ""
 
+msgid "OxiDNS restarted; the new settings are now active."
+msgstr ""
+
 msgid "Partial (one protocol)"
 msgstr ""
 
@@ -1120,19 +1166,25 @@ msgstr ""
 msgid "Persistent storage"
 msgstr ""
 
-msgid "Tracks frequently queried foreign domains from query history, promotes them into the dynamic warm pool, refreshes them by TTL and retires cold ones. Runs independently of the fixed list above; turning it off stops dynamic promotion and warming, while the fixed list and already promoted entries remain on the routing side."
-msgstr ""
-
 msgid "Pin \""
 msgstr ""
 
 msgid "Pin matcher result?"
 msgstr ""
 
+msgid "Pinning is for troubleshooting only and takes effect at runtime; a service restart or config reload restores normal mode."
+msgstr ""
+
 msgid "Pipeline"
 msgstr ""
 
+msgid "Pipeline latency"
+msgstr ""
+
 msgid "Pipeline probe"
+msgstr ""
+
+msgid "Pipeline verdict"
 msgstr ""
 
 msgid "Plugin"
@@ -1153,10 +1205,25 @@ msgstr ""
 msgid "Prepare download"
 msgstr ""
 
+msgid "Press Ctrl+F in the editor to search the entire YAML file; Ctrl+H for find and replace."
+msgstr ""
+
+msgid "Press Enter in any field to run."
+msgstr ""
+
 msgid "Prewarm"
 msgstr ""
 
 msgid "Prewarm completed."
+msgstr ""
+
+msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed)."
+msgstr ""
+
+msgid "Prewarm coverage (actual cache state)"
+msgstr ""
+
+msgid "Prewarm domains"
 msgstr ""
 
 msgid "Prewarm failed"
@@ -1165,7 +1232,13 @@ msgstr ""
 msgid "Prewarm list"
 msgstr ""
 
+msgid "Prewarm list is clean: no CN/local domains found."
+msgstr ""
+
 msgid "Prewarm settings saved."
+msgstr ""
+
+msgid "Privacy-chain queries are excluded; Quad9 upstream requests are folded into Abroad."
 msgstr ""
 
 msgid "Probe target"
@@ -1249,6 +1322,9 @@ msgstr ""
 msgid "Records load failed:"
 msgstr ""
 
+msgid "Redirect DNS queries from selected networks to OxiDNS."
+msgstr ""
+
 msgid "Refresh"
 msgstr ""
 
@@ -1285,6 +1361,12 @@ msgstr ""
 msgid "Removed"
 msgstr ""
 
+msgid "Removed %s CN/local domain(s) from the prewarm list: %s."
+msgstr ""
+
+msgid "Removed %s CN/local domain(s) that do not need prewarming: %s."
+msgstr ""
+
 msgid "Removing OxiDNS core..."
 msgstr ""
 
@@ -1303,7 +1385,16 @@ msgstr ""
 msgid "Requests"
 msgstr ""
 
+msgid "Requests served directly via learned CN domains"
+msgstr ""
+
 msgid "Reset"
+msgstr ""
+
+msgid "Resolution error"
+msgstr ""
+
+msgid "Resolution source"
 msgstr ""
 
 msgid "Resolved IP"
@@ -1321,16 +1412,40 @@ msgstr ""
 msgid "Restart service"
 msgstr ""
 
+msgid "Restart to apply"
+msgstr ""
+
+msgid "Restarting OxiDNS..."
+msgstr ""
+
+msgid "Restored to"
+msgstr ""
+
 msgid "Result"
 msgstr ""
 
 msgid "Resume"
 msgstr ""
 
+msgid "Retry firewall reload"
+msgstr ""
+
 msgid "Reveal/hide password"
 msgstr ""
 
+msgid "Role"
+msgstr ""
+
 msgid "Root-only file"
+msgstr ""
+
+msgid "Rotate credentials"
+msgstr ""
+
+msgid "Rounds"
+msgstr ""
+
+msgid "Routing share, upstream success rate, cache statistics and abroad-to-CN learning, derived from query records and core metrics."
 msgstr ""
 
 msgid "Rows"
@@ -1348,19 +1463,13 @@ msgstr ""
 msgid "Rules deleted"
 msgstr ""
 
-msgid "Rules unavailable:"
-msgstr ""
-
-msgid "The DNS hijack settings were saved, but the firewall reload failed. The redirect rules are not active yet."
-msgstr ""
-
-msgid "Rules were written, but the firewall reload failed. The DNS hijack rules are NOT active yet."
-msgstr ""
-
 msgid "Rules not applied - firewall reload failed"
 msgstr ""
 
-msgid "Retry firewall reload"
+msgid "Rules unavailable:"
+msgstr ""
+
+msgid "Rules were written, but the firewall reload failed. The DNS hijack rules are NOT active yet."
 msgstr ""
 
 msgid "Run core probe"
@@ -1370,6 +1479,9 @@ msgid "Run job now?"
 msgstr ""
 
 msgid "Run now"
+msgstr ""
+
+msgid "Run once"
 msgstr ""
 
 msgid "Run settings"
@@ -1390,7 +1502,16 @@ msgstr ""
 msgid "Save"
 msgstr ""
 
+msgid "Save & Reload"
+msgstr ""
+
+msgid "Save & Reload applies the config in place without restarting DNS; faster, but startup-only settings such as log.level need Save & Restart."
+msgstr ""
+
 msgid "Save & Restart"
+msgstr ""
+
+msgid "Save & Restart fully restarts OxiDNS so startup-only settings such as log.level take effect."
 msgstr ""
 
 msgid "Save Settings"
@@ -1400,6 +1521,9 @@ msgid "Save prewarm settings"
 msgstr ""
 
 msgid "Save writes config.yaml only; the running core keeps its current configuration."
+msgstr ""
+
+msgid "Saving configuration and reloading the core in place..."
 msgstr ""
 
 msgid "Saving configuration and restarting OxiDNS; waiting for the new process to be ready..."
@@ -1414,6 +1538,12 @@ msgstr ""
 msgid "Saving settings..."
 msgstr ""
 
+msgid "Scheduled jobs"
+msgstr ""
+
+msgid "Scheme"
+msgstr ""
+
 msgid "Security block"
 msgstr ""
 
@@ -1423,13 +1553,22 @@ msgstr ""
 msgid "Select release archive"
 msgstr ""
 
+msgid "Selected recorder window, max 10,000 / 24h"
+msgstr ""
+
 msgid "Serial"
 msgstr ""
 
 msgid "Serial baseline"
 msgstr ""
 
+msgid "Serial verdict"
+msgstr ""
+
 msgid "Server IP"
+msgstr ""
+
+msgid "Server name"
 msgstr ""
 
 msgid "Service"
@@ -1444,16 +1583,37 @@ msgstr ""
 msgid "Service status"
 msgstr ""
 
+msgid "Set mode"
+msgstr ""
+
 msgid "Settings"
 msgstr ""
 
 msgid "Settings saved."
 msgstr ""
 
+msgid "Settings saved. Restart OxiDNS to apply the changed config path, working directory or log setting."
+msgstr ""
+
+msgid "Single-flight lock"
+msgstr ""
+
+msgid "Some cache instances could not be read; counts are partial."
+msgstr ""
+
+msgid "Some checks passed; retrying every 5s until all four pass, then the first warm pass starts automatically"
+msgstr ""
+
 msgid "Some fields are pinned manually below; the rest follow config.yaml."
 msgstr ""
 
 msgid "Stage"
+msgstr ""
+
+msgid "Stale only"
+msgstr ""
+
+msgid "Stale share of hits"
 msgstr ""
 
 msgid "Start"
@@ -1469,6 +1629,9 @@ msgid "Start the OxiDNS service before opening WebUI."
 msgstr ""
 
 msgid "State"
+msgstr ""
+
+msgid "Statistics"
 msgstr ""
 
 msgid "Status"
@@ -1489,7 +1652,16 @@ msgstr ""
 msgid "Store the core binary and webui under /etc/oxidns/core, which is kept during firmware upgrades. Requires enough free space on the overlay partition."
 msgstr ""
 
+msgid "Success / query per upstream"
+msgstr ""
+
+msgid "Success count"
+msgstr ""
+
 msgid "Success rate"
+msgstr ""
+
+msgid "Success rate = upstream success / upstream query. Quad9 chain folded into abroad."
 msgstr ""
 
 msgid "Summary"
@@ -1519,13 +1691,25 @@ msgstr ""
 msgid "The API listens outside loopback without TLS. Basic Auth sends credentials as Base64."
 msgstr ""
 
+msgid "The DNS hijack settings were saved, but the firewall reload failed. The redirect rules are not active yet."
+msgstr ""
+
 msgid "The LuCI backend is unavailable."
+msgstr ""
+
+msgid "The OxiDNS core API is unavailable; classification could not be verified."
 msgstr ""
 
 msgid "The OxiDNS core is already up to date."
 msgstr ""
 
 msgid "The OxiDNS core is not installed."
+msgstr ""
+
+msgid "The OxiDNS core was restarted to apply the credentials."
+msgstr ""
+
+msgid "The OxiDNS init script is not available."
 msgstr ""
 
 msgid "The OxiDNS service is not available."
@@ -1564,9 +1748,6 @@ msgstr ""
 msgid "The configuration path is invalid."
 msgstr ""
 
-msgid "The device is still working. Click Cancel again to stop waiting."
-msgstr ""
-
 msgid "The core bundle must be full, standard or minimal."
 msgstr ""
 
@@ -1577,6 +1758,18 @@ msgid "The core upload setting is invalid."
 msgstr ""
 
 msgid "The credential file has unsafe permissions. It was ignored."
+msgstr ""
+
+msgid "The credential file is incomplete; generate new credentials."
+msgstr ""
+
+msgid "The credential file was updated, but the OxiDNS service could not be restarted; restart it manually."
+msgstr ""
+
+msgid "The device is still working. Click Cancel again to stop waiting."
+msgstr ""
+
+msgid "The dynamic warm keeper flag must be true or false."
 msgstr ""
 
 msgid "The hijack port must be a number between 1 and 65535."
@@ -1606,6 +1799,12 @@ msgstr ""
 msgid "The previous configuration could not be backed up."
 msgstr ""
 
+msgid "The prewarm enabled flag must be true or false."
+msgstr ""
+
+msgid "The prewarm helper is not installed on this device."
+msgstr ""
+
 msgid "The prewarm interval must be 0 (startup only) or between 60 and 86400 seconds."
 msgstr ""
 
@@ -1619,6 +1818,9 @@ msgid "The prewarm list is too large."
 msgstr ""
 
 msgid "The prewarm operation failed."
+msgstr ""
+
+msgid "The prewarm pass failed."
 msgstr ""
 
 msgid "The prewarm port must be 0 (follow config) or between 1 and 65535."
@@ -1654,6 +1856,18 @@ msgstr ""
 msgid "The system log setting is invalid."
 msgstr ""
 
+msgid "The uploaded archive contains unsafe paths or file types."
+msgstr ""
+
+msgid "The uploaded core does not match this device architecture or pinned checksum."
+msgstr ""
+
+msgid "The uploaded core is not a valid OxiDNS ELF binary."
+msgstr ""
+
+msgid "The uploaded core path is not allowed."
+msgstr ""
+
 msgid "The upstream, dial, bootstrap or outbound value is invalid."
 msgstr ""
 
@@ -1661,6 +1875,12 @@ msgid "The username or password does not meet the requirements."
 msgstr ""
 
 msgid "The working directory is invalid."
+msgstr ""
+
+msgid "These Basic Auth credentials protect the built-in OxiDNS WebUI and its management API. They are kept in a root-only file, never in UCI. The LuCI login password is managed by OpenWrt."
+msgstr ""
+
+msgid "These credentials are now active. Copy them before closing this dialog."
 msgstr ""
 
 msgid "This page shows plugin status only; see Statistics for cache hit rates and entry counts."
@@ -1672,6 +1892,9 @@ msgstr ""
 msgid "This plugin has no manually runnable jobs"
 msgstr ""
 
+msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP/upstream every 5s until all four pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action."
+msgstr ""
+
 msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
 msgstr ""
 
@@ -1681,7 +1904,22 @@ msgstr ""
 msgid "Timed out with dial_addr %s; retried without the pinned IP."
 msgstr ""
 
+msgid "Timeout (ms)"
+msgstr ""
+
+msgid "Timeout count"
+msgstr ""
+
 msgid "Total"
+msgstr ""
+
+msgid "Total queries"
+msgstr ""
+
+msgid "Total requests"
+msgstr ""
+
+msgid "Tracks frequently queried foreign domains from query history, promotes them into the dynamic warm pool, refreshes them by TTL and retires cold ones. Runs independently of the fixed list above; turning it off stops dynamic promotion and warming, while the fixed list and already promoted entries remain on the routing side."
 msgstr ""
 
 msgid "Traffic destination"
@@ -1694,6 +1932,9 @@ msgid "Triggered download"
 msgstr ""
 
 msgid "Triggered download all"
+msgstr ""
+
+msgid "Triggered job"
 msgstr ""
 
 msgid "Type"
@@ -1765,10 +2006,22 @@ msgstr ""
 msgid "Upstream probe failed"
 msgstr ""
 
+msgid "Upstream probe failed; retrying until foreign domains resolve through forward_abroad"
+msgstr ""
+
+msgid "Upstream probes, query execution path and live logs for resolving DNS issues."
+msgstr ""
+
+msgid "Upstream stats"
+msgstr ""
+
 msgid "Use a manual port"
 msgstr ""
 
 msgid "Username"
+msgstr ""
+
+msgid "Uses bootstrap"
 msgstr ""
 
 msgid "Validate"
@@ -1789,6 +2042,9 @@ msgstr ""
 msgid "Values below are read-only. Copy them before closing this dialog."
 msgstr ""
 
+msgid "Verdict"
+msgstr ""
+
 msgid "Verify checksum"
 msgstr ""
 
@@ -1798,7 +2054,16 @@ msgstr ""
 msgid "Version"
 msgstr ""
 
+msgid "Via"
+msgstr ""
+
 msgid "View credentials"
+msgstr ""
+
+msgid "Waiting for another prewarm pass"
+msgstr ""
+
+msgid "Waiting for another prewarm pass to finish"
 msgstr ""
 
 msgid "Waiting for command output..."
@@ -1816,10 +2081,25 @@ msgstr ""
 msgid "WebUI"
 msgstr ""
 
+msgid "WebUI credentials"
+msgstr ""
+
+msgid "WebUI credentials generated and activated."
+msgstr ""
+
+msgid "WebUI credentials rotated."
+msgstr ""
+
 msgid "WebUI files are not installed."
 msgstr ""
 
 msgid "WebUI listens on loopback only. Configure the HTTP listen address to a LAN-reachable address, or use an SSH tunnel."
+msgstr ""
+
+msgid "Weighted upstream success"
+msgstr ""
+
+msgid "What this matcher does"
 msgstr ""
 
 msgid "When disabled, OxiDNS no longer writes runtime logs to the system log (logread). Restart OxiDNS after changing this setting."
@@ -1829,6 +2109,9 @@ msgid "Working directory"
 msgstr ""
 
 msgid "Write to system log"
+msgstr ""
+
+msgid "YAML configuration editing, DNS hijack, API credentials and core management."
 msgstr ""
 
 msgid "YAML document"
@@ -1843,13 +2126,25 @@ msgstr ""
 msgid "You have unsaved changes. Remote updates are paused until you Apply or Cancel."
 msgstr ""
 
+msgid "curl is not installed on this device."
+msgstr ""
+
+msgid "entries"
+msgstr ""
+
 msgid "fail"
+msgstr ""
+
+msgid "failed:"
 msgstr ""
 
 msgid "from config.yaml"
 msgstr ""
 
 msgid "full"
+msgstr ""
+
+msgid "items"
 msgstr ""
 
 msgid "logread"
@@ -1864,13 +2159,40 @@ msgstr ""
 msgid "none yet"
 msgstr ""
 
+msgid "not cached"
+msgstr ""
+
+msgid "once; the schedule is unchanged."
+msgstr ""
+
 msgid "pass"
+msgstr ""
+
+msgid "plugins; all actions affect the running process only, not the config file."
 msgstr ""
 
 msgid "port %s (TCP/UDP)"
 msgstr ""
 
+msgid "records"
+msgstr ""
+
+msgid "reloaded"
+msgstr ""
+
+msgid "runtime set."
+msgstr ""
+
+msgid "stale only"
+msgstr ""
+
 msgid "standard"
+msgstr ""
+
+msgid "to \""
+msgstr ""
+
+msgid "to runtime domain set \""
 msgstr ""
 
 msgid "unknown error"
@@ -1879,241 +2201,3 @@ msgstr ""
 msgid "unsupported"
 msgstr ""
 
-msgid "Restored to"
-msgstr ""
-
-msgid "plugins; all actions affect the running process only, not the config file."
-msgstr ""
-
-msgid "reloaded"
-msgstr ""
-
-msgid "Always false: every reference is forced to false, so every replied query is logged as missing. Use it to verify that the downstream \"Missing wanted answer\" log branch is actually connected."
-msgstr ""
-
-msgid "Always true: every reference is forced to true, so no reply is ever logged as missing. Use it to confirm a surge of \"Missing wanted answer\" entries was caused by this matcher itself."
-msgstr ""
-
-msgid "Answer completeness matcher"
-msgstr ""
-
-msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
-msgstr ""
-
-msgid "Delete rule"
-msgstr ""
-
-msgid "Download and replace"
-msgstr ""
-
-msgid "Download and replace all"
-msgstr ""
-
-msgid "Dynamic rules"
-msgstr ""
-
-msgid "Fetches the file now and replaces the target only on success; a failed download keeps the existing file."
-msgstr ""
-
-msgid "Mode meanings"
-msgstr ""
-
-msgid "Normal: judge by the real reply. Use this in production."
-msgstr ""
-
-msgid "Pinning is for troubleshooting only and takes effect at runtime; a service restart or config reload restores normal mode."
-msgstr ""
-
-msgid "Run once"
-msgstr ""
-
-msgid "Scheduled jobs"
-msgstr ""
-
-msgid "Set mode"
-msgstr ""
-
-msgid "Triggered job"
-msgstr ""
-
-msgid "What this matcher does"
-msgstr ""
-msgid "Capacity used"
-msgstr ""
-
-msgid "Entries / capacity"
-msgstr ""
-
-msgid "Evictions"
-msgstr ""
-
-msgid "Miss"
-msgstr ""
-
-msgid "30 min"
-msgstr ""
-
-msgid "Cumulative since core start"
-msgstr ""
-
-msgid "Cache instance"
-msgstr ""
-
-msgid "Cache share"
-msgstr ""
-
-msgid "Failed to rotate the WebUI credentials."
-msgstr ""
-
-msgid "Generate a new username and password for the built-in WebUI? The current pair stops working immediately."
-msgstr ""
-
-msgid "Rotate credentials"
-msgstr ""
-
-msgid "These Basic Auth credentials protect the built-in OxiDNS WebUI and its management API. They are kept in a root-only file, never in UCI. The LuCI login password is managed by OpenWrt."
-msgstr ""
-
-msgid "WebUI credentials"
-msgstr ""
-
-msgid "WebUI credentials rotated."
-msgstr ""
-
-msgid "Press Enter in any field to run."
-msgstr ""
-
-msgid "Press Ctrl+F in the editor to search the entire YAML file; Ctrl+H for find and replace."
-msgstr ""
-
-msgid "Check & remove CN/local domains"
-msgstr ""
-
-msgid "Checking prewarm list against CN/local routing..."
-msgstr ""
-
-msgid "Counts domains from the fixed list and active warm pool across all cache instances, not only cache_warm. cache_warm is the foreign prewarm slice and is included in the Abroad cache totals."
-msgstr ""
-
-msgid "Failed to check the prewarm list"
-msgstr ""
-
-msgid "Failed to prune the prewarm list"
-msgstr ""
-
-msgid "Fresh in cache"
-msgstr ""
-
-msgid "Not cached"
-msgstr ""
-
-msgid "One domain per line. Blank lines and lines starting with # are ignored. CN / local domains are excluded automatically (they resolve instantly and need no warming), so this list stays foreign-only. Changes apply on the next pass; use Run now to apply immediately."
-msgstr ""
-
-msgid "Prewarm coverage (actual cache state)"
-msgstr ""
-
-msgid "Prewarm domains"
-msgstr ""
-
-msgid "Prewarm list is clean: no CN/local domains found."
-msgstr ""
-
-msgid "Removed %s CN/local domain(s) from the prewarm list: %s."
-msgstr ""
-
-msgid "Removed %s CN/local domain(s) that do not need prewarming: %s."
-msgstr ""
-
-msgid "Some cache instances could not be read; counts are partial."
-msgstr ""
-
-msgid "Stale only"
-msgstr ""
-
-msgid "The OxiDNS core API is unavailable; classification could not be verified."
-msgstr ""
-
-msgid "curl is not installed on this device."
-msgstr ""
-
-msgid "not cached"
-msgstr ""
-
-msgid "stale only"
-msgstr ""
-
-msgid "All four checks passed; warm pool published and first warm pass started"
-msgstr ""
-
-msgid "Checking"
-msgstr ""
-
-msgid "Health checks all passed; the first warm pass has started."
-msgstr ""
-
-msgid "Local resolver not answering yet; retrying every 5s, warming starts once all checks pass"
-msgstr ""
-
-msgid "Neither external probe passed; retrying until TCP or UDP answers"
-msgstr ""
-
-msgid "Upstream probe failed; retrying until foreign domains resolve through forward_abroad"
-msgstr ""
-
-msgid "One or more checks failed; all four must pass to start warming"
-msgstr ""
-
-msgid "Some checks passed; retrying every 5s until all four pass, then the first warm pass starts automatically"
-msgstr ""
-
-msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP/upstream every 5s until all four pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action."
-msgstr ""
-
-msgid "Single-flight lock"
-msgstr ""
-
-msgid "Waiting for another prewarm pass"
-msgstr ""
-
-msgid "Waiting for another prewarm pass to finish"
-msgstr ""
-
-msgid "Install the OxiDNS core before restarting the service."
-msgstr ""
-
-msgid "The OxiDNS init script is not available."
-msgstr ""
-
-msgid "Failed to restart the OxiDNS service."
-msgstr ""
-
-msgid "Settings saved. Restart OxiDNS to apply the changed config path, working directory or log setting."
-msgstr ""
-
-msgid "Restart to apply"
-msgstr ""
-
-msgid "Restarting OxiDNS..."
-msgstr ""
-
-msgid "OxiDNS restarted; the new settings are now active."
-msgstr ""
-
-msgid "Core uploads are disabled; enable them in Settings and grant the upload ACL groups."
-msgstr ""
-
-msgid "The uploaded core does not match this device architecture or pinned checksum."
-msgstr ""
-
-msgid "The uploaded core is not a valid OxiDNS ELF binary."
-msgstr ""
-
-msgid "The uploaded core path is not allowed."
-msgstr ""
-
-msgid "The uploaded archive contains unsafe paths or file types."
-msgstr ""
-
-msgid "Managing WebUI credentials requires the luci-app-oxidns-credentials ACL group."
-msgstr ""

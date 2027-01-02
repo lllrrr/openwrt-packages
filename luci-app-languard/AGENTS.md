@@ -8,7 +8,7 @@ Router for repository rules and hard-won lessons. Keep this file small; put doma
 
 - `zorad/` — 11-package pure-Rust workspace (`zorad` binary + 10 crates); config/rules in `/etc/zora/*.json`, long-term history in `history.db`, high-churn logs/blobs in `logs.db` + `timeslice-blobs.db`.
 - `luci-theme-zora/` — zero-build vanilla JS + CSS LuCI theme/console.
-- Live target: OpenWrt 25.12.6, kernel 6.12.112, `x86_64`, 2 GB RAM, `apk`, `nftables 1.1.6`, `lucky :1443`, `honk` (eBPF TPROXY), `wg-home`, `qosmate`, SSH `:8622`, version `/etc/zora/version` (`4.6.1`).
+- Live target: OpenWrt 25.12.6, kernel 6.12.112, `x86_64`, 2 GB RAM, `apk`, `nftables 1.1.6`, `lucky :1443`, `honk` (eBPF TPROXY), `wg-home`, `qosmate`, SSH `:8622`, version `/etc/zora/version` (`4.6.2`).
 - Branches: `main` (stable release) · `feat/v4-integration` (v4.x integration line).
 
 ## Read before editing (topic guides)

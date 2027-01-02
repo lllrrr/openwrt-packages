@@ -25,8 +25,8 @@ use crate::write_util::read_json_object_fresh;
 use super::helpers::{
     bucket_at, build_ip_to_mac, check_dnssec_proxy, flow_4tuple_key, infer_node_cc,
     is_info_pseudo_node, is_local_redirect_dnat, is_non_proxy_ob, is_yyyy_mm_dd, top_hosts_json,
-    top_hosts_pairs, val_u64, DeviceRow, DnsIpEntrySlim, FlowItem, FlowRate2s, ProxyFlowDedup,
-    TrafficBucketSlim, TrafficHistSlim, FLOW_RATE_2S_FRESH_SEC,
+    top_hosts_pairs, val_u64, DeviceRow, DnsIpEntrySlim, FlowItem, FlowRate2s, LanInfo,
+    ProxyFlowDedup, TrafficBucketSlim, TrafficHistSlim, FLOW_RATE_2S_FRESH_SEC,
 };
 use super::ZoraDispatcher;
 
@@ -976,13 +976,19 @@ impl ZoraDispatcher {
         let devs = self.collect_devices_readonly();
         let mut dev_by_ip: HashMap<String, String> = HashMap::new();
         for d in &devs {
+            let name = if !d.host.is_empty() {
+                d.host.clone()
+            } else {
+                d.vendor.clone()
+            };
             if !d.ip.is_empty() {
-                let name = if !d.host.is_empty() {
-                    d.host.clone()
-                } else {
-                    d.vendor.clone()
-                };
-                dev_by_ip.insert(d.ip.clone(), name);
+                dev_by_ip.insert(d.ip.clone(), name.clone());
+            }
+            for ip6 in &d.ipv6 {
+                let norm6 = LanInfo::normalize_ip(ip6);
+                if !norm6.is_empty() {
+                    dev_by_ip.entry(norm6).or_insert_with(|| name.clone());
+                }
             }
         }
 
@@ -1068,8 +1074,8 @@ impl ZoraDispatcher {
             }
             let tunnel_ing = self.tunnel_ingress_snapshot();
             for c in conns {
-                let src_ip = crate::state::clean_geo_ip(&c.src_ip);
-                let dst_ip = crate::state::clean_geo_ip(&c.dst_ip);
+                let src_ip = LanInfo::normalize_ip(&c.src_ip);
+                let dst_ip = LanInfo::normalize_ip(&c.dst_ip);
                 let is_lan_src = lan_info.is_lan_client(&src_ip);
                 let ing_m = if is_lan_src {
                     None
@@ -1117,26 +1123,32 @@ impl ZoraDispatcher {
 
         let tunnel_ing_ct = self.tunnel_ingress_snapshot();
         for ct in read_conntrack_entries(&self.cfg.conntrack_path) {
-            let (lan_ip, rem_ip, is_in, wan_flip, ob_label) =
-                if lan_info.is_lan_client(&ct.orig_src) && !is_private_or_special_ip(&ct.orig_dst) {
-                    if is_local_redirect_dnat(&ct.rep_src) {
-                        continue;
-                    }
-                    (ct.orig_src.clone(), ct.orig_dst.clone(), false, false, "direct")
-                } else if lan_info.is_lan_client(&ct.rep_src)
-                    && !is_private_or_special_ip(&ct.orig_src)
-                {
-                    (ct.rep_src.clone(), ct.orig_src.clone(), true, false, "direct")
-                } else if let Some(t) = tunnel_ing_ct.classify_conntrack(
-                    &ct.orig_src,
-                    &ct.orig_dst,
-                    &ct.rep_src,
-                    &lan_info.primary_ip,
-                ) {
-                    t
-                } else {
+            let orig_src = LanInfo::normalize_ip(&ct.orig_src);
+            let orig_dst = LanInfo::normalize_ip(&ct.orig_dst);
+            let rep_src = LanInfo::normalize_ip(&ct.rep_src);
+            let (lan_ip, rem_ip, is_in, wan_flip, ob_label) = if lan_info.is_lan_client(&orig_src)
+                && !is_private_or_special_ip(&orig_dst)
+                && !lan_info.is_lan_client(&orig_dst)
+            {
+                if is_local_redirect_dnat(&rep_src) {
                     continue;
-                };
+                }
+                (orig_src, orig_dst, false, false, "direct")
+            } else if lan_info.is_lan_client(&rep_src)
+                && !is_private_or_special_ip(&orig_src)
+                && !lan_info.is_lan_client(&orig_src)
+            {
+                (rep_src, orig_src, true, false, "direct")
+            } else if let Some(t) = tunnel_ing_ct.classify_conntrack(
+                &orig_src,
+                &orig_dst,
+                &rep_src,
+                &lan_info.primary_ip,
+            ) {
+                t
+            } else {
+                continue;
+            };
             let (lport, rport) = if is_in {
                 (ct.orig_dport, ct.orig_sport)
             } else {

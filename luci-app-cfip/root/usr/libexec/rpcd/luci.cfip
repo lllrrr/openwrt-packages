@@ -4,6 +4,8 @@
 . /usr/share/libubox/jshn.sh
 # shellcheck disable=SC1091
 . /usr/libexec/cfip/common.sh
+# shellcheck disable=SC1091
+. /usr/libexec/cfip/update.sh
 
 cfip_download_cfst() {
 	local arch="$1"
@@ -90,7 +92,10 @@ case "$1" in
 			"stop_now": {},
 			"sync_github": {},
 			"download_cfst": { "arch": "str" },
-			"clear_log": {}
+			"clear_log": {},
+			"check_update": {},
+			"get_update_status": {},
+			"self_update": {}
 		}
 		EOF
 		;;
@@ -107,6 +112,7 @@ case "$1" in
 					*) direct_connect=0 ;;
 				esac
 				wan_dev="$(cfip_detect_wan_dev)"
+				pkg_version="$(cfip_get_installed_version)"
 				cfst_ready=0
 				[ -x "$cfst_bin" ] && cfst_ready=1
 
@@ -134,6 +140,7 @@ case "$1" in
 				json_init
 				json_add_boolean "running" "$running"
 				json_add_string "phase" "$phase"
+				json_add_string "pkg_version" "$pkg_version"
 				json_add_boolean "cfst_ready" "$cfst_ready"
 				json_add_string "cfst_bin" "$cfst_bin"
 				json_add_string "output_file" "$out_file"
@@ -192,6 +199,23 @@ case "$1" in
 				: > "$CFIP_LOG_FILE" 2>/dev/null || true
 				json_init
 				json_add_boolean "ok" 1
+				json_dump
+				;;
+			check_update)
+				cfip_check_update
+				;;
+			get_update_status)
+				if [ -s "$CFIP_UPDATE_STATE_FILE" ]; then
+					cat "$CFIP_UPDATE_STATE_FILE"
+				else
+					echo '{"updating":false,"status":"idle","current_version":"","latest_version":"","message":""}'
+				fi
+				;;
+			self_update)
+				/usr/libexec/cfip/update.sh apply </dev/null >/dev/null 2>&1 &
+				json_init
+				json_add_boolean "started" 1
+				json_add_string "message" "Update started in background"
 				json_dump
 				;;
 			*)

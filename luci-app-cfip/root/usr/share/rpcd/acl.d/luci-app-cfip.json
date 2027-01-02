@@ -6,7 +6,9 @@
 				"luci.cfip": [
 					"get_status",
 					"get_results",
-					"get_log"
+					"get_log",
+					"check_update",
+					"get_update_status"
 				]
 			},
 			"uci": [ "cfip" ]
@@ -18,7 +20,8 @@
 					"stop_now",
 					"sync_github",
 					"download_cfst",
-					"clear_log"
+					"clear_log",
+					"self_update"
 				]
 			},
 			"uci": [ "cfip" ]

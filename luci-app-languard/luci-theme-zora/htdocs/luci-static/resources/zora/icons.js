@@ -570,7 +570,23 @@ function translateIconQueryStrict(raw) {
 	} catch (_) {}
 })();
 
+var UI_ICON_SVGS = {
+	dn: '<svg class="zora-ico-arrow is-dn" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.25v7.5"/><path d="M3 6.75 6 9.75l3-3"/></svg>',
+	up: '<svg class="zora-ico-arrow is-up" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.75v-7.5"/><path d="M3 5.25 6 2.25l3 3"/></svg>',
+	'chev-dn': '<svg class="zora-ico-chev is-dn" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>',
+	'chev-right': '<svg class="zora-ico-chev is-right" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 3 7.5 6 4.5 9"/></svg>'
+};
+
 return baseclass.extend({
+	ARROW_DN: UI_ICON_SVGS.dn,
+	ARROW_UP: UI_ICON_SVGS.up,
+	CHEV_DN: UI_ICON_SVGS['chev-dn'],
+	CHEV_RIGHT: UI_ICON_SVGS['chev-right'],
+	uiIconHTML: function(name) { return UI_ICON_SVGS[name] || ''; },
+	arrowDownHTML: function() { return UI_ICON_SVGS.dn; },
+	arrowUpHTML: function() { return UI_ICON_SVGS.up; },
+	chevDownHTML: function() { return UI_ICON_SVGS['chev-dn']; },
+	chevRightHTML: function() { return UI_ICON_SVGS['chev-right']; },
 	resolveDeviceKey: resolveDeviceKey,
 	hydrateCustomIcons: hydrateCustomIcons,
 	registerCustomIcon: registerCustomIcon,

@@ -599,6 +599,30 @@ function buildVersionModalHtml(mod, catItem, catState) {
 	var catStatus = c.status || 'idle';
 	var isBusy = !!(c.busyId && c.busyId === id);
 
+	var changelogByVer = Object.create(null);
+	if (catItem) {
+		var topNoteVer = String(catItem.version || '').trim().replace(/^[vV]/, '');
+		var topNote = String(catItem.changelog || '').trim();
+		if (topNoteVer && topNote) changelogByVer[topNoteVer] = topNote;
+		asArray(catItem.versions).forEach(function(item) {
+			var obj = asObject(item);
+			var vKey = String(obj.version || '').trim().replace(/^[vV]/, '');
+			var note = String(obj.changelog || '').trim();
+			if (vKey && note && !changelogByVer[vKey]) changelogByVer[vKey] = note;
+		});
+	}
+	var normCurVer = curVer.replace(/^[vV]/, '');
+	var normPrevVer = prevVer.replace(/^[vV]/, '');
+	var curChangelog = (normCurVer && changelogByVer[normCurVer]) ? changelogByVer[normCurVer] : '';
+	var prevChangelog = (normPrevVer && changelogByVer[normPrevVer]) ? changelogByVer[normPrevVer] : '';
+	var emptyNotesHtml = '<div class="zora-mod-ver-sub" style="opacity:0.68;">' + esc(L('暂无更新说明', 'No release notes')) + '</div>';
+	var curSubHtml = curChangelog
+		? ('<div class="zora-mod-ver-sub">' + esc(curChangelog) + '</div>')
+		: (catStatus === 'loaded' ? emptyNotesHtml : ('<div class="zora-mod-ver-sub">' + esc(L('切换或升级版本时默认保留 data/ 持久化数据', 'Persistent data under data/ is preserved across version switches')) + '</div>'));
+	var prevSubHtml = prevChangelog
+		? ('<div class="zora-mod-ver-sub">' + esc(prevChangelog) + '</div>')
+		: (catStatus === 'loaded' ? emptyNotesHtml : ('<div class="zora-mod-ver-sub">' + esc(L('切换回本地 .prev 快照，保留 data/ 目录中的配置与密钥', 'Switch back to local .prev snapshot; config and keys in data/ are preserved')) + '</div>'));
+
 	var prevHtml = '';
 	if (hasPrev) {
 		prevHtml = '<div class="zora-mod-ver-sec">' +
@@ -609,7 +633,7 @@ function buildVersionModalHtml(mod, catItem, catState) {
 						'<strong class="mono">' + esc(prevVer ? ('v' + prevVer) : L('上一版本', 'Previous')) + '</strong>' +
 						'<span class="z-tag">' + esc(L('本地备份', 'Local Backup')) + '</span>' +
 					'</div>' +
-					'<div class="zora-mod-ver-sub">' + esc(L('切换回本地 .prev 快照，保留 data/ 目录中的配置与密钥', 'Switch back to local .prev snapshot; config and keys in data/ are preserved')) + '</div>' +
+					prevSubHtml +
 				'</div>' +
 				'<button type="button" class="btn-tactile is-sm" data-mod-action="rollback" data-mod-id="' + esc(id) + '"' + (isBusy ? ' disabled' : '') + '>' + esc(L('切换此版本', 'Switch to Version')) + '</button>' +
 			'</div>' +
@@ -724,7 +748,7 @@ function buildVersionModalHtml(mod, catItem, catState) {
 						renderStatusPill('is-ok', L('当前版本', 'Current')) +
 						(unsigned ? '<span class="z-tag">' + esc(L('未签名', 'Unsigned')) + '</span>' : '<span class="z-tag">' + esc(L('已签名', 'Signed')) + '</span>') +
 					'</div>' +
-					'<div class="zora-mod-ver-sub">' + esc(L('切换或升级版本时默认保留 data/ 持久化数据', 'Persistent data under data/ is preserved across version switches')) + '</div>' +
+					curSubHtml +
 				'</div>' +
 			'</div>' +
 		'</div>' +
@@ -780,6 +804,7 @@ return baseclass.extend({
 					return out;
 				});
 				self.modulesData = { available: true, modules: merged, error: '' };
+				if (typeof window !== 'undefined') window.__zoraModuleListCache = merged;
 				var nextKnown = Object.create(null);
 				var hadSnapshot = !!self._knownModuleIds;
 				var localSkip = self._localMutatedModIds || Object.create(null);
@@ -833,7 +858,7 @@ return baseclass.extend({
 		var d = this.modulesData || { available: false, modules: [], error: '' };
 		var catState = this.catalogData || { status: 'idle', url: DEFAULT_CATALOG_URL, modules: [], sources: [], source_results: null, activeSource: 'all', sourcesOpen: false, sourcesLoaded: false, verified: false, error: '' };
 		var catalogById = indexCatalogById(catState);
-		var installedHeadHtml = '<div style="grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 0;">' +
+		var installedHeadHtml = '<div id="zora-mod-installed-head" style="grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 0;">' +
 			'<h3 class="zora-field-label">' + esc(L('已安装', 'Installed')) + '</h3>' +
 			'<button type="button" class="btn-ghost is-sm" data-mod-retry="1">' + esc(L('刷新列表', 'Refresh')) + '</button>' +
 		'</div>';
@@ -882,17 +907,10 @@ return baseclass.extend({
 			var pUiMod = pMod ? moduleUiModule(pMod) : '';
 			var pIsAd = (pendingCfg === 'zora.autodirect' && !!pMod);
 			var pIsSdui = (!pIsAd && !pUiMod && !!(pMod && moduleHasUiSchema(pMod)));
-			if (pIsAd || pUiMod || pIsSdui) {
-				if (pUiMod) loadLazyConfigModule(this, pendingCfg, pUiMod).catch(function() {});
-				else if (pIsSdui) {
-					loadSduiConfigModule(this).catch(function() {});
-					if (typeof zrpc.callModuleRead === 'function') {
-						Promise.resolve(zrpc.callModuleRead(pendingCfg, 'ui_schema', '{}')).catch(function() {});
-					}
-				}
-				var reduced = (dom && typeof dom.prefersReducedMotion === 'function')
-					? dom.prefersReducedMotion()
-					: !!(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+			var reduced = (dom && typeof dom.prefersReducedMotion === 'function')
+				? dom.prefersReducedMotion()
+				: !!(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+			if (pMod) {
 				var escId = pendingCfg.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 				var cardEl = this.bodyEl && this.bodyEl.querySelector ? this.bodyEl.querySelector('[data-mod-card="' + escId + '"]') : null;
 				if (cardEl) {
@@ -908,6 +926,15 @@ return baseclass.extend({
 							self._modFocusTimer = null;
 							if (cardEl && cardEl.classList) cardEl.classList.remove('is-mod-focus');
 						}, 900);
+					}
+				}
+			}
+			if (pIsAd || pUiMod || pIsSdui) {
+				if (pUiMod) loadLazyConfigModule(this, pendingCfg, pUiMod).catch(function() {});
+				else if (pIsSdui) {
+					loadSduiConfigModule(this).catch(function() {});
+					if (typeof zrpc.callModuleRead === 'function') {
+						Promise.resolve(zrpc.callModuleRead(pendingCfg, 'ui_schema', '{}')).catch(function() {});
 					}
 				}
 				this._cancelPendingDrawer();
@@ -946,6 +973,7 @@ return baseclass.extend({
 			if (findModule(this, this._activeVersionModId)) this._paintModuleVersionsModal(this._activeVersionModId);
 			else this.closeModuleVersions();
 		}
+		if (!pendingCfg && typeof this._consumePendingAnchor === 'function') this._consumePendingAnchor();
 	},
 
 	bindModulesEvents: function() {
@@ -1596,7 +1624,16 @@ return baseclass.extend({
 		var id = String(modId || '').trim();
 		if (!id || !findModule(this, id)) return;
 		this._activeVersionModId = id;
+		var catState = this._ensureCatalogState();
 		this._paintModuleVersionsModal(id);
+		if (catState.status === 'idle') {
+			var self = this;
+			Promise.resolve(this.loadCatalog(false)).then(function() {
+				if (!self._destroyed && self._modVerModalOpen && self._activeVersionModId === id) {
+					self._paintModuleVersionsModal(id);
+				}
+			}).catch(function() {});
+		}
 	},
 
 	closeModuleVersions: function() {

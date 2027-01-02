@@ -177,7 +177,7 @@ fn test_external_allowlist_and_internal_blocklist() {
     }
 
     assert_eq!(M1_READ_ONLY_RPCS.len(), 18);
-    assert_eq!(M2_READ_ONLY_RPCS.len(), 57);
+    assert_eq!(M2_READ_ONLY_RPCS.len(), 58);
     for &ro in M1_READ_ONLY_RPCS.iter().chain(M2_READ_ONLY_RPCS.iter()) {
         assert!(
             is_allowed_external(ro),
@@ -190,7 +190,7 @@ fn test_external_allowlist_and_internal_blocklist() {
     }
 
     assert!(!is_allowed_external("unknown_method"));
-    assert_eq!(KNOWN_WRITE_RPCS.len(), 108);
+    assert_eq!(KNOWN_WRITE_RPCS.len(), 110);
     assert!(is_allowed_external("block"));
     assert!(is_allowed_external("ipadd"));
     for &w in KNOWN_WRITE_RPCS {
@@ -203,7 +203,7 @@ fn test_external_allowlist_and_internal_blocklist() {
             "M3 write RPC '{w}' must be classified as write"
         );
     }
-    assert_eq!(ubus_method_specs().len(), 193);
+    assert_eq!(ubus_method_specs().len(), 196);
 }
 
 #[test]
@@ -1136,9 +1136,9 @@ async fn test_enforce_memory_watermark_adaptive_limits_cooldown_and_evlog_gating
 
 #[tokio::test]
 async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
-    // 1. Exact counts and uniqueness: 18 M1 + 57 M2 = 75 unique read-only RPCs.
+    // 1. Exact counts and uniqueness: 18 M1 + 58 M2 = 76 unique read-only RPCs.
     assert_eq!(M1_READ_ONLY_RPCS.len(), 18);
-    assert_eq!(M2_READ_ONLY_RPCS.len(), 57);
+    assert_eq!(M2_READ_ONLY_RPCS.len(), 58);
     let mut unique_ro: HashSet<&str> = HashSet::new();
     for &m in M1_READ_ONLY_RPCS.iter().chain(M2_READ_ONLY_RPCS.iter()) {
         assert!(
@@ -1149,13 +1149,13 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
         assert!(is_allowed_external(m));
         assert!(!is_write_method(m));
     }
-    assert_eq!(unique_ro.len(), 75);
+    assert_eq!(unique_ro.len(), 76);
 
-    // 2. ubus_method_specs() covers all 193 RPCs; rpc_schema_json() exposes 183 external RPCs.
+    // 2. ubus_method_specs() covers all 196 RPCs; rpc_schema_json() exposes 186 external RPCs.
     let specs = ubus_method_specs();
-    assert_eq!(specs.len(), 193);
+    assert_eq!(specs.len(), 196);
     let spec_names: HashSet<&str> = specs.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(spec_names.len(), 193);
+    assert_eq!(spec_names.len(), 196);
     for &m in &unique_ro {
         assert!(spec_names.contains(m), "ubus_method_specs missing '{m}'");
     }
@@ -1165,11 +1165,11 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
     assert_eq!(schema["engine"], "zorad-v4");
     assert_eq!(schema["milestone"], "M3");
     assert_eq!(schema["read_only"], false);
-    assert_eq!(schema["read_only_count"], 75);
-    assert_eq!(schema["write_count"], 108);
+    assert_eq!(schema["read_only_count"], 76);
+    assert_eq!(schema["write_count"], 110);
     assert_eq!(schema["internal_count"], 10);
     let methods = schema["methods"].as_object().unwrap();
-    assert_eq!(methods.len(), 183);
+    assert_eq!(methods.len(), 186);
     for &m in &unique_ro {
         let meta = methods
             .get(m)
@@ -1192,8 +1192,8 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
         assert!(spec_names.contains(internal));
     }
 
-    // 4. All 108 KNOWN_WRITE_RPCS exposed externally with write classification (Admin RBAC).
-    assert_eq!(KNOWN_WRITE_RPCS.len(), 108);
+    // 4. All 110 KNOWN_WRITE_RPCS exposed externally with write classification (Admin RBAC).
+    assert_eq!(KNOWN_WRITE_RPCS.len(), 110);
     for &w in KNOWN_WRITE_RPCS {
         assert!(
             is_allowed_external(w),
@@ -3330,4 +3330,312 @@ async fn test_backuplist_backupdelete_and_upload_cleanup_after_restore() {
             !uploaded_bak.exists(),
             "uploads/ source must be unlinked after successful restore"
         );
+    }
+
+    #[tokio::test]
+    async fn test_syshealth_emits_gateway_lan_vlans_and_excludes_wan_parent() {
+        let state_td = TestDir::new("syshealth-vlans-state");
+        let tmp_td = TestDir::new("syshealth-vlans-tmp");
+        let sd = state_td.path();
+        let td = tmp_td.path();
+        let uci_dir = td.join("uci");
+        fs::create_dir_all(&uci_dir).unwrap();
+
+        // 1. Single-LAN router with PPPoE WAN on eth1 + modem static alias on eth1:
+        //    eth1 must be excluded (even if present in stale zora-lan.json) and gateway.lan_vlans must be empty [].
+        fs::write(
+            uci_dir.join("network"),
+            r#"
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ipaddr '192.168.1.5'
+	option netmask '255.255.255.0'
+
+config interface 'wan'
+	option device 'eth1'
+	option proto 'pppoe'
+
+config interface 'modem'
+	option device 'eth1'
+	option proto 'static'
+	option ipaddr '192.168.1.253'
+	option netmask '255.255.255.0'
+"#,
+        )
+        .unwrap();
+        fs::write(
+            td.join("zora-lan.json"),
+            r#"{"primary_dev":"br-lan","primary_ip":"192.168.1.5","devs":["br-lan","eth1"]}"#,
+        )
+        .unwrap();
+
+        let disp = build_test_dispatcher(sd, td).await;
+        let sh_single = disp.rpc_syshealth().await;
+        let vlans_single = sh_single["gateway"]["lan_vlans"]
+            .as_array()
+            .expect("gateway.lan_vlans must be an array");
+        assert!(
+            vlans_single.is_empty(),
+            "wan parent eth1 must not appear in lan_vlans: {vlans_single:?}"
+        );
+        assert_eq!(sh_single["gateway"]["lan_devs"], json!(["br-lan"]));
+
+        // 2. Multi-VLAN router with br-lan.10 and br-guest alongside wan(pppoe, eth1) + modem(eth1):
+        //    Seed zora-lan.json (without subnets) so the test stays deterministic on Linux hosts
+        //    whose /sys/class/net lacks synthetic br-lan.10/br-guest, while still exercising UCI
+        //    exclusion of eth1 and UCI IPv4 fallback in build_lan_vlans.
+        fs::write(
+            uci_dir.join("network"),
+            r#"
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ipaddr '192.168.1.1'
+	option netmask '255.255.255.0'
+
+config interface 'wan'
+	option device 'eth1'
+	option proto 'pppoe'
+
+config interface 'modem'
+	option device 'eth1'
+	option proto 'static'
+	option ipaddr '192.168.1.253'
+	option netmask '255.255.255.0'
+
+config interface 'vlan10'
+	option device 'br-lan.10'
+	option proto 'static'
+	option ipaddr '192.168.10.1'
+	option netmask '255.255.255.0'
+
+config interface 'guest'
+	option device 'br-guest'
+	option proto 'static'
+	list ipaddr '10.10.20.1/24'
+"#,
+        )
+        .unwrap();
+        fs::write(
+            td.join("zora-lan.json"),
+            r#"{"primary_dev":"br-lan","primary_ip":"192.168.1.1","devs":["br-lan","eth1","br-lan.10","br-guest"]}"#,
+        )
+        .unwrap();
+
+        let sh_multi = disp.rpc_syshealth().await;
+        let vlans_multi = sh_multi["gateway"]["lan_vlans"]
+            .as_array()
+            .expect("gateway.lan_vlans must be an array");
+        assert_eq!(vlans_multi.len(), 2, "expected 2 extra LAN interfaces: {vlans_multi:?}");
+        assert_eq!(
+            vlans_multi[0],
+            json!({
+                "dev": "br-guest",
+                "ip": "10.10.20.1",
+                "subnet": "10.10.20.0/24",
+                "label": "br-guest",
+            })
+        );
+        assert_eq!(
+            vlans_multi[1],
+            json!({
+                "dev": "br-lan.10",
+                "ip": "192.168.10.1",
+                "subnet": "192.168.10.0/24",
+                "label": "VLAN 10",
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn test_token_ubus_rpcs_lifecycle_redaction_readonly_and_live_reload() {
+        let state_td = TestDir::new("token-rpc-state");
+        let tmp_td = TestDir::new("token-rpc-tmp");
+        let sd = state_td.path();
+        let td = tmp_td.path();
+        let tokens_path = sd.join("api_tokens.json");
+
+        // Pre-initialize a zora-api TokenStore watching the same api_tokens.json before creation.
+        let api_store = zora_api::TokenStore::load_readonly(&tokens_path).expect("load empty store");
+        assert!(api_store.is_empty());
+
+        let disp = build_test_dispatcher(sd, td).await;
+
+        // 1. Initial tokenlist returns empty list without creating api_tokens.json.
+        let list0 = UbusHandler::invoke(&disp, "tokenlist", json!({}))
+            .await
+            .expect("tokenlist");
+        assert_eq!(list0["success"], true);
+        assert_eq!(list0["tokens"], json!([]));
+        assert!(!tokens_path.exists(), "tokenlist must be strictly read-only");
+
+        // 2. Validation rejects empty label, control chars, and invalid scope.
+        let bad_label = UbusHandler::invoke(
+            &disp,
+            "tokencreate",
+            json!({ "label": "   ", "scope": "admin" }),
+        )
+        .await
+        .expect("tokencreate bad label");
+        assert_eq!(bad_label["success"], false);
+
+        let bad_scope = UbusHandler::invoke(
+            &disp,
+            "tokencreate",
+            json!({ "label": "cli", "scope": "superuser" }),
+        )
+        .await
+        .expect("tokencreate bad scope");
+        assert_eq!(bad_scope["success"], false);
+
+        // 3. tokencreate defaults scope to "read_only" when omitted and returns raw token once.
+        let created_ro = UbusHandler::invoke(
+            &disp,
+            "tokencreate",
+            json!({ "label": "grafana-ro" }),
+        )
+        .await
+        .expect("tokencreate ro");
+        assert_eq!(created_ro["success"], true, "res={created_ro}");
+        assert_eq!(created_ro["label"], "grafana-ro");
+        assert_eq!(created_ro["scope"], "read_only");
+        let ro_id = created_ro["id"].as_str().expect("id").to_string();
+        let ro_raw = created_ro["token"].as_str().expect("token").to_string();
+        assert!(ro_raw.starts_with(zora_api::TOKEN_PREFIX));
+        assert!(created_ro["created_at"].as_u64().unwrap_or(0) > 0);
+
+        // Verify 0600 permissions on disk.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&tokens_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "api_tokens.json must be mode 0600");
+        }
+
+        // Verify zora-api TokenStore live-reloads and accepts the ubus-created token immediately!
+        let verified_ro = api_store
+            .verify_bearer(&ro_raw)
+            .expect("zora-api TokenStore must immediately accept ubus-created token");
+        assert_eq!(verified_ro.id, ro_id);
+        assert_eq!(verified_ro.scope, zora_api::TokenScope::Readonly);
+
+        // 4. tokencreate with explicit admin scope.
+        let created_admin = UbusHandler::invoke(
+            &disp,
+            "tokencreate",
+            json!({ "label": "automation-admin", "scope": "admin" }),
+        )
+        .await
+        .expect("tokencreate admin");
+        assert_eq!(created_admin["success"], true);
+        assert_eq!(created_admin["scope"], "admin");
+        let admin_id = created_admin["id"].as_str().expect("admin id").to_string();
+        let admin_raw = created_admin["token"].as_str().expect("admin token").to_string();
+        let verified_admin = api_store
+            .verify_bearer(&admin_raw)
+            .expect("zora-api TokenStore must accept ubus-created admin token");
+        assert_eq!(verified_admin.scope, zora_api::TokenScope::Admin);
+
+        // 5. tokenlist is strictly redacted: never leaks raw token or sha256_hex.
+        let list1 = UbusHandler::invoke(&disp, "tokenlist", json!({}))
+            .await
+            .expect("tokenlist after create");
+        assert_eq!(list1["success"], true);
+        let list1_str = list1.to_string();
+        assert!(!list1_str.contains(&ro_raw), "tokenlist must never return raw token");
+        assert!(!list1_str.contains(&admin_raw), "tokenlist must never return raw token");
+        assert!(!list1_str.contains("sha256_hex"), "tokenlist must never return hash field");
+        assert!(
+            !list1_str.contains(&verified_ro.sha256_hex),
+            "tokenlist must never return sha256 digest"
+        );
+        let items = list1["tokens"].as_array().expect("tokens array");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["id"], ro_id);
+        assert_eq!(items[0]["label"], "grafana-ro");
+        assert_eq!(items[0]["scope"], "read_only");
+        assert_eq!(items[0]["prefix"], zora_api::TOKEN_PREFIX);
+        assert_eq!(items[1]["id"], admin_id);
+        assert_eq!(items[1]["label"], "automation-admin");
+        assert_eq!(items[1]["scope"], "admin");
+
+        // 6. --read-only mode: tokenlist succeeds, tokencreate and tokenrevoke are rejected.
+        let disp_ro = build_test_dispatcher_with_read_only(sd, td, true).await;
+        let ro_list = UbusHandler::invoke(&disp_ro, "tokenlist", json!({}))
+            .await
+            .expect("tokenlist allowed under --read-only");
+        assert_eq!(ro_list["success"], true);
+        assert_eq!(ro_list["tokens"].as_array().unwrap().len(), 2);
+
+        let err_create = UbusHandler::invoke(
+            &disp_ro,
+            "tokencreate",
+            json!({ "label": "blocked", "scope": "admin" }),
+        )
+        .await
+        .expect_err("tokencreate must fail under --read-only");
+        assert_eq!(err_create.status, zora_ubus::UBUS_STATUS_PERMISSION_DENIED);
+
+        let err_revoke = UbusHandler::invoke(
+            &disp_ro,
+            "tokenrevoke",
+            json!({ "id": admin_id }),
+        )
+        .await
+        .expect_err("tokenrevoke must fail under --read-only");
+        assert_eq!(err_revoke.status, zora_ubus::UBUS_STATUS_PERMISSION_DENIED);
+
+        // Also check defensive inner check in rpc_tokencreate / rpc_tokenrevoke directly.
+        assert_eq!(
+            disp_ro.rpc_tokencreate(&json!({ "label": "x", "scope": "admin" }))["success"],
+            false
+        );
+        assert_eq!(
+            disp_ro.rpc_tokenrevoke(&json!({ "id": admin_id }))["success"],
+            false
+        );
+
+        // 7. tokenrevoke rejects unknown id cleanly and revokes even the sole admin token over ubus,
+        //    taking effect immediately in zora-api TokenStore without restart.
+        let missing = UbusHandler::invoke(
+            &disp,
+            "tokenrevoke",
+            json!({ "id": "tok_0000000000000000" }),
+        )
+        .await
+        .expect("tokenrevoke missing");
+        assert_eq!(missing["success"], false);
+
+        let rev_admin = UbusHandler::invoke(
+            &disp,
+            "tokenrevoke",
+            json!({ "id": admin_id }),
+        )
+        .await
+        .expect("tokenrevoke sole admin");
+        assert_eq!(rev_admin["success"], true);
+        assert!(
+            api_store.verify_bearer(&admin_raw).is_none(),
+            "revoked admin token must be rejected immediately by zora-api TokenStore"
+        );
+        assert!(
+            api_store.verify_bearer(&ro_raw).is_some(),
+            "unrevoked read_only token must remain valid"
+        );
+
+        let rev_ro = UbusHandler::invoke(
+            &disp,
+            "tokenrevoke",
+            json!({ "id": ro_id }),
+        )
+        .await
+        .expect("tokenrevoke ro");
+        assert_eq!(rev_ro["success"], true);
+        assert!(api_store.verify_bearer(&ro_raw).is_none());
+
+        let list2 = UbusHandler::invoke(&disp, "tokenlist", json!({}))
+            .await
+            .expect("tokenlist empty again");
+        assert_eq!(list2["tokens"], json!([]));
     }

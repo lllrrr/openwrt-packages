@@ -314,8 +314,11 @@ var STYLES_CSS = [
 	'.oxidns-ui .oxidns-cp__actions .btn{flex:0 0 auto;min-width:9.5rem}',
 	'.oxidns-ui .oxidns-cp__status{min-height:1.4em;margin-top:14px;font-size:12px;color:var(--ox-mute)}',
 	'.oxidns-ui .oxidns-cp__results{overflow-x:auto;margin-top:10px;border:1px solid var(--ox-line);border-radius:var(--ox-radius)}',
-	'.oxidns-ui .oxidns-cp__results .table{width:100%;min-width:58rem;margin:0}',
+	'.oxidns-ui .oxidns-cp__results .table{width:100%;min-width:52rem;margin:0}',
 	'.oxidns-ui .oxidns-cp__results .td{vertical-align:top;word-break:break-word}',
+	'.oxidns-ui .oxidns-cp__results .oxidns-cp__row-clickable{cursor:pointer}',
+	'.oxidns-ui .oxidns-cp__results .oxidns-cp__row-clickable:hover{background:var(--muted)}',
+	'.oxidns-ui .oxidns-cp__results .oxidns-cp__row-clickable:focus-visible{outline:2px solid var(--ox-oxy);outline-offset:-2px}',
 	/* The backdrop is appended to document.body and carries both classes on
 	 * the same element, so it must match a compound selector, not a descendant
 	 * one; otherwise fixed positioning / centering / backdrop never apply. */

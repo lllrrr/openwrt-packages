@@ -327,6 +327,7 @@ struct TunnelCandidate {
 struct PresenceEval {
     key: String,
     is_tunnel: bool,
+    is_new_lan_entry: bool,
     ip: String,
     name: String,
     vendor: String,
@@ -533,19 +534,37 @@ impl ZoraDispatcher {
         };
         let (l2_alive, ap_snap) = tokio::join!(l2_fut, self.fetch_ap_band_snapshot());
 
-        let tmp_path = self.tmp_path("zora-presence.json");
-        let lock = state_file_lock(&tmp_path);
-        let _guard = lock.lock().await;
-        let apply_now = now_unix_secs();
-        let apply_mono = self.mono_secs();
-        self.apply_presence_sample(
-            apply_now,
-            apply_mono,
-            force_checkpoint,
-            &l2_alive,
-            &cand_seen,
-            &ap_snap,
-        );
+        let new_unknown_devices = {
+            let tmp_path = self.tmp_path("zora-presence.json");
+            let lock = state_file_lock(&tmp_path);
+            let _guard = lock.lock().await;
+            let apply_now = now_unix_secs();
+            let apply_mono = self.mono_secs();
+            self.apply_presence_sample(
+                apply_now,
+                apply_mono,
+                force_checkpoint,
+                &l2_alive,
+                &cand_seen,
+                &ap_snap,
+            )
+        };
+        for (mac, ip, name, vendor) in new_unknown_devices {
+            if self.claim_new_device_notify(&mac) {
+                let label = if name.is_empty() { &mac } else { &name };
+                let title = format!("发现新设备: {label}");
+                let mut parts = vec![format!("MAC: {mac}")];
+                if !ip.is_empty() {
+                    parts.push(format!("IP: {ip}"));
+                }
+                if !vendor.is_empty() {
+                    parts.push(format!("厂商: {vendor}"));
+                }
+                let body = parts.join(" · ");
+                self.dispatch_notify_event("new_device", &title, &body)
+                    .await;
+            }
+        }
     }
 
     #[cfg(test)]
@@ -574,7 +593,7 @@ impl ZoraDispatcher {
         let tmp_path = self.tmp_path("zora-presence.json");
         let lock = state_file_lock(&tmp_path);
         let _guard = lock_state_file_sync(&lock);
-        self.apply_presence_sample(
+        let _ = self.apply_presence_sample(
             now,
             mono_now,
             force_checkpoint,
@@ -787,13 +806,13 @@ impl ZoraDispatcher {
         l2_alive: &HashSet<String>,
         cand_seen: &HashSet<String>,
         ap_snap: &ApBandSnapshot,
-    ) {
+    ) -> Vec<(String, String, String, String)> {
         if self.cfg.read_only {
-            return;
+            return Vec::new();
         }
         let feat = self.load_features();
         if !self.feature_enabled(&feat, "presence") {
-            return;
+            return Vec::new();
         }
 
         let tmp_path = self.tmp_path("zora-presence.json");
@@ -824,7 +843,7 @@ impl ZoraDispatcher {
             && last_s_mono > 0
             && mono_now.saturating_sub(last_s_mono) < 10
         {
-            return;
+            return Vec::new();
         }
 
         // Pure kernel neighbor liveness (no presence overlay) to break circular self-latch.
@@ -1052,6 +1071,7 @@ impl ZoraDispatcher {
                     continue;
                 }
             }
+            let existed_in_devs = devs_map.contains_key(&key);
             let mut entry = devs_map
                 .remove(&key)
                 .and_then(|v| v.as_object().cloned())
@@ -1285,6 +1305,7 @@ impl ZoraDispatcher {
             evals.push(PresenceEval {
                 key,
                 is_tunnel,
+                is_new_lan_entry: !is_tunnel && !existed_in_devs,
                 ip,
                 name,
                 vendor,
@@ -1303,10 +1324,12 @@ impl ZoraDispatcher {
         }
 
         // Pass 2: apply state transitions using live + L2 probe verdicts.
+        let mut new_unknown_candidates: Vec<(String, String, String, String)> = Vec::new();
         for ev in evals {
             let PresenceEval {
                 key,
                 is_tunnel,
+                is_new_lan_entry,
                 ip,
                 name,
                 vendor,
@@ -1319,6 +1342,14 @@ impl ZoraDispatcher {
                 was_online,
                 mut entry,
             } = ev;
+            if !is_cold_init && is_new_lan_entry && seen_now && !names.contains_key(&key) {
+                new_unknown_candidates.push((
+                    key.clone(),
+                    ip.clone(),
+                    name.clone(),
+                    vendor.clone(),
+                ));
+            }
             let mut slots = entry
                 .remove("slots")
                 .and_then(|v| v.as_object().cloned())
@@ -1587,6 +1618,21 @@ impl ZoraDispatcher {
         }
         let _ = write_json_atomic(&tmp_path, &Value::Object(doc), 0o644);
         self.cache.invalidate(&tmp_path);
+
+        if new_unknown_candidates.is_empty() {
+            return Vec::new();
+        }
+        let known_macs: HashSet<String> =
+            read_json_object_fresh(&self.state_path("known_devices.json"))
+                .keys()
+                .filter_map(|k| normalize_mac(k))
+                .collect();
+        let whitelist_macs: HashSet<String> =
+            self.load_whitelist_macs_fresh().into_iter().collect();
+        new_unknown_candidates
+            .into_iter()
+            .filter(|(mac, _, _, _)| !known_macs.contains(mac) && !whitelist_macs.contains(mac))
+            .collect()
     }
 
 }

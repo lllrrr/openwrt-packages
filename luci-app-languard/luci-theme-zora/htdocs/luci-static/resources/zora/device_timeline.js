@@ -702,8 +702,8 @@ return baseclass.extend({
 		patchHtmlAnchored(statsEl,
 			'<span>' + (en ? (esc(statPrefix) + ' <strong>' + statTotal + '</strong> events') : (esc(statPrefix) + ' 变更 <strong>' + statTotal + '</strong> 次')) + '</span>' +
 			(!tfActive && snap.events.length > snap.events24 ? ('<span class="zora-ut-stat-sep">·</span><span>' + (en ? (snap.events.length + ' retained') : ('留存 ' + snap.events.length + ' 条')) + '</span>') : '') +
-			'<span class="zora-ut-stat-sep">·</span><span class="zora-ut-stat-up">↑ ' + statJoins + (en ? ' Joined' : ' 上线') + '</span>' +
-			'<span class="zora-ut-stat-dn">↓ ' + statLeaves + (en ? ' Left' : ' 离线') + '</span>' +
+			'<span class="zora-ut-stat-sep">·</span><span class="zora-ut-stat-up">' + zicons.ARROW_UP + ' ' + statJoins + (en ? ' Joined' : ' 上线') + '</span>' +
+			'<span class="zora-ut-stat-dn">' + zicons.ARROW_DN + ' ' + statLeaves + (en ? ' Left' : ' 离线') + '</span>' +
 			(snap.summary.steady > 0 ? ('<span class="zora-ut-stat-sep zora-ut-steady-sep">·</span><span class="zora-ut-steady">' +
 				(en ? ('<strong>' + snap.summary.steady + '</strong> Steady (quiet)') : ('常驻 <strong>' + snap.summary.steady + '</strong> 台（已静默）')) + '</span>') : '') +
 			(isFiltered && (this.kindFilter !== 'all' || !!this.searchQuery) ? ('<span class="zora-ut-stat-sep">·</span><span class="zora-ut-match">' + (en ? (filtered.length + ' matched') : ('匹配 ' + filtered.length + ' 条')) + '</span>') : '')

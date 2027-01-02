@@ -108,7 +108,7 @@ Avoid inventing WS RPC transport, retrying writes over WS, or probing WS on stoc
 
 ### Hot update
 
-The in-place upgrade mechanism driven by `/usr/sbin/zora-update` and exposed via `ubus` methods `updatecheck`, `updateapply`, and `updatestatus`. It reads the installed release from `/etc/zora/version` (currently `4.6.1`), verifies every downloaded archive/payload against its SHA-256 digest, validates the target-arch `zorad --version` before atomic replacement, preserves `/etc/zora/*.json`, and never restarts `fw4` or `dnsmasq`.
+The in-place upgrade mechanism driven by `/usr/sbin/zora-update` and exposed via `ubus` methods `updatecheck`, `updateapply`, and `updatestatus`. It reads the installed release from `/etc/zora/version` (currently `4.6.2`), verifies every downloaded archive/payload against its SHA-256 digest, validates the target-arch `zorad --version` before atomic replacement, preserves `/etc/zora/*.json`, and never restarts `fw4` or `dnsmasq`.
 
 Avoid unverified overwrites or version drift across files.
 

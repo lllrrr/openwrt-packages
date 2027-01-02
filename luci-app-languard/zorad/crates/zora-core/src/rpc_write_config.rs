@@ -2021,6 +2021,7 @@ impl ZoraDispatcher {
                 "timeslice_1m_hours" => pol.timeslice_1m_hours = n.clamp(0, 48),
                 "timeslice_1m_max_flows" => pol.timeslice_1m_max_flows = n.clamp(10, 500),
                 "timeslice_archive_days" => pol.timeslice_archive_days = n.clamp(0, 365),
+                "timeslice_archive_max_mb" => pol.timeslice_archive_max_mb = n.clamp(16, 2048),
                 "timeslice_2s_minutes" => pol.timeslice_2s_minutes = n.clamp(5, 60) as u32,
                 "timeslice_bucket_sec" => {
                     pol.timeslice_bucket_sec =
@@ -2107,7 +2108,13 @@ impl ZoraDispatcher {
         self.apply_storage_policy_in_ram(&pol);
         if pol.timeslice_archive_days > 0 {
             let archive_dir = crate::timeslice::archive_dir_for(&self.cfg.state_dir);
-            crate::timeslice::prune_archive_dir(&archive_dir, pol.timeslice_archive_days, now);
+            let max_bytes = pol.timeslice_archive_max_mb.saturating_mul(1024 * 1024);
+            crate::timeslice::prune_archive_dir_with_budget(
+                &archive_dir,
+                pol.timeslice_archive_days,
+                max_bytes,
+                now,
+            );
         }
 
         self.apply_history_db_retention_async(now_unix_secs(), pol).await;
@@ -3077,6 +3084,149 @@ impl ZoraDispatcher {
         self.reset_traffic_ram_state();
         Ok(())
     }
+
+    // =========================================================================
+    // 17. API Token Management (tokenlist / tokencreate / tokenrevoke)
+    // =========================================================================
+    pub(crate) fn rpc_tokenlist(&self) -> Value {
+        let path = self.token_file_path();
+        let records = match zora_api::TokenStore::list_tokens_in_file(&path) {
+            Ok(recs) => recs,
+            Err(e) => return err_resp(format!("failed to read API tokens: {e}")),
+        };
+        let items: Vec<Value> = records
+            .into_iter()
+            .map(|rec| {
+                json!({
+                    "id": rec.id,
+                    "label": rec.name,
+                    "scope": token_scope_api_str(rec.scope),
+                    "created_at": rec.created_at,
+                    "expires_at": rec.expires_at,
+                    "prefix": zora_api::TOKEN_PREFIX,
+                })
+            })
+            .collect();
+        json!({
+            "success": true,
+            "tokens": items,
+        })
+    }
+
+    pub(crate) fn rpc_tokencreate(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("tokencreate") {
+            return err_resp(e);
+        }
+        let label = param_str(params, "label", "").trim().to_string();
+        if label.is_empty()
+            || label.chars().count() > MAX_TOKEN_LABEL_CHARS
+            || label.chars().any(char::is_control)
+        {
+            return err_resp("label must be 1..=64 printable characters");
+        }
+
+        let scope_raw = param_str(params, "scope", "").trim().to_ascii_lowercase();
+        let scope = match scope_raw.as_str() {
+            "" | "read_only" | "readonly" | "ro" => zora_api::TokenScope::Readonly,
+            "admin" | "rw" => zora_api::TokenScope::Admin,
+            _ => return err_resp("scope must be 'read_only' or 'admin'"),
+        };
+
+        let expires_at = match params.get("ttl_days") {
+            None | Some(Value::Null) => None,
+            Some(Value::Number(n)) => match n.as_u64() {
+                Some(0) => None,
+                Some(days) if days <= MAX_TOKEN_TTL_DAYS => {
+                    Some(now_unix_secs().saturating_add(days.saturating_mul(86_400)))
+                }
+                _ => return err_resp("ttl_days must be between 0 and 3650"),
+            },
+            Some(Value::String(s)) => {
+                let t = s.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    match t.parse::<u64>() {
+                        Ok(0) => None,
+                        Ok(days) if days <= MAX_TOKEN_TTL_DAYS => {
+                            Some(now_unix_secs().saturating_add(days.saturating_mul(86_400)))
+                        }
+                        _ => return err_resp("ttl_days must be between 0 and 3650"),
+                    }
+                }
+            }
+            _ => return err_resp("ttl_days must be between 0 and 3650"),
+        };
+
+        let path = self.token_file_path();
+        let file_lock = crate::write_util::state_file_lock(&path);
+        let _guard = crate::write_util::lock_state_file_sync(&file_lock);
+        let store = match zora_api::TokenStore::load_readonly(&path) {
+            Ok(s) => s,
+            Err(e) => return err_resp(format!("failed to load API tokens: {e}")),
+        };
+        if store.len() >= MAX_STORED_TOKENS {
+            return err_resp("maximum stored token count reached; revoke unused tokens first");
+        }
+        let created = match store.create_token(label, scope, expires_at) {
+            Ok(c) => c,
+            Err(e) => return err_resp(format!("failed to create API token: {e}")),
+        };
+        json!({
+            "success": true,
+            "id": created.record.id,
+            "label": created.record.name,
+            "scope": token_scope_api_str(created.record.scope),
+            "created_at": created.record.created_at,
+            "expires_at": created.record.expires_at,
+            "prefix": zora_api::TOKEN_PREFIX,
+            "token": created.raw_token,
+        })
+    }
+
+    pub(crate) fn rpc_tokenrevoke(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("tokenrevoke") {
+            return err_resp(e);
+        }
+        let id = param_str(params, "id", "").trim().to_string();
+        if !is_valid_token_id(&id) {
+            return err_resp("invalid token id");
+        }
+        let path = self.token_file_path();
+        let file_lock = crate::write_util::state_file_lock(&path);
+        let _guard = crate::write_util::lock_state_file_sync(&file_lock);
+        // LuCI ubus is authenticated via LuCI session (like CLI `zorad token revoke`), so allow
+        // revoking even the last `:9530` admin token to cleanly disable external API access.
+        match zora_api::TokenStore::revoke_token_in_file(&path, &id) {
+            Ok(true) => json!({
+                "success": true,
+                "id": id,
+                "revoked": id,
+            }),
+            Ok(false) => err_resp("token not found"),
+            Err(e) => err_resp(format!("failed to revoke API token: {e}")),
+        }
+    }
+}
+
+const MAX_TOKEN_LABEL_CHARS: usize = 64;
+const MAX_TOKEN_TTL_DAYS: u64 = 3650;
+const MAX_STORED_TOKENS: usize = 64;
+
+fn token_scope_api_str(scope: zora_api::TokenScope) -> &'static str {
+    match scope {
+        zora_api::TokenScope::Readonly => "read_only",
+        zora_api::TokenScope::Admin => "admin",
+    }
+}
+
+fn is_valid_token_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 // =============================================================================
@@ -4225,8 +4375,42 @@ mod tests {
             .await;
         assert_eq!(pol_res4["success"], true);
         assert_eq!(pol_res4["policy"]["timeslice_archive_days"], 7);
+        assert_eq!(pol_res4["policy"]["timeslice_archive_max_mb"], 128);
         assert!(arch_dir.join(format!("{d_today}.jsonl.gz")).exists());
         assert!(!arch_dir.join(format!("{d_old}.jsonl.gz")).exists());
+
+        // timeslice_archive_max_mb clamps 16..=2048 and persists cleanly
+        let max_lo = disp
+            .rpc_storagepolicyset(&json!({
+                "payload": { "timeslice_archive_max_mb": 4 }
+            }))
+            .await;
+        assert_eq!(max_lo["success"], true);
+        assert_eq!(max_lo["policy"]["timeslice_archive_max_mb"], 16);
+        assert_eq!(
+            crate::state::read_storage_policy(&disp.cfg.state_dir).timeslice_archive_max_mb,
+            16
+        );
+
+        let max_hi = disp
+            .rpc_storagepolicyset(&json!({
+                "payload": { "timeslice_archive_max_mb": 9999 }
+            }))
+            .await;
+        assert_eq!(max_hi["success"], true);
+        assert_eq!(max_hi["policy"]["timeslice_archive_max_mb"], 2048);
+
+        let max_mid = disp
+            .rpc_storagepolicyset(&json!({
+                "payload": { "timeslice_archive_max_mb": 256 }
+            }))
+            .await;
+        assert_eq!(max_mid["success"], true);
+        assert_eq!(max_mid["policy"]["timeslice_archive_max_mb"], 256);
+        assert_eq!(
+            crate::state::read_storage_policy(&disp.cfg.state_dir).timeslice_archive_max_mb,
+            256
+        );
 
         // storageclean target=timeslice_archive deletes remaining archive files and reports freed_bytes
         let cl_arch = disp

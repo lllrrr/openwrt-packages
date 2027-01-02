@@ -1,0 +1,16 @@
+{
+  "name": "Zora Console",
+  "short_name": "Zora",
+  "start_url": "/zora-panel.html",
+  "display": "standalone",
+  "background_color": "#16181C",
+  "theme_color": "#16181C",
+  "icons": [
+    {
+      "src": "/luci-static/zora/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

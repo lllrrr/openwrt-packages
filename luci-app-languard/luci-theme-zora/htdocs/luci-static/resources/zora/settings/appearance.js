@@ -3,6 +3,7 @@
 'require zora.dom as dom';
 'require zora.i18n as zi18n';
 'require zora.rpc as zrpc';
+'require zora.icons as zicons';
 'require zora.ui_controls as zui';
 'require zora.palette as zpalette';
 'require zora.settings.shared as S';
@@ -115,10 +116,10 @@ return baseclass.extend({
 			proxy_up: zpalette.presetSwatches(curPalette === 'custom' ? 'default' : curPalette, isDarkTheme)[3] || palDefaultSw[3]
 		};
 		var palCustomDefs = [
-			{ k: 'direct_down', l: L('直连↓', 'Direct↓') },
-			{ k: 'proxy_down', l: L('代理↓', 'Proxy↓') },
-			{ k: 'direct_up', l: L('直连↑', 'Direct↑') },
-			{ k: 'proxy_up', l: L('代理↑', 'Proxy↑') }
+			{ k: 'direct_down', l: L('直连↓', 'Direct↓'), lbl: L('直连', 'Direct'), dir: 'dn' },
+			{ k: 'proxy_down', l: L('代理↓', 'Proxy↓'), lbl: L('代理', 'Proxy'), dir: 'dn' },
+			{ k: 'direct_up', l: L('直连↑', 'Direct↑'), lbl: L('直连', 'Direct'), dir: 'up' },
+			{ k: 'proxy_up', l: L('代理↑', 'Proxy↑'), lbl: L('代理', 'Proxy'), dir: 'up' }
 		];
 		var paletteCardsHtml = zpalette.PRESETS.map(function(p) {
 			var sw = zpalette.presetSwatches(p.id, isDarkTheme);
@@ -159,7 +160,7 @@ return baseclass.extend({
 						var hexLow = hexVal.toLowerCase(), hexUp = hexVal.toUpperCase();
 						return '<button type="button" class="zora-pal-custom-field' + (d.k === 'direct_down' ? ' is-active' : '') + '" data-pal-custom="' + esc(d.k) + '" data-pal-field="' + esc(d.k) + '" data-pal-swatch="' + esc(d.k) + '" data-pal-value="' + esc(hexLow) + '" style="--zora-pal-swatch:' + esc(hexUp) + ';" title="' + esc(L('选择颜色 ', 'Pick color ') + d.l) + '" aria-label="' + esc(L('选择颜色 ', 'Pick color ') + d.l) + '" aria-haspopup="dialog" aria-expanded="false">' +
 							'<span class="zora-pal-swatch-ring" aria-hidden="true"></span>' +
-							'<span class="zora-pal-custom-meta"><span class="zora-pal-custom-lbl">' + esc(d.l) + '</span>' +
+							'<span class="zora-pal-custom-meta"><span class="zora-pal-custom-lbl">' + esc(d.lbl) + (d.dir === 'dn' ? zicons.ARROW_DN : zicons.ARROW_UP) + '</span>' +
 								'<span class="zora-pal-hex-lbl mono" data-pal-hex="' + esc(d.k) + '">' + esc(hexUp) + '</span>' +
 							'</span></button>';
 					}).join('') +
@@ -234,11 +235,11 @@ return baseclass.extend({
 
 		this.bodyEl.innerHTML = '<div class="zora-settings-grid">' +
 			'<div class="zora-settings-stack">' +
-				secCard(L('外观与语言', 'Appearance'), L('界面主题、全局背景壁纸、显示语言与数据轮询频率', 'Theme mode, background wallpaper, display language, and polling interval'), appBody) +
+				secCard(L('外观与语言', 'Appearance'), L('界面主题、全局背景壁纸、显示语言与数据轮询频率', 'Theme mode, background wallpaper, display language, and polling interval'), appBody, { id: 'zora-appearance-main-card' }) +
 			'</div>' +
 			'<div class="zora-settings-stack">' +
 				secCard(L('流量语义配色', 'Traffic Colors'), L('自定义 4 通道语义色与多 WAN / 多 LAN / VLAN 接口区分色', 'Customize 4-way semantic colors and multi-WAN / multi-LAN / VLAN interface colors'), paletteBody, { id: 'zora-pal-card' }) +
-				secCard(L('布局与回退', 'Layout'), '', layoutBody) +
+				secCard(L('布局与回退', 'Layout'), '', layoutBody, { id: 'zora-appearance-layout-card' }) +
 			'</div>' +
 		'</div>';
 

@@ -65,6 +65,68 @@ var CORE_VERDICT = {
 	not_applicable: _('Not applicable')
 };
 
+/* Display labels shared by the probe tables and their detail dialogs.
+ * Every label is an explicit _() literal so both catalogues stay complete. */
+var PROBE_LABEL = {
+	status: _('Status'),
+	forwarder: _('Forwarder'),
+	address: _('Address'),
+	upstream: _('Upstream'),
+	protocol: _('Protocol'),
+	serverName: _('Server name'),
+	port: _('Port'),
+	resolvedIp: _('Resolved IP'),
+	resolutionSource: _('Resolution source'),
+	serial: _('Serial'),
+	serialVerdict: _('Serial verdict'),
+	pipeline: _('Pipeline'),
+	pipelineVerdict: _('Pipeline verdict'),
+	pipelineLatency: _('Pipeline latency'),
+	rcode: _('RCode'),
+	answer: _('Answer'),
+	answerCount: _('Answer count'),
+	answerIp: _('Answer IP'),
+	ttl: _('TTL'),
+	latency: _('Latency'),
+	detail: _('Detail'),
+	recommendation: _('Recommendation'),
+	state: _('State'),
+	response: _('Response'),
+	scheme: _('Scheme'),
+	host: _('Host'),
+	via: _('Via'),
+	dialAddress: _('Dial address'),
+	bootstrap: _('Bootstrap'),
+	outbound: _('Outbound profile'),
+	usesBootstrap: _('Uses bootstrap'),
+	resolutionError: _('Resolution error'),
+	domain: _('Domain'),
+	type: _('Type'),
+	timeoutMs: _('Timeout (ms)'),
+	verdict: _('Verdict'),
+	totalQueries: _('Total queries'),
+	successCount: _('Success count'),
+	failureCount: _('Failure count'),
+	averageLatency: _('Average latency (ms)'),
+	applicable: _('Applicable'),
+	concurrency: _('Concurrency'),
+	rounds: _('Rounds'),
+	timeoutCount: _('Timeout count'),
+	mismatchCount: _('Mismatch count'),
+	errorCount: _('Error count'),
+	errors: _('Errors'),
+	summary: _('Summary'),
+	connection: _('Connection'),
+	probeTarget: _('Probe target'),
+	query: _('Query'),
+	serialBaseline: _('Serial baseline'),
+	pipelineProbe: _('Pipeline probe'),
+	coreRecommendation: _('Core recommendation'),
+	rawReport: _('Raw report'),
+	rawDigOutput: _('Raw dig output'),
+	fallback: _('Fallback')
+};;
+
 var state = {
 	lines: [],
 	pending: [],
@@ -628,6 +690,28 @@ function probeCell(text, style) {
 	return E('div', { 'class': 'td left', 'style': style || null }, text || '');
 }
 
+/* Clickable probe row: opens the same detail dialog that the removed button
+ * used to trigger. Keyboard activation keeps the row accessible. */
+function probeRow(cells, onOpen, title) {
+	var attrs = {
+		'class': 'tr oxidns-cp__row-clickable',
+		'tabindex': 0,
+		'click': function(ev) {
+			ev.preventDefault();
+			onOpen(ev.currentTarget);
+		},
+		'keydown': function(ev) {
+			if (ev.key === 'Enter' || ev.key === ' ' || ev.keyCode === 13 || ev.keyCode === 32) {
+				ev.preventDefault();
+				onOpen(ev.currentTarget);
+			}
+		}
+	};
+	if (title)
+		attrs.title = title;
+	return E('div', attrs, cells);
+}
+
 function renderProbeResults(result) {
 	var host = document.getElementById('oxidns-upstream-results');
 	if (!host)
@@ -648,38 +732,31 @@ function renderProbeResults(result) {
 	probeText('oxidns-upstream-status', summary);
 
 	var rows = [E('div', { 'class': 'tr cbi-section-table-titles' }, [
-		probeCell(_('Forwarder')),
-		probeCell(_('Upstream')),
-		probeCell(_('State')),
-		probeCell(_('Response')),
-		probeCell(_('TTL')),
-		probeCell(_('Latency')),
-		probeCell(_('Detail')),
-		probeCell('')
+		probeCell(PROBE_LABEL.forwarder),
+		probeCell(PROBE_LABEL.upstream),
+		probeCell(PROBE_LABEL.state),
+		probeCell(PROBE_LABEL.response),
+		probeCell(PROBE_LABEL.ttl),
+		probeCell(PROBE_LABEL.latency),
+		probeCell(PROBE_LABEL.detail)
 	])];
 	result.upstreams.forEach(function(item) {
 		var color = item.status === 'ok' ? '#2f6b4f'
 			: item.status === 'error' ? '#a32d2d' : '#9a5b00';
 		var answer = item.answer || item.rcode || '';
 		var latency = item.latency_ms ? '%s ms'.format(item.latency_ms) : '';
-		rows.push(E('div', { 'class': 'tr' }, [
+		rows.push(probeRow([
 			probeCell(item.tag || ''),
 			probeCell(item.addr || ''),
 			probeCell(PROBE_STATUS[item.status] || item.status, 'color: ' + color),
 			probeCell(answer),
 			probeCell(item.ttl || ''),
 			probeCell(latency),
-			probeCell(item.detail || ''),
-			probeCell(E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button',
-				'click': function(ev) {
-					ev.preventDefault();
-					openProbeDetail(_('Upstream probe details'), item.tag || item.addr || '',
-						digDetailContent(item), ev.currentTarget);
-				}
-			}, _('Details')))
-		]));
+			probeCell(item.detail || '')
+		], function(row) {
+			openProbeDetail(_('Upstream probe details'), item.tag || item.addr || '',
+				digDetailContent(item), row);
+		}, item.detail || ''));
 	});
 	host.appendChild(E('div', { 'class': 'table cbi-section-table' }, rows));
 }
@@ -753,82 +830,82 @@ function coreDetailContent(item) {
 				'class': 'oxidns-cp-modal__mono oxidns-cp-modal__result'
 			}, '#%s %s'.format(i + 1, parts.join(' · '))));
 		});
-		kv('errors', joinList(stage && stage.errors));
+		kv(PROBE_LABEL.errors, joinList(stage && stage.errors));
 	}
 
 	/* The core JSON report is optional (a failed probe may only have the
 	 * summary). Show every top-level field even when the report is empty. */
-	section(_('Summary'));
-	kv('status', item.status);
-	kv('forwarder', item.tag);
-	kv('address', item.addr);
-	kv('protocol', item.protocol);
-	kv('server_name', item.server_name);
-	kv('port', item.port);
-	kv('resolved_ip', item.resolved_ip);
-	kv('resolution_source', item.resolution_source);
-	kv('serial_verdict', item.serial_verdict);
-	kv('pipeline_verdict', item.pipeline_verdict);
-	kv('rcode', item.rcode);
-	kv('answer_count', item.answer_count);
-	kv('answer_ips', joinList(item.answer_ips));
-	kv('answer_ttl', item.answer_ttl);
-	kv('latency_ms', item.latency_ms);
-	kv('pipeline_latency_ms', item.pipeline_latency_ms);
-	kv('detail', item.detail);
+	section(PROBE_LABEL.summary);
+	kv(PROBE_LABEL.status, item.status);
+	kv(PROBE_LABEL.forwarder, item.tag);
+	kv(PROBE_LABEL.address, item.addr);
+	kv(PROBE_LABEL.protocol, item.protocol);
+	kv(PROBE_LABEL.serverName, item.server_name);
+	kv(PROBE_LABEL.port, item.port);
+	kv(PROBE_LABEL.resolvedIp, item.resolved_ip);
+	kv(PROBE_LABEL.resolutionSource, item.resolution_source);
+	kv(PROBE_LABEL.serialVerdict, item.serial_verdict);
+	kv(PROBE_LABEL.pipelineVerdict, item.pipeline_verdict);
+	kv(PROBE_LABEL.rcode, item.rcode);
+	kv(PROBE_LABEL.answerCount, item.answer_count);
+	kv(PROBE_LABEL.answerIp, joinList(item.answer_ips));
+	kv(PROBE_LABEL.ttl, item.answer_ttl);
+	kv(PROBE_LABEL.latency, item.latency_ms);
+	kv(PROBE_LABEL.pipelineLatency, item.pipeline_latency_ms);
+	kv(PROBE_LABEL.detail, item.detail);
 
-	section(_('Connection'));
-	kv('dial_addr', item.dial_addr);
-	kv('bootstrap', item.bootstrap);
-	kv('outbound', item.outbound);
+	section(PROBE_LABEL.connection);
+	kv(PROBE_LABEL.dialAddress, item.dial_addr);
+	kv(PROBE_LABEL.bootstrap, item.bootstrap);
+	kv(PROBE_LABEL.outbound, item.outbound);
 	if (item.fallback_dial)
-		kv(_('Fallback'), _('Timed out with dial_addr %s; retried without the pinned IP.')
+		kv(PROBE_LABEL.fallback, _('Timed out with dial_addr %s; retried without the pinned IP.')
 			.format(item.fallback_dial));
 
 	var target = rep.target || {};
-	section(_('Target'));
-	kv('address', target.address || item.addr);
-	kv('protocol', target.protocol || item.protocol);
-	kv('server_name', target.server_name || item.server_name);
-	kv('port', target.port || item.port);
-	kv('resolved_ip', target.resolved_ip || item.resolved_ip);
-	kv('resolution_source', target.resolution_source || item.resolution_source);
-	kv('uses_bootstrap', flag(target.uses_bootstrap));
-	kv('resolution_error', target.resolution_error);
+	section(PROBE_LABEL.probeTarget);
+	kv(PROBE_LABEL.address, target.address || item.addr);
+	kv(PROBE_LABEL.protocol, target.protocol || item.protocol);
+	kv(PROBE_LABEL.serverName, target.server_name || item.server_name);
+	kv(PROBE_LABEL.port, target.port || item.port);
+	kv(PROBE_LABEL.resolvedIp, target.resolved_ip || item.resolved_ip);
+	kv(PROBE_LABEL.resolutionSource, target.resolution_source || item.resolution_source);
+	kv(PROBE_LABEL.usesBootstrap, flag(target.uses_bootstrap));
+	kv(PROBE_LABEL.resolutionError, target.resolution_error);
 
 	var query = rep.query || {};
-	section(_('Query'));
-	kv('qname', query.qname);
-	kv('qtype', query.qtype);
-	kv('timeout_ms', rep.timeout_ms);
+	section(PROBE_LABEL.query);
+	kv(PROBE_LABEL.domain, query.qname);
+	kv(PROBE_LABEL.type, query.qtype);
+	kv(PROBE_LABEL.timeoutMs, rep.timeout_ms);
 
 	var serial = rep.serial || {};
-	section(_('Serial baseline'));
-	kv('verdict', serial.verdict || item.serial_verdict);
-	kv('total_queries', str(serial.total_queries));
-	kv('success_count', str(serial.success_count));
-	kv('failure_count', str(serial.failure_count));
-	kv('average_latency_ms', str(serial.average_latency_ms));
+	section(PROBE_LABEL.serialBaseline);
+	kv(PROBE_LABEL.verdict, serial.verdict || item.serial_verdict);
+	kv(PROBE_LABEL.totalQueries, str(serial.total_queries));
+	kv(PROBE_LABEL.successCount, str(serial.success_count));
+	kv(PROBE_LABEL.failureCount, str(serial.failure_count));
+	kv(PROBE_LABEL.averageLatency, str(serial.average_latency_ms));
 	resultLines(serial);
 
 	var pipe = rep.pipeline || {};
-	section(_('Pipeline probe'));
-	kv('verdict', pipe.verdict || item.pipeline_verdict);
-	kv('applicable', flag(pipe.applicable));
-	kv('concurrency', str(pipe.concurrency));
-	kv('rounds', str(pipe.rounds));
-	kv('total_queries', str(pipe.total_queries));
-	kv('success_count', str(pipe.success_count));
-	kv('timeout_count', str(pipe.timeout_count));
-	kv('mismatch_count', str(pipe.mismatch_count));
-	kv('error_count', str(pipe.error_count));
-	kv('average_latency_ms', str(pipe.average_latency_ms));
+	section(PROBE_LABEL.pipelineProbe);
+	kv(PROBE_LABEL.verdict, pipe.verdict || item.pipeline_verdict);
+	kv(PROBE_LABEL.applicable, flag(pipe.applicable));
+	kv(PROBE_LABEL.concurrency, str(pipe.concurrency));
+	kv(PROBE_LABEL.rounds, str(pipe.rounds));
+	kv(PROBE_LABEL.totalQueries, str(pipe.total_queries));
+	kv(PROBE_LABEL.successCount, str(pipe.success_count));
+	kv(PROBE_LABEL.timeoutCount, str(pipe.timeout_count));
+	kv(PROBE_LABEL.mismatchCount, str(pipe.mismatch_count));
+	kv(PROBE_LABEL.errorCount, str(pipe.error_count));
+	kv(PROBE_LABEL.averageLatency, str(pipe.average_latency_ms));
 	resultLines(pipe);
 
-	section(_('Core recommendation'));
-	kv('recommendation', rep.recommendation || item.recommendation);
+	section(PROBE_LABEL.coreRecommendation);
+	kv(PROBE_LABEL.recommendation, rep.recommendation || item.recommendation);
 
-	section(_('Raw report'));
+	section(PROBE_LABEL.rawReport);
 	append(E('pre', { 'class': 'oxidns-cp-modal__raw' }, JSON.stringify(rep, null, 2)));
 	return out;
 }
@@ -976,25 +1053,25 @@ function digDetailContent(item) {
 		]));
 	}
 
-	section(_('Upstream'));
-	kv('forwarder', item.tag);
-	kv('address', item.addr);
-	kv('scheme', item.scheme);
-	kv('host', item.host);
-	kv('port', item.port);
-	kv('bootstrap', item.bootstrap);
-	kv('dial_addr', item.dial_addr);
-	kv('via', item.via);
+	section(PROBE_LABEL.upstream);
+	kv(PROBE_LABEL.forwarder, item.tag);
+	kv(PROBE_LABEL.address, item.addr);
+	kv(PROBE_LABEL.scheme, item.scheme);
+	kv(PROBE_LABEL.host, item.host);
+	kv(PROBE_LABEL.port, item.port);
+	kv(PROBE_LABEL.bootstrap, item.bootstrap);
+	kv(PROBE_LABEL.dialAddress, item.dial_addr);
+	kv(PROBE_LABEL.via, item.via);
 
-	section(_('Response'));
-	kv('state', PROBE_STATUS[item.status] || item.status);
-	kv('rcode', item.rcode);
-	kv('answer', item.answer);
-	kv('ttl', item.ttl);
-	kv('latency_ms', item.latency_ms);
-	kv('detail', item.detail);
+	section(PROBE_LABEL.response);
+	kv(PROBE_LABEL.state, PROBE_STATUS[item.status] || item.status);
+	kv(PROBE_LABEL.rcode, item.rcode);
+	kv(PROBE_LABEL.answer, item.answer);
+	kv(PROBE_LABEL.ttl, item.ttl);
+	kv(PROBE_LABEL.latency, item.latency_ms);
+	kv(PROBE_LABEL.detail, item.detail);
 
-	section(_('Raw dig output'));
+	section(PROBE_LABEL.rawDigOutput);
 	append(E('pre', { 'class': 'oxidns-cp-modal__raw' }, item.raw || '—'));
 	return out;
 }
@@ -1019,17 +1096,16 @@ function renderCoreProbeResults(result) {
 	probeText('oxidns-core-probe-status', summary);
 
 	var rows = [E('div', { 'class': 'tr cbi-section-table-titles' }, [
-		probeCell(_('Forwarder')),
-		probeCell(_('Upstream')),
-		probeCell(_('Protocol')),
-		probeCell(_('Serial')),
-		probeCell(_('Pipeline')),
+		probeCell(PROBE_LABEL.forwarder),
+		probeCell(PROBE_LABEL.upstream),
+		probeCell(PROBE_LABEL.protocol),
+		probeCell(PROBE_LABEL.serial),
+		probeCell(PROBE_LABEL.pipeline),
 		probeCell(_('Rcode/Answers')),
-		probeCell(_('Resolved IP')),
-		probeCell(_('Answer IP')),
-		probeCell(_('Latency')),
-		probeCell(_('Recommendation')),
-		probeCell('')
+		probeCell(PROBE_LABEL.resolvedIp),
+		probeCell(PROBE_LABEL.answerIp),
+		probeCell(PROBE_LABEL.ttl),
+		probeCell(PROBE_LABEL.latency)
 	])];
 	result.upstreams.forEach(function(item) {
 		var color = item.status === 'ok' ? '#2f6b4f'
@@ -1056,7 +1132,7 @@ function renderCoreProbeResults(result) {
 		if (item.pipeline_mismatches && item.pipeline_mismatches !== '0')
 			detail = (detail ? detail + '; ' : '') +
 				_('%s pipeline mismatches').format(item.pipeline_mismatches);
-		rows.push(E('div', { 'class': 'tr' }, [
+		rows.push(probeRow([
 			probeCell(item.tag || ''),
 			probeCell(item.addr || ''),
 			probeCell(item.protocol || ''),
@@ -1065,17 +1141,11 @@ function renderCoreProbeResults(result) {
 			probeCell(rcode),
 			probeCell(resolved),
 			probeCell(answer),
-			probeCell(latency),
-			probeCell(detail),
-			probeCell(E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button',
-				'click': function(ev) {
-					ev.preventDefault();
-					openCoreDetail(item, ev.currentTarget);
-				}
-			}, _('Details')))
-		]));
+			probeCell(item.answer_ttl || '—'),
+			probeCell(latency)
+		], function(row) {
+			openCoreDetail(item, row);
+		}, detail));
 	});
 	host.appendChild(E('div', { 'class': 'table cbi-section-table' }, rows));
 }

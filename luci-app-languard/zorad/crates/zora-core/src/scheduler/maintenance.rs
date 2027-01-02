@@ -20,11 +20,12 @@ use tokio::process::Command as TokioCommand;
 use tracing::{debug, warn};
 
 use crate::params::{param_i64, param_str};
-use crate::rpc::{val_u64, BlockedDomainsSnapshot, ZoraDispatcher};
+use crate::rpc::{parse_tc_dir_ex, val_u64, BlockedDomainsSnapshot, ZoraDispatcher};
 use crate::state::{
-    adaptive_memory_limits_for_mem_mb, clean_geo_ip, is_private_or_special_ip, local_tm,
-    memory_pressure_label_for_limits, now_unix_secs, proc_find_pid_by_name, read_arp_entries,
-    read_dhcp_leases, read_json_typed, read_meminfo, read_proc_self_memory_kb, read_storage_policy,
+    adaptive_memory_limits_for_mem_mb, clean_geo_ip, detect_wan_dev, is_private_or_special_ip,
+    list_sys_net_devs, local_tm, memory_pressure_label_for_limits, now_unix_secs,
+    proc_find_pid_by_cmdline, proc_find_pid_by_name, read_arp_entries, read_dhcp_leases,
+    read_json_typed, read_meminfo, read_proc_self_memory_kb, read_storage_policy,
     read_storage_policy_for_mem, read_string_bounded, read_temp_c, read_u64_file, scan_procs,
     MemoryCredibility, TelemetryTruncation,
 };
@@ -44,6 +45,9 @@ const TIMESLICE_ARCHIVE_FLUSH_SEC: u64 = 3600;
 const FEED_ERR_BACKOFF_SEC: u64 = 3600;
 const LOGIN_LOG_MAX_LINES: usize = 5000;
 const HIT_BUF_MAX_LINES: usize = 2048;
+const LOGS_WAL_TRUNCATE_THRESHOLD_BYTES: u64 = 1_048_576;
+const WG_WATCHDOG_COOLDOWN_SEC: u64 = 120;
+const DEP_ALERT_COOLDOWN_SEC: u64 = 60;
 pub(super) const PROBE_SYNTHETIC_IP: &str = "192.0.2.254";
 
 #[derive(Debug, Default, Deserialize)]
@@ -70,10 +74,69 @@ struct BruteforceBan<'a> {
 #[derive(Debug, Default, Deserialize)]
 struct AlertCfg {
     enabled: Option<bool>,
-    mem_pct: Option<f64>,
+    // AlertCfgDoc fields
     ct_pct: Option<f64>,
+    mem_avail_mb: Option<u64>,
+    oom_enabled: Option<bool>,
+    sys_cooldown_min: Option<u64>,
+    qos_check_down: Option<bool>,
+    qos_rt_drop_min: Option<u64>,
+    qos_cooldown_min: Option<u64>,
+    // Backward-compatible legacy fields
+    mem_pct: Option<f64>,
     temp_c: Option<f64>,
     cooldown_sec: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct AlertCheckSnapshot {
+    pub mem_total_kb: u64,
+    pub mem_avail_kb: u64,
+    pub mem_pct: f64,
+    pub ct_cur: u64,
+    pub ct_max: u64,
+    pub temp_c: Option<f64>,
+    pub oom_kills: Option<u64>,
+    pub qos_installed: bool,
+    pub qos_ok: bool,
+    pub qos_rt_drops: Option<u64>,
+}
+
+fn read_vmstat_oom_kills() -> Option<u64> {
+    let raw = read_string_bounded(Path::new("/proc/vmstat"), 64 * 1024)?;
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix("oom_kill ") {
+            if let Ok(v) = rest.trim().parse::<u64>() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn daily_report_has_anomaly(preview: &Value) -> bool {
+    let Some(meta) = preview.get("meta").and_then(Value::as_object) else {
+        return false;
+    };
+    if let Some(h) = meta.get("health").and_then(Value::as_object) {
+        if val_u64(h.get("alerts")) > 0 || val_u64(h.get("oom")) > 0 {
+            return true;
+        }
+    }
+    if let Some(s) = meta.get("security").and_then(Value::as_object) {
+        if val_u64(s.get("blocked")) > 0
+            || val_u64(s.get("login_fail")) > 0
+            || val_u64(s.get("new_devices")) > 0
+        {
+            return true;
+        }
+    }
+    if let Some(ad) = meta.get("autodirect").and_then(Value::as_object) {
+        if val_u64(ad.get("added")) > 0 || val_u64(ad.get("dropped")) > 0 {
+            return true;
+        }
+    }
+    false
 }
 
 
@@ -265,7 +328,7 @@ impl ZoraDispatcher {
                     let _ = self.reconcile_zora_block().await;
                 }
             }
-            if !grp_flags.has_sched_limit {
+            if !grp_flags.has_sched_limit && !self.cfg.read_only {
                 let has_limits = grp_flags.has_any_limit
                     || !quota_enf.limits.is_empty()
                     || read_json_object_fresh(&self.state_path("limits.json"))
@@ -273,7 +336,33 @@ impl ZoraDispatcher {
                         .and_then(Value::as_array)
                         .is_some_and(|r| !r.is_empty());
                 if has_limits {
-                    let _ = self.reconcile_zora_limit().await;
+                    let (has_active_up, has_active_down, lan_devs) =
+                        self.active_bandwidth_limit_dirs_at(now as i64);
+                    let tc_heal = if has_active_up || has_active_down {
+                        let ebpf_ifaces: std::collections::BTreeSet<String> = self
+                            .ebpf
+                            .attached_ingress_ifaces()
+                            .into_iter()
+                            .collect();
+                        let net_uci = self.cfg.uci_dir.join("network");
+                        tokio::task::spawn_blocking(move || {
+                            crate::tc_limit::tc_needs_self_heal(
+                                has_active_up,
+                                has_active_down,
+                                &lan_devs,
+                                &ebpf_ifaces,
+                                &net_uci,
+                            )
+                        })
+                        .await
+                        .unwrap_or(false)
+                    } else {
+                        false
+                    };
+                    if tc_heal {
+                        debug!("tc shaper state drifted; self-healing via reconcile_zora_limit_at");
+                    }
+                    let _ = self.reconcile_zora_limit_at(now as i64).await;
                 }
             }
         }
@@ -361,7 +450,25 @@ impl ZoraDispatcher {
                 ),
             );
         }
-        let alerts_fired = self.sched_check_alerts(now, mono_now);
+        let alerts_fired = self.sched_check_alerts(now, mono_now).await;
+        self.sched_check_dep_health(mono_now).await;
+        let _ = self.sched_check_wg_home_watchdog(mono_now).await;
+        let _ = self.sched_maybe_send_daily_report(now).await;
+        let _ = self.drain_notify_retry_queue(mono_now).await;
+
+        // 4c-bis. Periodic L2 module healthcheck & self-healing (no-op in --read-only).
+        let l2_heal_events = self
+            .module_broker
+            .healthcheck_and_heal_l2_modules(self.module_broker.clock_now_secs())
+            .await;
+        for ev in &l2_heal_events {
+            append_evlog(
+                &self.cfg.tmp_dir,
+                "warn",
+                "module_heal",
+                &format!("id={} action={} {}", ev.id, ev.action, ev.detail),
+            );
+        }
 
         // 4d. Refresh due feeds (at most 1 due feed per tick, never fw4 reload / dnsmasq restart)
         let feed_res = self.rpc_feedrefreshdue().await;
@@ -518,72 +625,496 @@ impl ZoraDispatcher {
         true
     }
 
-    pub(super) fn sched_check_alerts(&self, wall_now: u64, mono_now: u64) -> usize {
+    pub(super) async fn sched_check_alerts(&self, wall_now: u64, mono_now: u64) -> usize {
+        let mem = read_meminfo();
+        let ct_cur = read_u64_file(Path::new("/proc/sys/net/netfilter/nf_conntrack_count"))
+            .unwrap_or(0);
+        let ct_max =
+            read_u64_file(Path::new("/proc/sys/net/netfilter/nf_conntrack_max")).unwrap_or(0);
+        let temp_c = read_temp_c();
+        let oom_kills = if self.cfg.run_nft_selfcheck {
+            read_vmstat_oom_kills()
+        } else {
+            None
+        };
+        let (qos_installed, qos_ok, qos_rt_drops) = if self.cfg.run_nft_selfcheck {
+            self.probe_qos_alert_metrics().await
+        } else {
+            (false, true, None)
+        };
+        let snap = AlertCheckSnapshot {
+            mem_total_kb: mem.total_kb,
+            mem_avail_kb: mem.avail_kb,
+            mem_pct: mem.pct,
+            ct_cur,
+            ct_max,
+            temp_c,
+            oom_kills,
+            qos_installed,
+            qos_ok,
+            qos_rt_drops,
+        };
+        self.eval_alerts_with_snapshot(wall_now, mono_now, &snap)
+            .await
+    }
+
+    async fn probe_qos_alert_metrics(&self) -> (bool, bool, Option<u64>) {
+        let qm_installed = Path::new("/etc/init.d/qosmate").exists()
+            || Path::new("/etc/config/qosmate").exists();
+        let sqm_installed =
+            Path::new("/etc/init.d/sqm").exists() || Path::new("/etc/config/sqm").exists();
+        let wan_dev = detect_wan_dev();
+        if !qm_installed && !sqm_installed {
+            return (false, true, None);
+        }
+        if wan_dev.is_empty() {
+            return (true, false, None);
+        }
+        let net_devs = list_sys_net_devs();
+        let ifb_qm = format!("ifb-{wan_dev}");
+        let ifb_sqm = format!("ifb4{wan_dev}");
+        let down_ifb = if net_devs.iter().any(|d| d == &ifb_qm) {
+            Some(ifb_qm)
+        } else if net_devs.iter().any(|d| d == &ifb_sqm) {
+            Some(ifb_sqm)
+        } else {
+            None
+        };
+        let ((wan_has_hfsc, wan_cake, qos_up), qos_down) = tokio::join!(
+            parse_tc_dir_ex(&wan_dev, "up"),
+            async {
+                if let Some(d_ifb) = down_ifb.as_deref() {
+                    parse_tc_dir_ex(d_ifb, "down").await.2
+                } else {
+                    Vec::new()
+                }
+            }
+        );
+        let qos_ok = !qos_up.is_empty() || !qos_down.is_empty() || wan_has_hfsc || wan_cake.is_some();
+        let mut rt_drops = 0u64;
+        for c in qos_up.iter().chain(qos_down.iter()) {
+            if c.get("id").and_then(Value::as_str) == Some("1:11") {
+                rt_drops = rt_drops.saturating_add(val_u64(c.get("drops")));
+            }
+        }
+        (true, qos_ok, Some(rt_drops))
+    }
+
+    pub(super) async fn eval_alerts_with_snapshot(
+        &self,
+        wall_now: u64,
+        mono_now: u64,
+        snap: &AlertCheckSnapshot,
+    ) -> usize {
         let cfg: AlertCfg =
             read_json_typed(&self.state_path("alert_cfg.json")).unwrap_or_default();
         if cfg.enabled == Some(false) {
             return 0;
         }
-        let cooldown = cfg.cooldown_sec.unwrap_or(1800).max(60);
-        let state_path = self.tmp_path("zora-alert-state.json");
-        let mut st = read_json_object_fresh(&state_path);
-        let mut fired = 0usize;
+        let sys_cooldown = cfg
+            .sys_cooldown_min
+            .map(|m| m.clamp(1, 1440).saturating_mul(60))
+            .unwrap_or_else(|| cfg.cooldown_sec.unwrap_or(1800).max(60));
+        let qos_cooldown = cfg
+            .qos_cooldown_min
+            .map(|m| m.clamp(1, 1440).saturating_mul(60))
+            .unwrap_or_else(|| cfg.cooldown_sec.unwrap_or(1800).max(60));
 
-        let mut maybe_alert = |key: &str, msg: String| {
-            let mut cool_map = self
-                .alert_cooldown_mono
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let last_mono = cool_map.get(key).copied().unwrap_or(0);
-            if last_mono == 0 || mono_now.saturating_sub(last_mono) >= cooldown {
-                append_evlog(&self.cfg.tmp_dir, "warn", "alert", &msg);
-                cool_map.insert(key.to_string(), mono_now.max(1));
-                st.insert(key.to_string(), json!(wall_now));
-                fired += 1;
+        let mut sys_reasons: Vec<String> = Vec::new();
+        let mem_avail_th = cfg.mem_avail_mb.unwrap_or(200).clamp(32, 1500);
+        if snap.mem_total_kb > 0 {
+            let avail_mb = snap.mem_avail_kb / 1024;
+            if avail_mb < mem_avail_th {
+                sys_reasons.push(format!(
+                    "可用内存过低 {avail_mb} MB < {mem_avail_th} MB"
+                ));
             }
-        };
-
-        let mem = read_meminfo();
-        let mem_th = cfg.mem_pct.unwrap_or(90.0);
-        if mem.total_kb > 0 && mem.pct >= mem_th {
-            maybe_alert(
-                "mem_high",
-                format!("system memory usage {:.1}% >= {:.1}%", mem.pct, mem_th),
-            );
+            if let Some(mem_pct_th) = cfg.mem_pct {
+                if snap.mem_pct >= mem_pct_th {
+                    sys_reasons.push(format!(
+                        "system memory usage {:.1}% >= {:.1}%",
+                        snap.mem_pct, mem_pct_th
+                    ));
+                }
+            }
         }
 
-        let ct_cur = read_u64_file(Path::new("/proc/sys/net/netfilter/nf_conntrack_count"))
-            .unwrap_or(0);
-        let ct_max =
-            read_u64_file(Path::new("/proc/sys/net/netfilter/nf_conntrack_max")).unwrap_or(0);
-        let ct_th = cfg.ct_pct.unwrap_or(85.0);
-        if ct_max > 0 {
-            let ct_pct = round1((ct_cur as f64) * 100.0 / (ct_max as f64));
+        let ct_th = cfg.ct_pct.unwrap_or(80.0);
+        if snap.ct_max > 0 {
+            let ct_pct = round1((snap.ct_cur as f64) * 100.0 / (snap.ct_max as f64));
             if ct_pct >= ct_th {
-                maybe_alert(
-                    "ct_high",
-                    format!(
-                        "conntrack table {:.1}% ({ct_cur}/{ct_max}) >= {:.1}%",
-                        ct_pct, ct_th
-                    ),
-                );
+                sys_reasons.push(format!(
+                    "conntrack table {:.1}% ({}/{}) >= {:.1}%",
+                    ct_pct, snap.ct_cur, snap.ct_max, ct_th
+                ));
             }
         }
 
         let temp_th = cfg.temp_c.unwrap_or(80.0);
-        if let Some(temp) = read_temp_c() {
+        if let Some(temp) = snap.temp_c {
             if temp >= temp_th {
-                maybe_alert(
-                    "temp_high",
-                    format!("CPU thermal {:.1}C >= {:.1}C", temp, temp_th),
-                );
+                sys_reasons.push(format!("CPU thermal {:.1}C >= {:.1}C", temp, temp_th));
+            }
+        }
+
+        if cfg.oom_enabled.unwrap_or(true) {
+            if let Some(oom_now) = snap.oom_kills {
+                let mut base = self
+                    .oom_kill_baseline
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if let Some(prev) = *base {
+                    if oom_now > prev {
+                        sys_reasons.push(format!(
+                            "kernel OOM kill +{delta} (total={oom_now})",
+                            delta = oom_now - prev
+                        ));
+                    }
+                }
+                *base = Some(oom_now);
+            }
+        }
+
+        let mut qos_reasons: Vec<String> = Vec::new();
+        if snap.qos_installed {
+            if cfg.qos_check_down.unwrap_or(true) && !snap.qos_ok {
+                qos_reasons.push("QoS 队列未运行或已失效".to_string());
+            }
+            if snap.qos_ok {
+                if let Some(drops_now) = snap.qos_rt_drops {
+                    let drop_min = cfg.qos_rt_drop_min.unwrap_or(1).max(1);
+                    let mut base = self
+                        .qos_rt_drops_baseline
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if let Some(prev) = *base {
+                        let delta = drops_now.saturating_sub(prev);
+                        if delta >= drop_min {
+                            qos_reasons.push(format!(
+                                "QoS 实时队列 (1:11) 丢包 +{delta} >= {drop_min}"
+                            ));
+                        }
+                    }
+                    *base = Some(drops_now);
+                }
+            }
+        }
+
+        let tmp_state_path = self.tmp_path("zora-alert-state.json");
+        let mut tmp_st = read_json_object_fresh(&tmp_state_path);
+        let persist_state_path = self.state_path("alert_state.json");
+        let mut persist_st = read_json_object_fresh(&persist_state_path);
+        let mut fired = 0usize;
+
+        if !sys_reasons.is_empty() {
+            let allow = {
+                let mut cool_map = self
+                    .alert_cooldown_mono
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let last_mono = cool_map.get("sys_alert").copied().unwrap_or(0);
+                if last_mono == 0 || mono_now.saturating_sub(last_mono) >= sys_cooldown {
+                    cool_map.insert("sys_alert".to_string(), mono_now.max(1));
+                    true
+                } else {
+                    false
+                }
+            };
+            if allow {
+                let body = sys_reasons.join("; ");
+                append_evlog(&self.cfg.tmp_dir, "warn", "alert", &body);
+                tmp_st.insert("sys_alert".to_string(), json!(wall_now));
+                persist_st.insert("last_sys_at".to_string(), json!(wall_now));
+                fired += 1;
+                self.dispatch_notify_event("sys_alert", "系统健康告警", &body)
+                    .await;
+            }
+        }
+
+        if !qos_reasons.is_empty() {
+            let allow = {
+                let mut cool_map = self
+                    .alert_cooldown_mono
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let last_mono = cool_map.get("qos_alert").copied().unwrap_or(0);
+                if last_mono == 0 || mono_now.saturating_sub(last_mono) >= qos_cooldown {
+                    cool_map.insert("qos_alert".to_string(), mono_now.max(1));
+                    true
+                } else {
+                    false
+                }
+            };
+            if allow {
+                let body = qos_reasons.join("; ");
+                append_evlog(&self.cfg.tmp_dir, "warn", "alert", &body);
+                tmp_st.insert("qos_alert".to_string(), json!(wall_now));
+                persist_st.insert("last_qos_at".to_string(), json!(wall_now));
+                fired += 1;
+                self.dispatch_notify_event("qos_alert", "QoS 异常告警", &body)
+                    .await;
             }
         }
 
         if fired > 0 {
-            let _ = write_json_atomic(&state_path, &Value::Object(st), 0o644);
+            let _ = write_json_atomic(&tmp_state_path, &Value::Object(tmp_st), 0o644);
+            if !self.cfg.read_only
+                && write_json_atomic(&persist_state_path, &Value::Object(persist_st), 0o644).is_ok()
+            {
+                self.invalidate_path(&persist_state_path);
+            }
         }
         fired
+    }
+
+    /// Evaluate up/down state transitions for core dependencies.
+    /// The initial observation per dependency seeds `dep_health_cache` silently (no boot storm);
+    /// subsequent `true -> false` transitions fire `"dep_down"` and `false -> true` fire `"dep_up"`
+    /// subject to a per-`(dep, event)` monotonic cooldown.
+    pub(crate) async fn evaluate_dep_health_transitions(
+        &self,
+        probes: &[(&str, bool)],
+        mono_now: u64,
+    ) -> Vec<(String, &'static str)> {
+        let mut pending: Vec<(String, &'static str)> = Vec::new();
+        {
+            let mut cache = self
+                .dep_health_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let mut cool_map = self
+                .alert_cooldown_mono
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for &(dep, is_up) in probes {
+                match cache.get(dep).copied() {
+                    None => {
+                        cache.insert(dep.to_string(), is_up);
+                    }
+                    Some(prev) if prev == is_up => {}
+                    Some(_) => {
+                        cache.insert(dep.to_string(), is_up);
+                        let event = if is_up { "dep_up" } else { "dep_down" };
+                        let cool_key = format!("dep:{dep}:{event}");
+                        let last_mono = cool_map.get(&cool_key).copied().unwrap_or(0);
+                        if last_mono == 0
+                            || mono_now.saturating_sub(last_mono) >= DEP_ALERT_COOLDOWN_SEC
+                        {
+                            cool_map.insert(cool_key, mono_now.max(1));
+                            pending.push((dep.to_string(), event));
+                        }
+                    }
+                }
+            }
+        }
+
+        for (dep, event) in &pending {
+            let (level, title, body) = if *event == "dep_down" {
+                (
+                    "warn",
+                    format!("依赖服务异常: {dep}"),
+                    format!("核心依赖 {dep} 状态变为离线 (down)"),
+                )
+            } else {
+                (
+                    "info",
+                    format!("依赖服务恢复: {dep}"),
+                    format!("核心依赖 {dep} 状态已恢复正常 (up)"),
+                )
+            };
+            append_evlog(&self.cfg.tmp_dir, level, event, &body);
+            self.dispatch_notify_event(event, &title, &body).await;
+        }
+        pending
+    }
+
+    pub(super) async fn sched_check_dep_health(&self, mono_now: u64) {
+        if self.cfg.read_only || !self.cfg.run_nft_selfcheck {
+            return;
+        }
+        let procs = scan_procs();
+        let mut probes: Vec<(&str, bool)> = Vec::with_capacity(4);
+        probes.push(("dnsmasq", proc_find_pid_by_name(&procs, "dnsmasq").is_some()));
+
+        let engine_info = self.honk.detect_engine().await;
+        let proxy_active = engine_info.engine != "none";
+        let proxy_configured = proxy_active
+            || Path::new("/etc/init.d/honk").exists()
+            || Path::new("/usr/bin/honk-core").exists()
+            || Path::new("/etc/honk/config.dae").exists()
+            || Path::new("/etc/init.d/openclash").exists()
+            || Path::new("/etc/init.d/nikki").exists()
+            || Path::new("/etc/init.d/mihomo").exists()
+            || Path::new("/etc/init.d/homeproxy").exists()
+            || Path::new("/etc/init.d/sing-box").exists();
+        if proxy_configured {
+            probes.push(("proxy", proxy_active));
+        }
+
+        let wg_configured = (self.cfg.wg_conf_path.exists()
+            || self.cfg.wg_sb_conf_path.exists()
+            || Path::new("/etc/init.d/wg-home").exists())
+            && !self.wg_manually_stopped.load(Ordering::Acquire)
+            && crate::rpc_write_proxy_wg::probe_wg_autostart_enabled(&self.cfg.uci_dir);
+        if wg_configured {
+            let wg_up = self.cfg.wg_sock_path.exists()
+                || Path::new("/sys/class/net/wg0").exists()
+                || proc_find_pid_by_cmdline(&procs, "wireguard-go").is_some()
+                || proc_find_pid_by_cmdline(&procs, "wg-home/config.json").is_some();
+            probes.push(("wg-home", wg_up));
+        }
+
+        let (qos_installed, qos_ok, _) = self.probe_qos_alert_metrics().await;
+        if qos_installed {
+            probes.push(("qosmate", qos_ok));
+        }
+
+        let _ = self.evaluate_dep_health_transitions(&probes, mono_now).await;
+    }
+
+    /// Scheduled `daily_report` dispatcher: checks `AlertCfgDoc` (`report_hour`, `report_days`,
+    /// `report_mode`) against `alert_state.json` `last_report_day` and sends at most once per day.
+    pub(crate) async fn sched_maybe_send_daily_report(&self, wall_now: u64) -> bool {
+        if self.cfg.read_only {
+            return false;
+        }
+        let cfg = self.load_alert_cfg_fresh();
+        let (y, m, d, hour, wday) = local_tm(wall_now as i64);
+        let iso_day: u64 = if wday == 0 { 7 } else { wday as u64 };
+        if (hour as u64) < cfg.report_hour || !cfg.report_days.contains(&iso_day) {
+            return false;
+        }
+        let today_str = format!("{y:04}-{m:02}-{d:02}");
+        let state_path = self.state_path("alert_state.json");
+        let mut st = read_json_object_fresh(&state_path);
+        if st.get("last_report_day").and_then(Value::as_str) == Some(today_str.as_str()) {
+            return false;
+        }
+
+        let preview = self.rpc_dailyreportpreview(&json!({})).await;
+        if preview.get("success").and_then(Value::as_bool) != Some(true) {
+            return false;
+        }
+        if cfg.report_mode == "anomaly_only" && !daily_report_has_anomaly(&preview) {
+            st.insert("last_report_day".to_string(), json!(today_str));
+            if write_json_atomic(&state_path, &Value::Object(st), 0o644).is_ok() {
+                self.invalidate_path(&state_path);
+            }
+            return false;
+        }
+
+        let title = preview
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("每日流量日报")
+            .to_string();
+        let body = preview
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let sent = self
+            .dispatch_notify_event("daily_report", &title, &body)
+            .await;
+
+        st.insert("last_report_day".to_string(), json!(today_str));
+        if write_json_atomic(&state_path, &Value::Object(st), 0o644).is_ok() {
+            self.invalidate_path(&state_path);
+        }
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "notify",
+            &format!("daily_report day={today_str} sent={sent}"),
+        );
+        true
+    }
+
+    /// Deterministic cooldown & passive-mode gate for the `wg-home` health watchdog.
+    pub(crate) fn wg_watchdog_should_restart(
+        &self,
+        mono_now: u64,
+        configured_and_enabled: bool,
+        is_up: bool,
+    ) -> bool {
+        if self.cfg.read_only
+            || !configured_and_enabled
+            || is_up
+            || self.wg_manually_stopped.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        let last = self.wg_watchdog_last_restart_mono.load(Ordering::Acquire);
+        if last > 0 && mono_now.saturating_sub(last) < WG_WATCHDOG_COOLDOWN_SEC {
+            return false;
+        }
+        self.wg_watchdog_last_restart_mono
+            .store(mono_now.max(1), Ordering::Release);
+        true
+    }
+
+    /// Auto-recovery watchdog for `wg-home`: restarts `/etc/init.d/wg-home start` (bounded 10s,
+    /// 120s cooldown) when `wg-home` is configured & enabled (not manually stopped) yet down.
+    /// Strictly no-op when `read_only` or `!run_nft_selfcheck`.
+    pub(crate) async fn sched_check_wg_home_watchdog(&self, mono_now: u64) -> bool {
+        if self.cfg.read_only || !self.cfg.run_nft_selfcheck {
+            return false;
+        }
+        let conf_exists =
+            self.cfg.wg_conf_path.exists() || self.cfg.wg_sb_conf_path.exists();
+        let init_exists = Path::new("/etc/init.d/wg-home").exists();
+        let feat = self.load_features();
+        let wg_enabled = self.feature_enabled(&feat, "wg")
+            && crate::rpc_write_proxy_wg::probe_wg_autostart_enabled(&self.cfg.uci_dir);
+        let configured_and_enabled = conf_exists && init_exists && wg_enabled;
+        if !configured_and_enabled {
+            return false;
+        }
+        let procs = scan_procs();
+        let is_up = self.cfg.wg_sock_path.exists()
+            || Path::new("/sys/class/net/wg0").exists()
+            || proc_find_pid_by_cmdline(&procs, "wireguard-go").is_some()
+            || proc_find_pid_by_cmdline(&procs, "wg-home/config.json").is_some();
+        if !self.wg_watchdog_should_restart(mono_now, configured_and_enabled, is_up) {
+            return false;
+        }
+
+        let _ = self
+            .evaluate_dep_health_transitions(&[("wg-home", false)], mono_now)
+            .await;
+        match run_cmd_bounded("/etc/init.d/wg-home", &["start"], 10).await {
+            Ok((0, _, _)) => {
+                append_evlog(
+                    &self.cfg.tmp_dir,
+                    "warn",
+                    "wg_watchdog_restart",
+                    "wg-home was down; restarted via /etc/init.d/wg-home start",
+                );
+                let _ = self
+                    .evaluate_dep_health_transitions(&[("wg-home", true)], mono_now)
+                    .await;
+            }
+            Ok((code, _, err)) => {
+                append_evlog(
+                    &self.cfg.tmp_dir,
+                    "warn",
+                    "wg_watchdog_restart",
+                    &format!(
+                        "wg-home restart failed rc={code} {}",
+                        err.trim()
+                    ),
+                );
+            }
+            Err(e) => {
+                append_evlog(
+                    &self.cfg.tmp_dir,
+                    "warn",
+                    "wg_watchdog_restart",
+                    &format!("wg-home restart error: {e}"),
+                );
+            }
+        }
+        true
     }
 
     /// Flush dirty tmpfs datasets (`traffic_history`, `traffic_mins`, `wan_pulse`,
@@ -652,7 +1183,10 @@ impl ZoraDispatcher {
         self.flush_login_log_if_due_with_mono(now, mono_now, force);
         self.flush_ringlogs_gz_if_due(mono_now, force);
         self.flush_timeslice_archive_if_due_with_mono(now, mono_now, force);
-        self.update_final_watch_at(now, mono_now, &[], force);
+        if let Some((title, body)) = self.update_final_watch_at(now, mono_now, &[], force) {
+            self.dispatch_notify_event("final_fallback", &title, &body)
+                .await;
+        }
         if force {
             let mring = self
                 .minute_slice_ring
@@ -677,6 +1211,10 @@ impl ZoraDispatcher {
         };
         if logs_prune_due {
             let _ = self.logs_bridge.prune_and_vacuum_async(now as i64).await;
+            let _ = self
+                .logs_bridge
+                .checkpoint_if_wal_exceeds(LOGS_WAL_TRUNCATE_THRESHOLD_BYTES)
+                .await;
             self.ckpt_flush_mono
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -812,7 +1350,12 @@ impl ZoraDispatcher {
                 }
             }
         }
-        crate::timeslice::prune_archive_dir(&archive_dir, pol.timeslice_archive_days, wall_now);
+        crate::timeslice::prune_archive_dir_with_budget(
+            &archive_dir,
+            pol.timeslice_archive_days,
+            pol.timeslice_archive_max_mb.saturating_mul(1024 * 1024),
+            wall_now,
+        );
         self.last_timeslice_archive_ts
             .store(mono_now.max(1), Ordering::Relaxed);
     }
@@ -1133,7 +1676,7 @@ impl ZoraDispatcher {
             } else if !is_loopback_ip(&ip)
                 && (allow_private_ban || !is_private_or_special_ip(&ip))
             {
-                let (banned, cnt) = self
+                let (banned, cnt, newly_committed) = self
                     .sched_track_bruteforce_with_mono_async(
                         now,
                         self.mono_secs(),
@@ -1144,6 +1687,16 @@ impl ZoraDispatcher {
                     .await;
                 auto_banned = banned;
                 failure_count = cnt;
+                if auto_banned && newly_committed {
+                    let title = format!("自动封禁 IP: {ip}");
+                    let body = if detail.is_empty() {
+                        format!("原因: {cnt} 次 {kind} 登录失败")
+                    } else {
+                        format!("原因: {cnt} 次 {kind} 登录失败 ({detail})")
+                    };
+                    self.dispatch_notify_event("auto_block", &title, &body)
+                        .await;
+                }
             }
         }
 
@@ -1204,11 +1757,12 @@ impl ZoraDispatcher {
         let state_dir = self.cfg.state_dir.clone();
         let tmp_dir = self.cfg.tmp_dir.clone();
         let logs_bridge = Arc::clone(&self.logs_bridge);
+        let notify_ctx = self.notify_dispatch_ctx();
         tokio::spawn(async move {
             let _guard = AtomicFlagReset(inflight);
             let engine = crate::autodirect_l1::AutoDirectEngine::new(state_dir, tmp_dir.clone());
             match tokio::task::spawn_blocking(move || engine.run_batch(false)).await {
-                Ok(Ok(_)) => {
+                Ok(Ok(val)) => {
                     append_evlog(
                         &tmp_dir,
                         "info",
@@ -1223,6 +1777,43 @@ impl ZoraDispatcher {
                         "scheduled zora.autodirect (L1) run completed",
                         "{}",
                     );
+                    let summary = val.get("summary");
+                    let tested = summary
+                        .and_then(|s| s.get("tested"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let added = summary
+                        .and_then(|s| s.get("added"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let dropped = summary
+                        .and_then(|s| s.get("dropped"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let total = summary
+                        .and_then(|s| s.get("member_count"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    if added > 0 || dropped > 0 {
+                        notify_ctx
+                            .dispatch_event(
+                                "autodirect_change",
+                                "AutoDirect 规则变更",
+                                &format!(
+                                    "定时巡检新增 {added} 个、移除 {dropped} 个直连域名（当前共 {total} 个）"
+                                ),
+                            )
+                            .await;
+                    }
+                    notify_ctx
+                        .dispatch_event(
+                            "autodirect_patrol",
+                            "AutoDirect 巡检完成",
+                            &format!(
+                                "探测 {tested} 个候选 · 新增 {added} · 移除 {dropped} · 共 {total} 个成员"
+                            ),
+                        )
+                        .await;
                 }
                 Ok(Err(e)) => warn!(error = %e, "scheduled zora.autodirect (L1) run failed"),
                 Err(e) => warn!(error = %e, "scheduled zora.autodirect (L1) task join failed"),
@@ -1495,7 +2086,7 @@ impl ZoraDispatcher {
         Some((count, Some(ttl)))
     }
 
-    fn commit_bruteforce_ban_locked(&self, ipstate_path: &Path, ban: BruteforceBan<'_>) {
+    fn commit_bruteforce_ban_locked(&self, ipstate_path: &Path, ban: BruteforceBan<'_>) -> bool {
         let BruteforceBan {
             now,
             mono_now,
@@ -1557,6 +2148,7 @@ impl ZoraDispatcher {
                 .unwrap_or_else(|e| e.into_inner());
             hits.retain(|(_, h_ip)| !same_ip(h_ip, ip));
         }
+        !already_manual
     }
 
     async fn sched_track_bruteforce_with_mono_async(
@@ -1566,21 +2158,21 @@ impl ZoraDispatcher {
         ip: &str,
         kind: &str,
         detail: &str,
-    ) -> (bool, usize) {
+    ) -> (bool, usize, bool) {
         let Some((count, ttl_opt)) = self.record_bruteforce_hit_and_check(mono_now, ip, kind)
         else {
-            return (false, 0);
+            return (false, 0, false);
         };
         let Some(ttl) = ttl_opt else {
-            return (false, count);
+            return (false, count, false);
         };
         if self.sched_is_trusted_proxy(ip) {
-            return (false, 0);
+            return (false, 0, false);
         }
         let ipstate_path = self.state_path("blocked_ips.json");
         let lock = state_file_lock(&ipstate_path);
         let _guard = lock.lock().await;
-        self.commit_bruteforce_ban_locked(
+        let newly_committed = self.commit_bruteforce_ban_locked(
             &ipstate_path,
             BruteforceBan {
                 now,
@@ -1592,7 +2184,7 @@ impl ZoraDispatcher {
                 ttl,
             },
         );
-        (true, count)
+        (true, count, newly_committed)
     }
 
     pub(super) fn sched_track_bruteforce_with_mono(
@@ -1618,7 +2210,7 @@ impl ZoraDispatcher {
         let ipstate_path = self.state_path("blocked_ips.json");
         let lock = state_file_lock(&ipstate_path);
         let _guard = lock_state_file_sync(&lock);
-        self.commit_bruteforce_ban_locked(
+        let _ = self.commit_bruteforce_ban_locked(
             &ipstate_path,
             BruteforceBan {
                 now,
@@ -1757,5 +2349,228 @@ impl ZoraDispatcher {
             "running": true,
             "error": "exportfile is disabled for security; use exportconfig over authenticated ubus",
         })
+    }
+}
+
+#[cfg(test)]
+mod maintenance_wave2b1_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicU64;
+    use tokio::sync::watch;
+    use zora_ebpf::{EbpfConfig, EbpfRuntime};
+    use zora_geoip::{GeoIpConfig, GeoIpManager};
+
+    use crate::rpc::ZoraConfig;
+
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+
+    struct MaintTestDir(PathBuf);
+
+    impl MaintTestDir {
+        fn new(tag: &str) -> Self {
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!(
+                "zora-maint-w2b1-{tag}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+    }
+
+    impl Drop for MaintTestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn build_disp(root: &Path, read_only: bool) -> ZoraDispatcher {
+        let state = root.join("state");
+        let tmp = root.join("tmp");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+        let geoip = Arc::new(GeoIpManager::new(GeoIpConfig {
+            cfg_file: state.join("geoip.json"),
+            managed_dir: state.join("ipdb"),
+            dl_status_file: tmp.join("zora-geoip-dl.json"),
+            v4_candidates: vec![],
+            v6_candidates: vec![],
+            overlay_path: state.clone(),
+        }));
+        let (_tx, rx) = watch::channel(false);
+        let ebpf = Arc::new(
+            EbpfRuntime::start(
+                EbpfConfig {
+                    enabled: false,
+                    ..EbpfConfig::default()
+                },
+                rx,
+            )
+            .await,
+        );
+        let cfg = ZoraConfig {
+            state_dir: state.clone(),
+            tmp_dir: tmp.clone(),
+            wal_dir: tmp.join(".wal"),
+            wal_flush_secs: 120,
+            leases_path: tmp.join("dhcp.leases"),
+            dhcp_uci_path: tmp.join("uci").join("dhcp"),
+            arp_path: tmp.join("arp"),
+            conntrack_path: tmp.join("nf_conntrack"),
+            wg_conf_path: state.join("wg0.conf"),
+            wg_sb_conf_path: state.join("wg-config.json"),
+            wg_sock_path: tmp.join("wg0.sock"),
+            rule_file: tmp.join("90-zora-block.nft"),
+            dispatcher_uc_path: tmp.join("dispatcher.uc"),
+            uci_dir: tmp.join("uci"),
+            run_nft_selfcheck: false,
+            read_only,
+        };
+        ZoraDispatcher::new(cfg, geoip, ebpf)
+    }
+
+    #[tokio::test]
+    async fn test_dep_health_transitions_and_daily_report_dedup() {
+        let td = MaintTestDir::new("dep-report");
+        let d = build_disp(&td.0, false).await;
+
+        // 1. Initial baseline populates silently without false boot alerts.
+        let t0 = d
+            .evaluate_dep_health_transitions(&[("dnsmasq", true), ("wg-home", true)], 10)
+            .await;
+        assert!(t0.is_empty(), "initial baseline must be silent");
+
+        // 2. Unchanged state stays silent.
+        let t1 = d
+            .evaluate_dep_health_transitions(&[("dnsmasq", true), ("wg-home", true)], 20)
+            .await;
+        assert!(t1.is_empty());
+
+        // 3. true -> false triggers dep_down.
+        let t2 = d
+            .evaluate_dep_health_transitions(&[("dnsmasq", false), ("wg-home", true)], 30)
+            .await;
+        assert_eq!(t2, vec![("dnsmasq".to_string(), "dep_down")]);
+
+        // 4. false -> true triggers dep_up.
+        let t3 = d
+            .evaluate_dep_health_transitions(&[("dnsmasq", true), ("wg-home", true)], 40)
+            .await;
+        assert_eq!(t3, vec![("dnsmasq".to_string(), "dep_up")]);
+
+        // 5. Rapid repeat dep_down within 60s cooldown is suppressed; after 60s it fires again.
+        let t4 = d
+            .evaluate_dep_health_transitions(&[("dnsmasq", false)], 50)
+            .await;
+        assert!(t4.is_empty(), "repeat dep_down inside 60s cooldown must be suppressed");
+        let t5 = d
+            .evaluate_dep_health_transitions(&[("dnsmasq", true)], 110)
+            .await;
+        assert_eq!(t5, vec![("dnsmasq".to_string(), "dep_up")]);
+        let t6 = d
+            .evaluate_dep_health_transitions(&[("dnsmasq", false)], 120)
+            .await;
+        assert_eq!(t6, vec![("dnsmasq".to_string(), "dep_down")]);
+
+        // 6. AlertCfgDoc parsing (`mem_avail_mb`, `ct_pct`, `sys_cooldown_min`, `qos_check_down`)
+        //    updates `alert_state.json` `last_sys_at` and `last_qos_at`.
+        write_json_atomic(
+            &d.state_path("alert_cfg.json"),
+            &json!({
+                "report_hour": 0,
+                "report_days": [1, 2, 3, 4, 5, 6, 7],
+                "report_mode": "always",
+                "ct_pct": 75,
+                "mem_avail_mb": 256,
+                "oom_enabled": true,
+                "sys_cooldown_min": 10,
+                "qos_check_down": true,
+                "qos_rt_drop_min": 2,
+                "qos_cooldown_min": 10
+            }),
+            0o644,
+        )
+        .unwrap();
+
+        let snap = AlertCheckSnapshot {
+            mem_total_kb: 2_000_000,
+            mem_avail_kb: 128 * 1024, // 128 MB < 256 MB
+            mem_pct: 50.0,
+            ct_cur: 8000,
+            ct_max: 10000, // 80% >= 75%
+            temp_c: None,
+            oom_kills: None,
+            qos_installed: true,
+            qos_ok: false, // triggers qos_alert
+            qos_rt_drops: None,
+        };
+        let wall_now = now_unix_secs();
+        let fired = d.eval_alerts_with_snapshot(wall_now, 200, &snap).await;
+        assert_eq!(fired, 2, "expected both sys_alert and qos_alert to fire");
+
+        // Second evaluation inside 10-minute cooldown must not re-fire.
+        assert_eq!(
+            d.eval_alerts_with_snapshot(wall_now + 60, 260, &snap).await,
+            0
+        );
+        let ast = read_json_object_fresh(&d.state_path("alert_state.json"));
+        assert_eq!(ast["last_sys_at"], json!(wall_now));
+        assert_eq!(ast["last_qos_at"], json!(wall_now));
+
+        // 7. Scheduled daily_report sends once per day and deduplicates via `last_report_day`.
+        let (y, m, day, _, _) = local_tm(wall_now as i64);
+        let today = format!("{y:04}-{m:02}-{day:02}");
+        assert!(
+            d.sched_maybe_send_daily_report(wall_now).await,
+            "first daily_report call at hour >= report_hour must send"
+        );
+        assert!(
+            !d.sched_maybe_send_daily_report(wall_now + 60).await,
+            "second daily_report call on the same day must deduplicate"
+        );
+        let ast2 = read_json_object_fresh(&d.state_path("alert_state.json"));
+        assert_eq!(ast2["last_report_day"], json!(today));
+        assert_eq!(
+            ast2["last_sys_at"],
+            json!(wall_now),
+            "persisting last_report_day must preserve last_sys_at"
+        );
+        assert_eq!(
+            ast2["last_qos_at"],
+            json!(wall_now),
+            "persisting last_report_day must preserve last_qos_at"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_wg_watchdog_cooldown_and_readonly_noop() {
+        let td = MaintTestDir::new("wg-watchdog");
+        let d_rw = build_disp(&td.0.join("rw"), false).await;
+        let d_ro = build_disp(&td.0.join("ro"), true).await;
+
+        // --read-only must always no-op (both pure gate and async watchdog).
+        assert!(!d_ro.wg_watchdog_should_restart(100, true, false));
+        assert!(!d_ro.sched_check_wg_home_watchdog(100).await);
+
+        // Non-selfcheck unit-test dispatcher must also never shell out to /etc/init.d/wg-home.
+        assert!(!d_rw.sched_check_wg_home_watchdog(100).await);
+
+        // Healthy or unconfigured WG must not trigger restart.
+        assert!(!d_rw.wg_watchdog_should_restart(100, false, false));
+        assert!(!d_rw.wg_watchdog_should_restart(100, true, true));
+
+        // Manually stopped WG must be respected by watchdog.
+        d_rw.wg_manually_stopped.store(true, Ordering::Release);
+        assert!(!d_rw.wg_watchdog_should_restart(100, true, false));
+        d_rw.wg_manually_stopped.store(false, Ordering::Release);
+
+        // First down event triggers restart; retries inside 120s cooldown are suppressed;
+        // once 120s elapses, watchdog may trigger again.
+        assert!(d_rw.wg_watchdog_should_restart(100, true, false));
+        assert!(!d_rw.wg_watchdog_should_restart(150, true, false));
+        assert!(!d_rw.wg_watchdog_should_restart(219, true, false));
+        assert!(d_rw.wg_watchdog_should_restart(220, true, false));
     }
 }

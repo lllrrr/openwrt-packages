@@ -4828,3 +4828,76 @@ async fn test_collect_final_watch_deltas_filters_fake_ip_and_private_ipv4() {
         ]
     );
 }
+
+#[tokio::test]
+async fn test_honkpoll_subtracts_nft_up_drop_deltas_from_direct_upload() {
+    let dir = TestDir::new("nft-up-drop-sub");
+    let ct_path = dir.tmp().join("nf_conntrack");
+    let write_ct = |orig_bytes: u64, rep_bytes: u64| {
+        let line = format!(
+            "ipv4     2 tcp      6 431999 ESTABLISHED src=192.168.1.91 dst=1.1.1.1 sport=51413 dport=51413 packets=100 bytes={orig_bytes} src=1.1.1.1 dst=192.168.1.91 sport=51413 dport=51413 packets=50 bytes={rep_bytes} [ASSURED] mark=0 use=2\n"
+        );
+        fs::write(&ct_path, line).unwrap();
+    };
+    write_ct(1_000_000, 100_000);
+
+    let disp = build_test_dispatcher(&dir, false).await;
+    let t0 = now_unix_secs();
+
+    // Tick 1: cold start establishes conntrack baseline.
+    let _ = disp.honkpoll_with_conns_at_with_drops(t0, 100_000, "honk", &[], None);
+
+    // Tick 2 (dt = 2s): conntrack sees +1_600_000 B upload (800 KB/s pre-drop) and +200_000 B
+    // download, while `zora_limit` dropped 1_100_000 B -> net post-drop upload = 500_000 B (250 KB/s).
+    write_ct(2_600_000, 300_000);
+    let mut drops = HashMap::new();
+    drops.insert("192.168.1.91".to_string(), 1_100_000);
+    let _ = disp.honkpoll_with_conns_at_with_drops(t0 + 2, 102_000, "honk", &[], Some(&drops));
+
+    {
+        let ram = disp.traffic_ram.lock().unwrap();
+        let last = ram.live.ring.last().expect("ring sample must exist");
+        assert_eq!(last.bdu, Some(500_000));
+        assert_eq!(last.du, 250_000);
+        assert_eq!(last.up, Some(250_000));
+        assert_eq!(last.bdd, Some(200_000));
+        let dev_bps = ram
+            .live
+            .bps
+            .get("192.168.1.91")
+            .and_then(|m| m.0.as_ref())
+            .expect("192.168.1.91 bps");
+        assert_eq!(dev_bps.du, 250_000);
+        assert_eq!(dev_bps.dd, 100_000);
+    }
+
+    // Tick 3 (dt = 2s): dropped > conntrack delta saturates cleanly to 0 (no underflow).
+    write_ct(2_700_000, 350_000);
+    let mut big_drops = HashMap::new();
+    big_drops.insert("192.168.1.91".to_string(), 500_000);
+    let _ = disp.honkpoll_with_conns_at_with_drops(t0 + 4, 104_000, "honk", &[], Some(&big_drops));
+
+    {
+        let ram = disp.traffic_ram.lock().unwrap();
+        let last = ram.live.ring.last().expect("ring sample must exist");
+        assert_eq!(last.bdu, Some(0));
+        assert_eq!(last.du, 0);
+    }
+
+    // Daily total reflects only the post-drop 500_000 B upload.
+    let tl = zora_api::RpcDispatcher::dispatch(
+        disp.as_ref(),
+        "trafficlive",
+        json!({ "range": "today" }),
+    )
+    .await
+    .unwrap();
+    let dev = tl["devices"]
+        .as_array()
+        .expect("devices array")
+        .iter()
+        .find(|d| d["ip"] == "192.168.1.91")
+        .expect("192.168.1.91 device row");
+    assert_eq!(dev["direct_up"], json!(500_000));
+    assert_eq!(dev["direct_dn"], json!(250_000));
+}

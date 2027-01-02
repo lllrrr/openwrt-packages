@@ -235,6 +235,262 @@ function refreshBackupList(self) {
 	});
 }
 
+function hasStandaloneTokenApi() {
+	return !!(typeof window !== 'undefined' && window.__ZORA_STANDALONE && typeof window.__ZORA_STANDALONE.listTokens === 'function');
+}
+
+function hasTokenBackend() {
+	return hasStandaloneTokenApi() || typeof zrpc.callTokenList === 'function';
+}
+
+function apiListTokens() {
+	if (hasStandaloneTokenApi()) return window.__ZORA_STANDALONE.listTokens();
+	if (typeof zrpc.callTokenList === 'function') return zrpc.callTokenList();
+	return Promise.reject(new Error(L('API 令牌接口不可用', 'API token RPC unavailable')));
+}
+
+function apiCreateToken(payload) {
+	var p = (payload && typeof payload === 'object') ? payload : {};
+	if (hasStandaloneTokenApi() && typeof window.__ZORA_STANDALONE.createToken === 'function') {
+		return window.__ZORA_STANDALONE.createToken(p);
+	}
+	if (typeof zrpc.callTokenCreate === 'function') {
+		return (p.ttl_days > 0)
+			? zrpc.callTokenCreate(p.label, p.scope, String(p.ttl_days))
+			: zrpc.callTokenCreate(p.label, p.scope);
+	}
+	return Promise.reject(new Error(L('创建令牌接口不可用', 'Create token RPC unavailable')));
+}
+
+function apiRevokeToken(id) {
+	if (hasStandaloneTokenApi() && typeof window.__ZORA_STANDALONE.revokeToken === 'function') {
+		return window.__ZORA_STANDALONE.revokeToken(id);
+	}
+	if (typeof zrpc.callTokenRevoke === 'function') return zrpc.callTokenRevoke(id);
+	return Promise.reject(new Error(L('吊销令牌接口不可用', 'Revoke token RPC unavailable')));
+}
+
+function copySecretToClipboard(text) {
+	var val = String(text || '');
+	if (!val) return Promise.resolve(false);
+	if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+		return navigator.clipboard.writeText(val).then(function() { return true; }, function() { return false; });
+	}
+	try {
+		if (typeof document !== 'undefined' && document.body && typeof document.createElement === 'function') {
+			var ta = document.createElement('textarea');
+			ta.value = val;
+			ta.setAttribute('readonly', '');
+			ta.style.position = 'fixed';
+			ta.style.opacity = '0';
+			document.body.appendChild(ta);
+			ta.select();
+			var ok = !!(typeof document.execCommand === 'function' && document.execCommand('copy'));
+			document.body.removeChild(ta);
+			return Promise.resolve(ok);
+		}
+	} catch (e) {}
+	return Promise.resolve(false);
+}
+
+function buildApiTokensCardHtml() {
+	var isStandalone = hasStandaloneTokenApi();
+	var cardDesc = isStandalone
+		? L('管理 :9530 Bearer API 访问令牌（明文仅在创建时显示一次，服务端仅保存 SHA-256 哈希）', 'Manage :9530 Bearer API tokens (plaintext secret is shown once on creation; server stores SHA-256 hashes only)')
+		: L('用于独立面板 (:9530) / PWA 与外部 API 访问 · 明文仅在创建时显示一次，服务端仅保存 SHA-256 哈希', 'For Standalone Panel (:9530), PWA & external API access · Plaintext secret is shown once on creation; server stores SHA-256 hashes only');
+	return '<article class="bento-card zora-set-card" id="zora-api-tokens-card" style="grid-column:1 / -1;">' +
+		'<div class="card-head">' +
+			'<div style="min-width:0;flex:1;">' +
+				'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+					'<h2 class="card-title">' + esc(L('API 令牌', 'API Tokens')) + '</h2>' +
+					'<span class="z-tag is-mono mono tabular" id="zora-tok-count">0</span>' +
+				'</div>' +
+				'<p class="zora-card-desc">' + esc(cardDesc) + '</p>' +
+			'</div>' +
+			'<div class="zora-btn-row">' +
+				'<button type="button" class="btn-ghost is-sm" id="zora-tok-refresh">' + esc(L('刷新', 'Refresh')) + '</button>' +
+			'</div>' +
+		'</div>' +
+		'<div class="zora-set-stack">' +
+			'<div class="z-banner" id="zora-tok-created-banner" hidden style="flex-direction:column;align-items:stretch;gap:8px;">' +
+				'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
+					'<div style="display:inline-flex;align-items:center;gap:7px;">' +
+						'<span class="z-status-dot is-ok" aria-hidden="true"></span><span style="font-size:var(--fs-sm);font-weight:600;color:var(--ink-primary);">' + esc(L('新令牌已创建 — 请立即复制保存，关闭后无法再次查看明文', 'Token created — copy and save it now; plaintext will not be shown again')) + '</span>' +
+					'</div>' +
+					'<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' +
+						'<button type="button" class="btn-ghost is-xs" id="zora-tok-copy">' + esc(L('复制令牌', 'Copy Token')) + '</button>' +
+						'<button type="button" class="btn-ghost is-xs" id="zora-tok-dismiss">' + esc(L('关闭', 'Dismiss')) + '</button>' +
+					'</div>' +
+				'</div>' +
+				'<code class="mono" id="zora-tok-created-val" style="font-size:var(--fs-sm);color:var(--ink-primary);word-break:break-all;user-select:all;"></code>' +
+			'</div>' +
+			'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;" id="zora-tok-form">' +
+				'<input type="text" class="zora-input" id="zora-tok-label" maxlength="64" style="width:auto;flex:1 1 180px;" placeholder="' + esc(L('令牌名称（如：监控大屏 / 手机面板）', 'Token label (e.g. Wallboard / Mobile Panel)')) + '" aria-label="' + esc(L('令牌名称', 'Token Label')) + '">' +
+				'<select class="zora-select" id="zora-tok-scope" style="width:auto;min-width:136px;flex:0 0 auto;" aria-label="' + esc(L('令牌权限', 'Token Scope')) + '">' +
+					'<option value="read_only">' + esc(L('只读 (Read-Only)', 'Read-Only')) + '</option>' +
+					'<option value="admin">' + esc(L('管理员 (Admin)', 'Admin')) + '</option>' +
+				'</select>' +
+				'<input type="number" class="zora-input mono tabular" id="zora-tok-ttl" min="0" max="3650" value="0" style="width:128px;flex:0 0 128px;" placeholder="' + esc(L('有效天数 (0=永久)', 'TTL days (0=never)')) + '" title="' + esc(L('有效天数，0 表示永不过期（1–3650 天）', 'Expiration in days; 0 means never expires (1–3650)')) + '" aria-label="' + esc(L('有效天数', 'TTL Days')) + '">' +
+				'<button type="button" class="btn-tactile is-primary" id="zora-tok-create" style="flex:0 0 auto;">' + esc(L('创建令牌', 'Create Token')) + '</button>' +
+			'</div>' +
+			'<div id="zora-tok-list" style="display:flex;flex-direction:column;">' +
+				'<div class="z-empty is-inline">' + esc(L('正在加载令牌列表…', 'Loading API tokens…')) + '</div>' +
+			'</div>' +
+		'</div>' +
+	'</article>';
+}
+
+function refreshApiTokensList(self) {
+	if (!hasTokenBackend()) return Promise.resolve();
+	if (typeof document === 'undefined' || !document.getElementById) return Promise.resolve();
+	var listEl = document.getElementById('zora-tok-list');
+	var cntEl = document.getElementById('zora-tok-count');
+	if (!listEl) return Promise.resolve();
+	return Promise.resolve().then(function() {
+		return apiListTokens();
+	}).then(function(res) {
+		if (!self || self._destroyed || self.section !== 'system') return;
+		if (res && (res.success === false || res.ok === false)) {
+			throw new Error(res.error || L('无法加载 API 令牌列表', 'Unable to load API tokens'));
+		}
+		var tokens = (res && Array.isArray(res.tokens)) ? res.tokens : (Array.isArray(res) ? res : []);
+		if (cntEl) cntEl.textContent = String(tokens.length);
+		if (!tokens.length) {
+			listEl.innerHTML = '<div class="z-empty is-inline">' + esc(L('暂无已保存的 API 令牌', 'No API tokens found')) + '</div>';
+			return;
+		}
+		listEl.innerHTML = tokens.map(function(tok) {
+			if (!tok || typeof tok !== 'object') return '';
+			var tid = String(tok.id || '');
+			var lbl = String(tok.label || tok.name || tid || '-');
+			var isAdmin = String(tok.scope || '').toLowerCase() === 'admin';
+			var scopeLabel = isAdmin ? L('管理员', 'Admin') : L('只读', 'Read-Only');
+			var metaParts = [];
+			if (tok.created_at) metaParts.push(L('创建 ', 'Created ') + fmtTime(Number(tok.created_at)));
+			if (tok.expires_at) metaParts.push(L('过期 ', 'Expires ') + fmtTime(Number(tok.expires_at)));
+			else metaParts.push(L('永不过期', 'Never expires'));
+			return '<div class="zora-sdui-row" data-tok-row="' + esc(tid) + '">' +
+				'<div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:3px;">' +
+					'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+						'<span style="font-size:var(--fs-sm);font-weight:600;color:var(--ink-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(lbl) + '">' + esc(lbl) + '</span>' +
+						'<span class="z-tag">' + esc(scopeLabel) + '</span>' +
+						'<span class="z-tag is-mono mono">' + esc(tid) + '</span>' +
+					'</div>' +
+					'<div class="zora-muted-note mono tabular" style="font-size:var(--fs-xs);">' + esc(metaParts.join(' · ')) + '</div>' +
+				'</div>' +
+				'<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' +
+					'<button type="button" class="btn-ghost is-xs is-danger-txt" data-tok-revoke="' + esc(tid) + '" data-tok-lbl="' + esc(lbl) + '">' + esc(L('吊销', 'Revoke')) + '</button>' +
+				'</div>' +
+			'</div>';
+		}).join('');
+		listEl.querySelectorAll('[data-tok-revoke]').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				var tid = btn.getAttribute('data-tok-revoke');
+				var tlbl = btn.getAttribute('data-tok-lbl') || tid;
+				if (!tid) return;
+				zConfirm(L('确认吊销令牌「' + tlbl + '」(' + tid + ')？吊销后使用该令牌的面板将立即失去访问权限', 'Revoke token "' + tlbl + '" (' + tid + ')? Clients using this token will lose access immediately'), {
+					title: L('吊销 API 令牌', 'Revoke API Token'),
+					confirmText: L('确认吊销', 'Revoke'),
+					danger: true
+				}).then(function(ok) {
+					if (!ok) return;
+					btn.disabled = true;
+					return apiRevokeToken(tid).then(function() {
+						toast(L('已吊销令牌「' + tlbl + '」', 'Revoked token "' + tlbl + '"'), 'ok');
+						return refreshApiTokensList(self);
+					}).catch(function(err) {
+						toast((err && err.message) || L('吊销令牌失败', 'Failed to revoke token'), 'danger');
+					}).finally(function() { btn.disabled = false; });
+				});
+			});
+		});
+	}).catch(function(err) {
+		if (!self || self._destroyed || self.section !== 'system') return;
+		if (cntEl) cntEl.textContent = '–';
+		var fallbackErr = hasStandaloneTokenApi()
+			? L('无法加载 API 令牌列表（需要管理员令牌）', 'Unable to load API tokens (Admin token required)')
+			: L('无法加载 API 令牌列表', 'Unable to load API tokens');
+		listEl.innerHTML = '<div class="z-empty is-inline">' + esc((err && err.message) || fallbackErr) + '</div>';
+	});
+}
+
+function bindApiTokensHandlers(self) {
+	if (!hasTokenBackend()) return;
+	if (typeof document === 'undefined' || !document.getElementById) return;
+	var card = document.getElementById('zora-api-tokens-card');
+	if (!card) return;
+	var refreshBtn = document.getElementById('zora-tok-refresh');
+	if (refreshBtn) {
+		refreshBtn.addEventListener('click', function() {
+			refreshBtn.disabled = true;
+			refreshApiTokensList(self).finally(function() { refreshBtn.disabled = false; });
+		});
+	}
+	var bannerEl = document.getElementById('zora-tok-created-banner');
+	var valEl = document.getElementById('zora-tok-created-val');
+	var copyBtn = document.getElementById('zora-tok-copy');
+	var dismissBtn = document.getElementById('zora-tok-dismiss');
+	if (copyBtn && valEl) {
+		copyBtn.addEventListener('click', function() {
+			copySecretToClipboard(valEl.textContent || '').then(function(ok) {
+				toast(ok ? L('已复制明文令牌到剪贴板', 'Copied token to clipboard') : L('复制失败，请手动选中文本复制', 'Copy failed — select and copy manually'), ok ? 'ok' : 'warn');
+			});
+		});
+	}
+	if (dismissBtn && bannerEl && valEl) {
+		dismissBtn.addEventListener('click', function() {
+			valEl.textContent = '';
+			bannerEl.hidden = true;
+		});
+	}
+	var createBtn = document.getElementById('zora-tok-create');
+	var labelInp = document.getElementById('zora-tok-label');
+	var scopeSel = document.getElementById('zora-tok-scope');
+	var ttlInp = document.getElementById('zora-tok-ttl');
+	var doCreate = function() {
+		var lbl = labelInp ? String(labelInp.value || '').trim() : '';
+		if (!lbl || lbl.length > 64) {
+			toast(L('请输入 1–64 个字符的令牌名称', 'Enter a token label (1–64 characters)'), 'warn');
+			if (labelInp) { try { labelInp.focus(); } catch (e) {} }
+			return;
+		}
+		var scope = (scopeSel && scopeSel.value === 'admin') ? 'admin' : 'read_only';
+		var ttlRaw = ttlInp ? Number(ttlInp.value) : 0;
+		if (!isFinite(ttlRaw) || ttlRaw < 0 || ttlRaw > 3650) {
+			toast(L('有效天数需在 0–3650 之间（0 表示永不过期）', 'TTL days must be between 0 and 3650 (0 = never expires)'), 'warn');
+			if (ttlInp) { try { ttlInp.focus(); } catch (e) {} }
+			return;
+		}
+		var payload = { label: lbl, scope: scope };
+		var ttlDays = Math.round(ttlRaw);
+		if (ttlDays > 0) payload.ttl_days = ttlDays;
+		if (createBtn) createBtn.disabled = true;
+		apiCreateToken(payload).then(function(res) {
+			var secret = res && (res.token || res.secret);
+			if (!secret) throw new Error((res && res.error) || L('创建令牌失败', 'Failed to create token'));
+			if (labelInp) labelInp.value = '';
+			if (ttlInp) ttlInp.value = '0';
+			if (bannerEl && valEl) {
+				valEl.textContent = String(secret);
+				bannerEl.hidden = false;
+			}
+			toast(L('已创建 API 令牌「' + lbl + '」', 'Created API token "' + lbl + '"'), 'ok');
+			return refreshApiTokensList(self);
+		}).catch(function(err) {
+			toast((err && err.message) || L('创建令牌失败', 'Failed to create token'), 'danger');
+		}).finally(function() {
+			if (createBtn) createBtn.disabled = false;
+		});
+	};
+	if (createBtn) createBtn.addEventListener('click', doCreate);
+	if (labelInp) {
+		labelInp.addEventListener('keydown', function(ev) {
+			if (ev && ev.key === 'Enter') { ev.preventDefault(); doCreate(); }
+		});
+	}
+	refreshApiTokensList(self);
+}
+
 return baseclass.extend({
 	/* ======================================================================
 	   SECTION 7: SYSTEM (UPDATES, SELF-CHECK, MODULES, STORAGE, BACKUP)
@@ -254,7 +510,7 @@ return baseclass.extend({
 			if (self._destroyed || self.section !== 'system') return;
 			if (res[3] && typeof res[3] === 'object') self.caps = res[3];
 			self.sysData = {
-				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '4.6.1' },
+				update: (self.sysData && self.sysData.update) || { current: self.currentVersion || '4.6.2' },
 				selfcheck: res[0] || {},
 				storage: res[1] || null,
 				featuresData: res[2] || {},
@@ -893,7 +1149,7 @@ return baseclass.extend({
 		var s = this.sysData || {};
 		var upd = s.update || {};
 		var updBadge = this.renderUpdateStatusBadge(upd);
-		var curVer = upd.current || this.currentVersion || '4.6.1';
+		var curVer = upd.current || this.currentVersion || '4.6.2';
 		var canUpdate = !!(upd.has_update && upd.latest);
 		var updBody = (typeof upd.body === 'string') ? upd.body.trim() : '';
 		var notesVer = String(upd.latest || curVer).replace(/^[vV]/, '');
@@ -934,7 +1190,7 @@ return baseclass.extend({
 
 		var updTone = updBadge.cls || 'is-muted';
 		var updateCardHtml =
-			'<article class="bento-card zora-set-card">' +
+			'<article class="bento-card zora-set-card" id="zora-sys-updates-card">' +
 				'<div class="card-head" style="margin-bottom:10px;">' +
 					'<div style="min-width:0;flex:1;">' +
 						'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
@@ -959,7 +1215,7 @@ return baseclass.extend({
 			'</article>';
 
 		var backupCardHtml =
-			'<article class="bento-card zora-set-card">' +
+			'<article class="bento-card zora-set-card" id="zora-sys-backup-card">' +
 				'<div class="card-head">' +
 					'<div><h2 class="card-title">' + esc(L('配置备份', 'Backup')) + '</h2><p class="zora-card-desc">' + esc(L('JSON 仅备份规则、分组、别名、图标、策略与界面偏好（不含历史流量/日志及运行期 IP 缓存）；如需迁移流量历史与应用/连接日志，请配合下方 SQLite 在线快照', 'JSON backs up rules, groups, aliases, icons, policies, and UI preferences only (no traffic history, logs, or runtime IP cache); pair with the SQLite snapshot below to migrate history and logs')) + '</p></div>' +
 					'<button type="button" class="btn-tactile" id="zora-bk-export" style="flex-shrink:0;">' + esc(L('导出 JSON 备份', 'Export JSON Backup')) + '</button>' +
@@ -1005,7 +1261,7 @@ return baseclass.extend({
 		this.bodyEl.innerHTML =
 			'<div class="zora-settings-grid">' +
 				/* Row 1 (Full Width): Self-Check (3-col on wide desktop >= 1100px, 2-col 760-1099px, 1-col < 760px) */
-				'<article class="bento-card zora-set-card" style="grid-column:1 / -1;">' +
+				'<article class="bento-card zora-set-card" id="zora-sys-selfcheck-card" style="grid-column:1 / -1;">' +
 					'<div class="card-head">' +
 						'<div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><h2 class="card-title">' + esc(L('健康自检', 'Self-Check')) + '</h2><span class="z-tag is-mono mono tabular">' + checks.length + '</span>' + ebpfPillHtml + '</div><p class="zora-card-desc">' + esc(L('内核集合、规则链与关键依赖巡检', 'Kernel sets, nftables chains, and dependency checks')) + '</p></div>' +
 						'<div class="zora-btn-row">' +
@@ -1197,6 +1453,7 @@ return baseclass.extend({
 							var ptsH = pol.timeslice_1m_hours != null && isFinite(Number(pol.timeslice_1m_hours)) ? Number(pol.timeslice_1m_hours) : 24;
 							var ptsF = pol.timeslice_1m_max_flows != null && isFinite(Number(pol.timeslice_1m_max_flows)) ? Number(pol.timeslice_1m_max_flows) : 50;
 							var ptsA = pol.timeslice_archive_days != null && isFinite(Number(pol.timeslice_archive_days)) ? Number(pol.timeslice_archive_days) : 0;
+							var ptsMaxMb = pol.timeslice_archive_max_mb != null && isFinite(Number(pol.timeslice_archive_max_mb)) ? Number(pol.timeslice_archive_max_mb) : 128;
 							var fmtDays = function(v) { return L(v + ' 天', v + 'd'); };
 							var fmtKb = function(v) { return v < 1024 ? (v + ' KB') : ((v % 1024 === 0 ? (v / 1024) : (v / 1024).toFixed(1)) + ' MB'); };
 							var fmtRows = function(v) { return L(Number(v).toLocaleString('en-US') + ' 条', Number(v).toLocaleString('en-US')); };
@@ -1301,7 +1558,14 @@ return baseclass.extend({
 										'</div>' +
 										renderSlider({ id: 'zora-sp-ts1m-h', label: zi18n.t('st.ts_1m_hours'), title: zi18n.t('st.ts_1m_hours_desc'), min: 0, max: 48, step: 6, val: ptsH, valText: fmtTsH(ptsH, ptsA), disabled: tsHDisabled }) +
 										renderSlider({ id: 'zora-sp-ts1m-f', label: zi18n.t('st.ts_1m_flows'), title: zi18n.t('st.ts_1m_flows_desc'), min: 10, max: 500, step: 10, val: ptsF, valText: fmtTsF(ptsF), disabled: tsOff }) +
-										renderSlider({ id: 'zora-sp-ts-archive', label: zi18n.t('st.ts_archive_days'), title: zi18n.t('st.ts_archive_days_desc'), stops: tsAStop.stops, idx: tsAStop.idx, valText: fmtTsA(tsAStop.val), full: true }) +
+										renderSlider({ id: 'zora-sp-ts-archive', label: zi18n.t('st.ts_archive_days'), title: zi18n.t('st.ts_archive_days_desc'), stops: tsAStop.stops, idx: tsAStop.idx, valText: fmtTsA(tsAStop.val) }) +
+										'<div class="zora-sp-slider-field" data-sp-field="zora-sp-ts-max-mb" title="' + esc(L('1 分钟时刻透视归档磁盘上限（16–2048 MB），超出后按最早日期自动淘汰', 'Disk budget cap for 1m Time-Slice archive (16–2048 MB); oldest days are pruned when exceeded')) + '">' +
+											'<div class="zora-sp-slider-top">' +
+												'<label class="zora-sp-slider-lbl" for="zora-sp-ts-max-mb">' + esc(L('归档空间上限 (MB)', 'Archive Disk Cap (MB)')) + '</label>' +
+												'<span class="zora-sp-slider-val mono tabular" data-sp-val="zora-sp-ts-max-mb">' + esc(ptsMaxMb + ' MB') + '</span>' +
+											'</div>' +
+											'<input type="number" class="zora-input mono tabular" id="zora-sp-ts-max-mb" min="16" max="2048" step="16" value="' + esc(ptsMaxMb) + '" aria-label="' + esc(L('归档空间上限 (MB)', 'Archive Disk Cap (MB)')) + '">' +
+										'</div>' +
 									'</div>' +
 								'</div>' +
 								'<div class="zora-sp-budget" id="zora-ts-calc">' +
@@ -1346,6 +1610,7 @@ return baseclass.extend({
 					'</article>' +
 					backupCardHtml +
 				'</div>' +
+				buildApiTokensCardHtml() +
 			'</div>';
 		/* Update Check & Apply handlers */
 		var updCheckBtn = document.getElementById('zora-upd-check');
@@ -1914,7 +2179,8 @@ return baseclass.extend({
 					bsec: normBsec(num('timeslice_bucket_sec', 60)),
 					tsH:  num('timeslice_1m_hours', 24),
 					tsF:  num('timeslice_1m_max_flows', 50),
-					tsA:  num('timeslice_archive_days', 0)
+					tsA:  num('timeslice_archive_days', 0),
+					tsMaxMb: num('timeslice_archive_max_mb', 128)
 				};
 			};
 			var readPolicy = function() {
@@ -1935,7 +2201,8 @@ return baseclass.extend({
 					bsec: normBsec(getSpVal('zora-sp-ts-bsec', 60)),
 					tsH:  getSpVal('zora-sp-ts1m-h', 24),
 					tsF:  getSpVal('zora-sp-ts1m-f', 50),
-					tsA:  getSpVal('zora-sp-ts-archive', 0)
+					tsA:  getSpVal('zora-sp-ts-archive', 0),
+					tsMaxMb: getSpVal('zora-sp-ts-max-mb', 128)
 				};
 			};
 			var getBudgetCaps = function() {
@@ -2112,6 +2379,7 @@ return baseclass.extend({
 				setFieldDisabled('zora-sp-ts1m-f', tsOff);
 				setValText('zora-sp-ts1m-f', L(cur.tsF + ' 条/切片', cur.tsF + ' / slice'));
 				setValText('zora-sp-ts-archive', cur.tsA === 0 ? zi18n.t('st.ts_archive_off_short') : fmtDays(cur.tsA));
+				setValText('zora-sp-ts-max-mb', (isFinite(cur.tsMaxMb) ? cur.tsMaxMb : 128) + ' MB');
 				stPolicyBox.querySelectorAll('.zora-sp-range').forEach(function(r) {
 					var mn = Number(r.min), mx = Number(r.max), rv = Number(r.value);
 					var pct = mx > mn ? Math.max(0, Math.min(100, ((rv - mn) / (mx - mn)) * 100)) : 0;
@@ -2287,8 +2555,9 @@ return baseclass.extend({
 						{ id: 'zora-sp-ts2s-m',     key: 'timeslice_2s_minutes',   min: 5,   max: 60,    label: zi18n.t('st.ts_2s_min') },
 						{ id: 'zora-sp-ts-bsec',    key: 'timeslice_bucket_sec',   min: 10,  max: 60,    label: zi18n.t('st.ts_bucket_sec'), snap: [10, 30, 60] },
 						{ id: 'zora-sp-ts1m-h',     key: 'timeslice_1m_hours',     min: 0,   max: 48,    label: zi18n.t('st.ts_1m_hours') },
-						{ id: 'zora-sp-ts1m-f',     key: 'timeslice_1m_max_flows', min: 10,  max: 500,   label: zi18n.t('st.ts_1m_flows') },
-						{ id: 'zora-sp-ts-archive', key: 'timeslice_archive_days', min: 0,   max: 365,   label: zi18n.t('st.ts_archive_days') }
+						{ id: 'zora-sp-ts1m-f',     key: 'timeslice_1m_max_flows',   min: 10,  max: 500,   label: zi18n.t('st.ts_1m_flows') },
+						{ id: 'zora-sp-ts-archive', key: 'timeslice_archive_days',   min: 0,   max: 365,   label: zi18n.t('st.ts_archive_days') },
+						{ id: 'zora-sp-ts-max-mb',  key: 'timeslice_archive_max_mb', min: 16,  max: 2048,  label: L('归档空间上限 (MB)', 'Archive Disk Cap (MB)') }
 					];
 					var payload = {};
 					for (var si = 0; si < specs.length; si++) {
@@ -2326,6 +2595,7 @@ return baseclass.extend({
 						setSpVal('zora-sp-ts1m-h', pol.timeslice_1m_hours != null ? pol.timeslice_1m_hours : payload.timeslice_1m_hours);
 						setSpVal('zora-sp-ts1m-f', pol.timeslice_1m_max_flows != null ? pol.timeslice_1m_max_flows : payload.timeslice_1m_max_flows);
 						setSpVal('zora-sp-ts-archive', pol.timeslice_archive_days != null ? pol.timeslice_archive_days : payload.timeslice_archive_days);
+						setSpVal('zora-sp-ts-max-mb', pol.timeslice_archive_max_mb != null ? pol.timeslice_archive_max_mb : payload.timeslice_archive_max_mb);
 						savedPolicy = extractPolicy(pol, payload);
 						if (self.sysData && self.sysData.storage) self.sysData.storage.policy = pol;
 						syncPresetHighlight();
@@ -2515,6 +2785,7 @@ return baseclass.extend({
 				});
 			});
 		}
+		bindApiTokensHandlers(self);
 		this._consumePendingFocus();
 	}
 });

@@ -50,8 +50,8 @@ DOWNLOAD_CACHE_BASE="/tmp/vnt2-download-cache"
 DOWNLOAD_CLI_STATE="/tmp/vnt2-download-cli.state"
 DOWNLOAD_EVENTS="/tmp/vnt2-download.events"
 VERSION_STATE_FILE="/etc/config/vnt2-cli.version"
-VNT2_FIXED_REPO="vnt-dev/vnt"
-VNT2_FIXED_VERSION="2.0.13"
+VNT2_FIXED_REPO="weicaixian86/vnt"
+VNT2_FIXED_VERSION="2.0.13-ecmp"
 GH_PROXY_PREFIX="https://gh-proxy.com/"
 DOWNLOAD_MIRROR_RETRIES=3
 RESTART_PENDING_FILE="/tmp/vnt2-restart.pending"
@@ -290,6 +290,7 @@ export_client_config() {
 	toml_put_string "$tmp" "network_code" "$(config_get "$cfg" "network_code")"
 	toml_put_string "$tmp" "ip" "$(config_get "$cfg" "ip")"
 	toml_put_bool "$tmp" "no_punch" "$(config_get "$cfg" "no_punch")"
+	toml_put_bool "$tmp" "ecmp" "$(config_get "$cfg" "ecmp")"
 	toml_put_bool "$tmp" "no_broadcast" "$(config_get "$cfg" "no_broadcast")"
 	toml_put_bool "$tmp" "allow_ikev2" "$(config_get "$cfg" "allow_ikev2")"
 	toml_put_bool "$tmp" "allow_wireguard" "$(config_get "$cfg" "allow_wireguard")"
@@ -1490,7 +1491,7 @@ get_download_mirror_candidates() {
 	local repo="$1"
 	local mirror="$2"
 
-	[ -n "$repo" ] || repo="vnt-dev/vnt"
+	[ -n "$repo" ] || repo="weicaixian86/vnt"
 	mirror="$(normalize_download_mirror "$mirror")"
 
 	case "$mirror" in

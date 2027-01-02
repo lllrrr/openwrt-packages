@@ -17,10 +17,10 @@ use crate::honk::HonkConnection;
 use crate::ringlog::{DnsLogEntry, FlowLogEntry};
 use crate::rpc::{
     flow_4tuple_key, is_local_redirect_dnat, is_non_proxy_ob, val_u64, ActiveFlowMeta, FlowRate2s,
-    HonkPendingFlow, ProxyFlowDedup, ZoraDispatcher,
+    HonkPendingFlow, LanInfo, ProxyFlowDedup, ZoraDispatcher,
 };
 use crate::state::{
-    clean_geo_ip, detect_wan_dev, format_local_day, format_local_hour, is_private_or_special_ip,
+    detect_wan_dev, format_local_day, format_local_hour, is_private_or_special_ip,
     now_unix_secs, read_global_ipv6, read_json_typed,
     read_storage_policy, read_storage_policy_for_mem, read_string_bounded, read_u64_file,
     LenientU64, SeenFlowBytes, TrafficBaseline, TrafficBpsSlim, TrafficLiveSlim,
@@ -29,11 +29,11 @@ use crate::state::{
 use crate::timeslice::{
     SliceApp, SliceClient, SliceClientApp, SliceFlow, TickSnapshot, TOP_CLIENT_APPS,
 };
-use crate::write_util::{append_evlog, read_json_object_fresh, write_json_atomic};
+use crate::write_util::{append_evlog, read_json_object_fresh, run_cmd_bounded, write_json_atomic};
 
 use super::appstats::FlowDeltaEvent;
 use super::parsers::match_blocked_domain;
-use super::{is_valid_ipv4_str, round1, FLASH_CHECKPOINT_SEC, RINGLOG_TMP_FLUSH_SEC};
+use super::{round1, FLASH_CHECKPOINT_SEC, RINGLOG_TMP_FLUSH_SEC};
 
 const TRAFFIC_RING_MAX: usize = 180;
 const HONK_SEEN_MAX: usize = 2048;
@@ -371,10 +371,43 @@ impl ZoraDispatcher {
         } else {
             Vec::new()
         };
+        let nft_up_drop_deltas = self.sample_nft_up_drop_deltas().await;
         let now = now_unix_secs();
         let now_ms = self.mono_ms();
 
-        self.honkpoll_with_conns_at(now, now_ms, &info.engine, &conns_live)
+        let (res, final_notify) = self.honkpoll_with_conns_at_with_notify_and_drops(
+            now,
+            now_ms,
+            &info.engine,
+            &conns_live,
+            nft_up_drop_deltas.as_ref(),
+        );
+        if let Some((title, body)) = final_notify {
+            self.dispatch_notify_event("final_fallback", &title, &body)
+                .await;
+        }
+        res
+    }
+
+    async fn sample_nft_up_drop_deltas(&self) -> Option<HashMap<String, u64>> {
+        if !self.cfg.run_nft_selfcheck
+            || self.cfg.read_only
+            || !self.has_active_nft_up_limits.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        let Ok((0, stdout, _)) =
+            run_cmd_bounded("nft", &["list", "table", "inet", "zora_limit"], 2).await
+        else {
+            return None;
+        };
+        let cur = crate::rpc_write_qos_domains::parse_zora_limit_up_drop_bytes(&stdout);
+        let mut prev = self
+            .nft_up_drop_prev
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let deltas = crate::rpc_write_qos_domains::compute_nft_up_drop_deltas(&mut prev, &cur);
+        (!deltas.is_empty()).then_some(deltas)
     }
 
     #[cfg(test)]
@@ -382,6 +415,7 @@ impl ZoraDispatcher {
         self.honkpoll_with_conns_at(now, now.saturating_mul(1000), engine, conns_live)
     }
 
+    #[cfg(test)]
     pub(super) fn honkpoll_with_conns_at(
         &self,
         now: u64,
@@ -389,6 +423,37 @@ impl ZoraDispatcher {
         engine: &str,
         conns_live: &[HonkConnection],
     ) -> Value {
+        self.honkpoll_with_conns_at_with_notify_and_drops(now, now_ms, engine, conns_live, None)
+            .0
+    }
+
+    #[cfg(test)]
+    pub(super) fn honkpoll_with_conns_at_with_drops(
+        &self,
+        now: u64,
+        now_ms: u64,
+        engine: &str,
+        conns_live: &[HonkConnection],
+        nft_up_drop_deltas: Option<&HashMap<String, u64>>,
+    ) -> Value {
+        self.honkpoll_with_conns_at_with_notify_and_drops(
+            now,
+            now_ms,
+            engine,
+            conns_live,
+            nft_up_drop_deltas,
+        )
+        .0
+    }
+
+    fn honkpoll_with_conns_at_with_notify_and_drops(
+        &self,
+        now: u64,
+        now_ms: u64,
+        engine: &str,
+        conns_live: &[HonkConnection],
+        nft_up_drop_deltas: Option<&HashMap<String, u64>>,
+    ) -> (Value, Option<(String, String)>) {
         let lan = self.read_lan_info();
         let live_path = self.tmp_path("zora-traffic-live.json");
         // Short lock: snapshot/take only the mutable hot-path state, then release the mutex
@@ -482,11 +547,11 @@ impl ZoraDispatcher {
             if c.id.is_empty() {
                 continue;
             }
-            let src_ip = clean_geo_ip(&c.src_ip);
+            let src_ip = LanInfo::normalize_ip(&c.src_ip);
             if src_ip.is_empty() {
                 continue;
             }
-            let dst_ip = clean_geo_ip(&c.dst_ip);
+            let dst_ip = LanInfo::normalize_ip(&c.dst_ip);
             let k4 =
                 seen_dedup.insert_proxy_flow(&c.network, &src_ip, c.src_port, &dst_ip, c.dst_port);
 
@@ -633,19 +698,26 @@ impl ZoraDispatcher {
             HashMap::with_capacity(ct_entries.len().min(CT_SEEN_MAX));
 
         for e in ct_entries {
-            let (client_ip, rem_ip, dir_in, wan_flip, ob_label) = if lan.is_lan_client(&e.orig_src)
-                && !is_private_or_special_ip(&e.orig_dst)
+            let orig_src = LanInfo::normalize_ip(&e.orig_src);
+            let orig_dst = LanInfo::normalize_ip(&e.orig_dst);
+            let rep_src = LanInfo::normalize_ip(&e.rep_src);
+            let (client_ip, rem_ip, dir_in, wan_flip, ob_label) = if lan.is_lan_client(&orig_src)
+                && !is_private_or_special_ip(&orig_dst)
+                && !lan.is_lan_client(&orig_dst)
             {
                 // Local REDIRECT DNAT (e.g. OpenClash Redirect -> 7892) or hairpin NAT:
                 // reply.src is the router/LAN IP rather than the public remote host.
-                if is_local_redirect_dnat(&e.rep_src) {
+                if is_local_redirect_dnat(&rep_src) {
                     continue;
                 }
-                (e.orig_src.clone(), e.orig_dst.clone(), false, false, "direct")
-            } else if lan.is_lan_client(&e.rep_src) && !is_private_or_special_ip(&e.orig_src) {
-                (e.rep_src.clone(), e.orig_src.clone(), true, false, "direct")
+                (orig_src.clone(), orig_dst.clone(), false, false, "direct")
+            } else if lan.is_lan_client(&rep_src)
+                && !is_private_or_special_ip(&orig_src)
+                && !lan.is_lan_client(&orig_src)
+            {
+                (rep_src.clone(), orig_src.clone(), true, false, "direct")
             } else if let Some(t) =
-                tunnel_ing.classify_conntrack(&e.orig_src, &e.orig_dst, &e.rep_src, &lan.primary_ip)
+                tunnel_ing.classify_conntrack(&orig_src, &orig_dst, &rep_src, &lan.primary_ip)
             {
                 t
             } else {
@@ -659,7 +731,7 @@ impl ZoraDispatcher {
             let k4 = flow_4tuple_key(&client_ip, lan_port, &rem_ip, rem_port);
             let key = format!(
                 "{}|{}:{}>{}:{}",
-                e.proto, e.orig_src, e.orig_sport, e.orig_dst, e.orig_dport
+                e.proto, orig_src, e.orig_sport, orig_dst, e.orig_dport
             );
             // Always record conntrack baseline so flows leaving Honk before conntrack expires
             // do not cause a cumulative spike on the next poll.
@@ -759,6 +831,22 @@ impl ZoraDispatcher {
         // Carry forward recently-seen conntrack baselines so transient seq_file skips during
         // concurrent hash-bucket mutations never trigger a lifetime byte dump on the next poll.
         retain_recent_seen_flows(&mut cur_ct, prev_ct, mono_sec, CT_RETAIN_SEC, CT_SEEN_MAX);
+
+        // 1b-ter. Subtract `inet zora_limit` (`zora-lim:up:<ip>`) dropped bytes from conntrack
+        // `direct_up` (`slot[0]`), because `nf_conntrack` increments in PREROUTING before
+        // `filter forward priority -2` drops excess upload packets.
+        if !ct_cold {
+            if let Some(drops) = nft_up_drop_deltas {
+                for (ip, &dropped) in drops {
+                    if dropped == 0 {
+                        continue;
+                    }
+                    if let Some(slot) = delta_by_ip.get_mut(ip) {
+                        slot[0] = slot[0].saturating_sub(dropped);
+                    }
+                }
+            }
+        }
 
         // 1c. WAN interface total bytes baseline (re-baseline on interface switch or sysfs miss
         // to prevent PPPoE flap counter spikes).
@@ -933,14 +1021,17 @@ impl ZoraDispatcher {
         };
         if !committed {
             // A concurrent trafficreset wiped state mid-poll; discard this candidate sample.
-            return json!({
-                "success": true,
-                "running": true,
-                "bytes": 0,
-                "flows": 0,
-                "engine": engine,
-                "ebpf_dns": 0,
-            });
+            return (
+                json!({
+                    "success": true,
+                    "running": true,
+                    "bytes": 0,
+                    "flows": 0,
+                    "engine": engine,
+                    "ebpf_dns": 0,
+                }),
+                None,
+            );
         }
         if let Some(doc) = snapshot_doc {
             if write_json_atomic(&live_path, &doc, 0o644).is_ok() {
@@ -959,7 +1050,7 @@ impl ZoraDispatcher {
         } else {
             Vec::new()
         };
-        self.update_final_watch(now, &final_deltas, false);
+        let final_notify = self.update_final_watch(now, &final_deltas, false);
         let pending_flows_count = {
             let mut pend_mem = self
                 .honk_pending_mem
@@ -1407,14 +1498,17 @@ impl ZoraDispatcher {
             log.flush_tmp_if_due(mono_sec, RINGLOG_TMP_FLUSH_SEC, false, self.cfg.read_only);
         }
 
-        json!({
-            "success": true,
-            "running": true,
-            "bytes": added_honk_bytes,
-            "flows": pending_flows_count,
-            "engine": engine,
-            "ebpf_dns": dns_count,
-        })
+        (
+            json!({
+                "success": true,
+                "running": true,
+                "bytes": added_honk_bytes,
+                "flows": pending_flows_count,
+                "engine": engine,
+                "ebpf_dns": dns_count,
+            }),
+            final_notify,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1981,8 +2075,8 @@ impl ZoraDispatcher {
             if !dom.is_empty() {
                 out.push((dom.to_string(), delta));
             } else {
-                let dip = clean_geo_ip(&c.dst_ip);
-                if is_valid_ipv4_str(&dip) && !is_private_or_special_ip(&dip) {
+                let dip = LanInfo::normalize_ip(&c.dst_ip);
+                if dip.parse::<IpAddr>().is_ok() && !is_private_or_special_ip(&dip) {
                     out.push((dip, delta));
                 }
             }
@@ -1995,8 +2089,8 @@ impl ZoraDispatcher {
         now: u64,
         deltas: &[(String, u64)],
         force_flush: bool,
-    ) {
-        self.update_final_watch_at(now, now, deltas, force_flush);
+    ) -> Option<(String, String)> {
+        self.update_final_watch_at(now, now, deltas, force_flush)
     }
 
     pub(crate) fn update_final_watch_at(
@@ -2005,9 +2099,9 @@ impl ZoraDispatcher {
         mono_now: u64,
         deltas: &[(String, u64)],
         force_flush: bool,
-    ) {
+    ) -> Option<(String, String)> {
         if self.cfg.read_only {
-            return;
+            return None;
         }
         let hr = now / 3600;
         let (prev_hour_buf, cur_buf) = {
@@ -2044,7 +2138,7 @@ impl ZoraDispatcher {
                     || mem.last_ckpt_ts == 0
                     || mono_now.saturating_sub(mem.last_ckpt_ts) >= FLASH_CHECKPOINT_SEC);
             if !force_flush && !hour_rolled && !due_tmp_flush && !due_ckpt {
-                return;
+                return None;
             }
 
             let cur = if force_flush || hour_rolled || due_tmp_flush {
@@ -2070,6 +2164,7 @@ impl ZoraDispatcher {
             .unwrap_or_default();
         let mut fw_hour = val_u64(fw.get("hour"));
         let mut tmp_dirty = false;
+        let mut notify_payload: Option<(String, String)> = None;
 
         // Fold any buffered deltas from the previous hour before executing hourly rollover.
         if !prev_hour_buf.is_empty() && apply_final_watch_deltas(&mut pending, &seen, prev_hour_buf)
@@ -2103,6 +2198,10 @@ impl ZoraDispatcher {
                     parts.join(", ")
                 );
                 append_evlog(&self.cfg.tmp_dir, "info", "final_fallback", &msg);
+                notify_payload = Some((
+                    format!("Final 兜底新增 {} 个目标", items.len()),
+                    msg,
+                ));
 
                 for (t, _) in &items {
                     seen.insert(t.clone(), json!(now));
@@ -2160,6 +2259,7 @@ impl ZoraDispatcher {
             mem.last_ckpt_ts = mono_now.max(1);
             mem.ckpt_dirty = false;
         }
+        notify_payload
     }
 
 }

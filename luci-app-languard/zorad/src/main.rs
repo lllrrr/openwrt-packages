@@ -793,11 +793,10 @@ async fn run_serve(opts: ServeOptions) -> Result<(), String> {
         read_only: opts.read_only,
         ..ZoraConfig::default()
     };
-    let dispatcher = Arc::new(ZoraDispatcher::new(
-        zora_cfg,
-        Arc::clone(&geoip),
-        Arc::clone(&ebpf),
-    ));
+    let dispatcher = Arc::new(
+        ZoraDispatcher::new(zora_cfg, Arc::clone(&geoip), Arc::clone(&ebpf))
+            .with_token_file(opts.token_file.clone()),
+    );
     if !opts.read_only {
         let _ = dispatcher.cleanup_obsolete_legacy_cache();
     }

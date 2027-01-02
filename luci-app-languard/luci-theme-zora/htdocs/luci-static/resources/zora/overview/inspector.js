@@ -286,8 +286,8 @@ return baseclass.extend({
 			], { role: 'tablist' }) +
 			'<div id="zora-insp-pane-overview" class="zora-insp-pane' + (activeTab === 'overview' ? '' : ' is-hidden') + '">' +
 				'<div class="zora-drawer-kpi-band tabular">' +
-					'<div class="zora-drawer-kpi"><strong id="zora-insp-dn" class="zora-dir-dn">↓ ' + fmtRate(dev.dn_bps) + '</strong><span class="zora-drawer-kpi-sub">' + esc(T('insp.live_dn_tot')) + '<span id="zora-insp-dn-tot">' + fmtBytes(dev.dn) + '</span></span></div>' +
-					'<div class="zora-drawer-kpi"><strong id="zora-insp-up" class="zora-dir-up">↑ ' + fmtRate(dev.up_bps) + '</strong><span class="zora-drawer-kpi-sub">' + esc(T('insp.live_up_tot')) + '<span id="zora-insp-up-tot">' + fmtBytes(dev.up) + '</span></span></div>' +
+					'<div class="zora-drawer-kpi"><strong id="zora-insp-dn" class="zora-dir-dn">' + zicons.ARROW_DN + '<span id="zora-insp-dn-val">' + esc(fmtRate(dev.dn_bps)) + '</span></strong><span class="zora-drawer-kpi-sub">' + esc(T('insp.live_dn_tot')) + '<span id="zora-insp-dn-tot">' + fmtBytes(dev.dn) + '</span></span></div>' +
+					'<div class="zora-drawer-kpi"><strong id="zora-insp-up" class="zora-dir-up">' + zicons.ARROW_UP + '<span id="zora-insp-up-val">' + esc(fmtRate(dev.up_bps)) + '</span></strong><span class="zora-drawer-kpi-sub">' + esc(T('insp.live_up_tot')) + '<span id="zora-insp-up-tot">' + fmtBytes(dev.up) + '</span></span></div>' +
 				'</div>' +
 				'<div class="zora-drawer-stat-bar"><div class="switch-info"><span class="switch-title">' + Ltxt('分流流量分布', 'Traffic Split') + '</span><span class="switch-desc mono" id="zora-insp-split">' + T('common.direct') + ' ' + fmtBytes(dev.direct) + ' · ' + T('common.proxy') + ' ' + fmtBytes(dev.proxy) + '</span></div><span class="z-tag is-mono" id="zora-insp-conns">CT ' + dev.conns + '</span></div>' +
 				(dev.ip ? ('<section class="zora-df-wrap" id="zora-insp-liveflows" aria-label="' + esc(T('insp.flows_title')) + '"></section>') : '') +
@@ -625,8 +625,8 @@ return baseclass.extend({
 		if (top.kind === 'device') {
 			var dev = this.findDevice(this.activeDrawerIp, this.activeDrawerMac);
 			if (!dev) return;
-			setTextIf(dom.byId('zora-insp-dn'), '↓ ' + fmtRate(dev.dn_bps));
-			setTextIf(dom.byId('zora-insp-up'), '↑ ' + fmtRate(dev.up_bps));
+			setTextIf(dom.byId('zora-insp-dn-val'), fmtRate(dev.dn_bps));
+			setTextIf(dom.byId('zora-insp-up-val'), fmtRate(dev.up_bps));
 			setTextIf(dom.byId('zora-insp-dn-tot'), fmtBytes(dev.dn));
 			setTextIf(dom.byId('zora-insp-up-tot'), fmtBytes(dev.up));
 			setTextIf(dom.byId('zora-insp-split'), T('common.direct') + ' ' + fmtBytes(dev.direct) + ' · ' + T('common.proxy') + ' ' + fmtBytes(dev.proxy));

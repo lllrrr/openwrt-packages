@@ -12,6 +12,7 @@ Read this before editing nftables rules, `dnsmasq` integration, QoS/DSCP tagging
 | honk exits on NFQUEUE netlink errors | `NFQUEUE listener failed: unexpected netfilter netlink message`; procd stops respawning after 5 tries per hour and DNS/proxy stop | Keep `/etc/init.d/honk-watch` polling every 30s to restart honk instead of relying on procd alone |
 | eBPF BTF stripped from `.bpf.o` | `aya` cannot load TCX programs or verifier rejects | Compile with `clang -O2 -g -target bpf -mcpu=v3` and never `llvm-strip -g` the BPF object |
 | `PACKET_IGNORE_OUTGOING` unsupported | Linux 5.15 AF_PACKET fallback setsockopt fails | Ignore `ENOPROTOOPT` on the optional socket option; keep cBPF filter masks aligned with `extract_udp53_dns_payload` |
+| Linux 6.6+ `sch_handle_ingress()` TCX `TC_ACT_OK` short-circuit | Foreign TCX ingress program (`honk-core`) returns `TC_ACT_OK (0)`, causing `sch_handle_ingress()` to return immediately and skip classic `qdisc ingress ffff:` (`ifb-zora-up` sees 0 pkt / 0 B), while `nf_conntrack` still counts pre-drop bytes if `nft` `limit_fwd` polices uploads | Query `bpf(BPF_PROG_QUERY=16, BPF_TCX_INGRESS=46)` in `tc_limit.rs`; when `prog_cnt > usize::from(zora_ebpf_on_dev)`, tear down `ifb-zora-up`/ingress filters and fall back uplink to `inet zora_limit` `limit_fwd` (downlink egress `htb 70:` is unaffected because egress qdisc runs after egress TCX), and subtract `zora-lim:up:<ip>` dropped bytes from conntrack `direct_up` in `honk_poll.rs`. Also exclude UCI `proto 'pppoe'` parent NICs (e.g. `eth1`) from `resolve_tc_lan_devs()` |
 
 ## Kernel nftables tables
 
@@ -28,6 +29,11 @@ nft table inet zora_tag   (postrouting -160, pure DSCP tagger before qosmate)
 nft table inet dscptag    (qosmate, postrouting mangle = -150)
   meta priority set ip dscp map @priomap  -> hfsc class
 ```
+
+Per-device bandwidth shaping (`tc_limit.rs`, Scheme B):
+- Downlink: `htb 70:` (`default 10` bypass class `70:10`, per-device `70:100+` + `fq_codel`) on LAN egress (`br-lan`), matching `u32` IPv4/IPv6 `dst` only (never touches `skb->mark`/`fwmark` or `pppoe-wan`/`ifb-pppoe-wan`). Refuses to replace any foreign root shaper (`htb 1:`, `cake`, `hfsc`, `tbf`). Unaffected by foreign TCX egress because egress qdisc enqueue runs after TCX.
+- Uplink: selective `tc ingress` prio `710`/`711` `mirred egress redirect` (with prio `700`/`701` `action ok` LAN exemptions) onto `ifb-zora-up` (`htb 70:` + `fq_codel`) on non-PPPoE-parent LAN devices. `rpc/system.rs` excludes `ifb-zora*` from `qosmate` detection and `zora-ebpf` excludes all `ifb-*`.
+- Automatic `nft_fallback` / `tc_partial`: if `tc`/`ifb` is unavailable, a foreign LAN qdisc exists, or `bpf(BPF_PROG_QUERY, BPF_TCX_INGRESS)` detects a foreign TCX ingress program (e.g. `honk-core` returning `TC_ACT_OK` on `br-lan`), falls back per-direction to `inet zora_limit` exact decimal `bytes/second` policing (resulting in `tc_partial` when downlink uses `tc HTB` and uplink uses `nft` `limit_fwd`), and `honk_poll.rs` subtracts `zora-lim:up:<ip>` dropped bytes from conntrack `direct_up` so UI speeds match true WAN egress; when `tc` uplink is active, `limit_in` still retains `zora-lim:up:*` as a guard for TPROXY uploads, and `zora-ctcap:*` always stays in `inet zora_limit`.
 
 DSCP → HFSC classes:
 - `ef` / `cs5` → `1:11`

@@ -3,6 +3,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::net::Ipv6Addr;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -858,7 +859,10 @@ impl ZoraDispatcher {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            return LanInfo::new(primary_dev, primary_ip, devs, subnets);
+            let ipv6_prefixes = collect_lan_ipv6_prefixes(&devs, &subnets);
+            let mut info = LanInfo::new(primary_dev, primary_ip, devs, subnets);
+            info.ipv6_prefixes = ipv6_prefixes;
+            return info;
         }
 
         let primary_ip = read_uci_option(&net_uci_path, "lan", "ipaddr")
@@ -867,7 +871,10 @@ impl ZoraDispatcher {
             .or_else(|| read_uci_option(&net_uci_path, "lan", "ifname"))
             .unwrap_or_else(|| "br-lan".to_string());
         let devs = collect_lan_devs(&primary_dev, &[], uci_raw.as_deref(), &sys_devs, &wan_devs);
-        LanInfo::new(primary_dev, primary_ip, devs, Vec::new())
+        let ipv6_prefixes = collect_lan_ipv6_prefixes(&devs, &[]);
+        let mut info = LanInfo::new(primary_dev, primary_ip, devs, Vec::new());
+        info.ipv6_prefixes = ipv6_prefixes;
+        info
     }
 
     pub(crate) fn load_alias_map(&self) -> HashMap<String, String> {
@@ -1313,6 +1320,102 @@ impl ZoraDispatcher {
     }
 }
 
+/// Parse Linux `/proc/net/if_inet6` lines for `lan_iface` (e.g. `br-lan`), extracting
+/// masked `(network, prefix_len)` tuples for LAN GUA and ULA prefixes while skipping
+/// loopback (`::1`), unspecified (`::`), multicast (`ff00::/8`), and link-local (`fe80::/10`).
+pub(crate) fn parse_proc_if_inet6_prefixes(content: &str, lan_iface: &str) -> Vec<(Ipv6Addr, u8)> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<(Ipv6Addr, u8)> = HashSet::new();
+    for line in content.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 6 || cols[5] != lan_iface {
+            continue;
+        }
+        let hex = cols[0];
+        if hex.len() != 32 || !hex.is_ascii() {
+            continue;
+        }
+        let Ok(prefix_len) = u8::from_str_radix(cols[2], 16) else {
+            continue;
+        };
+        if prefix_len == 0 || prefix_len > 128 {
+            continue;
+        }
+        let mut bytes = [0u8; 16];
+        let mut ok = true;
+        for (i, slot) in bytes.iter_mut().enumerate() {
+            match u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16) {
+                Ok(b) => *slot = b,
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let addr = Ipv6Addr::from(bytes);
+        let seg0 = addr.segments()[0];
+        if addr.is_loopback()
+            || addr.is_unspecified()
+            || addr.is_multicast()
+            || (0xfe80..=0xfebf).contains(&seg0)
+        {
+            continue;
+        }
+        let mask = if prefix_len >= 128 {
+            !0u128
+        } else {
+            !0u128 << (128 - u32::from(prefix_len))
+        };
+        let net = Ipv6Addr::from(u128::from(addr) & mask);
+        if seen.insert((net, prefix_len)) {
+            out.push((net, prefix_len));
+        }
+    }
+    out
+}
+
+fn collect_lan_ipv6_prefixes(devs: &[String], subnets: &[String]) -> Vec<(Ipv6Addr, u8)> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<(Ipv6Addr, u8)> = HashSet::new();
+    if let Some(raw) = read_string_bounded(Path::new("/proc/net/if_inet6"), 64 * 1024) {
+        for dev in devs {
+            for entry in parse_proc_if_inet6_prefixes(&raw, dev) {
+                if seen.insert(entry) {
+                    out.push(entry);
+                }
+            }
+        }
+    }
+    for cidr in subnets {
+        if let Some((addr_s, plen_s)) = cidr.split_once('/') {
+            if let (Ok(addr), Ok(plen)) = (addr_s.trim().parse::<Ipv6Addr>(), plen_s.trim().parse::<u8>()) {
+                let seg0 = addr.segments()[0];
+                if plen > 0
+                    && plen <= 128
+                    && !addr.is_loopback()
+                    && !addr.is_unspecified()
+                    && !addr.is_multicast()
+                    && !(0xfe80..=0xfebf).contains(&seg0)
+                {
+                    let mask = if plen >= 128 {
+                        !0u128
+                    } else {
+                        !0u128 << (128 - u32::from(plen))
+                    };
+                    let net = Ipv6Addr::from(u128::from(addr) & mask);
+                    if seen.insert((net, plen)) {
+                        out.push((net, plen));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1570,5 +1673,93 @@ mod tests {
         assert_eq!(ts_ev["name"], "WorkMac");
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_lan_info_ipv6_prefix_parsing_and_client_matching() {
+        use crate::rpc::helpers::ipv6_in_cidr;
+
+        // Real Linux /proc/net/if_inet6 format:
+        // <32-hex-addr> <dev_idx> <prefix_len_hex> <scope> <flags> <ifname>
+        let sample = "\
+00000000000000000000000000000001 01 80 10 80       lo
+fe80000000000000021122fffe334455 07 40 20 80   br-lan
+240882071900ab000000000000000001 07 40 00 80   br-lan
+240882071900ab00021122fffe334455 07 40 00 80   br-lan
+fd123456789a00010000000000000001 07 40 00 80   br-lan
+24088207999900000000000000000001 09 40 00 80 pppoe-wan
+ff020000000000000000000000000001 07 40 00 80   br-lan
+";
+        let prefixes = parse_proc_if_inet6_prefixes(sample, "br-lan");
+        assert_eq!(
+            prefixes,
+            vec![
+                ("2408:8207:1900:ab00::".parse::<Ipv6Addr>().unwrap(), 64),
+                ("fd12:3456:789a:1::".parse::<Ipv6Addr>().unwrap(), 64),
+            ],
+            "must extract masked & deduplicated GUA + ULA prefixes on br-lan only"
+        );
+
+        assert!(ipv6_in_cidr(
+            "2408:8207:1900:ab00::cafe".parse().unwrap(),
+            "2408:8207:1900:ab00::".parse().unwrap(),
+            64
+        ));
+        assert!(!ipv6_in_cidr(
+            "2408:8207:1900:ab01::1".parse().unwrap(),
+            "2408:8207:1900:ab00::".parse().unwrap(),
+            64
+        ));
+        assert!(ipv6_in_cidr(
+            "2606:4700:4700::1111".parse().unwrap(),
+            "::".parse().unwrap(),
+            0
+        ));
+        assert!(ipv6_in_cidr(
+            "2408:8207:1900:ab00::1".parse().unwrap(),
+            "2408:8207:1900:ab00::1".parse().unwrap(),
+            128
+        ));
+
+        let mut lan = LanInfo::new(
+            "br-lan".to_string(),
+            "192.168.1.1".to_string(),
+            vec!["br-lan".to_string()],
+            vec!["192.168.1.0/24".to_string()],
+        );
+        lan.ipv6_prefixes = prefixes;
+
+        // LAN IPv6 clients (GUA /64, bracketed GUA, ULA, link-local with/without zone)
+        assert!(lan.is_lan_client("2408:8207:1900:ab00::42"));
+        assert!(lan.is_lan_client("[2408:8207:1900:ab00::42]"));
+        assert!(lan.is_lan_client("fd12:3456:789a:1::99"));
+        assert!(lan.is_lan_client("fe80::1234:5678"));
+        assert!(lan.is_lan_client("fe80::1234:5678%br-lan"));
+        assert!(lan.is_lan_client("[fe80::1234:5678%br-lan]"));
+
+        // Non-LAN / special IPv6 must return false
+        assert!(!lan.is_lan_client("2606:4700:4700::1111"));
+        assert!(!lan.is_lan_client("2408:8207:9999::1"));
+        assert!(!lan.is_lan_client("::1"));
+        assert!(!lan.is_lan_client("::"));
+        assert!(!lan.is_lan_client("ff02::1"));
+
+        // Existing IPv4 behavior untouched
+        assert!(lan.is_lan_client("192.168.1.50"));
+        assert!(!lan.is_lan_client("192.168.1.1"));
+        assert!(!lan.is_lan_client("8.8.8.8"));
+
+        // Empty ipv6_prefixes fallback accepts ULA fc00::/7 & fe80::/10, rejects public WAN IPv6
+        let lan_empty_v6 = LanInfo::new(
+            "br-lan".to_string(),
+            "192.168.1.1".to_string(),
+            vec!["br-lan".to_string()],
+            Vec::new(),
+        );
+        assert!(lan_empty_v6.is_lan_client("fd00::10"));
+        assert!(lan_empty_v6.is_lan_client("fe80::1"));
+        assert!(!lan_empty_v6.is_lan_client("2606:4700:4700::1111"));
+        assert!(!lan_empty_v6.is_lan_client("::1"));
+        assert!(!lan_empty_v6.is_lan_client("ff02::1"));
     }
 }

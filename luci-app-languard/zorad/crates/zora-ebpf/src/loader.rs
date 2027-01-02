@@ -636,6 +636,18 @@ impl EbpfRuntime {
         self.active
     }
 
+    /// Return the interface names where Zora currently holds an active TCX ingress attachment.
+    pub fn attached_ingress_ifaces(&self) -> Vec<String> {
+        if !self.active {
+            return Vec::new();
+        }
+        self.attached
+            .iter()
+            .filter(|a| a.ingress)
+            .map(|a| a.name.clone())
+            .collect()
+    }
+
     pub fn degraded_reason(&self) -> Option<&str> {
         self.degraded_reason.as_deref()
     }

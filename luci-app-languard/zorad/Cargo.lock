@@ -1439,7 +1439,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zora-api"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -1461,7 +1461,7 @@ dependencies = [
 
 [[package]]
 name = "zora-core"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -1486,21 +1486,21 @@ dependencies = [
 
 [[package]]
 name = "zora-ctnetlink"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "zora-device-id"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "zora-ebpf"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "aya",
  "aya-obj",
@@ -1512,7 +1512,7 @@ dependencies = [
 
 [[package]]
 name = "zora-geoip"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "libc",
  "serde",
@@ -1522,7 +1522,7 @@ dependencies = [
 
 [[package]]
 name = "zora-logs-db"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "flate2",
  "libc",
@@ -1531,7 +1531,7 @@ dependencies = [
 
 [[package]]
 name = "zora-module"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "ed25519-dalek",
  "libc",
@@ -1551,7 +1551,7 @@ dependencies = [
 
 [[package]]
 name = "zora-ubus"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "async-trait",
  "serde",
@@ -1563,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "zorad"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "serde_json",
  "tokio",

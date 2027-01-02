@@ -3,6 +3,7 @@
 'require zora.dom as dom';
 'require zora.i18n as zi18n';
 'require zora.rpc as zrpc';
+'require zora.icons as zicons';
 'require zora.ui_controls as zui';
 'require zora.widgets as zwidgets';
 
@@ -171,15 +172,15 @@ function fmtDirCompact(up, dn, wide, sep) {
 	if (up + dn <= 0) return '';
 	var fn = wide ? fmtBytes : fmtBytesCompact;
 	var mid = sep ? '<span class="zora-dir-sep">&middot;</span>' : '';
-	return '<span class="zora-dir-dn">&darr;&nbsp;' + esc(fn(dn)) + '</span>' + mid + '<span class="zora-dir-up">&uarr;&nbsp;' + esc(fn(up)) + '</span>';
+	return '<span class="zora-dir-dn">' + zicons.ARROW_DN + esc(fn(dn)) + '</span>' + mid + '<span class="zora-dir-up">' + zicons.ARROW_UP + esc(fn(up)) + '</span>';
 }
 
 function buildLiveRatePillHtml(upBps, dnBps) {
 	var ub = Number(upBps) || 0, db = Number(dnBps) || 0;
 	if (ub + db <= 0) return '';
 	return '<span class="zora-lf-rate tabular" data-tip="' + esc(Ltxt('实时速率: ↓ ' + fmtRate(db) + ' · ↑ ' + fmtRate(ub), 'Live: ↓ ' + fmtRate(db) + ' · ↑ ' + fmtRate(ub))) + '">' +
-		(db > 0 ? '<span class="zora-dir-dn">&darr; ' + esc(fmtRate(db)) + '</span>' : '') +
-		(ub > 0 ? '<span class="zora-dir-up">&uarr; ' + esc(fmtRate(ub)) + '</span>' : '') +
+		(db > 0 ? '<span class="zora-dir-dn">' + zicons.ARROW_DN + ' ' + esc(fmtRate(db)) + '</span>' : '') +
+		(ub > 0 ? '<span class="zora-dir-up">' + zicons.ARROW_UP + ' ' + esc(fmtRate(ub)) + '</span>' : '') +
 	'</span>';
 }
 

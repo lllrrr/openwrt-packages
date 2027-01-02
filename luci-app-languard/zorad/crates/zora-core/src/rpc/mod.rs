@@ -9,7 +9,7 @@ mod telemetry;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
@@ -41,10 +41,10 @@ use crate::write_util::{
 
 pub(crate) use helpers::{
     build_ip_to_mac, check_dnssec_proxy, flow_4tuple_key, is_local_redirect_dnat, is_non_proxy_ob,
-    is_yyyy_mm_dd, json_id_opt, parse_cake_qdisc, resolve_alias_mac, top_hosts_json, val_u64,
-    ActiveFlowMeta, BlockedDomainsCache, BlockedDomainsSnapshot, CompactDomainSet, DeviceRow,
-    DnsHitsMem, FinalWatchMem, FlowRate2s, FlowRateTracker, HonkPendingFlow, LanInfo,
-    PendingDnsHit, ProxyFlowDedup, TrafficHistHoursSlim,
+    is_yyyy_mm_dd, json_id_opt, parse_cake_qdisc, parse_tc_dir_ex, resolve_alias_mac,
+    top_hosts_json, val_u64, ActiveFlowMeta, BlockedDomainsCache, BlockedDomainsSnapshot,
+    CompactDomainSet, DeviceRow, DnsHitsMem, FinalWatchMem, FlowRate2s, FlowRateTracker,
+    HonkPendingFlow, LanInfo, PendingDnsHit, ProxyFlowDedup, TrafficHistHoursSlim,
 };
 
 /// How long a 1s sampling demand stays active after the last subscriber request.
@@ -200,6 +200,29 @@ pub struct ZoraDispatcher {
         Mutex<Option<(Instant, crate::tunnel_ingress::TunnelIngressSnapshot)>>,
     /// Cached (30s TTL) wireless station band snapshot queried from any active AP module.
     pub(crate) ap_band_cache: Mutex<Option<(Instant, crate::scheduler::ApBandSnapshot)>>,
+    /// Bounded in-RAM retry queue for transient WAN-flap notification send failures.
+    pub(crate) notify_retry_queue: Arc<Mutex<crate::rpc_write_notify::NotifyRetryQueue>>,
+    /// Previous up/down baseline per core dependency for transition-only `dep_down`/`dep_up` alerts.
+    pub(crate) dep_health_cache: Mutex<HashMap<String, bool>>,
+    /// Deduplication set for `new_device` notifications across presence and auto-enroll paths.
+    pub(crate) new_device_notified: Mutex<HashSet<String>>,
+    /// Last monotonic second when the `wg-home` watchdog attempted a service start.
+    pub(crate) wg_watchdog_last_restart_mono: AtomicU64,
+    /// True after an explicit `wgservice stop` / `disable` so the watchdog respects manual stops.
+    pub(crate) wg_manually_stopped: AtomicBool,
+    /// Baseline Linux `/proc/vmstat` `oom_kill` count for delta-based OOM alerts (None until sampled).
+    pub(crate) oom_kill_baseline: Mutex<Option<u64>>,
+    /// Baseline QoS realtime (1:11) drop count for delta-based `qos_alert` checks.
+    pub(crate) qos_rt_drops_baseline: Mutex<Option<u64>>,
+    /// True when `inet zora_limit` holds active `zora-lim:up:*` nft policer rules (i.e. tc uplink
+    /// IFB is not handling uplink). Gates 2s `nft list table inet zora_limit` counter reads so
+    /// routers without nft uplink policing incur zero subprocess cost.
+    pub(crate) has_active_nft_up_limits: AtomicBool,
+    /// Previous per-IP `zora-lim:up:<ip>` cumulative dropped byte counters for post-drop
+    /// direct-upload accounting adjustment in `honk_poll`.
+    pub(crate) nft_up_drop_prev: Mutex<Option<HashMap<String, u64>>>,
+    /// Optional explicit path for `api_tokens.json` (defaults to `<state_dir>/api_tokens.json`).
+    pub(crate) token_file: Option<PathBuf>,
 }
 
 impl ZoraDispatcher {
@@ -387,11 +410,34 @@ impl ZoraDispatcher {
             module_broker,
             tunnel_ingress_cache: Mutex::new(None),
             ap_band_cache: Mutex::new(None),
+            notify_retry_queue: Arc::new(Mutex::new(VecDeque::new())),
+            dep_health_cache: Mutex::new(HashMap::new()),
+            new_device_notified: Mutex::new(HashSet::new()),
+            wg_watchdog_last_restart_mono: AtomicU64::new(0),
+            wg_manually_stopped: AtomicBool::new(false),
+            oom_kill_baseline: Mutex::new(None),
+            qos_rt_drops_baseline: Mutex::new(None),
+            has_active_nft_up_limits: AtomicBool::new(false),
+            nft_up_drop_prev: Mutex::new(None),
+            token_file: None,
         };
         if sqlite_only && !disp.cfg.read_only {
             disp.restore_sqlite_only_hot_state(now_sec);
         }
         disp
+    }
+
+    /// Override the `api_tokens.json` path used by `tokenlist`/`tokencreate`/`tokenrevoke`
+    /// so CLI `--token-file` stays synchronized with `zora-api`.
+    pub fn with_token_file(mut self, path: PathBuf) -> Self {
+        self.token_file = Some(path);
+        self
+    }
+
+    pub(crate) fn token_file_path(&self) -> PathBuf {
+        self.token_file
+            .clone()
+            .unwrap_or_else(|| self.state_path("api_tokens.json"))
     }
 
     pub(crate) fn sqlite_only_history(&self) -> bool {
@@ -553,6 +599,26 @@ impl ZoraDispatcher {
     /// Monotonic seconds since this dispatcher was constructed, strictly `>= 1`.
     pub(crate) fn mono_secs(&self) -> u64 {
         self.started_at.elapsed().as_secs().saturating_add(1)
+    }
+
+    /// Atomically claim a one-time `new_device` notification slot for `mac` so presence
+    /// sampling and auto-enrollment never send duplicate alerts for the same device.
+    pub(crate) fn claim_new_device_notify(&self, mac: &str) -> bool {
+        let key = mac.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return false;
+        }
+        let mut set = self
+            .new_device_notified
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if set.contains(&key) {
+            return false;
+        }
+        if set.len() >= 2048 {
+            set.clear();
+        }
+        set.insert(key)
     }
 
     /// Monotonic freshness check for the in-RAM live traffic sample.

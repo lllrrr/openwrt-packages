@@ -94,7 +94,7 @@ return baseclass.extend({
 		var initFileTip = L('支持格式：', 'Supported: ') + initGuide.suffixes;
 
 		var singlePreset = (adPresets.length > 0) !== (appidPresets.length > 0);
-		var adPresetsOpts = { noStack: true };
+		var adPresetsOpts = { id: 'zora-feeds-adpresets-card', noStack: true };
 		if (!appidPresets.length) adPresetsOpts.style = 'grid-column:1 / -1;';
 		var adPresetsHtml = adPresets.length ? secCard(
 			L('广告拦截预设', 'AdBlock Presets'),
@@ -108,7 +108,7 @@ return baseclass.extend({
 			}).join('') + '</div>', adPresetsOpts
 		) : '';
 
-		var appidPresetsOpts = { noStack: true };
+		var appidPresetsOpts = { id: 'zora-feeds-appidpacks-card', noStack: true };
 		if (!adPresets.length) appidPresetsOpts.style = 'grid-column:1 / -1;';
 		var appidPresetsHtml = appidPresets.length ? secCard(
 			L('应用识别扩展库（按需下载 / 随时可删）', 'AppID Extension Packs (Download / Remove)'),
@@ -160,8 +160,8 @@ return baseclass.extend({
 			this.buildGeoipCardInner(this.geoipData || {}) +
 		'</article>';
 
-		var listCardHtml = secCard(L('订阅列表', 'Feeds'), L('定时刷新仅增量更新集合，不重载 fw4 防火墙', 'Scheduled updates reconcile sets in-place without reloading fw4'), listBody, { badges: dom.badge(String(feeds.length), 'tabular'), noStack: true, style: 'grid-column:1 / -1;' });
-		var addCardHtml = secCard(L('添加订阅', 'Add Feed'), L('支持 IP/CIDR、DNS 广告拦截、应用特征、Geosite 与应用扩展包；支持本地上传', 'Supports IP/CIDR, DNS AdBlock, AppID signatures, Geosite, or URL packs; local upload supported'), addBody, { noStack: true });
+		var listCardHtml = secCard(L('订阅列表', 'Feeds'), L('定时刷新仅增量更新集合，不重载 fw4 防火墙', 'Scheduled updates reconcile sets in-place without reloading fw4'), listBody, { id: 'zora-feeds-list-card', badges: dom.badge(String(feeds.length), 'tabular'), noStack: true, style: 'grid-column:1 / -1;' });
+		var addCardHtml = secCard(L('添加订阅', 'Add Feed'), L('支持 IP/CIDR、DNS 广告拦截、应用特征、Geosite 与应用扩展包；支持本地上传', 'Supports IP/CIDR, DNS AdBlock, AppID signatures, Geosite, or URL packs; local upload supported'), addBody, { id: 'zora-feeds-add-card', noStack: true });
 		this.bodyEl.innerHTML = '<div class="zora-settings-grid">' +
 			listCardHtml +
 			(singlePreset ? (adPresetsHtml || appidPresetsHtml) : '') +

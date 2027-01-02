@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Zora v4 External Panel API
-  version: 4.6.1
+  version: 4.6.2
   summary: Authenticated HTTP and WebSocket contract for zorad panels and integrations.
   description: >-
     External Panel API served by zorad on the loopback address 127.0.0.1:9530 by default
@@ -42,6 +42,8 @@ tags:
     description: Live fixed module broker endpoints enforcing manifest read/write ACLs.
   - name: Files
     description: Native binary file upload and backup archive download endpoints for standalone panels.
+  - name: Tokens
+    description: Admin-only API Bearer token lifecycle management endpoints.
 paths:
   /api/v1/health:
     get:
@@ -117,6 +119,128 @@ paths:
       tags:
         - Schema
       summary: CORS preflight for schema
+      security: []
+      responses:
+        '204':
+          $ref: '#/components/responses/CorsPreflight'
+  /api/v1/tokens:
+    get:
+      operationId: listTokens
+      tags:
+        - Tokens
+      summary: List API Bearer token metadata
+      description: >-
+        Admin-only endpoint returning stored API token metadata without raw secrets or SHA-256
+        hashes.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Redacted API token metadata list.
+          headers:
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      operationId: createToken
+      tags:
+        - Tokens
+      summary: Create a new scoped API Bearer token
+      description: >-
+        Admin-only endpoint that generates a fresh CSPRNG Bearer token, persists only its SHA-256
+        digest with mode 0600, reloads the in-memory token store immediately, and returns the
+        plaintext secret once. Rejected in --read-only shadow mode.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTokenRequest'
+      responses:
+        '200':
+          description: Newly created token with one-time plaintext secret.
+          headers:
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    options:
+      operationId: optionsTokens
+      tags:
+        - Tokens
+      summary: CORS preflight for token collection
+      security: []
+      responses:
+        '204':
+          $ref: '#/components/responses/CorsPreflight'
+  /api/v1/tokens/{id}:
+    delete:
+      operationId: revokeToken
+      tags:
+        - Tokens
+      summary: Revoke an API Bearer token by ID
+      description: >-
+        Admin-only endpoint that revokes a token by identifier, persists the updated token file
+        with mode 0600, and reloads the in-memory store immediately. Refuses to revoke the sole
+        active Admin token (409 Conflict) and rejects mutations in --read-only mode.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TokenId'
+      responses:
+        '200':
+          description: Token revoked successfully.
+          headers:
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevokeTokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    options:
+      operationId: optionsTokenById
+      tags:
+        - Tokens
+      summary: CORS preflight for token revocation
       security: []
       responses:
         '204':
@@ -507,6 +631,54 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/v1/modules/{id}/luci/{file}:
+    get:
+      operationId: getModuleLuciAsset
+      tags:
+        - Modules
+      summary: Serve L2 module LuCI JavaScript asset for cross-node standalone panels
+      description: >-
+        Authenticated endpoint serving a single .js file from the router's LuCI modules directory
+        (/www/luci-static/resources/zora/modules by default) for multi-node standalone panels.
+        Validates both module ID and filename strictly against ^[A-Za-z0-9._-]+\.js$, rejects
+        traversal and symlinks with 403 Forbidden, and caps responses at 2 MiB.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModuleId'
+        - $ref: '#/components/parameters/ModuleLuciFile'
+      responses:
+        '200':
+          description: Module LuCI JavaScript source file.
+          headers:
+            X-Content-Type-Options:
+              schema:
+                type: string
+                example: nosniff
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+            Content-Length:
+              $ref: '#/components/headers/ContentLength'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/javascript:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /api/v1/modules/{id}/ui/{path}:
     get:
       operationId: getModuleUiAsset
@@ -671,6 +843,24 @@ components:
       schema:
         type: string
         example: index.html
+    ModuleLuciFile:
+      name: file
+      in: path
+      required: true
+      description: Single safe .js filename inside the router's LuCI modules directory (no slashes or ..).
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._-]+\.js$'
+        example: ap_ssh.js
+    TokenId:
+      name: id
+      in: path
+      required: true
+      description: Stored API token identifier returned by GET /api/v1/tokens.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._-]{1,64}$'
+        example: tok_0123456789abcdef
     ModuleAction:
       name: action
       in: path
@@ -793,6 +983,12 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Operation conflicts with current state (e.g. revoking the sole active admin token).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     PayloadTooLarge:
       description: Request body exceeds size limit (1 MiB for RPC, 16 MiB per upload, 32 MiB upload quota).
       content:
@@ -843,7 +1039,7 @@ components:
         Access-Control-Allow-Methods:
           schema:
             type: string
-            example: GET, POST, OPTIONS
+            example: GET, POST, DELETE, OPTIONS
         Access-Control-Allow-Headers:
           schema:
             type: string
@@ -879,7 +1075,7 @@ components:
           const: zorad
         version:
           type: string
-          example: 4.6.1
+          example: 4.6.2
       required:
         - ok
         - service
@@ -1590,4 +1786,122 @@ components:
         - name
         - path
         - bytes
+      additionalProperties: false
+    TokenSummary:
+      type: object
+      description: Redacted API token metadata (never includes raw secret or SHA-256 hash).
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        scope:
+          type: string
+          enum:
+            - read_only
+            - admin
+        created_at:
+          type: integer
+          minimum: 0
+        expires_at:
+          type:
+            - integer
+            - 'null'
+        revoked:
+          type: boolean
+      required:
+        - id
+        - label
+        - scope
+        - created_at
+        - expires_at
+        - revoked
+      additionalProperties: false
+    TokenListResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          const: true
+        tokens:
+          type: array
+          items:
+            $ref: '#/components/schemas/TokenSummary'
+      required:
+        - ok
+        - tokens
+      additionalProperties: false
+    CreateTokenRequest:
+      type: object
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 64
+        scope:
+          type: string
+          enum:
+            - read_only
+            - admin
+        ttl_days:
+          type: integer
+          minimum: 0
+          maximum: 3650
+      required:
+        - label
+        - scope
+      additionalProperties: false
+    CreatedTokenRecord:
+      type: object
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        scope:
+          type: string
+          enum:
+            - read_only
+            - admin
+        created_at:
+          type: integer
+          minimum: 0
+        expires_at:
+          type:
+            - integer
+            - 'null'
+      required:
+        - id
+        - label
+        - scope
+        - created_at
+        - expires_at
+      additionalProperties: false
+    CreateTokenResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          const: true
+        token:
+          type: string
+          description: One-time plaintext Bearer token; store securely as it cannot be retrieved again.
+        record:
+          $ref: '#/components/schemas/CreatedTokenRecord'
+      required:
+        - ok
+        - token
+        - record
+      additionalProperties: false
+    RevokeTokenResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          const: true
+        revoked:
+          type: string
+      required:
+        - ok
+        - revoked
       additionalProperties: false

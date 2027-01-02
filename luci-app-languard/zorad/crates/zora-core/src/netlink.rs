@@ -219,6 +219,14 @@ pub struct GlobalIpv6Addr {
     pub ifindex: u32,
 }
 
+/// Decoded interface IPv4 address (`RTM_NEWADDR`, `AF_INET`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceIpv4Addr {
+    pub addr: String,
+    pub prefix_len: u8,
+    pub ifindex: u32,
+}
+
 /// Read-only summary of an `inet` nftables table queried over `NETLINK_NETFILTER`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NftTableSummary {
@@ -472,6 +480,69 @@ pub fn parse_rtm_newaddr_msg(payload: &[u8]) -> Result<Option<GlobalIpv6Addr>, N
     Ok(Some(GlobalIpv6Addr {
         addr: addr.to_string(),
         prefix_len,
+        ifindex,
+    }))
+}
+
+/// Parses the payload of an `RTM_NEWADDR` message for `AF_INET` (starting at `struct ifaddrmsg`).
+///
+/// Prefers `IFA_LOCAL` over `IFA_ADDRESS` (important on point-to-point links) and excludes
+/// unspecified (`0.0.0.0`) and loopback (`127.0.0.0/8`) addresses.
+pub fn parse_rtm_newaddr_ipv4_msg(payload: &[u8]) -> Result<Option<InterfaceIpv4Addr>, NetlinkError> {
+    if payload.len() < IFADDRMSG_LEN {
+        return Err(NetlinkError::ParseError(format!(
+            "truncated ifaddrmsg payload ({} < {IFADDRMSG_LEN})",
+            payload.len()
+        )));
+    }
+
+    let family = payload[0];
+    let prefix_len = payload[1];
+    let ifindex = u32::from_ne_bytes([payload[4], payload[5], payload[6], payload[7]]);
+
+    if family != LINUX_AF_INET {
+        return Ok(None);
+    }
+
+    let mut local_addr: Option<Ipv4Addr> = None;
+    let mut peer_or_addr: Option<Ipv4Addr> = None;
+
+    for attr in NlaIter::new(&payload[IFADDRMSG_LEN..]) {
+        let (attr_type, attr_val) = attr?;
+        match attr_type {
+            IFA_LOCAL => {
+                let arr: [u8; 4] = attr_val.try_into().map_err(|_| {
+                    NetlinkError::ParseError(format!(
+                        "invalid IPv4 IFA_LOCAL length {}",
+                        attr_val.len()
+                    ))
+                })?;
+                local_addr = Some(Ipv4Addr::from(arr));
+            }
+            IFA_ADDRESS => {
+                let arr: [u8; 4] = attr_val.try_into().map_err(|_| {
+                    NetlinkError::ParseError(format!(
+                        "invalid IPv4 IFA_ADDRESS length {}",
+                        attr_val.len()
+                    ))
+                })?;
+                peer_or_addr = Some(Ipv4Addr::from(arr));
+            }
+            _ => {}
+        }
+    }
+
+    let Some(addr) = local_addr.or(peer_or_addr) else {
+        return Ok(None);
+    };
+
+    if addr.is_unspecified() || addr.is_loopback() {
+        return Ok(None);
+    }
+
+    Ok(Some(InterfaceIpv4Addr {
+        addr: addr.to_string(),
+        prefix_len: prefix_len.min(32),
         ifindex,
     }))
 }
@@ -1129,6 +1200,25 @@ mod sys {
         Ok(addrs)
     }
 
+    pub(super) fn dump_ipv4_addrs_linux() -> Result<Vec<InterfaceIpv4Addr>, NetlinkError> {
+        let mut sock = NetlinkSocket::open(libc::NETLINK_ROUTE)?;
+        let seq = sock.alloc_seq();
+        let req = build_rtm_getaddr_req(seq, LINUX_AF_INET)?;
+        sock.send_kernel(&req)?;
+
+        let mut addrs = Vec::new();
+        sock.recv_dump(seq, false, |msg_type, payload| {
+            if msg_type == RTM_NEWADDR {
+                if let Some(addr) = parse_rtm_newaddr_ipv4_msg(payload)? {
+                    addrs.push(addr);
+                }
+            }
+            Ok(())
+        })?;
+
+        Ok(addrs)
+    }
+
     pub(super) fn query_nft_table_summary_linux(
         table: &str,
         set_names: &[&str],
@@ -1277,6 +1367,18 @@ pub fn dump_global_ipv6_addrs() -> Result<Vec<GlobalIpv6Addr>, NetlinkError> {
     #[cfg(target_os = "linux")]
     {
         sys::dump_global_ipv6_addrs_linux()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(NetlinkError::UnsupportedPlatform)
+    }
+}
+
+/// Dumps interface IPv4 addresses via on-demand `rtnetlink` `RTM_GETADDR` (`AF_INET`).
+pub fn dump_ipv4_addrs() -> Result<Vec<InterfaceIpv4Addr>, NetlinkError> {
+    #[cfg(target_os = "linux")]
+    {
+        sys::dump_ipv4_addrs_linux()
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -1686,6 +1788,35 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn test_parse_rtm_newaddr_ipv4() {
+        // Normal VLAN interface IPv4 address with IFA_LOCAL + IFA_ADDRESS.
+        let mut msg = vec![0u8; IFADDRMSG_LEN];
+        msg[0] = LINUX_AF_INET;
+        msg[1] = 24; // prefix_len
+        msg[4..8].copy_from_slice(&11u32.to_ne_bytes());
+        push_nla(&mut msg, IFA_ADDRESS, &[192, 168, 10, 254]);
+        push_nla(&mut msg, IFA_LOCAL, &[192, 168, 10, 1]);
+        let parsed = parse_rtm_newaddr_ipv4_msg(&msg).unwrap().unwrap();
+        assert_eq!(parsed.addr, "192.168.10.1");
+        assert_eq!(parsed.prefix_len, 24);
+        assert_eq!(parsed.ifindex, 11);
+
+        // Loopback 127.0.0.1 is excluded.
+        let mut lo = vec![0u8; IFADDRMSG_LEN];
+        lo[0] = LINUX_AF_INET;
+        lo[1] = 8;
+        lo[4..8].copy_from_slice(&1u32.to_ne_bytes());
+        push_nla(&mut lo, IFA_LOCAL, &[127, 0, 0, 1]);
+        assert!(parse_rtm_newaddr_ipv4_msg(&lo).unwrap().is_none());
+
+        // Non-IPv4 family returns Ok(None).
+        let mut v6 = vec![0u8; IFADDRMSG_LEN];
+        v6[0] = LINUX_AF_INET6;
+        v6[1] = 64;
+        assert!(parse_rtm_newaddr_ipv4_msg(&v6).unwrap().is_none());
+    }
+
     #[cfg(not(target_os = "linux"))]
     #[test]
     fn test_non_linux_returns_unsupported_platform() {
@@ -1695,6 +1826,10 @@ mod tests {
         ));
         assert!(matches!(
             dump_global_ipv6_addrs(),
+            Err(NetlinkError::UnsupportedPlatform)
+        ));
+        assert!(matches!(
+            dump_ipv4_addrs(),
             Err(NetlinkError::UnsupportedPlatform)
         ));
         assert!(matches!(

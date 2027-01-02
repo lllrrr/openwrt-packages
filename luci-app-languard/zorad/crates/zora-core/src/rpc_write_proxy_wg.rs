@@ -762,6 +762,12 @@ impl ZoraDispatcher {
                     "autodirectact",
                     &format!("ignore target={target} dequeued={dequeued} excluded={excluded_added}"),
                 );
+                self.dispatch_notify_event(
+                    "autodirect_change",
+                    "AutoDirect 规则变更",
+                    &format!("已忽略候选目标: {target}"),
+                )
+                .await;
                 json!({
                     "success": true,
                     "running": true,
@@ -820,6 +826,7 @@ impl ZoraDispatcher {
                 self.invalidate_path(&pri_path);
 
                 // If removing, also clean target from autodirect_state.json members if present.
+                let mut member_removed = false;
                 if action == "remove" {
                     let st_path = self.state_path("autodirect_state.json");
                     if st_path.exists() {
@@ -830,6 +837,7 @@ impl ZoraDispatcher {
                             .and_then(|m| m.remove(&target))
                             .is_some();
                         if removed {
+                            member_removed = true;
                             ad_st.insert("updated".to_string(), json!(now_unix_secs()));
                             let _ = write_json_atomic(&st_path, &Value::Object(ad_st), 0o644);
                             self.invalidate_path(&st_path);
@@ -843,6 +851,14 @@ impl ZoraDispatcher {
                     "autodirectact",
                     &format!("{action} target={target}"),
                 );
+                if action == "remove" && (exists || member_removed) {
+                    self.dispatch_notify_event(
+                        "autodirect_change",
+                        "AutoDirect 规则变更",
+                        &format!("已移除直连目标: {target}"),
+                    )
+                    .await;
+                }
                 json!({
                     "success": true,
                     "running": true,
@@ -970,6 +986,12 @@ impl ZoraDispatcher {
                     "autodirectact",
                     &format!("route_to target={target} group={group} rule={rule} dequeued={dequeued}"),
                 );
+                self.dispatch_notify_event(
+                    "autodirect_change",
+                    "AutoDirect 规则变更",
+                    &format!("手动分流: {target} -> {group}"),
+                )
+                .await;
                 json!({
                     "success": true,
                     "running": true,
@@ -999,10 +1021,52 @@ impl ZoraDispatcher {
                 let state_dir = self.cfg.state_dir.clone();
                 let tmp_dir = self.cfg.tmp_dir.clone();
                 let inflight = std::sync::Arc::clone(&self.autodirect_inflight);
+                let notify_ctx = self.notify_dispatch_ctx();
                 tokio::spawn(async move {
                     let engine = crate::autodirect_l1::AutoDirectEngine::new(state_dir, tmp_dir);
-                    let _ = tokio::task::spawn_blocking(move || engine.run_batch(dry_run)).await;
+                    let res = tokio::task::spawn_blocking(move || engine.run_batch(dry_run)).await;
                     inflight.store(false, std::sync::atomic::Ordering::Release);
+                    if !dry_run {
+                        if let Ok(Ok(val)) = res {
+                            let summary = val.get("summary");
+                            let tested = summary
+                                .and_then(|s| s.get("tested"))
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0);
+                            let added = summary
+                                .and_then(|s| s.get("added"))
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0);
+                            let dropped = summary
+                                .and_then(|s| s.get("dropped"))
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0);
+                            let total = summary
+                                .and_then(|s| s.get("member_count"))
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0);
+                            if added > 0 || dropped > 0 {
+                                notify_ctx
+                                    .dispatch_event(
+                                        "autodirect_change",
+                                        "AutoDirect 规则变更",
+                                        &format!(
+                                            "新增 {added} 个、移除 {dropped} 个直连域名（当前共 {total} 个）"
+                                        ),
+                                    )
+                                    .await;
+                            }
+                            notify_ctx
+                                .dispatch_event(
+                                    "autodirect_patrol",
+                                    "AutoDirect 巡检完成",
+                                    &format!(
+                                        "探测 {tested} 个候选 · 新增 {added} · 移除 {dropped} · 共 {total} 个成员"
+                                    ),
+                                )
+                                .await;
+                        }
+                    }
                 });
                 append_evlog(
                     &self.cfg.tmp_dir,
@@ -1471,6 +1535,15 @@ impl ZoraDispatcher {
 
         match run_cmd_bounded(WG_INIT_SCRIPT, &[action.as_str()], 15).await {
             Ok((0, _out, _err)) => {
+                match action.as_str() {
+                    "stop" | "disable" => self
+                        .wg_manually_stopped
+                        .store(true, std::sync::atomic::Ordering::Release),
+                    "start" | "restart" | "enable" => self
+                        .wg_manually_stopped
+                        .store(false, std::sync::atomic::Ordering::Release),
+                    _ => {}
+                }
                 self.snapshots.clear();
                 let port = self
                     .load_wg_backend()
@@ -2901,6 +2974,14 @@ impl ZoraDispatcher {
                 "add_member target={target} rule={rule} already_member={already} dequeued={dequeued}"
             ),
         );
+        if !already {
+            self.dispatch_notify_event(
+                "autodirect_change",
+                "AutoDirect 规则变更",
+                &format!("新增直连成员: {target} ({rule})"),
+            )
+            .await;
+        }
         json!({
             "success": true,
             "running": true,

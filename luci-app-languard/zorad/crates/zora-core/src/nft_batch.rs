@@ -35,6 +35,14 @@ pub const MAX_NFT_COMMENT_BYTES: usize = 128;
 pub const MAX_NFT_RATE_KBYTES: u32 = 12_500_000;
 /// Minimum `limit rate over <N> kbytes/second` value.
 pub const MIN_NFT_RATE_KBYTES: u32 = 16;
+/// Maximum `limit rate over <N> bytes/second` value (100 Gbps in decimal bytes/s).
+pub const MAX_NFT_RATE_BYTES: u64 = 12_500_000_000;
+/// Minimum `limit rate over <N> bytes/second` value.
+pub const MIN_NFT_RATE_BYTES: u64 = 16_000;
+/// Minimum burst bytes for `nftables` `limit rate` (32 KiB for GSO safety).
+pub const MIN_NFT_BURST_BYTES: u64 = 32_768;
+/// Maximum burst bytes for `nftables` `limit rate` (2 MiB).
+pub const MAX_NFT_BURST_BYTES: u64 = 2_097_152;
 
 /// Supported `nftables` table address families.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +179,22 @@ pub fn clamp_nft_rate_kbytes(mbps: f64) -> Option<(u32, u32)> {
     };
     let burst = (kb / 2).clamp(64, MAX_NFT_RATE_KBYTES / 2);
     Some((kb, burst))
+}
+
+/// Convert a positive finite Mbps rate into exact decimal `(bytes_per_sec, burst_bytes)`
+/// values (`~150ms` burst, `32 KiB..=2 MiB`) for `nftables` `limit rate over ... bytes/second`.
+pub fn clamp_nft_rate_bytes(mbps: f64) -> Option<(u64, u64)> {
+    if !mbps.is_finite() || mbps <= 0.0 {
+        return None;
+    }
+    let raw = mbps * 125_000.0;
+    let bps = if !raw.is_finite() || raw >= MAX_NFT_RATE_BYTES as f64 {
+        MAX_NFT_RATE_BYTES
+    } else {
+        (raw.round() as u64).max(MIN_NFT_RATE_BYTES)
+    };
+    let burst = (bps.saturating_mul(15) / 100).clamp(MIN_NFT_BURST_BYTES, MAX_NFT_BURST_BYTES);
+    Some((bps, burst))
 }
 
 /// Clamp a `meta length` bound into valid Ethernet packet length range (`1..=1500`).
@@ -656,6 +680,22 @@ add rule inet zora_tag post ip dscp set cs0\n"
         );
         // Normal 10 Mbps -> 1250 kbytes/s, 625 kbytes burst.
         assert_eq!(clamp_nft_rate_kbytes(10.0), Some((1250, 625)));
+
+        // Exact decimal bytes/second helper for nftables fallback policing.
+        assert_eq!(clamp_nft_rate_bytes(0.0), None);
+        assert_eq!(clamp_nft_rate_bytes(-5.0), None);
+        assert_eq!(clamp_nft_rate_bytes(f64::NAN), None);
+        assert_eq!(clamp_nft_rate_bytes(f64::INFINITY), None);
+        assert_eq!(
+            clamp_nft_rate_bytes(0.01),
+            Some((MIN_NFT_RATE_BYTES, MIN_NFT_BURST_BYTES))
+        );
+        assert_eq!(clamp_nft_rate_bytes(2.0), Some((250_000, 37_500)));
+        assert_eq!(clamp_nft_rate_bytes(10.0), Some((1_250_000, 187_500)));
+        assert_eq!(
+            clamp_nft_rate_bytes(1e20),
+            Some((MAX_NFT_RATE_BYTES, MAX_NFT_BURST_BYTES))
+        );
 
         assert_eq!(clamp_nft_meta_length(0), 1);
         assert_eq!(clamp_nft_meta_length(512), 512);

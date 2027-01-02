@@ -1,5 +1,5 @@
 # Complete Project Codebase
-Generated on: Fri Jan  1 16:59:10 UTC 2027
+Generated on: Sat Jan  2 16:41:42 UTC 2027
 
 ## File: tests/test_cfip.sh
 ````sh
@@ -8,7 +8,7 @@ set -eu
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP_TEST_DIR="/tmp/cfip_test.$$"
-mkdir -p "$TMP_TEST_DIR/bin" "$TMP_TEST_DIR/run" "$TMP_TEST_DIR/etc"
+mkdir -p "$TMP_TEST_DIR/bin" "$TMP_TEST_DIR/run" "$TMP_TEST_DIR/etc" "$TMP_TEST_DIR/tmp"
 
 cleanup() {
 	rm -rf "$TMP_TEST_DIR"
@@ -107,10 +107,16 @@ export CFIP_RUN_DIR="$TMP_TEST_DIR/run"
 export CFIP_LOG_FILE="$TMP_TEST_DIR/cfip.log"
 export CFIP_LOCK_DIR="$TMP_TEST_DIR/cfip.lock"
 export MOCK_UCI_FILE="$TMP_TEST_DIR/uci.kv"
+export CFIP_APK_KEY_FILE="$TMP_TEST_DIR/etc/apk/keys/luci-app-cfip.pem"
+export CFIP_SYSUPGRADE_FILE="$TMP_TEST_DIR/etc/sysupgrade.conf"
+export CFIP_INIT_CFIP="$TMP_TEST_DIR/etc/init.d/cfip"
+export CFIP_INIT_RPCD="$TMP_TEST_DIR/etc/init.d/rpcd"
+export CFIP_TMP_DIR="$TMP_TEST_DIR/tmp"
 
 sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/common.sh" > "$TMP_TEST_DIR/common.sh"
 sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/probe.sh" > "$TMP_TEST_DIR/probe.sh"
 sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/gh_sync.sh" > "$TMP_TEST_DIR/gh_sync.sh"
+sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/update.sh" > "$TMP_TEST_DIR/update.sh"
 cp "$REPO_ROOT/root/usr/libexec/cfip/sources.sh" "$TMP_TEST_DIR/sources.sh"
 
 # shellcheck disable=SC1091
@@ -121,6 +127,8 @@ cp "$REPO_ROOT/root/usr/libexec/cfip/sources.sh" "$TMP_TEST_DIR/sources.sh"
 . "$TMP_TEST_DIR/probe.sh"
 # shellcheck disable=SC1091
 . "$TMP_TEST_DIR/gh_sync.sh"
+# shellcheck disable=SC1091
+. "$TMP_TEST_DIR/update.sh"
 
 # Test 1: Mixed source auto-detection & deduplication
 cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
@@ -657,6 +665,109 @@ if [ "$T11_LINE" != "172.64.78.20#KIX(大阪):155ms | 44.80 MB/s" ]; then
 	exit 1
 fi
 echo "PASS Test 11: auto_expand_24=0 separated 2-Pass pipeline protects Worker quota and preserves HTTPing/WS verification"
+
+# Test 12: LuCI check_update (direct & mirror) + version comparison + self_update flow
+if ! cfip_ver_gt "1.0.10" "1.0.2" || cfip_ver_gt "1.0.2" "1.0.10" || cfip_ver_gt "1.0.5" "1.0.5-r1" || ! cfip_ver_gt "1.0.6-r1" "1.0.5-r2"; then
+	echo "FAIL Test 12a: cfip_ver_gt numeric semver check failed"
+	exit 1
+fi
+
+APK_LOG="$TMP_TEST_DIR/apk_calls.log"
+: > "$APK_LOG"
+export APK_LOG
+cat > "$TMP_TEST_DIR/bin/apk" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "list" ]; then
+	printf 'luci-app-cfip 1.0.2-r1\n'
+	exit 0
+fi
+printf '%s\n' "$*" >> "$APK_LOG"
+exit 0
+EOF
+chmod +x "$TMP_TEST_DIR/bin/apk"
+
+UPD_CURL_LOG="$TMP_TEST_DIR/upd_curl.log"
+: > "$UPD_CURL_LOG"
+export UPD_CURL_LOG
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+out=""
+url=""
+prev=""
+for arg in "$@"; do
+	case "$prev" in -o) out="$arg" ;; esac
+	case "$arg" in http://*|https://*) url="$arg" ;; esac
+	prev="$arg"
+done
+printf '%s\n' "$url" >> "$UPD_CURL_LOG"
+case "$url" in
+	*api.github.com*)
+		printf '{"tag_name":"v1.0.10","assets":[{"browser_download_url":"https://github.com/sammy0101/luci-app-cfip/releases/download/v1.0.10/luci-app-cfip-1.0.10-r1.apk"},{"browser_download_url":"https://github.com/sammy0101/luci-app-cfip/releases/download/v1.0.10/luci-app-cfip.pem"}]}' > "$out"
+		;;
+	*releases/latest*)
+		printf '<a href="/sammy0101/luci-app-cfip/releases/tag/v1.0.10">v1.0.10</a>' > "$out"
+		;;
+	*expanded_assets*)
+		printf '<a href="/sammy0101/luci-app-cfip/releases/download/v1.0.10/luci-app-cfip-1.0.10-r1.apk">apk</a><a href="/sammy0101/luci-app-cfip/releases/download/v1.0.10/luci-app-cfip.pem">pem</a>' > "$out"
+		;;
+	*.pem)
+		printf -- '-----BEGIN PUBLIC KEY-----\nMOCK\n-----END PUBLIC KEY-----\n' > "$out"
+		;;
+	*.apk)
+		printf 'MOCK_APK_BYTES' > "$out"
+		;;
+esac
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+
+: > "$MOCK_UCI_FILE"
+DIRECT_UPD_JSON="$(cfip_check_update)"
+if [ "$(printf '%s' "$DIRECT_UPD_JSON" | jsonfilter -e '@.has_update')" != "true" ] || \
+   [ "$(printf '%s' "$DIRECT_UPD_JSON" | jsonfilter -e '@.latest_version')" != "1.0.10" ] || \
+   [ "$(printf '%s' "$DIRECT_UPD_JSON" | jsonfilter -e '@.current_version')" != "1.0.2" ]; then
+	echo "FAIL Test 12b: direct cfip_check_update failed: $DIRECT_UPD_JSON"
+	exit 1
+fi
+
+: > "$UPD_CURL_LOG"
+printf 'github_proxy_preset=https://ghfast.top\n' > "$MOCK_UCI_FILE"
+MIRROR_UPD_JSON="$(cfip_check_update)"
+MIRROR_APK_URL="$(printf '%s' "$MIRROR_UPD_JSON" | jsonfilter -e '@.apk_url')"
+if ! grep -q '^https://ghfast\.top/https://github\.com/sammy0101/luci-app-cfip/releases/latest' "$UPD_CURL_LOG"; then
+	echo "FAIL Test 12c: mirror mode did not query github.com via ghfast.top"
+	cat "$UPD_CURL_LOG"
+	exit 1
+fi
+case "$MIRROR_APK_URL" in
+	https://ghfast.top/https://github.com/*.apk) ;;
+	*)
+		echo "FAIL Test 12c: expected mirror-prefixed apk_url, got: $MIRROR_APK_URL"
+		exit 1
+		;;
+esac
+
+touch "$CFIP_SYSUPGRADE_FILE"
+if ! cfip_run_self_update; then
+	echo "FAIL Test 12d: cfip_run_self_update failed"
+	cat "$CFIP_LOG_FILE"
+	exit 1
+fi
+if [ ! -f "$CFIP_APK_KEY_FILE" ] || ! grep -qxF "$CFIP_APK_KEY_FILE" "$CFIP_SYSUPGRADE_FILE"; then
+	echo "FAIL Test 12d: expected signing public key imported & persisted in sysupgrade.conf"
+	exit 1
+fi
+if ! grep -q '^add --no-network ' "$APK_LOG"; then
+	echo "FAIL Test 12d: expected apk add --no-network execution"
+	cat "$APK_LOG"
+	exit 1
+fi
+if [ "$(jsonfilter -i "$CFIP_UPDATE_STATE_FILE" -e '@.status')" != "done" ] || \
+   [ "$(jsonfilter -i "$CFIP_UPDATE_STATE_FILE" -e '@.latest_version')" != "1.0.10" ]; then
+	echo "FAIL Test 12d: expected update_state.json status=done, latest_version=1.0.10"
+	cat "$CFIP_UPDATE_STATE_FILE"
+	exit 1
+fi
+echo "PASS Test 12: LuCI check_update (direct & mirror), semver comparison, & self_update flow"
 
 ````
 
@@ -1204,6 +1315,8 @@ echo "Done! Refresh LuCI and open: Services -> CF IP 優選"
 . /usr/share/libubox/jshn.sh
 # shellcheck disable=SC1091
 . /usr/libexec/cfip/common.sh
+# shellcheck disable=SC1091
+. /usr/libexec/cfip/update.sh
 
 cfip_download_cfst() {
 	local arch="$1"
@@ -1290,7 +1403,10 @@ case "$1" in
 			"stop_now": {},
 			"sync_github": {},
 			"download_cfst": { "arch": "str" },
-			"clear_log": {}
+			"clear_log": {},
+			"check_update": {},
+			"get_update_status": {},
+			"self_update": {}
 		}
 		EOF
 		;;
@@ -1307,6 +1423,7 @@ case "$1" in
 					*) direct_connect=0 ;;
 				esac
 				wan_dev="$(cfip_detect_wan_dev)"
+				pkg_version="$(cfip_get_installed_version)"
 				cfst_ready=0
 				[ -x "$cfst_bin" ] && cfst_ready=1
 
@@ -1334,6 +1451,7 @@ case "$1" in
 				json_init
 				json_add_boolean "running" "$running"
 				json_add_string "phase" "$phase"
+				json_add_string "pkg_version" "$pkg_version"
 				json_add_boolean "cfst_ready" "$cfst_ready"
 				json_add_string "cfst_bin" "$cfst_bin"
 				json_add_string "output_file" "$out_file"
@@ -1394,10 +1512,376 @@ case "$1" in
 				json_add_boolean "ok" 1
 				json_dump
 				;;
+			check_update)
+				cfip_check_update
+				;;
+			get_update_status)
+				if [ -s "$CFIP_UPDATE_STATE_FILE" ]; then
+					cat "$CFIP_UPDATE_STATE_FILE"
+				else
+					echo '{"updating":false,"status":"idle","current_version":"","latest_version":"","message":""}'
+				fi
+				;;
+			self_update)
+				/usr/libexec/cfip/update.sh apply </dev/null >/dev/null 2>&1 &
+				json_init
+				json_add_boolean "started" 1
+				json_add_string "message" "Update started in background"
+				json_dump
+				;;
 			*)
 				echo '{"error":"Method not found"}'
 				;;
 		esac
+		;;
+esac
+
+````
+
+## File: root/usr/libexec/cfip/update.sh
+````sh
+#!/bin/sh
+
+export CFIP_UPDATE_REPO="${CFIP_UPDATE_REPO:-sammy0101/luci-app-cfip}"
+export CFIP_UPDATE_STATE_FILE="${CFIP_RUN_DIR:-/var/run/cfip}/update_state.json"
+export CFIP_UPDATE_LOCK_DIR="${CFIP_RUN_DIR:-/var/run/cfip}/update.lock"
+export CFIP_APK_KEY_FILE="${CFIP_APK_KEY_FILE:-/etc/apk/keys/luci-app-cfip.pem}"
+export CFIP_SYSUPGRADE_FILE="${CFIP_SYSUPGRADE_FILE:-/etc/sysupgrade.conf}"
+export CFIP_INIT_CFIP="${CFIP_INIT_CFIP:-/etc/init.d/cfip}"
+export CFIP_INIT_RPCD="${CFIP_INIT_RPCD:-/etc/init.d/rpcd}"
+export CFIP_TMP_DIR="${CFIP_TMP_DIR:-/tmp}"
+
+cfip_get_installed_version() {
+	local ver=""
+	if command -v apk >/dev/null 2>&1; then
+		ver="$(apk list --installed --manifest luci-app-cfip 2>/dev/null | awk '$1 == "luci-app-cfip" { print $2; exit }' || true)"
+		if [ -z "$ver" ]; then
+			ver="$(apk list -I luci-app-cfip 2>/dev/null | awk '
+			/^luci-app-cfip-/ {
+				s = $1
+				sub(/^luci-app-cfip-/, "", s)
+				print s
+				exit
+			}' || true)"
+		fi
+	fi
+	ver="${ver#v}"
+	ver="${ver%%-r*}"
+	printf '%s' "${ver:-unknown}"
+}
+
+cfip_ver_gt() {
+	local a="${1#v}"
+	local b="${2#v}"
+	a="${a%%-r*}"
+	b="${b%%-r*}"
+	[ -z "$a" ] && return 1
+	case "$b" in
+		''|unknown) return 0 ;;
+	esac
+	awk -v a="$a" -v b="$b" '
+	BEGIN {
+		na = split(a, pa, ".")
+		nb = split(b, pb, ".")
+		n = (na > nb) ? na : nb
+		for (i = 1; i <= n; i++) {
+			va = (i <= na) ? (pa[i] + 0) : 0
+			vb = (i <= nb) ? (pb[i] + 0) : 0
+			if (va > vb) exit 0
+			if (va < vb) exit 1
+		}
+		exit 1
+	}'
+}
+
+cfip_apply_gh_proxy() {
+	local url="$1"
+	local proxy="$2"
+	if [ -n "$proxy" ] && [ -n "$url" ]; then
+		printf '%s/%s' "${proxy%/}" "$url"
+	else
+		printf '%s' "$url"
+	fi
+}
+
+cfip_write_update_state() {
+	local updating="$1"
+	local status="$2"
+	local cur_ver="$3"
+	local latest_ver="$4"
+	local msg="$5"
+	local tmp_file="${CFIP_UPDATE_STATE_FILE}.tmp.$$"
+
+	case "$updating" in
+		1|true) updating=1 ;;
+		*) updating=0 ;;
+	esac
+
+	cfip_init_dirs
+	# shellcheck disable=SC1091
+	. /usr/share/libubox/jshn.sh
+	json_init
+	json_add_boolean "updating" "$updating"
+	json_add_string "status" "$status"
+	json_add_string "current_version" "$cur_ver"
+	json_add_string "latest_version" "$latest_ver"
+	json_add_string "message" "$(cfip_redact_text "$msg")"
+	json_dump > "$tmp_file"
+	mv "$tmp_file" "$CFIP_UPDATE_STATE_FILE"
+}
+
+cfip_resolve_release_from_html() {
+	local repo="$1"
+	local proxy="$2"
+	local out_file="$3"
+	local tmp_html="${CFIP_RUN_DIR}/upd_rel.$$.html"
+	local tmp_assets="${CFIP_RUN_DIR}/upd_assets.$$.html"
+	local rel_url tag assets_url apk_path pem_path apk_url="" pem_url="" ver
+
+	rel_url="$(cfip_apply_gh_proxy "https://github.com/${repo}/releases/latest" "$proxy")"
+	if ! curl -fsSL --connect-timeout 10 --max-time 25 "$rel_url" -o "$tmp_html" 2>/dev/null || [ ! -s "$tmp_html" ]; then
+		rm -f "$tmp_html" "$tmp_assets"
+		return 1
+	fi
+
+	tag="$(awk '
+	match($0, /releases\/tag\/(v?[0-9][0-9A-Za-z._-]*)/) {
+		s = substr($0, RSTART + 13, RLENGTH - 13)
+		sub(/["'\''?#<].*/, "", s)
+		if (s != "") { print s; exit }
+	}' "$tmp_html")"
+
+	if [ -z "$tag" ]; then
+		rm -f "$tmp_html" "$tmp_assets"
+		return 1
+	fi
+
+	assets_url="$(cfip_apply_gh_proxy "https://github.com/${repo}/releases/expanded_assets/${tag}" "$proxy")"
+	if curl -fsSL --connect-timeout 10 --max-time 25 "$assets_url" -o "$tmp_assets" 2>/dev/null && [ -s "$tmp_assets" ]; then
+		apk_path="$(awk -v repo="$repo" '
+		match($0, "/" repo "/releases/download/[^\"'\''<> ]+\\.apk") {
+			print substr($0, RSTART, RLENGTH); exit
+		}' "$tmp_assets")"
+		pem_path="$(awk -v repo="$repo" '
+		match($0, "/" repo "/releases/download/[^\"'\''<> ]+/luci-app-cfip\\.pem") {
+			print substr($0, RSTART, RLENGTH); exit
+		}' "$tmp_assets")"
+		[ -n "$apk_path" ] && apk_url="https://github.com${apk_path}"
+		[ -n "$pem_path" ] && pem_url="https://github.com${pem_path}"
+	fi
+
+	if [ -z "$apk_url" ]; then
+		ver="${tag#v}"
+		apk_url="https://github.com/${repo}/releases/download/${tag}/luci-app-cfip-${ver}-r1.apk"
+		pem_url="https://github.com/${repo}/releases/download/${tag}/luci-app-cfip.pem"
+	fi
+
+	rm -f "$tmp_html" "$tmp_assets"
+	printf '%s|%s|%s\n' "${tag#v}" "$apk_url" "$pem_url" > "$out_file"
+	return 0
+}
+
+cfip_resolve_release_from_api() {
+	local repo="$1"
+	local proxy="$2"
+	local out_file="$3"
+	local tmp_json="${CFIP_RUN_DIR}/upd_rel.$$.json"
+	local api_url tag apk_url pem_url
+
+	api_url="$(cfip_apply_gh_proxy "https://api.github.com/repos/${repo}/releases/latest" "$proxy")"
+	if ! curl -fsSL --connect-timeout 10 --max-time 20 "$api_url" -o "$tmp_json" 2>/dev/null || [ ! -s "$tmp_json" ]; then
+		rm -f "$tmp_json"
+		return 1
+	fi
+
+	tag="$(jsonfilter -i "$tmp_json" -e '@.tag_name' 2>/dev/null || true)"
+	apk_url="$(awk -F'"' '{
+		for (i = 1; i <= NF; i++) {
+			if ($i == "browser_download_url" && (i + 2) <= NF && $(i + 2) ~ /\.apk$/) {
+				print $(i + 2); exit
+			}
+		}
+	}' "$tmp_json")"
+	pem_url="$(awk -F'"' '{
+		for (i = 1; i <= NF; i++) {
+			if ($i == "browser_download_url" && (i + 2) <= NF && $(i + 2) ~ /luci-app-cfip\.pem$/) {
+				print $(i + 2); exit
+			}
+		}
+	}' "$tmp_json")"
+
+	rm -f "$tmp_json"
+	if [ -z "$tag" ] || [ -z "$apk_url" ]; then
+		return 1
+	fi
+
+	printf '%s|%s|%s\n' "${tag#v}" "$apk_url" "$pem_url" > "$out_file"
+	return 0
+}
+
+cfip_resolve_latest_release() {
+	local repo="${1:-$CFIP_UPDATE_REPO}"
+	local proxy="${2:-}"
+	local out_file="$3"
+
+	cfip_init_dirs
+	if [ -n "$proxy" ]; then
+		cfip_resolve_release_from_html "$repo" "$proxy" "$out_file" && return 0
+		cfip_resolve_release_from_api "$repo" "$proxy" "$out_file" && return 0
+	else
+		cfip_resolve_release_from_api "$repo" "" "$out_file" && return 0
+		cfip_resolve_release_from_html "$repo" "" "$out_file" && return 0
+	fi
+	return 1
+}
+
+cfip_check_update() {
+	local repo="$CFIP_UPDATE_REPO"
+	local proxy cur_ver res_file raw_line latest_ver raw_apk raw_pem apk_url pem_url has_update=0
+
+	cur_ver="$(cfip_get_installed_version)"
+	proxy="$(cfip_get_github_proxy)"
+	cfip_init_dirs
+	res_file="${CFIP_RUN_DIR}/upd_check.$$.txt"
+
+	if ! cfip_resolve_latest_release "$repo" "$proxy" "$res_file"; then
+		rm -f "$res_file"
+		# shellcheck disable=SC1091
+		. /usr/share/libubox/jshn.sh
+		json_init
+		json_add_boolean "ok" 0
+		json_add_string "current_version" "$cur_ver"
+		json_add_string "mirror" "$proxy"
+		json_add_string "message" "Failed to fetch release info; check network or GitHub mirror"
+		json_dump
+		return 0
+	fi
+
+	raw_line="$(cat "$res_file" 2>/dev/null || true)"
+	rm -f "$res_file"
+
+	latest_ver="$(printf '%s' "$raw_line" | awk -F'|' '{print $1}')"
+	raw_apk="$(printf '%s' "$raw_line" | awk -F'|' '{print $2}')"
+	raw_pem="$(printf '%s' "$raw_line" | awk -F'|' '{print $3}')"
+	apk_url="$(cfip_apply_gh_proxy "$raw_apk" "$proxy")"
+	pem_url="$(cfip_apply_gh_proxy "$raw_pem" "$proxy")"
+
+	if cfip_ver_gt "$latest_ver" "$cur_ver"; then
+		has_update=1
+	fi
+
+	# shellcheck disable=SC1091
+	. /usr/share/libubox/jshn.sh
+	json_init
+	json_add_boolean "ok" 1
+	json_add_boolean "has_update" "$has_update"
+	json_add_string "current_version" "$cur_ver"
+	json_add_string "latest_version" "$latest_ver"
+	json_add_string "apk_url" "$apk_url"
+	json_add_string "pem_url" "$pem_url"
+	json_add_string "mirror" "$proxy"
+	json_add_string "message" "$([ "$has_update" = "1" ] && printf 'New version available: v%s' "$latest_ver" || printf 'Already up to date (v%s)' "$cur_ver")"
+	json_dump
+}
+
+cfip_run_self_update() {
+	local repo="$CFIP_UPDATE_REPO"
+	local proxy cur_ver res_file raw_line latest_ver raw_apk raw_pem apk_url pem_url
+	local tmp_pem tmp_apk lock_pid_file old_pid key_ok=0 rc=1
+
+	cfip_init_dirs
+	lock_pid_file="${CFIP_UPDATE_LOCK_DIR}/pid"
+	if ! mkdir "$CFIP_UPDATE_LOCK_DIR" 2>/dev/null; then
+		if [ -f "$lock_pid_file" ]; then
+			old_pid="$(cat "$lock_pid_file" 2>/dev/null || true)"
+			if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+				return 0
+			fi
+		fi
+		rm -rf "$CFIP_UPDATE_LOCK_DIR"
+		mkdir "$CFIP_UPDATE_LOCK_DIR" 2>/dev/null || return 1
+	fi
+	printf '%s\n' "$$" > "$lock_pid_file"
+
+	cur_ver="$(cfip_get_installed_version)"
+	proxy="$(cfip_get_github_proxy)"
+	res_file="${CFIP_RUN_DIR}/upd_apply.$$.txt"
+	tmp_pem="${CFIP_TMP_DIR}/cfip_upd_pub.$$.pem"
+	tmp_apk="${CFIP_TMP_DIR}/luci-app-cfip-upd.$$.apk"
+
+	cfip_write_update_state 1 "checking" "$cur_ver" "" "Checking latest release via ${proxy:-direct}..."
+	if ! cfip_resolve_latest_release "$repo" "$proxy" "$res_file"; then
+		cfip_log ERROR "Self-update check failed (mirror=${proxy:-direct})"
+		cfip_write_update_state 0 "failed" "$cur_ver" "" "Failed to resolve latest release; check network or mirror"
+		rm -f "$res_file" "$tmp_pem" "$tmp_apk"
+		rm -rf "$CFIP_UPDATE_LOCK_DIR"
+		return 1
+	fi
+
+	raw_line="$(cat "$res_file" 2>/dev/null || true)"
+	latest_ver="$(printf '%s' "$raw_line" | awk -F'|' '{print $1}')"
+	raw_apk="$(printf '%s' "$raw_line" | awk -F'|' '{print $2}')"
+	raw_pem="$(printf '%s' "$raw_line" | awk -F'|' '{print $3}')"
+	apk_url="$(cfip_apply_gh_proxy "$raw_apk" "$proxy")"
+	pem_url="$(cfip_apply_gh_proxy "$raw_pem" "$proxy")"
+
+	cfip_write_update_state 1 "downloading" "$cur_ver" "$latest_ver" "Downloading luci-app-cfip v${latest_ver}..."
+	cfip_log INFO "Self-update downloading v${latest_ver} from ${apk_url}"
+
+	if [ -n "$pem_url" ]; then
+		if curl -fsSL --connect-timeout 10 --max-time 30 "$pem_url" -o "$tmp_pem" 2>/dev/null && grep -q "BEGIN PUBLIC KEY" "$tmp_pem"; then
+			mkdir -p "$(dirname "$CFIP_APK_KEY_FILE")"
+			mv "$tmp_pem" "$CFIP_APK_KEY_FILE"
+			if [ -f "$CFIP_SYSUPGRADE_FILE" ]; then
+				grep -qxF "$CFIP_APK_KEY_FILE" "$CFIP_SYSUPGRADE_FILE" 2>/dev/null || \
+					printf '%s\n' "$CFIP_APK_KEY_FILE" >> "$CFIP_SYSUPGRADE_FILE"
+			fi
+			key_ok=1
+		fi
+	fi
+
+	if ! curl -fsSL --connect-timeout 15 --max-time 120 "$apk_url" -o "$tmp_apk" 2>/dev/null || [ ! -s "$tmp_apk" ]; then
+		cfip_log ERROR "Self-update failed to download APK from $apk_url"
+		cfip_write_update_state 0 "failed" "$cur_ver" "$latest_ver" "APK download failed; check network or GitHub mirror"
+		rm -f "$res_file" "$tmp_pem" "$tmp_apk"
+		rm -rf "$CFIP_UPDATE_LOCK_DIR"
+		return 1
+	fi
+
+	cfip_write_update_state 1 "installing" "$cur_ver" "$latest_ver" "Installing v${latest_ver} via apk..."
+	if [ "$key_ok" = "1" ] && [ -f "$CFIP_APK_KEY_FILE" ]; then
+		if apk add --no-network "$tmp_apk" >/dev/null 2>&1 || { apk update >/dev/null 2>&1 && apk add "$tmp_apk" >/dev/null 2>&1; }; then
+			rc=0
+		fi
+	else
+		if apk add --no-network --allow-untrusted "$tmp_apk" >/dev/null 2>&1 || { apk update >/dev/null 2>&1 && apk add --allow-untrusted "$tmp_apk" >/dev/null 2>&1; }; then
+			rc=0
+		fi
+	fi
+
+	rm -f "$res_file" "$tmp_pem" "$tmp_apk"
+	rm -rf "$CFIP_UPDATE_LOCK_DIR"
+
+	if [ "$rc" -eq 0 ]; then
+		cfip_log INFO "Self-updated luci-app-cfip from v${cur_ver} to v${latest_ver} via ${proxy:-direct}"
+		cfip_write_update_state 0 "done" "$latest_ver" "$latest_ver" "Updated to v${latest_ver}"
+		[ -x "$CFIP_INIT_CFIP" ] && "$CFIP_INIT_CFIP" reload >/dev/null 2>&1 || true
+		[ -x "$CFIP_INIT_RPCD" ] && "$CFIP_INIT_RPCD" reload >/dev/null 2>&1 || true
+		return 0
+	else
+		cfip_log ERROR "Self-update apk installation failed for v${latest_ver}"
+		cfip_write_update_state 0 "failed" "$cur_ver" "$latest_ver" "apk add failed; check system storage or log"
+		return 1
+	fi
+}
+
+case "${1:-}" in
+	apply)
+		SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+		# shellcheck disable=SC1091
+		. "${SCRIPT_DIR}/common.sh"
+		trap 'rm -rf "$CFIP_UPDATE_LOCK_DIR"' EXIT INT TERM
+		cfip_run_self_update
 		;;
 esac
 
@@ -4031,7 +4515,9 @@ exit 0
 				"luci.cfip": [
 					"get_status",
 					"get_results",
-					"get_log"
+					"get_log",
+					"check_update",
+					"get_update_status"
 				]
 			},
 			"uci": [ "cfip" ]
@@ -4043,7 +4529,8 @@ exit 0
 					"stop_now",
 					"sync_github",
 					"download_cfst",
-					"clear_log"
+					"clear_log",
+					"self_update"
 				]
 			},
 			"uci": [ "cfip" ]
@@ -4448,6 +4935,24 @@ var callDownloadCfst = rpc.declare({
 var callClearLog = rpc.declare({
 	object: 'luci.cfip',
 	method: 'clear_log',
+	expect: {}
+});
+
+var callCheckUpdate = rpc.declare({
+	object: 'luci.cfip',
+	method: 'check_update',
+	expect: {}
+});
+
+var callGetUpdateStatus = rpc.declare({
+	object: 'luci.cfip',
+	method: 'get_update_status',
+	expect: {}
+});
+
+var callSelfUpdate = rpc.declare({
+	object: 'luci.cfip',
+	method: 'self_update',
 	expect: {}
 });
 
@@ -5125,6 +5630,24 @@ function formatDirectText(st) {
 	return _('已啟用強制直連（WAN: %s + cgroupv2/nft 旁路）').format(wan);
 }
 
+function formatVersionText(curVer, latestVer, hasUpdate) {
+	var curStr = (curVer && curVer !== 'unknown') ? ('v' + curVer) : _('未知');
+	if (hasUpdate && latestVer)
+		return curStr + ' → ' + _('發現新版 v%s').format(latestVer);
+	if (latestVer)
+		return curStr + ' (' + _('已是最新') + ')';
+	return curStr;
+}
+
+function formatUpdateProgress(st) {
+	var map = {
+		checking: _('正在檢查版本...'),
+		downloading: _('正在下載更新包...'),
+		installing: _('正在安裝更新...')
+	};
+	return map[st] || _('正在更新...');
+}
+
 function renderResultsRows(tbody, data) {
 	while (tbody.firstChild)
 		tbody.removeChild(tbody.firstChild);
@@ -5155,7 +5678,8 @@ return view.extend({
 			uci.load('cfip'),
 			callGetStatus(),
 			callGetResults(),
-			callGetLog()
+			callGetLog(),
+			callGetUpdateStatus()
 		]);
 	},
 
@@ -5163,12 +5687,17 @@ return view.extend({
 		var statusData = data[1] || {};
 		var resultsData = data[2] || {};
 		var logData = data[3] || {};
+		var updData = data[4] || {};
 
 		var isRunning = !!statusData.running;
 		var isStopping = false;
 		var optimisticUntil = 0;
+		var cachedLatestVer = '';
+		var cachedHasUpdate = false;
+		var updatePollTimer = null;
 
 		var statusStateEl = E('strong', {}, formatPhase(statusData.phase));
+		var pkgVerEl = E('span', {}, formatVersionText(statusData.pkg_version, '', false));
 		var engineEl = E('span', {}, statusData.cfst_ready ? _('CloudflareST 就緒') : _('未安裝 cfst（將自動使用 curl 備援）'));
 		var directEl = E('span', {}, formatDirectText(statusData));
 		var lastRunEl = E('span', {}, statusData.last_run || _('尚未執行'));
@@ -5184,7 +5713,52 @@ return view.extend({
 		var tbody = E('tbody', {});
 		renderResultsRows(tbody, resultsData);
 
-		var runBtn, syncBtn;
+		var runBtn, syncBtn, checkUpdBtn, doUpdBtn, m, s, o;
+
+		function warnUnsavedProxy(actionLabel) {
+			var curProxyPreset = getFormOptionValue(m, 'main', 'github_proxy_preset', '');
+			var savedProxyPreset = String(uci.get('cfip', 'main', 'github_proxy_preset') || '');
+			var curApiProxy = getFormOptionValue(m, 'main', 'github_api_proxy', '');
+			var savedApiProxy = String(uci.get('cfip', 'main', 'github_api_proxy') || '');
+			if (curProxyPreset !== savedProxyPreset || curApiProxy !== savedApiProxy) {
+				ui.addNotification(null, E('p', _('提醒：GitHub 下載反代鏡像變更尚未「儲存並套用」，本次%s仍會使用已儲存的設定。').format(actionLabel)), 'warning');
+			}
+		}
+
+		function startUpdatePolling() {
+			if (updatePollTimer)
+				return;
+			updatePollTimer = window.setInterval(function() {
+				callGetUpdateStatus().then(function(st) {
+					if (!st)
+						return;
+					if (st.updating) {
+						doUpdBtn.style.display = '';
+						doUpdBtn.disabled = true;
+						checkUpdBtn.disabled = true;
+						doUpdBtn.textContent = formatUpdateProgress(st.status);
+						return;
+					}
+					window.clearInterval(updatePollTimer);
+					updatePollTimer = null;
+					checkUpdBtn.disabled = false;
+					if (st.status === 'done') {
+						doUpdBtn.style.display = 'none';
+						pkgVerEl.textContent = formatVersionText(st.latest_version || st.current_version, st.latest_version, false);
+						pkgVerEl.style.color = '';
+						pkgVerEl.style.fontWeight = '';
+						ui.addNotification(null, E('p', _('已成功更新至 v%s，頁面將在 2 秒後自動重新載入...').format(st.latest_version || st.current_version)), 'info');
+						window.setTimeout(function() {
+							window.location.reload();
+						}, 1800);
+					} else if (st.status === 'failed') {
+						doUpdBtn.disabled = false;
+						doUpdBtn.textContent = cachedLatestVer ? _('立即更新 (v%s)').format(cachedLatestVer) : _('重試更新');
+						ui.addNotification(null, E('p', String(st.message || _('更新失敗'))), 'error');
+					}
+				}).catch(function() {});
+			}, 1500);
+		}
 
 		function syncRunButtonState() {
 			if (isRunning) {
@@ -5211,6 +5785,8 @@ return view.extend({
 		function applyStatusUpdate(st, r, lg) {
 			var nextLog = (lg && lg.log) || '';
 			statusStateEl.textContent = formatPhase(st.phase);
+			if (st.pkg_version && !cachedHasUpdate)
+				pkgVerEl.textContent = formatVersionText(st.pkg_version, cachedLatestVer, false);
 			engineEl.textContent = st.cfst_ready ? _('CloudflareST 就緒') : _('未安裝 cfst（將自動使用 curl 備援）');
 			directEl.textContent = formatDirectText(st);
 			lastRunEl.textContent = st.last_run || _('尚未執行');
@@ -5302,20 +5878,15 @@ return view.extend({
 
 		syncRunButtonState();
 
-		var m, s, o;
-
 		var dlBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-positive',
 			'click': ui.createHandlerFn(this, function() {
 				var arch = getFormOptionValue(m, 'main', 'cfst_arch', 'amd64');
-				var curProxyPreset = getFormOptionValue(m, 'main', 'github_proxy_preset', '');
-				var savedProxyPreset = String(uci.get('cfip', 'main', 'github_proxy_preset') || '');
-				var curApiProxy = getFormOptionValue(m, 'main', 'github_api_proxy', '');
-				var savedApiProxy = String(uci.get('cfip', 'main', 'github_api_proxy') || '');
 				var curBin = getFormOptionValue(m, 'main', 'cfst_bin', '/usr/bin/cfst');
 				var savedBin = String(uci.get('cfip', 'main', 'cfst_bin') || '/usr/bin/cfst');
-				if (curProxyPreset !== savedProxyPreset || curApiProxy !== savedApiProxy || curBin !== savedBin) {
-					ui.addNotification(null, E('p', _('提醒：下載反代或路徑變更尚未「儲存並套用」，本次下載仍會使用已儲存的設定。')), 'warning');
+				warnUnsavedProxy(_('下載'));
+				if (curBin !== savedBin) {
+					ui.addNotification(null, E('p', _('提醒：CloudflareST 路徑變更尚未「儲存並套用」，本次下載仍會安裝到已儲存的路徑。')), 'warning');
 				}
 				ui.addNotification(null, E('p', _('正在下載 CloudflareST (%s)...').format(arch)), 'info');
 				return callDownloadCfst(arch).then(function(res) {
@@ -5326,6 +5897,77 @@ return view.extend({
 				});
 			})
 		}, _('下載 / 更新 CloudflareST'));
+
+		checkUpdBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-neutral',
+			'click': function(ev) {
+				ev.preventDefault();
+				warnUnsavedProxy(_('檢查更新'));
+				checkUpdBtn.disabled = true;
+				checkUpdBtn.textContent = _('正在檢查...');
+				callCheckUpdate().then(function(res) {
+					checkUpdBtn.disabled = false;
+					checkUpdBtn.textContent = _('檢查更新');
+					if (!res || !res.ok) {
+						ui.addNotification(null, E('p', String((res && res.message) || _('檢查更新失敗'))), 'error');
+						return;
+					}
+					cachedLatestVer = String(res.latest_version || '');
+					cachedHasUpdate = !!res.has_update;
+					pkgVerEl.textContent = formatVersionText(res.current_version, cachedLatestVer, cachedHasUpdate);
+					var viaText = res.mirror ? _('（透過鏡像 %s）').format(res.mirror) : _('（直連 GitHub）');
+					if (cachedHasUpdate) {
+						pkgVerEl.style.color = '#28a745';
+						pkgVerEl.style.fontWeight = 'bold';
+						doUpdBtn.textContent = _('立即更新 (v%s)').format(cachedLatestVer);
+						doUpdBtn.disabled = false;
+						doUpdBtn.style.display = '';
+						ui.addNotification(null, E('p', _('發現新版本 v%s（目前 v%s）%s，請點擊「立即更新」按鈕。').format(cachedLatestVer, res.current_version, viaText)), 'info');
+					} else {
+						pkgVerEl.style.color = '';
+						pkgVerEl.style.fontWeight = '';
+						doUpdBtn.style.display = 'none';
+						ui.addNotification(null, E('p', _('目前已是最新版本 v%s %s。').format(res.current_version, viaText)), 'info');
+					}
+				}).catch(function(err) {
+					checkUpdBtn.disabled = false;
+					checkUpdBtn.textContent = _('檢查更新');
+					ui.addNotification(null, E('p', _('檢查更新失敗: ') + String((err && err.message) || err)), 'error');
+				});
+			}
+		}, _('檢查更新'));
+
+		doUpdBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-positive',
+			'style': 'display:none;',
+			'click': function(ev) {
+				ev.preventDefault();
+				warnUnsavedProxy(_('更新'));
+				doUpdBtn.disabled = true;
+				checkUpdBtn.disabled = true;
+				doUpdBtn.textContent = _('正在啟動更新...');
+				callSelfUpdate().then(function() {
+					ui.addNotification(null, E('p', _('已啟動背景更新任務，安裝完成後將自動重整頁面...')), 'info');
+					startUpdatePolling();
+				}).catch(function(err) {
+					doUpdBtn.disabled = false;
+					checkUpdBtn.disabled = false;
+					doUpdBtn.textContent = cachedLatestVer ? _('立即更新 (v%s)').format(cachedLatestVer) : _('立即更新');
+					ui.addNotification(null, E('p', _('啟動更新失敗: ') + String((err && err.message) || err)), 'error');
+				});
+			}
+		}, _('立即更新'));
+
+		if (updData && updData.updating) {
+			cachedLatestVer = String(updData.latest_version || '');
+			doUpdBtn.style.display = '';
+			doUpdBtn.disabled = true;
+			checkUpdBtn.disabled = true;
+			doUpdBtn.textContent = formatUpdateProgress(updData.status);
+			startUpdatePolling();
+		}
 
 		var clearLogBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-reset',
@@ -5345,6 +5987,10 @@ return view.extend({
 					E('div', { 'class': 'td left' }, statusStateEl)
 				]),
 				E('div', { 'class': 'tr' }, [
+					E('div', { 'class': 'td left' }, _('套件版本')),
+					E('div', { 'class': 'td left' }, pkgVerEl)
+				]),
+				E('div', { 'class': 'tr' }, [
 					E('div', { 'class': 'td left' }, _('測速引擎狀態')),
 					E('div', { 'class': 'td left' }, engineEl)
 				]),
@@ -5362,7 +6008,7 @@ return view.extend({
 				])
 			]),
 			E('div', { 'style': 'margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;' }, [
-				runBtn, syncBtn, dlBtn
+				runBtn, syncBtn, dlBtn, checkUpdBtn, doUpdBtn
 			])
 		]);
 
@@ -5413,8 +6059,8 @@ return view.extend({
 		o.value('mips64', 'MIPS64 (Big-Endian)');
 		o.value('mips64le', 'MIPS64 (Little-Endian)');
 
-		o = s.taboption('general', form.ListValue, 'github_proxy_preset', _('GitHub 下載反代鏡像（用於下載 CloudflareST）'),
-			_('若路由器直連 github.com 下載二進制檔緩慢或失敗，可選擇鏡像加速（不會用於傳送 PAT Token）。'));
+		o = s.taboption('general', form.ListValue, 'github_proxy_preset', _('GitHub 下載反代鏡像（用於下載 CloudflareST 與檢查/更新本插件）'),
+			_('若路由器直連 github.com 緩慢或失敗，可選擇鏡像加速；此反代將同時套用於 CloudflareST 下載與 LuCI 檢查更新（不會用於傳送 PAT Token）。'));
 		o.value('', _('不使用反代（直連 / 走路由器預設網路）'));
 		o.value('https://ghfast.top', 'ghfast.top（韓國首爾節點）');
 		o.value('https://gh-proxy.org', 'gh-proxy.org（gh-proxy 官方新網域）');

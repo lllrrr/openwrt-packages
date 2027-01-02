@@ -1332,7 +1332,7 @@ fn device_row_to_json(row: &DeviceRow, blocked_entry: Option<&Value>, trusted: b
 impl ZoraDispatcher {
     // ---------- Internal Helpers ----------
 
-    fn load_whitelist_macs_fresh(&self) -> Vec<String> {
+    pub(crate) fn load_whitelist_macs_fresh(&self) -> Vec<String> {
         let doc = read_json_object_fresh(&self.state_path("whitelist.json"));
         let mut out = Vec::new();
         let mut seen = HashSet::new();
@@ -2106,6 +2106,7 @@ impl ZoraDispatcher {
 
         let mut groups_dirty = false;
         let mut enrolled_total = 0usize;
+        let mut enrolled_alerts: Vec<(String, String, String)> = Vec::new();
 
         for grp in &mut groups {
             let Some(obj) = grp.as_object_mut() else {
@@ -2154,6 +2155,13 @@ impl ZoraDispatcher {
                     all_group_macs.insert(mac.clone());
                     grp_added += 1;
                     enrolled_total += 1;
+                    let dev_ip = inv
+                        .arp
+                        .get(mac)
+                        .or_else(|| inv.leases.get(mac).map(|(ip, _)| ip))
+                        .cloned()
+                        .unwrap_or_default();
+                    enrolled_alerts.push((mac.clone(), dev_ip, gname.clone()));
                     append_evlog(
                         &self.cfg.tmp_dir,
                         "info",
@@ -2177,6 +2185,20 @@ impl ZoraDispatcher {
             let _ = self.reconcile_zora_block().await;
             let _ = self.reconcile_zora_limit().await;
             let _ = self.reconcile_zora_tag().await;
+            for (mac, ip, gname) in enrolled_alerts {
+                if self.claim_new_device_notify(&mac) {
+                    let title = format!("发现新设备: {mac}");
+                    let mut parts = vec![format!("MAC: {mac}")];
+                    if !ip.is_empty() {
+                        parts.push(format!("IP: {ip}"));
+                    }
+                    if !gname.is_empty() {
+                        parts.push(format!("已自动加入分组: {gname}"));
+                    }
+                    self.dispatch_notify_event("new_device", &title, &parts.join(" · "))
+                        .await;
+                }
+            }
         }
         enrolled_total
     }
@@ -3406,6 +3428,26 @@ impl ZoraDispatcher {
             if let Err(e) = self.reconcile_zora_block().await {
                 return err_msg(&format!("cannot reconcile rules: {e}"));
             }
+            let total_expired = removed_macs.len() + removed_ips.len();
+            let mut targets: Vec<&str> = removed_macs
+                .iter()
+                .chain(removed_ips.iter())
+                .take(10)
+                .map(String::as_str)
+                .collect();
+            let more = total_expired.saturating_sub(targets.len());
+            let mut summary = targets.join(", ");
+            if more > 0 {
+                summary.push_str(&format!(" 等共 {total_expired} 项"));
+            }
+            targets.clear();
+            let title = format!("临时封禁到期释放 ({total_expired})");
+            let body = format!(
+                "已释放 {} 个 MAC、{} 个 IP: {summary}",
+                removed_macs.len(),
+                removed_ips.len()
+            );
+            self.dispatch_notify_event("expire", &title, &body).await;
         }
 
         // Prune any elapsed monotonic ban deadlines so `temp_ban_mono_until` never grows unbounded.

@@ -489,7 +489,7 @@ return baseclass.extend({
 			return { dn: dn, up: up };
 		};
 		var renderUd = function(dn, up) {
-			return '<span class="zora-tl-ud mono tabular"><span class="zora-dir-dn">&darr;&nbsp;' + esc(fmtBytesCompact(dn)) + '</span><span class="zora-df-sep">&middot;</span><span class="zora-dir-up">&uarr;&nbsp;' + esc(fmtBytesCompact(up)) + '</span></span>';
+			return '<span class="zora-tl-ud mono tabular"><span class="zora-dir-dn">' + zicons.ARROW_DN + esc(fmtBytesCompact(dn)) + '</span><span class="zora-df-sep">&middot;</span><span class="zora-dir-up">' + zicons.ARROW_UP + esc(fmtBytesCompact(up)) + '</span></span>';
 		};
 		var renderBar = function(b, maxVal) {
 			if (!maxVal || maxVal <= 0) return '<span class="zora-dh-track"></span>';
@@ -503,7 +503,7 @@ return baseclass.extend({
 			return '<span class="zora-dh-track">' + (dirPct > 0 ? '<span class="zora-dh-seg-dir" style="width:' + dirPct.toFixed(2) + '%"></span>' : '') + (prxPct > 0 ? '<span class="zora-dh-seg-prx" style="width:' + prxPct.toFixed(2) + '%"></span>' : '') + '</span>';
 		};
 		var renderDetailRow = function(b) {
-			return '<div class="zora-dh-detail"><span class="zora-dh-det-grp"><i class="zora-dh-det-dot is-dir" aria-hidden="true"></i>' + esc(T('common.direct')) + ' ↓ ' + esc(fmtBytes(b.dd)) + ' · ↑ ' + esc(fmtBytes(b.du)) + '</span><span class="zora-dh-det-sep" aria-hidden="true">|</span><span class="zora-dh-det-grp"><i class="zora-dh-det-dot is-prx" aria-hidden="true"></i>' + esc(T('common.proxy')) + ' ↓ ' + esc(fmtBytes(b.pd)) + ' · ↑ ' + esc(fmtBytes(b.pu)) + '</span></div>';
+			return '<div class="zora-dh-detail"><span class="zora-dh-det-grp"><i class="zora-dh-det-dot is-dir" aria-hidden="true"></i>' + esc(T('common.direct')) + ' ' + zicons.ARROW_DN + ' ' + esc(fmtBytes(b.dd)) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytes(b.du)) + '</span><span class="zora-dh-det-sep" aria-hidden="true">|</span><span class="zora-dh-det-grp"><i class="zora-dh-det-dot is-prx" aria-hidden="true"></i>' + esc(T('common.proxy')) + ' ' + zicons.ARROW_DN + ' ' + esc(fmtBytes(b.pd)) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytes(b.pu)) + '</span></div>';
 		};
 
 		var paint = function() {

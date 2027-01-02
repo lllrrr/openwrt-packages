@@ -3,7 +3,7 @@ set -eu
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP_TEST_DIR="/tmp/cfip_test.$$"
-mkdir -p "$TMP_TEST_DIR/bin" "$TMP_TEST_DIR/run" "$TMP_TEST_DIR/etc"
+mkdir -p "$TMP_TEST_DIR/bin" "$TMP_TEST_DIR/run" "$TMP_TEST_DIR/etc" "$TMP_TEST_DIR/tmp"
 
 cleanup() {
 	rm -rf "$TMP_TEST_DIR"
@@ -102,10 +102,16 @@ export CFIP_RUN_DIR="$TMP_TEST_DIR/run"
 export CFIP_LOG_FILE="$TMP_TEST_DIR/cfip.log"
 export CFIP_LOCK_DIR="$TMP_TEST_DIR/cfip.lock"
 export MOCK_UCI_FILE="$TMP_TEST_DIR/uci.kv"
+export CFIP_APK_KEY_FILE="$TMP_TEST_DIR/etc/apk/keys/luci-app-cfip.pem"
+export CFIP_SYSUPGRADE_FILE="$TMP_TEST_DIR/etc/sysupgrade.conf"
+export CFIP_INIT_CFIP="$TMP_TEST_DIR/etc/init.d/cfip"
+export CFIP_INIT_RPCD="$TMP_TEST_DIR/etc/init.d/rpcd"
+export CFIP_TMP_DIR="$TMP_TEST_DIR/tmp"
 
 sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/common.sh" > "$TMP_TEST_DIR/common.sh"
 sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/probe.sh" > "$TMP_TEST_DIR/probe.sh"
 sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/gh_sync.sh" > "$TMP_TEST_DIR/gh_sync.sh"
+sed "s|/usr/share/libubox/jshn.sh|$TMP_TEST_DIR/libubox/jshn.sh|g" "$REPO_ROOT/root/usr/libexec/cfip/update.sh" > "$TMP_TEST_DIR/update.sh"
 cp "$REPO_ROOT/root/usr/libexec/cfip/sources.sh" "$TMP_TEST_DIR/sources.sh"
 
 # shellcheck disable=SC1091
@@ -116,6 +122,8 @@ cp "$REPO_ROOT/root/usr/libexec/cfip/sources.sh" "$TMP_TEST_DIR/sources.sh"
 . "$TMP_TEST_DIR/probe.sh"
 # shellcheck disable=SC1091
 . "$TMP_TEST_DIR/gh_sync.sh"
+# shellcheck disable=SC1091
+. "$TMP_TEST_DIR/update.sh"
 
 # Test 1: Mixed source auto-detection & deduplication
 cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
@@ -652,3 +660,106 @@ if [ "$T11_LINE" != "172.64.78.20#KIX(大阪):155ms | 44.80 MB/s" ]; then
 	exit 1
 fi
 echo "PASS Test 11: auto_expand_24=0 separated 2-Pass pipeline protects Worker quota and preserves HTTPing/WS verification"
+
+# Test 12: LuCI check_update (direct & mirror) + version comparison + self_update flow
+if ! cfip_ver_gt "1.0.10" "1.0.2" || cfip_ver_gt "1.0.2" "1.0.10" || cfip_ver_gt "1.0.5" "1.0.5-r1" || ! cfip_ver_gt "1.0.6-r1" "1.0.5-r2"; then
+	echo "FAIL Test 12a: cfip_ver_gt numeric semver check failed"
+	exit 1
+fi
+
+APK_LOG="$TMP_TEST_DIR/apk_calls.log"
+: > "$APK_LOG"
+export APK_LOG
+cat > "$TMP_TEST_DIR/bin/apk" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "list" ]; then
+	printf 'luci-app-cfip 1.0.2-r1\n'
+	exit 0
+fi
+printf '%s\n' "$*" >> "$APK_LOG"
+exit 0
+EOF
+chmod +x "$TMP_TEST_DIR/bin/apk"
+
+UPD_CURL_LOG="$TMP_TEST_DIR/upd_curl.log"
+: > "$UPD_CURL_LOG"
+export UPD_CURL_LOG
+cat > "$TMP_TEST_DIR/bin/curl" <<'EOF'
+#!/bin/sh
+out=""
+url=""
+prev=""
+for arg in "$@"; do
+	case "$prev" in -o) out="$arg" ;; esac
+	case "$arg" in http://*|https://*) url="$arg" ;; esac
+	prev="$arg"
+done
+printf '%s\n' "$url" >> "$UPD_CURL_LOG"
+case "$url" in
+	*api.github.com*)
+		printf '{"tag_name":"v1.0.10","assets":[{"browser_download_url":"https://github.com/sammy0101/luci-app-cfip/releases/download/v1.0.10/luci-app-cfip-1.0.10-r1.apk"},{"browser_download_url":"https://github.com/sammy0101/luci-app-cfip/releases/download/v1.0.10/luci-app-cfip.pem"}]}' > "$out"
+		;;
+	*releases/latest*)
+		printf '<a href="/sammy0101/luci-app-cfip/releases/tag/v1.0.10">v1.0.10</a>' > "$out"
+		;;
+	*expanded_assets*)
+		printf '<a href="/sammy0101/luci-app-cfip/releases/download/v1.0.10/luci-app-cfip-1.0.10-r1.apk">apk</a><a href="/sammy0101/luci-app-cfip/releases/download/v1.0.10/luci-app-cfip.pem">pem</a>' > "$out"
+		;;
+	*.pem)
+		printf -- '-----BEGIN PUBLIC KEY-----\nMOCK\n-----END PUBLIC KEY-----\n' > "$out"
+		;;
+	*.apk)
+		printf 'MOCK_APK_BYTES' > "$out"
+		;;
+esac
+EOF
+chmod +x "$TMP_TEST_DIR/bin/curl"
+
+: > "$MOCK_UCI_FILE"
+DIRECT_UPD_JSON="$(cfip_check_update)"
+if [ "$(printf '%s' "$DIRECT_UPD_JSON" | jsonfilter -e '@.has_update')" != "true" ] || \
+   [ "$(printf '%s' "$DIRECT_UPD_JSON" | jsonfilter -e '@.latest_version')" != "1.0.10" ] || \
+   [ "$(printf '%s' "$DIRECT_UPD_JSON" | jsonfilter -e '@.current_version')" != "1.0.2" ]; then
+	echo "FAIL Test 12b: direct cfip_check_update failed: $DIRECT_UPD_JSON"
+	exit 1
+fi
+
+: > "$UPD_CURL_LOG"
+printf 'github_proxy_preset=https://ghfast.top\n' > "$MOCK_UCI_FILE"
+MIRROR_UPD_JSON="$(cfip_check_update)"
+MIRROR_APK_URL="$(printf '%s' "$MIRROR_UPD_JSON" | jsonfilter -e '@.apk_url')"
+if ! grep -q '^https://ghfast\.top/https://github\.com/sammy0101/luci-app-cfip/releases/latest' "$UPD_CURL_LOG"; then
+	echo "FAIL Test 12c: mirror mode did not query github.com via ghfast.top"
+	cat "$UPD_CURL_LOG"
+	exit 1
+fi
+case "$MIRROR_APK_URL" in
+	https://ghfast.top/https://github.com/*.apk) ;;
+	*)
+		echo "FAIL Test 12c: expected mirror-prefixed apk_url, got: $MIRROR_APK_URL"
+		exit 1
+		;;
+esac
+
+touch "$CFIP_SYSUPGRADE_FILE"
+if ! cfip_run_self_update; then
+	echo "FAIL Test 12d: cfip_run_self_update failed"
+	cat "$CFIP_LOG_FILE"
+	exit 1
+fi
+if [ ! -f "$CFIP_APK_KEY_FILE" ] || ! grep -qxF "$CFIP_APK_KEY_FILE" "$CFIP_SYSUPGRADE_FILE"; then
+	echo "FAIL Test 12d: expected signing public key imported & persisted in sysupgrade.conf"
+	exit 1
+fi
+if ! grep -q '^add --no-network ' "$APK_LOG"; then
+	echo "FAIL Test 12d: expected apk add --no-network execution"
+	cat "$APK_LOG"
+	exit 1
+fi
+if [ "$(jsonfilter -i "$CFIP_UPDATE_STATE_FILE" -e '@.status')" != "done" ] || \
+   [ "$(jsonfilter -i "$CFIP_UPDATE_STATE_FILE" -e '@.latest_version')" != "1.0.10" ]; then
+	echo "FAIL Test 12d: expected update_state.json status=done, latest_version=1.0.10"
+	cat "$CFIP_UPDATE_STATE_FILE"
+	exit 1
+fi
+echo "PASS Test 12: LuCI check_update (direct & mirror), semver comparison, & self_update flow"

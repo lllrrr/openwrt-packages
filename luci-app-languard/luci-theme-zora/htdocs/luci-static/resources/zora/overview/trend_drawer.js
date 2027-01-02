@@ -596,7 +596,7 @@ return baseclass.extend({
 					'<div class="luminous-track is-slim" aria-hidden="true"><div class="luminous-fill" style="width:' + fillPct + '%">' + (segSum > 0 ? (mkSeg('seg-dd', dd, segSum) + mkSeg('seg-du', du, segSum) + mkSeg('seg-pd', pd, segSum) + mkSeg('seg-pu', pu, segSum)) : fallbackSeg) + '</div></div>',
 					'<div class="ztd-dev-meta tabular"><span class="cbd-item"><span class="cbd-dot is-direct"></span>' + T('common.direct') + ' <strong>' + fmtBytes(dir) + '</strong></span>' +
 					(honkOn ? '<span class="cbd-item"><span class="cbd-dot is-proxy"></span>' + T('common.proxy') + ' <strong>' + fmtBytes(prx) + '</strong></span>' : '') +
-					'<span class="cbd-io mono">↓ ' + esc(fmtBytesCompact(dd + pd)) + ' · ↑ ' + esc(fmtBytesCompact(du + pu)) + '</span></div>'
+					'<span class="cbd-io mono">' + zicons.ARROW_DN + ' ' + esc(fmtBytesCompact(dd + pd)) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytesCompact(du + pu)) + '</span></div>'
 				]);
 			}).join('') : '<div class="clients-empty">' + Ltxt('该范围暂无应用流量记录', 'No app traffic in this range') + '</div>');
 			listEl.style.opacity = '';
@@ -653,7 +653,7 @@ return baseclass.extend({
 					return hRow('ztd-dev-row ztd-simple-row zora-drawer-card is-interactive', [
 						hRow('ztd-dev-top', [zicons.deviceBadgeHTML(self.devInfoFor(d), 26), '<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(d.name) + '</span>' + ingressTagHtml(d) + '</div><span class="ztd-dev-ip mono">' + esc(d.ip || d.mac || '—') + '</span></div>', '<span class="z-tag is-mono">' + sharePct + '%</span>', '<strong class="ztd-dev-total tabular">' + fmtBytes(d.direct) + '</strong>']),
 						'<div class="luminous-track is-slim" aria-hidden="true"><div class="luminous-fill" style="width:' + fillPct + '%">' + mkSeg('seg-dd', d.direct_dn, d.direct) + mkSeg('seg-du', d.direct_up, d.direct) + '</div></div>',
-						'<div class="ztd-dev-meta tabular"><span class="cbd-io mono">↓ ' + esc(fmtBytesCompact(d.direct_dn)) + ' · ↑ ' + esc(fmtBytesCompact(d.direct_up)) + '</span></div>'
+						'<div class="ztd-dev-meta tabular"><span class="cbd-io mono">' + zicons.ARROW_DN + ' ' + esc(fmtBytesCompact(d.direct_dn)) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytesCompact(d.direct_up)) + '</span></div>'
 					], { role: 'button', tabindex: '0', 'data-td-dir-idx': i, 'data-td-ip': d.ip, 'data-td-mac': d.mac });
 				}).join('') : '<div class="clients-empty">' + Ltxt('该范围暂无直连设备流量', 'No direct client traffic') + '</div>');
 
@@ -673,7 +673,7 @@ return baseclass.extend({
 						return hRow('ztd-dev-row ztd-simple-row zora-drawer-card', [
 							hRow('ztd-dev-top', ['<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(zrpc.stripEmoji(a.name) || a.name) + '</span></div></div>', '<span class="z-tag is-mono">' + sharePct + '%</span>', '<strong class="ztd-dev-total tabular">' + fmtBytes(a.dir) + '</strong>']),
 							'<div class="luminous-track is-slim" aria-hidden="true"><div class="luminous-fill" style="width:' + fillPct + '%">' + mkSeg('seg-dd', a.dd, a.dir) + mkSeg('seg-du', a.du, a.dir) + '</div></div>',
-							'<div class="ztd-dev-meta tabular"><span class="cbd-io mono">↓ ' + esc(fmtBytesCompact(a.dd)) + ' · ↑ ' + esc(fmtBytesCompact(a.du)) + '</span></div>'
+							'<div class="ztd-dev-meta tabular"><span class="cbd-io mono">' + zicons.ARROW_DN + ' ' + esc(fmtBytesCompact(a.dd)) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytesCompact(a.du)) + '</span></div>'
 						]);
 					}).join('');
 				} else if (appsFallbackNoteHtml) {
@@ -715,19 +715,19 @@ return baseclass.extend({
 				barInner = mkSeg('seg-pd', d.proxy_dn, d.proxy) + mkSeg('seg-pu', d.proxy_up, d.proxy);
 				tdTip = T('common.proxy') + ' ↓' + fmtBytes(d.proxy_dn) + ' ↑' + fmtBytes(d.proxy_up);
 				metaHtml = '<span class="cbd-item"><span class="cbd-dot is-proxy"></span>' + T('common.proxy') + ' <strong>' + fmtBytes(d.proxy) + '</strong></span>' +
-					'<span class="cbd-io mono">↓ ' + esc(fmtBytesCompact(d.proxy_dn)) + ' · ↑ ' + esc(fmtBytesCompact(d.proxy_up)) + '</span>';
+					'<span class="cbd-io mono">' + zicons.ARROW_DN + ' ' + esc(fmtBytesCompact(d.proxy_dn)) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytesCompact(d.proxy_up)) + '</span>';
 			} else if (isDirectOnly) {
 				barInner = mkSeg('seg-dd', d.direct_dn, d.direct) + mkSeg('seg-du', d.direct_up, d.direct);
 				tdTip = T('common.direct') + ' ↓' + fmtBytes(d.direct_dn) + ' ↑' + fmtBytes(d.direct_up);
 				metaHtml = '<span class="cbd-item"><span class="cbd-dot is-direct"></span>' + T('common.direct') + ' <strong>' + fmtBytes(d.direct) + '</strong></span>' +
-					'<span class="cbd-io mono">↓ ' + esc(fmtBytesCompact(d.direct_dn)) + ' · ↑ ' + esc(fmtBytesCompact(d.direct_up)) + '</span>';
+					'<span class="cbd-io mono">' + zicons.ARROW_DN + ' ' + esc(fmtBytesCompact(d.direct_dn)) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytesCompact(d.direct_up)) + '</span>';
 			} else {
 				var segSum = d.direct_dn + d.direct_up + (honkOn ? (d.proxy_dn + d.proxy_up) : 0);
 				barInner = mkSeg('seg-dd', d.direct_dn, segSum) + mkSeg('seg-du', d.direct_up, segSum) + (honkOn ? (mkSeg('seg-pd', d.proxy_dn, segSum) + mkSeg('seg-pu', d.proxy_up, segSum)) : '');
 				tdTip = T('common.direct') + ' ↓' + fmtBytes(d.direct_dn) + ' ↑' + fmtBytes(d.direct_up) + (honkOn ? (' · ' + T('common.proxy') + ' ↓' + fmtBytes(d.proxy_dn) + ' ↑' + fmtBytes(d.proxy_up)) : '');
 				metaHtml = '<span class="cbd-item"><span class="cbd-dot is-direct"></span>' + T('common.direct') + ' <strong>' + fmtBytes(d.direct) + '</strong></span>' +
 					(honkOn ? '<span class="cbd-item"><span class="cbd-dot is-proxy"></span>' + T('common.proxy') + ' <strong>' + fmtBytes(d.proxy) + '</strong></span>' : '') +
-					'<span class="cbd-io mono">↓ ' + esc(fmtBytesCompact(d.direct_dn + (honkOn ? d.proxy_dn : 0))) + ' · ↑ ' + esc(fmtBytesCompact(d.direct_up + (honkOn ? d.proxy_up : 0))) + '</span>';
+					'<span class="cbd-io mono">' + zicons.ARROW_DN + ' ' + esc(fmtBytesCompact(d.direct_dn + (honkOn ? d.proxy_dn : 0))) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytesCompact(d.direct_up + (honkOn ? d.proxy_up : 0))) + '</span>';
 			}
 			return hRow('ztd-dev-row zora-drawer-card is-interactive', [
 				hRow('ztd-dev-top', [zicons.deviceBadgeHTML(self.devInfoFor(d), 28), '<div class="ztd-dev-id"><div class="ztd-dev-name-row"><span class="ztd-dev-name">' + esc(d.name) + '</span>' + ingressTagHtml(d) + '</div><span class="ztd-dev-ip mono">' + esc(d.ip || d.mac || '—') + '</span></div>', '<span class="z-tag is-mono">' + sharePct + '%</span>', '<strong class="ztd-dev-total tabular">' + fmtBytes(mv) + '</strong>']),

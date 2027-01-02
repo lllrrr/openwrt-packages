@@ -34,7 +34,41 @@ THEME="$HERE/luci-theme-zora"
 
 [ "$(id -u)" = "0" ] || { echo "error: must run as root" >&2; exit 1; }
 
-copy_tree() { [ -d "$1" ] || return 0; mkdir -p "$2"; (cd "$1" && tar -cf - .) | (cd "$2" && tar -xof -); }
+copy_file_root() {
+	_cf_src="$1"
+	_cf_dst="$2"
+	mkdir -p "$(dirname "$_cf_dst")"
+	if [ -L "$_cf_src" ]; then
+		rm -f "$_cf_dst"
+		cp -Pf "$_cf_src" "$_cf_dst"
+		chown -h 0:0 "$_cf_dst" 2>/dev/null || true
+	else
+		cp -f "$_cf_src" "$_cf_dst"
+		chown 0:0 "$_cf_dst" 2>/dev/null || true
+		if [ -x "$_cf_src" ]; then
+			chmod 755 "$_cf_dst" 2>/dev/null || true
+		else
+			chmod 644 "$_cf_dst" 2>/dev/null || true
+		fi
+	fi
+}
+
+copy_tree() {
+	_ct_src="$1"
+	_ct_dst="$2"
+	[ -d "$_ct_src" ] || return 0
+	[ "$_ct_dst" = "/" ] || mkdir -p "$_ct_dst"
+	(cd "$_ct_src" && find .) | while IFS= read -r _rel; do
+		if [ "$_rel" = "." ]; then continue; fi
+		_rel="${_rel#./}"
+		_target="${_ct_dst%/}/$_rel"
+		if [ -d "$_ct_src/$_rel" ] && [ ! -L "$_ct_src/$_rel" ]; then
+			mkdir -p "$_target"
+		else
+			copy_file_root "$_ct_src/$_rel" "$_target"
+		fi
+	done
+}
 
 copy_root_safe() {
 	_src="$1"
@@ -53,14 +87,11 @@ copy_root_safe() {
 				if [ -e "${_dst%/}/$_rel" ]; then continue; fi
 				;;
 		esac
+		_target="${_dst%/}/$_rel"
 		if [ -d "$_src/$_rel" ] && [ ! -L "$_src/$_rel" ]; then
-			mkdir -p "${_dst%/}/$_rel"
-		elif [ -L "$_src/$_rel" ]; then
-			mkdir -p "$(dirname "${_dst%/}/$_rel")"
-			cp -Pf "$_src/$_rel" "${_dst%/}/$_rel"
+			mkdir -p "$_target"
 		else
-			mkdir -p "$(dirname "${_dst%/}/$_rel")"
-			cp -pf "$_src/$_rel" "${_dst%/}/$_rel"
+			copy_file_root "$_src/$_rel" "$_target"
 		fi
 	done
 }
@@ -137,10 +168,18 @@ install_theme() {
 	for d in /www/luci-static/zora /www/luci-static/resources/zora /www/luci-static/resources/view/zora \
 		/usr/share/ucode/luci/template/themes/zora; do
 		[ -d "$d" ] || continue
+		chown -R 0:0 "$d" 2>/dev/null || true
 		find "$d" -type d -exec chmod 755 {} + 2>/dev/null || true
 		find "$d" -type f -exec chmod 644 {} + 2>/dev/null || true
 	done
+	chown 0:0 /www/zora-panel.html \
+		/www/manifest.webmanifest \
+		/www/luci-static/resources/menu-zora.js \
+		/usr/share/luci/menu.d/luci-theme-zora.json \
+		/usr/share/rpcd/acl.d/luci-theme-zora.json \
+		/etc/uci-defaults/30_luci-theme-zora 2>/dev/null || true
 	chmod 644 /www/zora-panel.html \
+		/www/manifest.webmanifest \
 		/www/luci-static/resources/menu-zora.js \
 		/usr/share/luci/menu.d/luci-theme-zora.json \
 		/usr/share/rpcd/acl.d/luci-theme-zora.json 2>/dev/null || true
@@ -275,6 +314,7 @@ if [ -n "$ZORAD_SRC" ] && [ "$ZORAD_SRC" != "/usr/sbin/zorad" ]; then
 	echo "==> installing zorad binary ($ARCH)"
 	mkdir -p /usr/sbin
 	cp -f "$ZORAD_SRC" /usr/sbin/zorad.new
+	chown 0:0 /usr/sbin/zorad.new 2>/dev/null || true
 	chmod 755 /usr/sbin/zorad.new
 	if ! /usr/sbin/zorad.new --version >/dev/null 2>&1; then
 		rm -f /usr/sbin/zorad.new 2>/dev/null || true
@@ -288,12 +328,15 @@ if [ -d "$THEME" ]; then
 fi
 
 echo "==> fixing permissions"
+chown 0:0 /usr/sbin/zorad /etc/init.d/zorad /www/cgi-bin/zora-upload /www/cgi-bin/zora-download \
+	/usr/share/rpcd/acl.d/zora-core.json 2>/dev/null || true
 chmod 755 /usr/sbin/zorad /etc/init.d/zorad /www/cgi-bin/zora-upload /www/cgi-bin/zora-download 2>/dev/null || true
 rm -f /usr/sbin/zora-autodirect /usr/sbin/zora-update 2>/dev/null || true
 chmod 644 /usr/share/rpcd/acl.d/zora-core.json /etc/zora/autodirect-priority.txt 2>/dev/null || true
 
 echo "==> preparing state directory"
 mkdir -p /etc/zora /etc/zora/uploads /usr/share/nftables.d/ruleset-post
+chown -R 0:0 /etc/zora 2>/dev/null || true
 chmod 755 /etc/zora 2>/dev/null || true
 for f in blocked_ips.json blocked.json names.json; do [ -s "/etc/zora/$f" ] || echo '{}' > "/etc/zora/$f"; done
 if [ ! -s /etc/zora/features.json ]; then

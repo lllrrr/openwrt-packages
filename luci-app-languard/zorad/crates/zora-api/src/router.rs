@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::QueryRejection;
@@ -18,7 +18,7 @@ use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -30,8 +30,8 @@ use tokio_util::io::ReaderStream;
 use tower_http::services::ServeDir;
 
 use crate::auth::{
-    extract_bearer_token, AuthError, AuthRateLimiter, TokenScope, TokenStore, WsTicketStore,
-    DEFAULT_TOKENS_PATH,
+    extract_bearer_token, AuthError, AuthRateLimiter, TokenRecord, TokenScope, TokenStore,
+    WsTicketStore, DEFAULT_TOKENS_PATH,
 };
 use crate::ws::{ws_handler, DEFAULT_MAX_WS_PREAUTH};
 use crate::{ApiError, RpcDispatcher, WsBroadcastTick};
@@ -39,6 +39,7 @@ use crate::{ApiError, RpcDispatcher, WsBroadcastTick};
 pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:9530";
 pub const DEFAULT_CONFIG_PATH: &str = "/etc/zora/api_config.json";
 pub const DEFAULT_TRUSTED_PROXIES_PATH: &str = "/etc/zora/trusted_proxies.json";
+pub const DEFAULT_LUCI_MODULES_DIR: &str = "/www/luci-static/resources/zora/modules";
 pub const DEFAULT_MAX_WS_CLIENTS: usize = 16;
 pub const DEFAULT_WS_BROADCAST_INTERVAL_MS: u64 = 1000;
 pub const DEFAULT_WS_BROADCAST_CAPACITY: usize = 32;
@@ -52,6 +53,10 @@ const MAX_UPLOAD_QUOTA_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_BACKUP_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 const BACKUP_STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const MAX_MODULE_UI_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_MODULE_LUCI_JS_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_TOKEN_LABEL_CHARS: usize = 64;
+const MAX_TOKEN_TTL_DAYS: u64 = 3650;
+const MAX_STORED_TOKENS: usize = 64;
 const GZIP_MIN_BYTES: usize = 1024;
 const MODULE_UI_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; form-action 'none'; sandbox allow-scripts";
 
@@ -411,6 +416,8 @@ pub struct ApiState {
     pub rate_limiter: Arc<AuthRateLimiter>,
     pub trusted_proxies: Arc<TrustedProxyCache>,
     pub upload_lock: Arc<Mutex<()>>,
+    pub token_lock: Arc<Mutex<()>>,
+    pub luci_modules_dir: PathBuf,
     pub allowed_origins: Vec<String>,
     pub ws_tx: broadcast::Sender<WsBroadcastTick>,
     pub latest_ws_tick: Arc<RwLock<Option<WsBroadcastTick>>>,
@@ -432,6 +439,10 @@ impl ApiState {
             .state_dir()
             .map(|dir| dir.join("trusted_proxies.json"))
             .unwrap_or_else(|| PathBuf::from(DEFAULT_TRUSTED_PROXIES_PATH));
+        let luci_modules_dir = std::env::var_os("ZORA_LUCI_MODULES_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_LUCI_MODULES_DIR));
         Self {
             dispatcher,
             tokens,
@@ -439,6 +450,8 @@ impl ApiState {
             rate_limiter: Arc::new(AuthRateLimiter::new()),
             trusted_proxies: Arc::new(TrustedProxyCache::new(trusted_proxies_path)),
             upload_lock: Arc::new(Mutex::new(())),
+            token_lock: Arc::new(Mutex::new(())),
+            luci_modules_dir,
             allowed_origins: normalize_origins(allowed_origins),
             ws_tx,
             latest_ws_tick: Arc::new(RwLock::new(None)),
@@ -447,6 +460,11 @@ impl ApiState {
             ws_preauth: Arc::new(AtomicUsize::new(0)),
             max_ws_preauth: DEFAULT_MAX_WS_PREAUTH,
         }
+    }
+
+    pub fn with_luci_modules_dir(mut self, dir: PathBuf) -> Self {
+        self.luci_modules_dir = dir;
+        self
     }
 
     pub fn resolve_client_ip(&self, peer_ip: IpAddr, headers: &HeaderMap) -> IpAddr {
@@ -458,6 +476,8 @@ pub fn build_router(state: Arc<ApiState>, web_dir: Option<PathBuf>) -> Router {
     let api_routes = Router::new()
         .route("/health", get(health_handler))
         .route("/schema", get(schema_handler))
+        .route("/tokens", get(tokens_list_handler).post(tokens_create_handler))
+        .route("/tokens/{id}", delete(tokens_revoke_handler))
         .route("/rpc/{method}", post(rpc_handler))
         .route(
             "/upload/{kind}",
@@ -471,6 +491,7 @@ pub fn build_router(state: Arc<ApiState>, web_dir: Option<PathBuf>) -> Router {
             "/modules/{id}/status",
             get(module_status_handler).post(module_status_action_handler),
         )
+        .route("/modules/{id}/luci/{*file}", get(module_luci_asset_handler))
         .route("/modules/{id}/ui/{*path}", get(module_ui_handler))
         .route("/modules/{id}/{action}", post(module_action_handler))
         .fallback(api_not_found)
@@ -524,11 +545,11 @@ fn unauthorized_401(message: &'static str) -> Response {
     resp
 }
 
-fn authenticate_bearer(
+fn authenticate_bearer_record(
     state: &ApiState,
     peer_ip: IpAddr,
     headers: &HeaderMap,
-) -> Result<TokenScope, Response> {
+) -> Result<TokenRecord, Response> {
     let client_ip = state.resolve_client_ip(peer_ip, headers);
     if state.rate_limiter.is_limited(client_ip) {
         return Err(retry_after_429(state.rate_limiter.window_secs()));
@@ -544,7 +565,287 @@ fn authenticate_bearer(
         return Err(unauthorized_401("invalid Bearer token"));
     };
 
-    Ok(record.scope)
+    Ok(record)
+}
+
+fn authenticate_bearer(
+    state: &ApiState,
+    peer_ip: IpAddr,
+    headers: &HeaderMap,
+) -> Result<TokenScope, Response> {
+    authenticate_bearer_record(state, peer_ip, headers).map(|r| r.scope)
+}
+
+fn is_daemon_read_only(state: &ApiState) -> bool {
+    state
+        .dispatcher
+        .schema()
+        .get("read_only")
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn token_scope_api_str(scope: TokenScope) -> &'static str {
+    match scope {
+        TokenScope::Readonly => "read_only",
+        TokenScope::Admin => "admin",
+    }
+}
+
+fn is_valid_token_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateTokenRequest {
+    label: String,
+    scope: String,
+    #[serde(default)]
+    ttl_days: Option<u64>,
+}
+
+async fn tokens_list_handler(
+    State(state): State<Arc<ApiState>>,
+    PeerIp(peer_ip): PeerIp,
+    headers: HeaderMap,
+) -> Response {
+    let caller = match authenticate_bearer_record(&state, peer_ip, &headers) {
+        Ok(rec) => rec,
+        Err(resp) => return resp,
+    };
+    if caller.scope != TokenScope::Admin {
+        return json_error(StatusCode::FORBIDDEN, "admin token required to list tokens");
+    }
+
+    let records = state.tokens.list();
+    let items: Vec<Value> = records
+        .into_iter()
+        .map(|rec| {
+            json!({
+                "id": rec.id,
+                "label": rec.name,
+                "scope": token_scope_api_str(rec.scope),
+                "created_at": rec.created_at,
+                "expires_at": rec.expires_at,
+                "revoked": false,
+            })
+        })
+        .collect();
+    let mut resp = json_response(
+        &json!({
+            "ok": true,
+            "tokens": items,
+        }),
+        &headers,
+        false,
+    );
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+async fn tokens_create_handler(
+    State(state): State<Arc<ApiState>>,
+    PeerIp(peer_ip): PeerIp,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let caller = match authenticate_bearer_record(&state, peer_ip, &headers) {
+        Ok(rec) => rec,
+        Err(resp) => return resp,
+    };
+    if caller.scope != TokenScope::Admin {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "admin token required to create tokens",
+        );
+    }
+    if is_daemon_read_only(&state) {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "daemon is running in --read-only mode; token creation rejected",
+        );
+    }
+
+    let req: CreateTokenRequest = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "invalid JSON body; expected { label, scope, ttl_days? }",
+            );
+        }
+    };
+
+    let label = req.label.trim().to_string();
+    if label.is_empty()
+        || label.chars().count() > MAX_TOKEN_LABEL_CHARS
+        || label.chars().any(char::is_control)
+    {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "label must be 1..=64 printable characters",
+        );
+    }
+
+    let scope = match req.scope.trim().to_ascii_lowercase().as_str() {
+        "read_only" | "readonly" | "ro" => TokenScope::Readonly,
+        "admin" | "rw" => TokenScope::Admin,
+        _ => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "scope must be 'read_only' or 'admin'",
+            );
+        }
+    };
+
+    let expires_at = match req.ttl_days {
+        None | Some(0) => None,
+        Some(days) if days <= MAX_TOKEN_TTL_DAYS => {
+            Some(unix_now_secs().saturating_add(days.saturating_mul(86_400)))
+        }
+        Some(_) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "ttl_days must be between 0 and 3650",
+            );
+        }
+    };
+
+    let _guard = state.token_lock.lock().await;
+    if state.tokens.len() >= MAX_STORED_TOKENS {
+        return json_error(
+            StatusCode::CONFLICT,
+            "maximum stored token count reached; revoke unused tokens first",
+        );
+    }
+
+    let tokens_store = Arc::clone(&state.tokens);
+    let created = match tokio::task::spawn_blocking(move || {
+        tokens_store.create_token(label, scope, expires_at)
+    })
+    .await
+    {
+        Ok(Ok(c)) => c,
+        Ok(Err(err)) => {
+            tracing::error!(error = %err, "failed to create API token");
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to persist API token",
+            );
+        }
+        Err(_) => {
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "token creation task failed",
+            );
+        }
+    };
+
+    let mut resp = json_response(
+        &json!({
+            "ok": true,
+            "token": created.raw_token,
+            "record": {
+                "id": created.record.id,
+                "label": created.record.name,
+                "scope": token_scope_api_str(created.record.scope),
+                "created_at": created.record.created_at,
+                "expires_at": created.record.expires_at,
+            },
+        }),
+        &headers,
+        false,
+    );
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+async fn tokens_revoke_handler(
+    State(state): State<Arc<ApiState>>,
+    PeerIp(peer_ip): PeerIp,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let caller = match authenticate_bearer_record(&state, peer_ip, &headers) {
+        Ok(rec) => rec,
+        Err(resp) => return resp,
+    };
+    if caller.scope != TokenScope::Admin {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "admin token required to revoke tokens",
+        );
+    }
+    if is_daemon_read_only(&state) {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "daemon is running in --read-only mode; token revocation rejected",
+        );
+    }
+    if !is_valid_token_id(&id) {
+        return json_error(StatusCode::BAD_REQUEST, "invalid token id");
+    }
+
+    let _guard = state.token_lock.lock().await;
+    let existing = state.tokens.list();
+    let Some(target) = existing.iter().find(|rec| rec.id == id) else {
+        return json_error(StatusCode::NOT_FOUND, "token not found");
+    };
+    let now = unix_now_secs();
+    let active_admins = existing
+        .iter()
+        .filter(|rec| rec.scope == TokenScope::Admin && !rec.is_expired(now))
+        .count();
+    if target.scope == TokenScope::Admin && !target.is_expired(now) && active_admins <= 1 {
+        return json_error(
+            StatusCode::CONFLICT,
+            "cannot revoke the sole active admin token; create another admin token first",
+        );
+    }
+
+    let tokens_store = Arc::clone(&state.tokens);
+    let revoke_id = id.clone();
+    match tokio::task::spawn_blocking(move || tokens_store.revoke_token(&revoke_id)).await {
+        Ok(Ok(true)) => {
+            let mut resp = json_response(
+                &json!({
+                    "ok": true,
+                    "revoked": id,
+                }),
+                &headers,
+                false,
+            );
+            resp.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            resp
+        }
+        Ok(Ok(false)) => json_error(StatusCode::NOT_FOUND, "token not found"),
+        Ok(Err(err)) => {
+            tracing::error!(error = %err, "failed to revoke API token");
+            json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to revoke API token",
+            )
+        }
+        Err(_) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "token revocation task failed",
+        ),
+    }
 }
 
 async fn health_handler() -> impl IntoResponse {
@@ -1097,6 +1398,166 @@ async fn module_status_handler(
     }
 }
 
+fn is_valid_module_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 || id.contains("..") {
+        return false;
+    }
+    if !(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit()) {
+        return false;
+    }
+    bytes[1..].iter().all(|b| {
+        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+    })
+}
+
+fn is_valid_luci_js_filename(file: &str) -> bool {
+    if file.len() <= 3 || file.len() > 128 || !file.ends_with(".js") {
+        return false;
+    }
+    if file.contains("..") || file.contains('/') || file.contains('\\') || file.contains('\0') {
+        return false;
+    }
+    let stem = &file[..file.len() - 3];
+    !stem.is_empty()
+        && stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+async fn module_luci_asset_handler(
+    State(state): State<Arc<ApiState>>,
+    PeerIp(peer_ip): PeerIp,
+    headers: HeaderMap,
+    AxumPath((id, file)): AxumPath<(String, String)>,
+) -> Response {
+    if let Err(resp) = authenticate_bearer(&state, peer_ip, &headers) {
+        return resp;
+    }
+    if !is_valid_module_id(&id) {
+        return json_error(StatusCode::BAD_REQUEST, "invalid module id");
+    }
+    if file.contains("..") || file.contains('/') || file.contains('\\') || file.contains('\0') {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "module LuCI JS path traversal rejected",
+        );
+    }
+    if !is_valid_luci_js_filename(&file) {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "module LuCI asset must be a single .js filename",
+        );
+    }
+
+    let modules_dir = state.luci_modules_dir.clone();
+    let read_file = file.clone();
+    let res = tokio::task::spawn_blocking(
+        move || -> Result<Vec<u8>, (StatusCode, &'static str)> {
+            match std::fs::symlink_metadata(&modules_dir) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err((
+                            StatusCode::FORBIDDEN,
+                            "module LuCI directory must not be a symlink",
+                        ));
+                    }
+                    if !meta.is_dir() {
+                        return Err((StatusCode::NOT_FOUND, "module LuCI asset not found"));
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    return Err((StatusCode::NOT_FOUND, "module LuCI asset not found"));
+                }
+                Err(_) => {
+                    return Err((StatusCode::FORBIDDEN, "module LuCI directory access denied"));
+                }
+            }
+
+            let Ok(canon_dir) = std::fs::canonicalize(&modules_dir) else {
+                return Err((StatusCode::NOT_FOUND, "module LuCI asset not found"));
+            };
+            let target = modules_dir.join(&read_file);
+            match std::fs::symlink_metadata(&target) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err((StatusCode::FORBIDDEN, "module LuCI symlink rejected"));
+                    }
+                    if !meta.is_file() {
+                        return Err((StatusCode::NOT_FOUND, "module LuCI asset not found"));
+                    }
+                    if meta.len() > MAX_MODULE_LUCI_JS_BYTES {
+                        return Err((
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            "module LuCI asset exceeds 2 MiB limit",
+                        ));
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    return Err((StatusCode::NOT_FOUND, "module LuCI asset not found"));
+                }
+                Err(_) => {
+                    return Err((StatusCode::FORBIDDEN, "module LuCI asset access denied"));
+                }
+            }
+
+            let Ok(canon_target) = std::fs::canonicalize(&target) else {
+                return Err((StatusCode::NOT_FOUND, "module LuCI asset not found"));
+            };
+            if !canon_target.starts_with(&canon_dir) || canon_target == canon_dir {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "module LuCI asset path escapes modules directory",
+                ));
+            }
+
+            let bytes = std::fs::read(&canon_target).map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "failed to read module LuCI asset",
+                )
+            })?;
+            if bytes.len() as u64 > MAX_MODULE_LUCI_JS_BYTES {
+                return Err((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "module LuCI asset exceeds 2 MiB limit",
+                ));
+            }
+            Ok(bytes)
+        },
+    )
+    .await;
+
+    let bytes = match res {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err((status, msg))) => return json_error(status, msg),
+        Err(_) => {
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "module LuCI asset task failed",
+            );
+        }
+    };
+
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/javascript; charset=utf-8"),
+        )
+        .header(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        )
+        .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(len_val) = HeaderValue::from_str(&bytes.len().to_string()) {
+        builder = builder.header(header::CONTENT_LENGTH, len_val);
+    }
+    builder
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 async fn module_ui_handler(
     State(state): State<Arc<ApiState>>,
     PeerIp(peer_ip): PeerIp,
@@ -1544,7 +2005,7 @@ fn apply_cors_headers(headers: &mut HeaderMap, origin: &str, is_preflight: bool)
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, val);
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
-            HeaderValue::from_static("GET, POST, OPTIONS"),
+            HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
         );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
@@ -3041,6 +3502,397 @@ mod tests {
         assert!(
             total <= MAX_UPLOAD_QUOTA_BYTES,
             "uploads total {total} exceeded quota {MAX_UPLOAD_QUOTA_BYTES}"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn module_luci_asset_serves_valid_js_and_rejects_traversal_non_js_and_symlinks() {
+        let base = std::env::temp_dir().join(format!(
+            "zora-api-mod-luci-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let mods_dir = base.join("modules");
+        std::fs::create_dir_all(mods_dir.join("sub")).unwrap();
+        std::fs::write(
+            mods_dir.join("ap_ssh.js"),
+            "'use strict';\nconsole.log('ap_ssh');\n",
+        )
+        .unwrap();
+        std::fs::write(mods_dir.join("sub/nested.js"), "console.log('nested');").unwrap();
+        std::fs::write(mods_dir.join("style.css"), "body{}").unwrap();
+        std::fs::write(base.join("secret.js"), "console.log('SECRET');").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("secret.js"), mods_dir.join("escape.js")).unwrap();
+        }
+        // Oversized (> 2 MiB) JS file
+        let big = vec![b'a'; (MAX_MODULE_LUCI_JS_BYTES as usize) + 16];
+        std::fs::write(mods_dir.join("oversized.js"), &big).unwrap();
+
+        let ro = TokenStore::generate_token("ro", TokenScope::Readonly).expect("ro token");
+        let store = Arc::new(TokenStore::from_records(vec![ro.record.clone()]));
+        let (ws_tx, _) = broadcast::channel(8);
+        let state = Arc::new(
+            ApiState::new(Arc::new(MockDispatcher), store, vec![], ws_tx, 8)
+                .with_luci_modules_dir(mods_dir.clone()),
+        );
+        let app = build_router(Arc::clone(&state), None);
+
+        // 1. Missing auth -> 401.
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/modules/ap_ssh/luci/ap_ssh.js")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // 2. Valid JS asset -> 200 with exact headers and body.
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/modules/ap_ssh/luci/ap_ssh.js")
+            .header(header::AUTHORIZATION, format!("Bearer {}", ro.raw_token))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/javascript; charset=utf-8")
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], b"'use strict';\nconsole.log('ap_ssh');\n");
+
+        // 3. Traversal & nested subdirectories -> 403 Forbidden.
+        for bad_uri in [
+            "/api/v1/modules/ap_ssh/luci/%2e%2e/secret.js",
+            "/api/v1/modules/ap_ssh/luci/sub/nested.js",
+            "/api/v1/modules/ap_ssh/luci/..%5csecret.js",
+            "/api/v1/modules/ap_ssh/luci/foo..bar.js",
+        ] {
+            let req = Request::builder()
+                .method(Method::GET)
+                .uri(bad_uri)
+                .header(header::AUTHORIZATION, format!("Bearer {}", ro.raw_token))
+                .body(Body::empty())
+                .unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "uri={bad_uri}");
+        }
+
+        // 4. Non-.js files & invalid module IDs -> 400 Bad Request.
+        for bad_uri in [
+            "/api/v1/modules/ap_ssh/luci/style.css",
+            "/api/v1/modules/ap_ssh/luci/.js",
+            "/api/v1/modules/ap_ssh/luci/icon.svg",
+            "/api/v1/modules/INVALID_UPPER/luci/ap_ssh.js",
+        ] {
+            let req = Request::builder()
+                .method(Method::GET)
+                .uri(bad_uri)
+                .header(header::AUTHORIZATION, format!("Bearer {}", ro.raw_token))
+                .body(Body::empty())
+                .unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "uri={bad_uri}");
+        }
+
+        // 5. Symlink rejected with 403 Forbidden.
+        #[cfg(unix)]
+        {
+            let req = Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/modules/ap_ssh/luci/escape.js")
+                .header(header::AUTHORIZATION, format!("Bearer {}", ro.raw_token))
+                .body(Body::empty())
+                .unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        }
+
+        // 6. Oversized (> 2 MiB) -> 413 Payload Too Large; missing file -> 404 Not Found.
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/modules/ap_ssh/luci/oversized.js")
+            .header(header::AUTHORIZATION, format!("Bearer {}", ro.raw_token))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/modules/ap_ssh/luci/missing.js")
+            .header(header::AUTHORIZATION, format!("Bearer {}", ro.raw_token))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn token_management_endpoints_list_create_revoke_enforce_admin_and_readonly_mode() {
+        let base = std::env::temp_dir().join(format!(
+            "zora-api-tokens-http-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let tokens_path = base.join("api_tokens.json");
+
+        let seed_admin =
+            TokenStore::create_token_in_file(&tokens_path, "seed-admin", TokenScope::Admin)
+                .expect("seed admin");
+        let seed_ro =
+            TokenStore::create_token_in_file(&tokens_path, "seed-ro", TokenScope::Readonly)
+                .expect("seed ro");
+
+        let store = Arc::new(TokenStore::load_readonly(&tokens_path).expect("load store"));
+        let (ws_tx, _) = broadcast::channel(8);
+        let state = Arc::new(ApiState::new(
+            Arc::new(MockDispatcher),
+            Arc::clone(&store),
+            vec!["https://panel.example.com".to_string()],
+            ws_tx,
+            8,
+        ));
+        let app = build_router(Arc::clone(&state), None);
+
+        // 1. Read-only token gets 403 on GET / POST / DELETE /api/v1/tokens.
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/tokens")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", seed_ro.raw_token),
+            )
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/tokens")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", seed_ro.raw_token),
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"label":"nope","scope":"read_only"}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let req = Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/v1/tokens/{}", seed_ro.record.id))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", seed_ro.raw_token),
+            )
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // 2. Admin GET /api/v1/tokens redacts raw token and SHA-256 hash.
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/tokens")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", seed_admin.raw_token),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = read_json(resp).await;
+        assert_eq!(body["ok"], json!(true));
+        let raw_json = body.to_string();
+        assert!(!raw_json.contains(&seed_admin.raw_token));
+        assert!(!raw_json.contains(&seed_admin.record.sha256_hex));
+        assert!(!raw_json.contains("sha256_hex"));
+        let tokens = body["tokens"].as_array().expect("tokens array");
+        assert_eq!(tokens.len(), 2);
+
+        // 3. Admin cannot revoke sole active Admin token (409 Conflict).
+        let req = Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/v1/tokens/{}", seed_admin.record.id))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", seed_admin.raw_token),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+
+        // 4. Admin POST /api/v1/tokens creates a new read_only token with TTL; new token works immediately.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/tokens")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", seed_admin.raw_token),
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"label":"wallboard-tv","scope":"read_only","ttl_days":30}"#,
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let created = read_json(resp).await;
+        assert_eq!(created["ok"], json!(true));
+        let new_raw = created["token"].as_str().expect("plaintext token").to_string();
+        assert!(new_raw.starts_with(crate::TOKEN_PREFIX));
+        let new_id = created["record"]["id"].as_str().expect("token id").to_string();
+        assert_eq!(created["record"]["label"], json!("wallboard-tv"));
+        assert_eq!(created["record"]["scope"], json!("read_only"));
+        assert!(created["record"]["expires_at"].as_u64().is_some());
+
+        // Plaintext token must never appear on disk.
+        let on_disk = std::fs::read_to_string(&tokens_path).expect("read disk tokens");
+        assert!(!on_disk.contains(&new_raw));
+
+        // New token authenticates immediately on /api/v1/schema, and is forbidden on write RPC.
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/schema")
+            .header(header::AUTHORIZATION, format!("Bearer {new_raw}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::OK
+        );
+
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/rpc/ipblock")
+            .header(header::AUTHORIZATION, format!("Bearer {new_raw}"))
+            .body(Body::from(r#"{"ip":"1.2.3.4"}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // 5. Revoking new token immediately invalidates it.
+        let req = Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/v1/tokens/{new_id}"))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", seed_admin.raw_token),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let revoked = read_json(resp).await;
+        assert_eq!(revoked["ok"], json!(true));
+        assert_eq!(revoked["revoked"], json!(new_id));
+
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/schema")
+            .header(header::AUTHORIZATION, format!("Bearer {new_raw}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // 6. --read-only daemon rejects POST / DELETE /api/v1/tokens with 403.
+        struct ReadOnlyMockDispatcher;
+        #[async_trait::async_trait]
+        impl RpcDispatcher for ReadOnlyMockDispatcher {
+            fn schema(&self) -> Value {
+                json!({ "read_only": true, "methods": {} })
+            }
+            fn is_allowed_external(&self, _method: &str) -> bool {
+                false
+            }
+            fn is_write_method(&self, _method: &str) -> bool {
+                false
+            }
+            async fn dispatch(
+                &self,
+                _method: &str,
+                _params: Value,
+            ) -> Result<Value, RpcDispatchError> {
+                Err(RpcDispatchError::new(403, "read-only"))
+            }
+            async fn ws_snapshot(&self) -> Value {
+                json!({})
+            }
+        }
+        let (ws_tx2, _) = broadcast::channel(8);
+        let ro_state = Arc::new(ApiState::new(
+            Arc::new(ReadOnlyMockDispatcher),
+            Arc::clone(&store),
+            vec![],
+            ws_tx2,
+            8,
+        ));
+        let ro_app = build_router(ro_state, None);
+
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/tokens")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", seed_admin.raw_token),
+            )
+            .body(Body::from(r#"{"label":"blocked","scope":"read_only"}"#))
+            .unwrap();
+        assert_eq!(
+            ro_app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let req = Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/v1/tokens/{}", seed_ro.record.id))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", seed_admin.raw_token),
+            )
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            ro_app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
         );
 
         let _ = std::fs::remove_dir_all(&base);

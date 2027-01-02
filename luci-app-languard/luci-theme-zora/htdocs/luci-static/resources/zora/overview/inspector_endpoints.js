@@ -124,10 +124,10 @@ return baseclass.extend({
 								metaHtml = '<div class="ztd-dev-meta tabular"' + dTipAttr + '>' +
 									(dirTot > 0 ? '<span class="cbd-item"><span class="cbd-dot is-direct"></span>' + T('common.direct') + ' <strong>' + fmtBytes(dirTot) + '</strong></span>' : '') +
 									(prxTot > 0 ? '<span class="cbd-item"><span class="cbd-dot is-proxy"></span>' + T('common.proxy') + ' <strong>' + fmtBytes(prxTot) + '</strong></span>' : '') +
-									(dUp + dDn > 0 ? '<span class="cbd-io mono">↓ ' + esc(fmtBytesCompact(dDn)) + ' · ↑ ' + esc(fmtBytesCompact(dUp)) + '</span>' : '') +
+									(dUp + dDn > 0 ? '<span class="cbd-io mono">' + zicons.ARROW_DN + ' ' + esc(fmtBytesCompact(dDn)) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytesCompact(dUp)) + '</span>' : '') +
 									'</div>';
 							} else if (dUp + dDn > 0) {
-								metaHtml = '<div class="ztd-dev-meta mono tabular"' + dTipAttr + '><span>↓ ' + esc(fmtBytesCompact(dDn)) + ' · ↑ ' + esc(fmtBytesCompact(dUp)) + '</span></div>';
+								metaHtml = '<div class="ztd-dev-meta mono tabular"' + dTipAttr + '><span>' + zicons.ARROW_DN + ' ' + esc(fmtBytesCompact(dDn)) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytesCompact(dUp)) + '</span></div>';
 							} else {
 								metaHtml = '<div class="ztd-dev-meta mono tabular"><span>—</span></div>';
 							}
@@ -400,7 +400,7 @@ return baseclass.extend({
 			var epUp = Number(ep.up_bytes || 0) || (epQ ? (epQ.du + epQ.pu) : 0), epDn = Number(ep.dn_bytes || 0) || (epQ ? (epQ.dd + epQ.pd) : 0);
 			var epLiveHtml = buildLiveRatePillHtml(ep.up_bps, ep.dn_bps), epHasLive = !!epLiveHtml;
 			var epDirTip = fmtDirTip(epUp, epDn, ep), epTipAttr = epDirTip ? (' data-tip="' + esc(epDirTip) + '"') : '';
-			var epDirText = (epUp + epDn > 0) ? ('&darr;&nbsp;' + esc(fmtBytesCompact(epDn)) + ' &uarr;&nbsp;' + esc(fmtBytesCompact(epUp))) : '';
+			var epDirText = (epUp + epDn > 0) ? (zicons.ARROW_DN + esc(fmtBytesCompact(epDn)) + ' ' + zicons.ARROW_UP + esc(fmtBytesCompact(epUp))) : '';
 			var epSubParts = [];
 			if (epHasLive) {
 				var totFrag = '<span class="zora-ep-tot tabular"' + epTipAttr + '>' + esc(fmtBytes(ep.bytes || 0)) + '</span>';

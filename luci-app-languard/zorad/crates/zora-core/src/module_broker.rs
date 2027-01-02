@@ -25,7 +25,8 @@ use zora_module::{
     compare_semver, is_safe_action, is_safe_https_url, is_safe_version, is_valid_module_id,
     is_zorad_compatible, validate_manifest, CatalogArchArtifact, CatalogIndex, CatalogModule,
     Ed25519Verifier, ErrorCode, ModuleContext, ModuleError, ModuleKind, ModuleLimits,
-    ModuleManifest, MonotonicClock, PackageInstaller, Supervisor, Verifier, ZoraModule,
+    ModuleManifest, MonotonicClock, PackageInstaller, Supervisor, SupervisorDecision, Verifier,
+    ZoraModule,
 };
 
 use crate::autodirect_l1::AutoDirectModule;
@@ -33,15 +34,17 @@ use crate::module_download::{
     check_free_space, create_stage_dir, default_source_name, detect_luci_module_name,
     fetch_and_verify_catalog, fetch_https_bytes, has_prev_version, host_arch,
     install_and_control_procd, is_openwrt_procd_host, load_trusted_verifiers, make_source_id,
-    normalize_pubkey_hex,
-    read_catalog_sources, read_catalog_url, read_prev_version, remove_luci_assets,
-    save_catalog_sources, save_catalog_url, sync_luci_assets, uninstall_module_files,
-    verifiers_for_source, verify_and_extract_archive, CatalogSource, MAX_CATALOG_SOURCES,
-    OFFICIAL_MODULES_CATALOG_URL,
+    normalize_pubkey_hex, procd_service_name, read_catalog_sources, read_catalog_url,
+    read_prev_version, remove_luci_assets, save_catalog_sources, save_catalog_url,
+    sync_luci_assets, uninstall_module_files, verifiers_for_source, verify_and_extract_archive,
+    CatalogSource, MAX_CATALOG_SOURCES, OFFICIAL_MODULES_CATALOG_URL,
 };
 use crate::write_util::{write_json_atomic, write_text_atomic};
 
 const L2_SOCKET_DIR: &str = "/var/run/zora-modules";
+const L2_CIRCUIT_COOLDOWN_SECS: u64 = 300;
+const L2_RSS_RESTART_COOLDOWN_SECS: u64 = 120;
+const L2_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 const CATALOG_CACHE_TTL: Duration = Duration::from_secs(300);
 const CATALOG_CACHE_MAX_ENTRIES: usize = MAX_CATALOG_SOURCES * 2;
 
@@ -95,10 +98,19 @@ impl BrokerRpcError {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct L2HealEvent {
+    pub id: String,
+    pub action: &'static str,
+    pub detail: String,
+}
+
 struct L2Entry {
     manifest: ModuleManifest,
     socket_path: PathBuf,
     supervisor: Supervisor,
+    next_restart_at: Option<u64>,
+    last_rss_restart_at: Option<u64>,
     verified: bool,
 }
 
@@ -350,6 +362,8 @@ impl ModuleBroker {
                         manifest,
                         socket_path,
                         supervisor: Supervisor::default(),
+                        next_restart_at: None,
+                        last_rss_restart_at: None,
                         verified,
                     },
                 );
@@ -362,6 +376,8 @@ impl ModuleBroker {
             for (id, entry) in &mut loaded {
                 if let Some(old) = prev.remove(id) {
                     entry.supervisor = old.supervisor;
+                    entry.next_restart_at = old.next_restart_at;
+                    entry.last_rss_restart_at = old.last_rss_restart_at;
                 }
             }
             *l2 = loaded;
@@ -473,6 +489,255 @@ impl ModuleBroker {
                 warn!(id = %id, error = %e, "failed to restart enabled L2 module after restore");
             }
         }
+    }
+
+    /// Monotonic clock reading in seconds aligned with all `Supervisor` crash/backoff timestamps.
+    pub fn clock_now_secs(&self) -> u64 {
+        self.clock.now_secs()
+    }
+
+    /// Periodic L2 self-healing pass:
+    /// 1. Auto-heals `circuit_open` modules once the 300s cooldown has elapsed.
+    /// 2. Probes UDS reachability for enabled L2 modules and respawns dead ones
+    ///    while honoring exponential backoff (`next_restart_due`).
+    /// 3. Enforces `manifest.limits.mem_mb` via Linux `/proc/<pid>/status` `VmRSS`
+    ///    with 1.5x soft headroom and a 120s per-module restart cooldown.
+    ///
+    /// Strict no-op in `--read-only` mode. Callers should pass `self.clock_now_secs()`.
+    pub async fn healthcheck_and_heal_l2_modules(&self, now_secs: u64) -> Vec<L2HealEvent> {
+        self.healthcheck_and_heal_l2_modules_with_proc_root(now_secs, Path::new("/proc"))
+            .await
+    }
+
+    async fn healthcheck_and_heal_l2_modules_with_proc_root(
+        &self,
+        now_secs: u64,
+        proc_root: &Path,
+    ) -> Vec<L2HealEvent> {
+        if self.read_only {
+            return Vec::new();
+        }
+        let disabled = self
+            .disabled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let candidates: Vec<(String, PathBuf, u64)> = {
+            let l2 = self.l2.lock().unwrap_or_else(|e| e.into_inner());
+            l2.values()
+                .filter(|e| !disabled.contains(&e.manifest.id))
+                .map(|e| {
+                    (
+                        e.manifest.id.clone(),
+                        e.socket_path.clone(),
+                        e.manifest.limits.mem_mb,
+                    )
+                })
+                .collect()
+        };
+
+        let mut events = Vec::new();
+        for (id, sock_path, mem_mb) in candidates {
+            // (a) Circuit-breaker cooldown auto-heal.
+            let circuit_action = {
+                let mut l2 = self.l2.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(entry) = l2.get_mut(&id) else {
+                    continue;
+                };
+                if entry.supervisor.is_tripped() {
+                    if entry
+                        .supervisor
+                        .circuit_cooldown_elapsed(now_secs, L2_CIRCUIT_COOLDOWN_SECS)
+                    {
+                        entry.supervisor.reset_circuit_for_probe();
+                        entry.next_restart_at = None;
+                        Some(true)
+                    } else {
+                        Some(false)
+                    }
+                } else {
+                    None
+                }
+            };
+            match circuit_action {
+                Some(true) => {
+                    if sock_path.exists() {
+                        unlink_if_socket(&sock_path);
+                    }
+                    if is_openwrt_procd_host() {
+                        if let Err(e) = self.control_procd_async(&id, "install_and_start").await {
+                            warn!(
+                                id = %id,
+                                error = %e,
+                                "L2 circuit auto-heal procd restart failed"
+                            );
+                        }
+                    }
+                    warn!(
+                        id = %id,
+                        cooldown_secs = L2_CIRCUIT_COOLDOWN_SECS,
+                        "L2 module circuit breaker cooldown elapsed; reset for probe restart"
+                    );
+                    events.push(L2HealEvent {
+                        id,
+                        action: "circuit_auto_heal",
+                        detail: format!(
+                            "circuit breaker cooldown ({L2_CIRCUIT_COOLDOWN_SECS}s) elapsed; probe restart triggered"
+                        ),
+                    });
+                    continue;
+                }
+                Some(false) => continue,
+                None => {}
+            }
+
+            // (b) UDS socket reachability probe with short bounded timeout.
+            let (alive, conn_refused) = probe_l2_socket_async(&sock_path).await;
+            if !alive {
+                if conn_refused {
+                    unlink_if_socket(&sock_path);
+                }
+                let decision = {
+                    let mut l2 = self.l2.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(entry) = l2.get_mut(&id) else {
+                        continue;
+                    };
+                    let due = entry.supervisor.next_restart_due(now_secs)
+                        && entry.next_restart_at.is_none_or(|ts| now_secs >= ts);
+                    if !due {
+                        None
+                    } else {
+                        let dec = entry.supervisor.record_crash(now_secs);
+                        match dec {
+                            SupervisorDecision::RestartAfter { delay_secs, .. } => {
+                                entry.next_restart_at = Some(now_secs.saturating_add(delay_secs));
+                            }
+                            SupervisorDecision::CircuitOpen { .. } => {
+                                entry.next_restart_at = None;
+                            }
+                        }
+                        Some(dec)
+                    }
+                };
+                match decision {
+                    Some(SupervisorDecision::RestartAfter {
+                        delay_secs,
+                        crashes_in_window,
+                    }) => {
+                        if is_openwrt_procd_host() {
+                            if let Err(e) =
+                                self.control_procd_async(&id, "install_and_start").await
+                            {
+                                warn!(
+                                    id = %id,
+                                    error = %e,
+                                    "L2 respawn procd start failed"
+                                );
+                            }
+                        }
+                        warn!(
+                            id = %id,
+                            crashes_in_window,
+                            next_backoff_secs = delay_secs,
+                            "L2 module UDS unreachable; triggered respawn"
+                        );
+                        events.push(L2HealEvent {
+                            id,
+                            action: "respawned",
+                            detail: format!(
+                                "UDS unreachable; respawn triggered (crashes_in_window={crashes_in_window}, next_backoff={delay_secs}s)"
+                            ),
+                        });
+                    }
+                    Some(SupervisorDecision::CircuitOpen {
+                        crashes_in_window,
+                        window_secs,
+                    }) => {
+                        warn!(
+                            id = %id,
+                            crashes_in_window,
+                            window_secs,
+                            "L2 module circuit breaker opened during healthcheck"
+                        );
+                    }
+                    None => {}
+                }
+                continue;
+            }
+
+            // Socket is reachable: clear consecutive crash backoff if one was pending.
+            {
+                let mut l2 = self.l2.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(entry) = l2.get_mut(&id) {
+                    entry.supervisor.record_healthy();
+                    entry.next_restart_at = None;
+                }
+            }
+
+            // (c) Real Linux /proc VmRSS memory watchdog enforcing 1.5x manifest.limits.mem_mb.
+            if mem_mb == 0 {
+                continue;
+            }
+            let id_scan = id.clone();
+            let proc_scan = proc_root.to_path_buf();
+            let rss_sample = tokio::task::spawn_blocking(move || {
+                find_l2_module_rss_kb(&id_scan, &proc_scan)
+            })
+            .await
+            .unwrap_or(None);
+
+            let Some((pid, rss_kb)) = rss_sample else {
+                continue;
+            };
+            let limit_kb = rss_soft_limit_kb(mem_mb);
+            if rss_kb <= limit_kb {
+                continue;
+            }
+            let allow_rss_restart = {
+                let mut l2 = self.l2.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(entry) = l2.get_mut(&id) {
+                    let cooled = entry.last_rss_restart_at.is_none_or(|last| {
+                        now_secs >= last.saturating_add(L2_RSS_RESTART_COOLDOWN_SECS)
+                    });
+                    if cooled {
+                        entry.last_rss_restart_at = Some(now_secs);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            };
+            if allow_rss_restart {
+                if is_openwrt_procd_host() {
+                    if let Err(e) = self.control_procd_async(&id, "restart").await {
+                        warn!(
+                            id = %id,
+                            pid,
+                            error = %e,
+                            "L2 VmRSS watchdog procd restart failed"
+                        );
+                    }
+                }
+                warn!(
+                    id = %id,
+                    pid,
+                    rss_kb,
+                    mem_mb,
+                    limit_kb,
+                    "L2 module exceeded 1.5x VmRSS soft limit; triggering restart"
+                );
+                events.push(L2HealEvent {
+                    id,
+                    action: "rss_limit_restart",
+                    detail: format!(
+                        "pid={pid} VmRSS={rss_kb}kB exceeded soft limit {limit_kb}kB (1.5x {mem_mb}MB)"
+                    ),
+                });
+            }
+        }
+        events
     }
 
     /// Atomically sync `<state_dir>/modules/<id>/manifest.json` -> `<state_dir>/modules.d/<id>.json`.
@@ -1172,7 +1437,9 @@ impl ModuleBroker {
                             )));
                         };
                         if entry.supervisor.is_tripped() {
-                            entry.supervisor = Supervisor::default();
+                            entry.supervisor.reset();
+                            entry.next_restart_at = None;
+                            entry.last_rss_restart_at = None;
                         }
                     }
                     let _ = self.control_procd_async(target_id, "enable").await;
@@ -1684,13 +1951,40 @@ impl ModuleBroker {
             Ok(resp) => {
                 if let Some(entry) = l2.get_mut(id) {
                     entry.supervisor.record_healthy();
+                    entry.next_restart_at = None;
                 }
                 Ok(resp)
             }
             Err((err, should_count_crash)) => {
                 if should_count_crash {
                     if let Some(entry) = l2.get_mut(id) {
-                        let _ = entry.supervisor.record_crash(self.clock.now_secs());
+                        let now = self.clock.now_secs();
+                        match entry.supervisor.record_crash(now) {
+                            SupervisorDecision::RestartAfter {
+                                delay_secs,
+                                crashes_in_window,
+                            } => {
+                                entry.next_restart_at = Some(now.saturating_add(delay_secs));
+                                warn!(
+                                    id = %id,
+                                    delay_secs,
+                                    crashes_in_window,
+                                    "L2 module RPC failure recorded; backoff scheduled"
+                                );
+                            }
+                            SupervisorDecision::CircuitOpen {
+                                crashes_in_window,
+                                window_secs,
+                            } => {
+                                entry.next_restart_at = None;
+                                warn!(
+                                    id = %id,
+                                    crashes_in_window,
+                                    window_secs,
+                                    "L2 module circuit breaker opened"
+                                );
+                            }
+                        }
                     }
                 }
                 Err(err)
@@ -1721,6 +2015,126 @@ fn unlink_if_socket(path: &Path) {
             let _ = fs::remove_file(path);
         }
     }
+}
+
+/// Quick bounded UDS reachability check; returns `(alive, conn_refused)`.
+async fn probe_l2_socket_async(sock_path: &Path) -> (bool, bool) {
+    if !sock_path.exists() {
+        return (false, false);
+    }
+    let sock = sock_path.to_path_buf();
+    let probe = tokio::task::spawn_blocking(move || match UnixStream::connect(&sock) {
+        Ok(_) => (true, false),
+        Err(e) => (false, e.kind() == ErrorKind::ConnectionRefused),
+    });
+    match tokio::time::timeout(L2_PROBE_TIMEOUT, probe).await {
+        Ok(Ok(res)) => res,
+        _ => (false, false),
+    }
+}
+
+/// 1.5x soft RSS headroom in KiB above `manifest.limits.mem_mb` so normal
+/// allocator spikes do not false-trip while real leaks are caught before OOM.
+pub(crate) fn rss_soft_limit_kb(mem_mb: u64) -> u64 {
+    mem_mb.saturating_mul(1024).saturating_mul(3) / 2
+}
+
+/// Parse `VmRSS:\s+(\d+)\s+kB` from a Linux `/proc/<pid>/status` body.
+pub(crate) fn parse_proc_vm_rss_kb(status_text: &str) -> Option<u64> {
+    for line in status_text.lines() {
+        let Some(rest) = line.strip_prefix("VmRSS:") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let val = parts.next()?.parse::<u64>().ok()?;
+        let unit = parts.next()?;
+        if unit.eq_ignore_ascii_case("kB") {
+            return Some(val);
+        }
+    }
+    None
+}
+
+fn cmdline_matches_l2_module(argv: &[String], mod_id: &str) -> bool {
+    let Some(argv0) = argv.first() else {
+        return false;
+    };
+    let mod_dir_marker = format!("/modules/{mod_id}/");
+    if argv0.contains(&mod_dir_marker) {
+        return true;
+    }
+    let argv0_base = Path::new(argv0)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let svc_name = procd_service_name(mod_id);
+    if argv0_base == svc_name || argv0_base == mod_id {
+        return true;
+    }
+    if let Some(short) = mod_id.strip_prefix("zora.") {
+        let short_svc = format!("zora-mod-{}", short.replace('.', "-"));
+        if argv0_base == short_svc {
+            return true;
+        }
+    }
+    let sock_suffix = format!("/{mod_id}.sock");
+    argv.windows(2)
+        .any(|w| w[0] == "--socket" && w[1].ends_with(&sock_suffix))
+}
+
+/// Scan `<proc_root>/<pid>/{cmdline,status}` for a running L2 module process
+/// matching `mod_id` and return `(pid, vm_rss_kb)`. Cleanly returns `None` on
+/// non-Linux hosts (e.g. macOS without `/proc`) or if the module is not running.
+pub(crate) fn find_l2_module_rss_kb(mod_id: &str, proc_root: &Path) -> Option<(u32, u64)> {
+    if !is_valid_module_id(mod_id) {
+        return None;
+    }
+    let entries = fs::read_dir(proc_root).ok()?;
+    let skip_self_pid = proc_root == Path::new("/proc");
+    let self_pid = std::process::id();
+    let mut best: Option<(u32, u64)> = None;
+
+    for ent in entries.flatten() {
+        let Some(name) = ent.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let Ok(pid) = name.parse::<u32>() else {
+            continue;
+        };
+        if skip_self_pid && pid == self_pid {
+            continue;
+        }
+        let pid_dir = ent.path();
+        let Ok(raw_cmd) = fs::read(pid_dir.join("cmdline")) else {
+            continue;
+        };
+        if raw_cmd.is_empty() {
+            continue;
+        }
+        let argv: Vec<String> = raw_cmd
+            .split(|&b| b == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect();
+        if !cmdline_matches_l2_module(&argv, mod_id) {
+            continue;
+        }
+        let Ok(status_text) = fs::read_to_string(pid_dir.join("status")) else {
+            continue;
+        };
+        if let Some(rss_kb) = parse_proc_vm_rss_kb(&status_text) {
+            let replace = match best {
+                None => true,
+                Some((best_pid, best_rss)) => {
+                    rss_kb > best_rss || (rss_kb == best_rss && pid < best_pid)
+                }
+            };
+            if replace {
+                best = Some((pid, rss_kb));
+            }
+        }
+    }
+    best
 }
 
 /// Blocking UDS exchange executed outside `self.l2` mutex (via `spawn_blocking`).
@@ -2880,6 +3294,209 @@ mod tests {
             fs::read_to_string(root.join("zora.test.demo/data/user_cfg.json")).unwrap(),
             r#"{"keep":true}"#
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_parse_proc_vm_rss_kb_and_find_l2_module_rss_in_fake_proc() {
+        // Direct VmRSS parsing: valid, missing, and malformed lines.
+        let sample_status =
+            "Name:\tzora-mod-ap-ssh\nState:\tS (sleeping)\nVmPeak:\t   32768 kB\nVmRSS:\t   28672 kB\nRssAnon:\t20000 kB\n";
+        assert_eq!(parse_proc_vm_rss_kb(sample_status), Some(28_672));
+        assert_eq!(parse_proc_vm_rss_kb("Name:\tkthreadd\nState:\tS\n"), None);
+        assert_eq!(parse_proc_vm_rss_kb("VmRSS:\t   1234 MB\n"), None);
+        assert_eq!(parse_proc_vm_rss_kb("VmRSS:\t   notanum kB\n"), None);
+
+        // 1.5x soft headroom math: 16 MB -> 24_576 kB.
+        assert_eq!(rss_soft_limit_kb(16), 24_576);
+        assert_eq!(rss_soft_limit_kb(32), 49_152);
+
+        let dir = std::env::temp_dir().join(format!(
+            "zora-broker-fakeproc-{}-{}",
+            std::process::id(),
+            crate::write_util::next_tmp_seq()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let fake_proc = dir.join("proc");
+        fs::create_dir_all(fake_proc.join("1001")).unwrap();
+        fs::create_dir_all(fake_proc.join("2002")).unwrap();
+        fs::create_dir_all(fake_proc.join("3003")).unwrap();
+        fs::create_dir_all(fake_proc.join("notapid")).unwrap();
+
+        // Unrelated process.
+        fs::write(fake_proc.join("1001/cmdline"), b"/usr/sbin/dnsmasq\0-C\0/etc/dnsmasq.conf\0")
+            .unwrap();
+        fs::write(fake_proc.join("1001/status"), "Name:\tdnsmasq\nVmRSS:\t 99999 kB\n").unwrap();
+
+        // Target L2 module under /etc/zora/modules/zora.ap.ssh/ exceeding 1.5x of 16 MB (24_576 kB).
+        fs::write(
+            fake_proc.join("2002/cmdline"),
+            b"/etc/zora/modules/zora.ap.ssh/bin/ap_ssh\0--socket\0/var/run/zora-modules/zora.ap.ssh.sock\0--data-dir\0/etc/zora/modules/zora.ap.ssh/data\0",
+        )
+        .unwrap();
+        fs::write(fake_proc.join("2002/status"), sample_status).unwrap();
+
+        // Another L2 module matched by zora-mod-<slug> binary name.
+        fs::write(
+            fake_proc.join("3003/cmdline"),
+            b"/usr/bin/zora-mod-net-probe\0--data-dir\0/tmp/d\0",
+        )
+        .unwrap();
+        fs::write(fake_proc.join("3003/status"), "Name:\tzora-mod-net-probe\nVmRSS:\t 8192 kB\n")
+            .unwrap();
+
+        // Exact PID + VmRSS match and no prefix false positive for sibling `zora.ap`.
+        assert_eq!(
+            find_l2_module_rss_kb("zora.ap.ssh", &fake_proc),
+            Some((2002, 28_672))
+        );
+        assert_eq!(find_l2_module_rss_kb("zora.ap", &fake_proc), None);
+        assert_eq!(
+            find_l2_module_rss_kb("zora.net.probe", &fake_proc),
+            Some((3003, 8_192))
+        );
+        assert_eq!(
+            find_l2_module_rss_kb("zora.missing.mod", &fake_proc),
+            None
+        );
+        assert_eq!(
+            find_l2_module_rss_kb("zora.ap.ssh", &dir.join("no-such-proc")),
+            None
+        );
+
+        // Threshold breach detection + 120s RSS restart cooldown via ModuleBroker.
+        fs::create_dir_all(dir.join("modules.d")).unwrap();
+        fs::write(dir.join("modules.d/.allow_unsigned"), b"").unwrap();
+        fs::write(
+            dir.join("modules.d/zora.ap.ssh.json"),
+            r#"{"id":"zora.ap.ssh","version":"0.2.0","kind":"l2","read_actions":["status"],"write_actions":[],"allowed_paths":["data"],"ui_entry":null,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","signature":null,"limits":{"mem_mb":16,"rpc_timeout_ms":2000,"job_timeout_ms":5000}}"#,
+        )
+        .unwrap();
+        let sock_path = dir.join("zora.ap.ssh.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();
+
+        let broker = ModuleBroker::new(dir.clone(), dir.clone(), false);
+        {
+            let mut l2 = broker.l2.lock().unwrap();
+            l2.get_mut("zora.ap.ssh").unwrap().socket_path = sock_path.clone();
+        }
+
+        // At t=100: 28_672 kB > 24_576 kB -> triggers rss_limit_restart.
+        let ev1 = broker
+            .healthcheck_and_heal_l2_modules_with_proc_root(100, &fake_proc)
+            .await;
+        assert_eq!(ev1.len(), 1);
+        assert_eq!(ev1[0].id, "zora.ap.ssh");
+        assert_eq!(ev1[0].action, "rss_limit_restart");
+        assert!(ev1[0].detail.contains("28672"));
+
+        // At t=219 (< 120s cooldown): suppressed.
+        let ev2 = broker
+            .healthcheck_and_heal_l2_modules_with_proc_root(219, &fake_proc)
+            .await;
+        assert!(ev2.is_empty());
+
+        // At t=220 (>= 120s cooldown): triggers again.
+        let ev3 = broker
+            .healthcheck_and_heal_l2_modules_with_proc_root(220, &fake_proc)
+            .await;
+        assert_eq!(ev3.len(), 1);
+        assert_eq!(ev3[0].action, "rss_limit_restart");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_l2_circuit_open_auto_heals_after_cooldown_and_read_only_is_noop() {
+        let dir = std::env::temp_dir().join(format!(
+            "zora-broker-heal-{}-{}",
+            std::process::id(),
+            crate::write_util::next_tmp_seq()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("modules.d")).unwrap();
+        fs::write(dir.join("modules.d/.allow_unsigned"), b"").unwrap();
+        fs::write(
+            dir.join("modules.d/zora.ap.ssh.json"),
+            r#"{"id":"zora.ap.ssh","version":"0.2.0","kind":"l2","read_actions":["status"],"write_actions":[],"allowed_paths":["data"],"ui_entry":null,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","signature":null,"limits":{"mem_mb":16,"rpc_timeout_ms":2000,"job_timeout_ms":5000}}"#,
+        )
+        .unwrap();
+
+        let missing_sock = dir.join("missing.sock");
+
+        // 1. Read-only broker MUST perform zero mutations even when cooldown has elapsed.
+        let ro = ModuleBroker::new(dir.clone(), dir.clone(), true);
+        {
+            let mut l2 = ro.l2.lock().unwrap();
+            let entry = l2.get_mut("zora.ap.ssh").unwrap();
+            entry.socket_path = missing_sock.clone();
+            for t in [10, 20, 30, 40, 50] {
+                let _ = entry.supervisor.record_crash(t);
+            }
+            assert!(entry.supervisor.is_tripped());
+        }
+        let ro_events = ro.healthcheck_and_heal_l2_modules(500).await;
+        assert!(ro_events.is_empty());
+        assert!(
+            ro.l2.lock().unwrap().get("zora.ap.ssh").unwrap().supervisor.is_tripped(),
+            "--read-only must never mutate supervisor state"
+        );
+
+        // 2. Writable broker: circuit stays open before 300s, auto-heals at >=300s.
+        let broker = ModuleBroker::new(dir.clone(), dir.clone(), false);
+        {
+            let mut l2 = broker.l2.lock().unwrap();
+            let entry = l2.get_mut("zora.ap.ssh").unwrap();
+            entry.socket_path = missing_sock.clone();
+            for t in [10, 20, 30, 40, 50] {
+                let _ = entry.supervisor.record_crash(t);
+            }
+            assert!(entry.supervisor.is_tripped());
+        }
+
+        // Before 300s cooldown (opened at t=50 -> due at t=350): stays tripped, no events.
+        let before = broker.healthcheck_and_heal_l2_modules(349).await;
+        assert!(before.is_empty());
+        assert!(
+            broker
+                .l2
+                .lock()
+                .unwrap()
+                .get("zora.ap.ssh")
+                .unwrap()
+                .supervisor
+                .is_tripped()
+        );
+
+        // At t=350 (>= 300s): circuit resets for probe and emits circuit_auto_heal.
+        let healed = broker.healthcheck_and_heal_l2_modules(350).await;
+        assert_eq!(healed.len(), 1);
+        assert_eq!(healed[0].id, "zora.ap.ssh");
+        assert_eq!(healed[0].action, "circuit_auto_heal");
+        assert!(
+            !broker
+                .l2
+                .lock()
+                .unwrap()
+                .get("zora.ap.ssh")
+                .unwrap()
+                .supervisor
+                .is_tripped()
+        );
+
+        // 3. Subsequent dead-socket healthchecks honor exponential backoff (1s -> 2s).
+        // First dead probe at t=351 -> respawns and schedules next_restart_at = 352.
+        let r1 = broker.healthcheck_and_heal_l2_modules(351).await;
+        assert_eq!(r1.len(), 1);
+        assert_eq!(r1[0].action, "respawned");
+        // Immediately at t=351 again: backoff not elapsed yet -> no-op.
+        assert!(broker.healthcheck_and_heal_l2_modules(351).await.is_empty());
+        // At t=352: backoff elapsed -> respawns again and schedules 2s backoff (t=354).
+        let r2 = broker.healthcheck_and_heal_l2_modules(352).await;
+        assert_eq!(r2.len(), 1);
+        assert_eq!(r2[0].action, "respawned");
+        assert!(broker.healthcheck_and_heal_l2_modules(353).await.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

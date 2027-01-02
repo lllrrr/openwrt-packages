@@ -2,6 +2,7 @@
 'require baseclass';
 'require zora.rpc as zrpc';
 'require zora.i18n as zi18n';
+'require zora.icons as zicons';
 'require zora.ui_controls as zui';
 
 var esc = zrpc.esc, fmtRate = zrpc.fmtRate, fmtBytes = zrpc.fmtBytes;
@@ -804,9 +805,9 @@ return baseclass.extend({
 		box.innerHTML =
 			'<div class="zora-lc-wrap is-h' + h + (w <= 4 ? ' is-w4' : (w >= 12 ? ' is-w12' : '')) + '" id="zora-lc-wrap" data-h="' + h + '" data-w="' + w + '">' +
 				'<div class="zora-lc-kpis tabular" id="zora-lc-kpis">' +
-					kpiBox(' is-dn', 'zora-lc-kpi-dn-lbl', '↓ ' + (en ? 'Download' : '下行'), 'zora-lc-kpi-dn', ' is-dn', '0 B/s', 'zora-lc-kpi-dn-sub', '-') +
-					kpiBox(' is-up', 'zora-lc-kpi-up-lbl', '↑ ' + (en ? 'Upload' : '上行'), 'zora-lc-kpi-up', ' is-up', '0 B/s', 'zora-lc-kpi-up-sub', '-') +
-					kpiBox('', '', (en ? 'Peak' : '峰值') + ' ↓ / ↑', 'zora-lc-kpi-peak', '', '-', 'zora-lc-kpi-peak-sub', en ? 'Window peak' : '窗口峰值') +
+					kpiBox(' is-dn', 'zora-lc-kpi-dn-lbl', zicons.ARROW_DN + ' <span data-k="lbl">' + (en ? 'Download' : '下行') + '</span>', 'zora-lc-kpi-dn', ' is-dn', '0 B/s', 'zora-lc-kpi-dn-sub', '-') +
+					kpiBox(' is-up', 'zora-lc-kpi-up-lbl', zicons.ARROW_UP + ' <span data-k="lbl">' + (en ? 'Upload' : '上行') + '</span>', 'zora-lc-kpi-up', ' is-up', '0 B/s', 'zora-lc-kpi-up-sub', '-') +
+					kpiBox('', '', (en ? 'Peak' : '峰值') + ' ' + zicons.ARROW_DN + ' / ' + zicons.ARROW_UP, 'zora-lc-kpi-peak', '', '-', 'zora-lc-kpi-peak-sub', en ? 'Window peak' : '窗口峰值') +
 					kpiBox('', '', en ? 'Split' : '分流', 'zora-lc-kpi-split', '', '-', 'zora-lc-kpi-split-sub', '-') +
 				'</div>' +
 				'<div class="zora-lc-chart-head">' +
@@ -860,8 +861,8 @@ return baseclass.extend({
 							'</svg>' +
 							'<div class="zora-lc-brush" id="zora-lc-brush" hidden style="display:none;position:absolute;top:0;bottom:0;pointer-events:none;background:color-mix(in srgb, var(--accent) 14%, transparent);border-left:1.5px solid var(--accent);border-right:1.5px solid var(--accent);border-radius:3px;z-index:4;"></div>' +
 							'<div class="zora-lc-empty-msg" id="zora-lc-empty-msg" hidden style="display:none;position:absolute;inset:0;align-items:center;justify-content:center;pointer-events:none;font-size:var(--fs-xs);color:var(--ink-muted);z-index:3;"></div>' +
-							'<span class="zora-lc-wm is-dn" aria-hidden="true">' + (en ? '↓ DOWNLOAD' : '↓ 下行') + '</span>' +
-							'<span class="zora-lc-wm is-up" aria-hidden="true">' + (en ? '↑ UPLOAD' : '↑ 上行') + '</span>' +
+							'<span class="zora-lc-wm is-dn" aria-hidden="true">' + zicons.ARROW_DN + (en ? 'DOWNLOAD' : '下行') + '</span>' +
+							'<span class="zora-lc-wm is-up" aria-hidden="true">' + zicons.ARROW_UP + (en ? 'UPLOAD' : '上行') + '</span>' +
 							'<span class="zora-lc-edge-dot is-dn" id="zora-lc-edge-dn" style="left:0;top:0;" aria-hidden="true"></span>' +
 							'<span class="zora-lc-edge-dot is-up" id="zora-lc-edge-up" style="left:0;top:0;" aria-hidden="true"></span>' +
 							'<span class="zora-lc-hover-dot is-dn" id="zora-lc-hover-dot-dn" style="left:0;top:0;" aria-hidden="true"></span>' +
@@ -1284,23 +1285,23 @@ return baseclass.extend({
 			var inspectLabel = en ? 'Inspect moment' : '透视此时刻';
 			var inspectBtn = (p.ts != null) ? ('<button type="button" class="zora-ts-inspect-btn zora-lc-ts-btn" data-lc-ts-inspect="' + esc(String(p.ts)) + '" title="' + esc(inspectLabel) + '" aria-label="' + esc(inspectLabel) + '">' + SVG_TS_INSPECT + '</button>') : '';
 			return '<span class="z-tag is-mono">' + esc(badgeTxtHover) + '</span>' + inspectBtn + sep +
-				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-down)"></span><span class="zlc-d-text">↓ <strong>' + fmtRate(p.totDn) + '</strong>' + buildSub(p.dd, p.pd, p.dnB) + '</span></span>' + sep +
-				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--dir-up)"></span><span class="zlc-d-text">↑ <strong>' + fmtRate(p.totUp) + '</strong>' + buildSub(p.du, p.pu, p.upB) + '</span></span>';
+				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--direct-down)"></span><span class="zlc-d-text">' + zicons.ARROW_DN + ' <strong>' + fmtRate(p.totDn) + '</strong>' + buildSub(p.dd, p.pd, p.dnB) + '</span></span>' + sep +
+				'<span class="zlc-d-item"><span class="cbd-dot" style="background:var(--dir-up)"></span><span class="zlc-d-text">' + zicons.ARROW_UP + ' <strong>' + fmtRate(p.totUp) + '</strong>' + buildSub(p.du, p.pu, p.upB) + '</span></span>';
 		}
 		if (!ps.isLive) {
 			var tot = ps.totals || { dd: 0, du: 0, pd: 0, pu: 0 };
 			var badgeTxt = this.zoomWindow ? ((en ? 'Zoom' : '缩放') + ' · ' + res) : (spanDisplayLabel(this.span, en) + ' · ' + res);
 			return '<span class="z-tag is-mono">' + esc(badgeTxt) + '</span><span class="zlc-d-span">' + (en ? (pts.length + ' pts') : (pts.length + ' 桶')) + '</span>' + sep +
-				'<span class="zlc-d-item">' + dot('var(--direct-down)') + '↓ <strong>' + fmtBytes(tot.dd + tot.pd) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtBytes(tot.dd) + ' / ' + proxyLbl + ' ' + fmtBytes(tot.pd) + ')</span></span>' + sep +
-				'<span class="zlc-d-item">' + dot('var(--dir-up)') + '↑ <strong>' + fmtBytes(tot.du + tot.pu) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtBytes(tot.du) + ' / ' + proxyLbl + ' ' + fmtBytes(tot.pu) + ')</span></span>' + sep +
+				'<span class="zlc-d-item">' + dot('var(--direct-down)') + zicons.ARROW_DN + ' <strong>' + fmtBytes(tot.dd + tot.pd) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtBytes(tot.dd) + ' / ' + proxyLbl + ' ' + fmtBytes(tot.pd) + ')</span></span>' + sep +
+				'<span class="zlc-d-item">' + dot('var(--dir-up)') + zicons.ARROW_UP + ' <strong>' + fmtBytes(tot.du + tot.pu) + '</strong> <span class="zlc-d-sub">(' + directLbl + ' ' + fmtBytes(tot.du) + ' / ' + proxyLbl + ' ' + fmtBytes(tot.pu) + ')</span></span>' + sep +
 				'<span class="zlc-d-item">' + (en ? 'Peak ' : '峰值 ') + '<strong>' + fmtRate(ps.peakBps) + '</strong></span>';
 		}
 		if (!pts.length) return '';
 		var last = pts[pts.length - 1];
-		return '<span class="zlc-d-item">' + dot('var(--direct-down)') + directLbl + ' ↓ ' + fmtRate(last.dd) + '</span>' +
-			'<span class="zlc-d-item">' + dot('var(--proxy-down)') + proxyLbl + ' ↓ ' + fmtRate(last.pd) + '</span>' + sep +
-			'<span class="zlc-d-item">' + dot('var(--direct-up)') + directLbl + ' ↑ ' + fmtRate(last.du) + '</span>' +
-			'<span class="zlc-d-item">' + dot('var(--proxy-up)') + proxyLbl + ' ↑ ' + fmtRate(last.pu) + '</span>';
+		return '<span class="zlc-d-item">' + dot('var(--direct-down)') + directLbl + ' ' + zicons.ARROW_DN + ' ' + fmtRate(last.dd) + '</span>' +
+			'<span class="zlc-d-item">' + dot('var(--proxy-down)') + proxyLbl + ' ' + zicons.ARROW_DN + ' ' + fmtRate(last.pd) + '</span>' + sep +
+			'<span class="zlc-d-item">' + dot('var(--direct-up)') + directLbl + ' ' + zicons.ARROW_UP + ' ' + fmtRate(last.du) + '</span>' +
+			'<span class="zlc-d-item">' + dot('var(--proxy-up)') + proxyLbl + ' ' + zicons.ARROW_UP + ' ' + fmtRate(last.pu) + '</span>';
 	},
 
 	_positionDot: function(dot, xSvg, ySvg, stageW, stageH) {
@@ -1323,8 +1324,8 @@ return baseclass.extend({
 		if (detailEl.getAttribute('data-detail-mode') !== modeSig) {
 			var directLbl = en ? 'Direct' : '直连', proxyLbl = en ? 'Proxy' : '代理';
 			var dtItem = function(col, lbl, arr, k) { return '<span class="zlc-d-item"><span class="cbd-dot" style="background:' + col + '"></span>' + lbl + ' ' + arr + ' <span class="tabular" data-dt="' + k + '"></span></span>'; };
-			detailEl.innerHTML = dtItem('var(--direct-down)', directLbl, '↓', 'dd') + dtItem('var(--proxy-down)', proxyLbl, '↓', 'pd') + '<span class="ztd-sep">·</span>' +
-				dtItem('var(--direct-up)', directLbl, '↑', 'du') + dtItem('var(--proxy-up)', proxyLbl, '↑', 'pu');
+			detailEl.innerHTML = dtItem('var(--direct-down)', directLbl, zicons.ARROW_DN, 'dd') + dtItem('var(--proxy-down)', proxyLbl, zicons.ARROW_DN, 'pd') + '<span class="ztd-sep">·</span>' +
+				dtItem('var(--direct-up)', directLbl, zicons.ARROW_UP, 'du') + dtItem('var(--proxy-up)', proxyLbl, zicons.ARROW_UP, 'pu');
 			detailEl.setAttribute('data-detail-mode', modeSig);
 		}
 		['dd', 'pd', 'du', 'pu'].forEach(function(k) { tweenNum(this._tweens, 'dt-' + k, detailEl.querySelector('[data-dt="' + k + '"]'), last[k], fmtRate, 240); }, this);
@@ -1368,8 +1369,9 @@ return baseclass.extend({
 		var dnEl = byId(ov, 'zora-lc-kpi-dn'), dnSubEl = byId(ov, 'zora-lc-kpi-dn-sub'), upEl = byId(ov, 'zora-lc-kpi-up'), upSubEl = byId(ov, 'zora-lc-kpi-up-sub');
 		var peakEl = byId(ov, 'zora-lc-kpi-peak'), peakSubEl = byId(ov, 'zora-lc-kpi-peak-sub'), splitEl = byId(ov, 'zora-lc-kpi-split'), splitSubEl = byId(ov, 'zora-lc-kpi-split-sub');
 
-		setTextIf(byId(ov, 'zora-lc-kpi-dn-lbl'), isLive ? ('↓ ' + (en ? 'Download' : '下行')) : ('↓ ' + (en ? 'Total Down' : '下行总量')));
-		setTextIf(byId(ov, 'zora-lc-kpi-up-lbl'), isLive ? ('↑ ' + (en ? 'Upload' : '上行')) : ('↑ ' + (en ? 'Total Up' : '上行总量')));
+		var dnLblWrap = byId(ov, 'zora-lc-kpi-dn-lbl'), upLblWrap = byId(ov, 'zora-lc-kpi-up-lbl');
+		setTextIf((dnLblWrap && dnLblWrap.querySelector('[data-k="lbl"]')) || dnLblWrap, isLive ? (en ? 'Download' : '下行') : (en ? 'Total Down' : '下行总量'));
+		setTextIf((upLblWrap && upLblWrap.querySelector('[data-k="lbl"]')) || upLblWrap, isLive ? (en ? 'Upload' : '上行') : (en ? 'Total Up' : '上行总量'));
 
 		if (isLive && last) {
 			var patchDir = function(dir, valEl, subEl, curVal, dVal, pVal, totVal, pkVal, dKey, pKey) {
@@ -1415,7 +1417,7 @@ return baseclass.extend({
 
 		if (peakEl) {
 			if (peakEl.getAttribute('data-pk-init') !== '1') {
-				peakEl.innerHTML = '↓<span class="tabular" data-k="pk-dn"></span> ↑<span class="tabular" data-k="pk-up"></span>';
+				peakEl.innerHTML = zicons.ARROW_DN + '<span class="tabular" data-k="pk-dn"></span> ' + zicons.ARROW_UP + '<span class="tabular" data-k="pk-up"></span>';
 				peakEl.setAttribute('data-pk-init', '1');
 			}
 			tweenNum(this._tweens, 'kpi-pk-dn', peakEl.querySelector('[data-k="pk-dn"]'), ps.peakDn, fmtRateCompact, 240);

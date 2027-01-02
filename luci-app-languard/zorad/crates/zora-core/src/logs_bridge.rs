@@ -341,17 +341,49 @@ impl LogsBridge {
     }
 
     pub(crate) async fn checkpoint_truncate_async(&self) {
+        let _ = self.checkpoint_truncate_result_async().await;
+    }
+
+    async fn checkpoint_truncate_result_async(&self) -> bool {
         if self.read_only {
-            return;
+            return false;
         }
         let db_arc = Arc::clone(&self.db);
-        let _ = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let mut guard = db_arc.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(db) = guard.as_mut() {
-                let _ = db.checkpoint_truncate();
+                match db.checkpoint_truncate() {
+                    Ok(()) => true,
+                    Err(e) => {
+                        warn!(error = %e, "logs.db wal_checkpoint(TRUNCATE) failed");
+                        false
+                    }
+                }
+            } else {
+                false
             }
         })
-        .await;
+        .await
+        .unwrap_or(false)
+    }
+
+    /// Run a `TRUNCATE` WAL checkpoint when `<db_path>-wal` exceeds `threshold_bytes`.
+    /// Returns `true` only when a checkpoint ran and succeeded.
+    pub async fn checkpoint_if_wal_exceeds(&self, threshold_bytes: u64) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let exceeds = {
+            let guard = self.db.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_ref()
+                .map(|db| db.wal_size_bytes() > threshold_bytes)
+                .unwrap_or(false)
+        };
+        if !exceeds {
+            return false;
+        }
+        self.checkpoint_truncate_result_async().await
     }
 
     #[allow(dead_code)]
@@ -996,6 +1028,63 @@ mod tests {
         *bridge.db.lock().unwrap() = Some(LogsDb::open_default(&valid_path).unwrap());
         assert_eq!(bridge.flush_pending_async().await, (0, 0, 1));
         assert_eq!(bridge.counts(), (1, 1, 3));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn test_logs_bridge_checkpoint_if_wal_exceeds() {
+        let root = temp_dir("wal-threshold");
+        let hist = root.join("state");
+        let tmp = root.join("tmp");
+        fs::create_dir_all(&hist).unwrap();
+        fs::create_dir_all(&tmp).unwrap();
+
+        let bridge = LogsBridge::open(StorageTier::Balanced, &hist, &tmp, false);
+        bridge.enqueue_evlog(1_767_002_001, "info", "system", "", "wal-probe", "{}");
+        assert_eq!(bridge.flush_pending_async().await, (0, 0, 1));
+
+        let wal_before = bridge
+            .db
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .wal_size_bytes();
+        assert!(wal_before > 0);
+
+        // Threshold above current WAL size must skip checkpoint.
+        assert!(!bridge.checkpoint_if_wal_exceeds(wal_before).await);
+        assert_eq!(
+            bridge
+                .db
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .wal_size_bytes(),
+            wal_before
+        );
+
+        // Read-only bridge never checkpoints even when threshold is 0.
+        let ro_bridge = LogsBridge::open(StorageTier::Balanced, &hist, &tmp, true);
+        assert!(!ro_bridge.checkpoint_if_wal_exceeds(0).await);
+        drop(ro_bridge);
+
+        // Threshold below current WAL size runs TRUNCATE checkpoint and shrinks -wal to 0.
+        assert!(bridge.checkpoint_if_wal_exceeds(0).await);
+        assert_eq!(
+            bridge
+                .db
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .wal_size_bytes(),
+            0
+        );
+        // Already at 0 bytes -> subsequent call with threshold 0 returns false.
+        assert!(!bridge.checkpoint_if_wal_exceeds(0).await);
 
         let _ = fs::remove_dir_all(&root);
     }

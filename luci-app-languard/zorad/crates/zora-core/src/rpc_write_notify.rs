@@ -7,7 +7,11 @@
 //! Matches v3 `root/usr/libexec/rpcd/zora.core`, `root/usr/lib/lua/zora/notify.lua`,
 //! and `root/usr/lib/lua/zora/traffic.lua` 1:1.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -19,6 +23,212 @@ use crate::write_util::{
     append_evlog, http_post_json, read_json_object_fresh, validate_external_url, write_json_atomic,
     ParsedCidr,
 };
+
+pub(crate) const MAX_NOTIFY_RETRY_QUEUE: usize = 64;
+pub(crate) const MAX_NOTIFY_RETRIES: u8 = 3;
+pub(crate) const NOTIFY_RETRY_BACKOFF_SECS: [u64; 3] = [30, 120, 300];
+
+#[derive(Debug, Clone)]
+pub(crate) struct PendingNotifyRetry {
+    pub channel: Value,
+    pub event: String,
+    pub title: String,
+    pub body: String,
+    pub attempts: u8,
+    pub next_retry_mono: u64,
+}
+
+pub(crate) type NotifyRetryQueue = VecDeque<PendingNotifyRetry>;
+
+/// Lightweight clonable context allowing spawned background tasks (e.g. AutoDirect patrol)
+/// to dispatch notifications through the dispatcher's shared bounded retry queue.
+#[derive(Clone)]
+pub(crate) struct NotifyDispatchCtx {
+    state_dir: PathBuf,
+    read_only: bool,
+    run_nft_selfcheck: bool,
+    started_at: Instant,
+    retry_queue: Arc<Mutex<NotifyRetryQueue>>,
+}
+
+impl NotifyDispatchCtx {
+    fn mono_secs(&self) -> u64 {
+        self.started_at.elapsed().as_secs().saturating_add(1)
+    }
+
+    pub(crate) async fn dispatch_event(&self, event: &str, title: &str, body: &str) -> usize {
+        if self.read_only || !self.run_nft_selfcheck {
+            return 0;
+        }
+        let mono_now = self.mono_secs();
+        dispatch_notify_event_core(
+            &self.state_dir,
+            &self.retry_queue,
+            mono_now,
+            event,
+            title,
+            body,
+            |obj, ev, t, b| async move { send_notify_channel(&obj, &ev, &t, &b).await },
+        )
+        .await
+    }
+}
+
+fn enqueue_notify_retry(queue: &Mutex<NotifyRetryQueue>, item: PendingNotifyRetry) {
+    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+    while q.len() >= MAX_NOTIFY_RETRY_QUEUE {
+        q.pop_front();
+    }
+    q.push_back(item);
+}
+
+async fn dispatch_notify_event_core<F, Fut>(
+    state_dir: &Path,
+    queue: &Mutex<NotifyRetryQueue>,
+    mono_now: u64,
+    event: &str,
+    title: &str,
+    body: &str,
+    mut send_fn: F,
+) -> usize
+where
+    F: FnMut(Map<String, Value>, String, String, String) -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let doc = read_json_object_fresh(&state_dir.join(NOTIFY_FILE));
+    let ev_enabled = doc
+        .get("events")
+        .and_then(Value::as_object)
+        .and_then(|ev| ev.get(event))
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| {
+            default_notify_events_map()
+                .get(event)
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        });
+    if !ev_enabled {
+        return 0;
+    }
+    let Some(channels) = doc.get("channels").and_then(Value::as_array) else {
+        return 0;
+    };
+    let mut sent = 0usize;
+    for ch in channels {
+        let Some(obj) = ch.as_object() else {
+            continue;
+        };
+        if obj.get("enabled").and_then(Value::as_bool) == Some(false) {
+            continue;
+        }
+        if !channel_accepts(obj, event) {
+            continue;
+        }
+        if send_fn(
+            obj.clone(),
+            event.to_string(),
+            title.to_string(),
+            body.to_string(),
+        )
+        .await
+        {
+            sent += 1;
+        } else {
+            enqueue_notify_retry(
+                queue,
+                PendingNotifyRetry {
+                    channel: ch.clone(),
+                    event: event.to_string(),
+                    title: title.to_string(),
+                    body: body.to_string(),
+                    attempts: 0,
+                    next_retry_mono: mono_now.saturating_add(NOTIFY_RETRY_BACKOFF_SECS[0]),
+                },
+            );
+        }
+    }
+    sent
+}
+
+async fn drain_notify_retry_queue_core<F, Fut>(
+    tmp_dir: &Path,
+    queue: &Mutex<NotifyRetryQueue>,
+    mono_now: u64,
+    mut send_fn: F,
+) -> (usize, usize)
+where
+    F: FnMut(Map<String, Value>, String, String, String) -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let due: Vec<PendingNotifyRetry> = {
+        let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+        if q.is_empty() {
+            return (0, 0);
+        }
+        let mut due_items = Vec::new();
+        let mut remaining = VecDeque::with_capacity(q.len());
+        while let Some(item) = q.pop_front() {
+            if item.next_retry_mono <= mono_now {
+                due_items.push(item);
+            } else {
+                remaining.push_back(item);
+            }
+        }
+        *q = remaining;
+        due_items
+    };
+
+    let mut delivered = 0usize;
+    let mut exhausted = 0usize;
+    for mut item in due {
+        let Some(obj) = item.channel.as_object() else {
+            continue;
+        };
+        if obj.get("enabled").and_then(Value::as_bool) == Some(false)
+            || !channel_accepts(obj, &item.event)
+        {
+            continue;
+        }
+        if send_fn(
+            obj.clone(),
+            item.event.clone(),
+            item.title.clone(),
+            item.body.clone(),
+        )
+        .await
+        {
+            delivered += 1;
+        } else {
+            item.attempts = item.attempts.saturating_add(1);
+            if item.attempts < MAX_NOTIFY_RETRIES {
+                let delay = NOTIFY_RETRY_BACKOFF_SECS
+                    .get(item.attempts as usize)
+                    .copied()
+                    .unwrap_or(NOTIFY_RETRY_BACKOFF_SECS[NOTIFY_RETRY_BACKOFF_SECS.len() - 1]);
+                item.next_retry_mono = mono_now.saturating_add(delay);
+                enqueue_notify_retry(queue, item);
+            } else {
+                exhausted += 1;
+                let ch_label = obj
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| obj.get("type").and_then(Value::as_str))
+                    .unwrap_or("unknown");
+                append_evlog(
+                    tmp_dir,
+                    "warn",
+                    "notify_drop",
+                    &format!(
+                        "event={} channel={} dropped after {} retries",
+                        item.event, ch_label, item.attempts
+                    ),
+                );
+            }
+        }
+    }
+    (delivered, exhausted)
+}
 
 const NOTIFY_FILE: &str = "notify.json";
 const ALERT_CFG_FILE: &str = "alert_cfg.json";
@@ -56,24 +266,24 @@ const REPORT_SECTION_KEYS: [&str; 8] = [
 ];
 
 #[derive(Debug, Clone, Serialize)]
-struct AlertCfgDoc {
-    report_hour: u64,
-    report_top: u64,
-    report_days: Vec<u64>,
-    report_mode: String,
-    report_format: String,
-    report_sections: AlertSectionsDoc,
-    ct_pct: u64,
-    mem_avail_mb: u64,
-    oom_enabled: bool,
-    sys_cooldown_min: u64,
-    qos_check_down: bool,
-    qos_rt_drop_min: u64,
-    qos_cooldown_min: u64,
+pub(crate) struct AlertCfgDoc {
+    pub(crate) report_hour: u64,
+    pub(crate) report_top: u64,
+    pub(crate) report_days: Vec<u64>,
+    pub(crate) report_mode: String,
+    pub(crate) report_format: String,
+    pub(crate) report_sections: AlertSectionsDoc,
+    pub(crate) ct_pct: u64,
+    pub(crate) mem_avail_mb: u64,
+    pub(crate) oom_enabled: bool,
+    pub(crate) sys_cooldown_min: u64,
+    pub(crate) qos_check_down: bool,
+    pub(crate) qos_rt_drop_min: u64,
+    pub(crate) qos_cooldown_min: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct AlertSectionsDoc {
+pub(crate) struct AlertSectionsDoc {
     traffic: bool,
     top_clients: bool,
     autodirect: bool,
@@ -561,7 +771,7 @@ impl ZoraDispatcher {
         Ok(())
     }
 
-    fn load_alert_cfg_fresh(&self) -> AlertCfgDoc {
+    pub(crate) fn load_alert_cfg_fresh(&self) -> AlertCfgDoc {
         let def = AlertCfgDoc::default();
         let doc = read_json_object_fresh(&self.state_path(ALERT_CFG_FILE));
         AlertCfgDoc {
@@ -945,40 +1155,39 @@ impl ZoraDispatcher {
     }
 
     // -------------------------------------------------------------------------
-    // 6. notifytest
+    // 6. notifytest & structured notification dispatch + retry queue
     // -------------------------------------------------------------------------
-    /// Send a structured notification event to all enabled channels when `events[event]` is true.
+    pub(crate) fn notify_dispatch_ctx(&self) -> NotifyDispatchCtx {
+        NotifyDispatchCtx {
+            state_dir: self.cfg.state_dir.clone(),
+            read_only: self.cfg.read_only,
+            run_nft_selfcheck: self.cfg.run_nft_selfcheck,
+            started_at: self.started_at,
+            retry_queue: Arc::clone(&self.notify_retry_queue),
+        }
+    }
+
+    /// Send a structured notification event to all enabled channels that accept `event`
+    /// when global `events[event]` is true. Transient send failures are queued into the
+    /// bounded in-RAM retry queue (`30s -> 120s -> 300s`).
     pub(crate) async fn dispatch_notify_event(&self, event: &str, title: &str, body: &str) -> usize {
+        self.notify_dispatch_ctx()
+            .dispatch_event(event, title, body)
+            .await
+    }
+
+    /// Retry due notifications in the bounded in-RAM queue, returning `(delivered, exhausted)`.
+    pub(crate) async fn drain_notify_retry_queue(&self, mono_now: u64) -> (usize, usize) {
         if self.cfg.read_only || !self.cfg.run_nft_selfcheck {
-            return 0;
+            return (0, 0);
         }
-        let doc = read_json_object_fresh(&self.state_path("notify.json"));
-        let ev_enabled = doc
-            .get("events")
-            .and_then(Value::as_object)
-            .and_then(|ev| ev.get(event))
-            .and_then(Value::as_bool)
-            .unwrap_or_else(|| {
-                default_notify_events_map()
-                    .get(event)
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            });
-        if !ev_enabled {
-            return 0;
-        }
-        let Some(channels) = doc.get("channels").and_then(Value::as_array) else {
-            return 0;
-        };
-        let mut sent = 0usize;
-        for ch in channels {
-            if let Some(obj) = ch.as_object() {
-                if send_notify_channel(obj, event, title, body).await {
-                    sent += 1;
-                }
-            }
-        }
-        sent
+        drain_notify_retry_queue_core(
+            &self.cfg.tmp_dir,
+            &self.notify_retry_queue,
+            mono_now,
+            |obj, ev, t, b| async move { send_notify_channel(&obj, &ev, &t, &b).await },
+        )
+        .await
     }
 
     pub(crate) async fn rpc_notifytest(&self, params: &Value) -> Value {
@@ -1955,5 +2164,157 @@ mod tests {
         let nft_after_v6 = fs::read_to_string(tmp.join("90-zora-block.nft")).unwrap();
         assert!(!nft_after_v6.contains("2001:db8::/32"));
         assert!(nft_after_v6.contains("2001:db9::1"));
+    }
+
+    #[tokio::test]
+    async fn test_notify_retry_queue_respects_channel_accepts_backoff_and_cap() {
+        let td = TestDir::new("notify-retry-queue");
+        let state = td.path().join("state");
+        let tmp = td.path().join("tmp");
+        let d = build_dispatcher(&state, &tmp, false).await;
+
+        // Configure 3 channels:
+        // 1: accepts only `sys_alert`
+        // 2: accepts all events (no filter)
+        // 3: disabled (must never be attempted or enqueued)
+        write_json_atomic(
+            &state.join("notify.json"),
+            &json!({
+                "seq": 3,
+                "channels": [
+                    {"id": 1, "type": "webhook", "name": "SysOnly", "url": "https://hooks.example.com/sys", "enabled": true, "events": ["sys_alert"]},
+                    {"id": 2, "type": "webhook", "name": "AllEvents", "url": "https://hooks.example.com/all", "enabled": true},
+                    {"id": 3, "type": "webhook", "name": "DisabledCh", "url": "https://hooks.example.com/dis", "enabled": false}
+                ],
+                "events": {"auto_block": true, "sys_alert": true}
+            }),
+            0o600,
+        )
+        .unwrap();
+
+        // 1. Dispatch `auto_block` with failing sender -> ONLY channel 2 (`AllEvents`) is attempted & enqueued!
+        let mut attempted: Vec<String> = Vec::new();
+        let sent = dispatch_notify_event_core(
+            &state,
+            &d.notify_retry_queue,
+            100,
+            "auto_block",
+            "AutoBan",
+            "1.2.3.4",
+            |obj, _ev, _t, _b| {
+                let name = obj["name"].as_str().unwrap_or("").to_string();
+                attempted.push(name);
+                async { false }
+            },
+        )
+        .await;
+        assert_eq!(sent, 0);
+        assert_eq!(attempted, vec!["AllEvents"]);
+
+        {
+            let q = d.notify_retry_queue.lock().unwrap();
+            assert_eq!(q.len(), 1);
+            assert_eq!(q[0].event, "auto_block");
+            assert_eq!(q[0].attempts, 0);
+            assert_eq!(q[0].next_retry_mono, 130); // +30s
+        }
+
+        // 2. Drain before backoff deadline (t=129) -> nothing attempted.
+        assert_eq!(
+            drain_notify_retry_queue_core(&tmp, &d.notify_retry_queue, 129, |_, _, _, _| async {
+                true
+            })
+            .await,
+            (0, 0)
+        );
+        assert_eq!(d.notify_retry_queue.lock().unwrap().len(), 1);
+
+        // 3. Retry #1 at t=130 fails -> re-queued with +120s backoff (t=250).
+        assert_eq!(
+            drain_notify_retry_queue_core(&tmp, &d.notify_retry_queue, 130, |_, _, _, _| async {
+                false
+            })
+            .await,
+            (0, 0)
+        );
+        {
+            let q = d.notify_retry_queue.lock().unwrap();
+            assert_eq!(q.len(), 1);
+            assert_eq!(q[0].attempts, 1);
+            assert_eq!(q[0].next_retry_mono, 250); // 130 + 120
+        }
+
+        // 4. Retry #2 at t=250 fails -> re-queued with +300s backoff (t=550).
+        assert_eq!(
+            drain_notify_retry_queue_core(&tmp, &d.notify_retry_queue, 250, |_, _, _, _| async {
+                false
+            })
+            .await,
+            (0, 0)
+        );
+        {
+            let q = d.notify_retry_queue.lock().unwrap();
+            assert_eq!(q.len(), 1);
+            assert_eq!(q[0].attempts, 2);
+            assert_eq!(q[0].next_retry_mono, 550); // 250 + 300
+        }
+
+        // 5. Retry #3 at t=550 fails -> exhausted (attempts == 3), evicted, and logged to evlog (`notify_drop`).
+        assert_eq!(
+            drain_notify_retry_queue_core(&tmp, &d.notify_retry_queue, 550, |_, _, _, _| async {
+                false
+            })
+            .await,
+            (0, 1)
+        );
+        assert!(d.notify_retry_queue.lock().unwrap().is_empty());
+        let evlog = fs::read_to_string(tmp.join("zora-events.log")).unwrap_or_default();
+        assert!(
+            evlog.contains("notify_drop") && evlog.contains("auto_block"),
+            "exhausted retry must emit notify_drop evlog: {evlog}"
+        );
+
+        // 6. Recovery on retry delivers cleanly.
+        let _ = dispatch_notify_event_core(
+            &state,
+            &d.notify_retry_queue,
+            1000,
+            "sys_alert",
+            "Sys",
+            "CT high",
+            |_, _, _, _| async { false },
+        )
+        .await;
+        assert_eq!(
+            d.notify_retry_queue.lock().unwrap().len(),
+            2,
+            "both SysOnly and AllEvents accept sys_alert"
+        );
+        assert_eq!(
+            drain_notify_retry_queue_core(&tmp, &d.notify_retry_queue, 1030, |_, _, _, _| async {
+                true
+            })
+            .await,
+            (2, 0)
+        );
+        assert!(d.notify_retry_queue.lock().unwrap().is_empty());
+
+        // 7. Queue cap = 64 drops oldest items when exceeded.
+        for i in 0..80usize {
+            let _ = dispatch_notify_event_core(
+                &state,
+                &d.notify_retry_queue,
+                2000 + i as u64,
+                "auto_block",
+                &format!("Ban #{i}"),
+                "body",
+                |_, _, _, _| async { false },
+            )
+            .await;
+        }
+        let q = d.notify_retry_queue.lock().unwrap();
+        assert_eq!(q.len(), MAX_NOTIFY_RETRY_QUEUE);
+        assert_eq!(q.front().unwrap().title, "Ban #16");
+        assert_eq!(q.back().unwrap().title, "Ban #79");
     }
 }

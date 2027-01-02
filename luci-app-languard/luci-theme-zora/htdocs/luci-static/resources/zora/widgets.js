@@ -3531,7 +3531,7 @@ return baseclass.extend({
 						'</span>';
 				} else {
 					actsHtml = '<button type="button" class="' + (isPri ? 'btn-tactile is-xs' : 'btn-ghost is-xs') + '" data-ad-act="probe_one" data-ad-target="' + esc(domName) + '" title="' + esc(writable ? probeTip : roTitle) + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Direct Test' : '直连测试') + '</button>' +
-						'<button type="button" class="btn-ghost is-xs" data-ad-route-menu="1" data-ad-target="' + esc(domName) + '" data-ad-route-fail="0" title="' + esc(routeTip) + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Group ▾' : '归组 ▾') + '</button>';
+						'<button type="button" class="btn-ghost is-xs" data-ad-route-menu="1" data-ad-target="' + esc(domName) + '" data-ad-route-fail="0" title="' + esc(routeTip) + '"' + (!writable ? ' disabled' : '') + '>' + esc(en ? 'Group' : '归组') + zicons.CHEV_DN + '</button>';
 				}
 				return '<div class="zora-ad-row"><div class="zora-ad-main"><span class="mono zora-ad-dom" title="' + esc(domName) + '">' + esc(domName) + '</span>' +
 					'<div class="zora-ad-sub"><span class="zora-muted-note tabular zora-ad-meta">' + esc(metaBits) + '</span>' + probeHtml + '</div></div>' +
@@ -3828,14 +3828,14 @@ return baseclass.extend({
 				var clsTip = hasFlowApp ? L('改归类：重新指定所属应用（最高优先级覆盖）', 'Reclassify: assign to another app (highest-priority override)') : L('归类：手动标记所属应用（最高优先级）', 'Classify: tag domain/IP to an app (highest priority)');
 				var appLabel = hasFlowApp ? appName : (en ? 'Unclassified' : '未识别');
 				var appAria = hasFlowApp ? L('改归类 ' + appName, 'Reclassify ' + appName) : L('归类 未识别连接', 'Classify unclassified flow');
-				var appInner = (hasFlowApp ? (zicons.appBadgeHTML(rawApp, f.app_class || f.class || '', 16, 'is-micro') + '<span class="zora-lf-app-lbl">' + esc(appName) + '</span>') : ('<span class="zora-lf-app-lbl">' + esc(appLabel) + '</span>')) + '<span class="zora-lf-app-cue" aria-hidden="true">▾</span>';
+				var appInner = (hasFlowApp ? (zicons.appBadgeHTML(rawApp, f.app_class || f.class || '', 16, 'is-micro') + '<span class="zora-lf-app-lbl">' + esc(appName) + '</span>') : ('<span class="zora-lf-app-lbl">' + esc(appLabel) + '</span>')) + '<span class="zora-lf-app-cue" aria-hidden="true">' + zicons.CHEV_DN + '</span>';
 				var appEl = '<button type="button" class="zora-lf-app zora-lf-app-btn' + (hasFlowApp ? '' : ' is-unclassified') + '" data-lf-classify="' + idx + '" title="' + esc(clsTip) + '" aria-label="' + esc(appAria) + '">' + appInner + '</button>';
 				var liveTip = liveBps > 0 ? (en ? ('Live: ↓ ' + fmtRate(dnBps) + ' · ↑ ' + fmtRate(upBps)) : ('实时: ↓ ' + fmtRate(dnBps) + ' · ↑ ' + fmtRate(upBps))) : '';
 				var bytesTip = (dom && f.dst_ip ? (dstAddr + ' · ') : '') + (dstGeo ? (dstGeo + ' · ') : '') + (liveTip ? (liveTip + ' · ') : '') + fmtBytes(f.bytes || 0) + (en ? (' (↓' + fmtBytes(f.dn || 0) + ' / ↑' + fmtBytes(f.up || 0) + ')') : (' (下' + fmtBytes(f.dn || 0) + ' / 上' + fmtBytes(f.up || 0) + ')'));
 				var liveDotEl = liveBps > 0 ? '<span class="zora-lf-live-dot" aria-hidden="true"></span>' : '';
 				var rateParts = [];
-				if (dnBps > 0) rateParts.push('<span class="zora-dir-dn">&darr; ' + esc(fmtRate(dnBps)) + '</span>');
-				if (upBps > 0) rateParts.push('<span class="zora-dir-up">&uarr; ' + esc(fmtRate(upBps)) + '</span>');
+				if (dnBps > 0) rateParts.push('<span class="zora-dir-dn">' + zicons.ARROW_DN + ' ' + esc(fmtRate(dnBps)) + '</span>');
+				if (upBps > 0) rateParts.push('<span class="zora-dir-up">' + zicons.ARROW_UP + ' ' + esc(fmtRate(upBps)) + '</span>');
 				var rateEl = rateParts.length ? ('<span class="zora-lf-rate tabular" data-tip="' + esc(liveTip) + '">' + rateParts.join('') + '</span>') : '';
 				var rawProto = String(f.network || 'tcp').trim().toLowerCase() || 'tcp';
 				var isQuic = (rawProto === 'udp' && Number(f.dst_port) === 443);
@@ -4678,7 +4678,7 @@ return baseclass.extend({
 					var st = r.expired === true ? L('（已结束）', ' (expired)') : (r.active ? L('（生效中）', ' (active)') : L('（未生效）', ' (inactive)'));
 					return nm + (nm === sm ? '' : ' · ' + sm) + st;
 				}).join(en ? '; ' : '；')) : L('执行临时管控、临时放行或绑定定时规则', 'Timed curfew, temporary snooze, or bind scheduled rules');
-				var schedBtn = '<button type="button" class="btn-ghost is-xs zora-gc-sched-btn" data-gc-sched-gid="' + gidAttr + '" aria-haspopup="dialog" aria-expanded="false" title="' + esc(boundScheduleTip) + '">' + esc(zi18n.t('gc.sched_btn')) + '</button>';
+				var schedBtn = '<button type="button" class="btn-ghost is-xs zora-gc-sched-btn" data-gc-sched-gid="' + gidAttr + '" aria-haspopup="dialog" aria-expanded="false" title="' + esc(boundScheduleTip) + '">' + esc(zi18n.t('gc.sched_btn')) + zicons.CHEV_DN + '</button>';
 				var controls = schedBtn;
 				var subTitle = schedCount > 0 ? boundScheduleTip : (scopeTip + ' · ' + ((gPol.action === 'drop') ? 'Drop' : 'Reject'));
 
@@ -5503,6 +5503,7 @@ return baseclass.extend({
 		}
 		this._extDiscoverPromise = safeCall(zrpc.callModuleList()).then(function(res) {
 			var list = (res && Array.isArray(res.modules)) ? res.modules : [];
+			if (typeof window !== 'undefined' && res && Array.isArray(res.modules)) window.__zoraModuleListCache = list;
 			var installedIds = Object.create(null);
 			list.forEach(function(m) {
 				var mid = String((m && m.id) || '').trim();

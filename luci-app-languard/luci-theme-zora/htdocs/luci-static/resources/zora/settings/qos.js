@@ -3,6 +3,7 @@
 'require zora.dom as dom';
 'require zora.i18n as zi18n';
 'require zora.rpc as zrpc';
+'require zora.icons as zicons';
 'require zora.ui_controls as zui';
 'require zora.widgets as zwidgets';
 'require zora.overview.format as F';
@@ -357,7 +358,7 @@ return baseclass.extend({
 						'<span class="zora-ag-preset-name">' + esc(pg.name) + '</span>' +
 						'<span class="zora-ag-preset-meta">' +
 							'<span class="z-tag tabular">' + esc(L(members.length + ' 个应用', members.length + ' apps')) + '</span>' +
-							'<span class="zora-ag-chevron" aria-hidden="true">›</span>' +
+							'<span class="zora-ag-chevron" aria-hidden="true">' + zicons.CHEV_RIGHT + '</span>' +
 						'</span>' +
 					'</button>' +
 					'<div class="zora-collapse" data-qag-preset-collapse="1" aria-hidden="true" inert><div class="zora-collapse-inner"><div class="zora-ag-preset-body"><div class="zora-ag-chip-wrap">' + chipsHtml + '</div></div></div></div>' +
@@ -1054,7 +1055,7 @@ return baseclass.extend({
 					(mCnt > 0 ? dom.badge(L('手动 ' + mCnt, mCnt + ' manual'), 'is-accent tabular') : '') +
 					'<span class="zora-muted-note tabular" data-sig-item-cnt="1">' + esc(L((a.sigs || 0) + ' 条特征', (a.sigs || 0) + ' rules')) + '</span></div>' +
 					actBtn(isExp ? L('收起', 'Hide') : L('管理规则', 'Rules'), 'micro-pill is-xs zora-sig-mob-btn' + (isExp ? ' is-active' : ''), { 'data-sig-toggle': a.name }) +
-					'<span class="zora-sig-chevron" aria-hidden="true">›</span></div>' + detailHtml + '</div>';
+					'<span class="zora-sig-chevron" aria-hidden="true">' + zicons.CHEV_RIGHT + '</span></div>' + detailHtml + '</div>';
 			}).join('');
 			if (list.length > shown.length) html += '<div style="display:flex;justify-content:center;padding-top:6px;">' + actBtn(L('加载更多（还有 ' + (list.length - shown.length) + ' 个）', 'Show more (' + (list.length - shown.length) + ' remaining)'), 'micro-pill', { id: 'zora-sig-more-btn' }) + '</div>';
 			var prevScroll = sigListEl.scrollTop; sigListEl.innerHTML = html; sigListEl.scrollTop = prevScroll;

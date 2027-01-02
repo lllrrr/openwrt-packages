@@ -2022,7 +2022,7 @@ check('P6.10d Gateway 4 action buttons use strict 1-row 4-column grid with compa
 	assert.ok(/\.orb-quick-row \.orb-action-pill\s*\{[^}]*min-width:\s*0/.test(css), 'Gateway buttons must allow shrink');
 	assert.ok(/\.orb-quick-row \.orb-action-pill\s*\{[^}]*text-overflow:\s*ellipsis/.test(css), 'Gateway button labels must ellipsize');
 	assert.ok(/\.orb-quick-row \.orb-action-pill\s*\{[^}]*white-space:\s*nowrap/.test(css), 'Gateway buttons must stay on one line');
-	assert.ok(/\.bento-widget-orb:not\(\.bento-h-1\) \.orb-net-row\s*\{[^}]*min-height:\s*26px/.test(css), 'Gateway h=2 net rows must be compacted to avoid body scroll');
+	assert.ok(/\.bento-widget-orb:not\(\.bento-h-1\) \.orb-tree-row\s*\{[^}]*min-height:\s*20px/.test(css), 'Gateway h=2 tree rows must be compacted to avoid body scroll');
 });
 
 check('P6.10e Apps device mode #10A uses inline micro app icons instead of second-row wide chips', () => {
@@ -2453,7 +2453,7 @@ check('P6.21 Batch 1 UX acceptance: mobile icon targets, confirms, Topology sect
 	assert.ok(/\.zora-pm-drill-section\s*\{/.test(css) && /\.zora-pm-drill-subhead\s*\{/.test(css), 'Topology drill section/subhead CSS missing');
 
 	// #8 Flows app badge clickable affordance.
-	assert.ok(widgetsSrc.includes('zora-lf-app-cue') && widgetsSrc.includes('▾'), 'Flows app button needs subtle caret cue');
+	assert.ok(widgetsSrc.includes('zora-lf-app-cue') && widgetsSrc.includes('zicons.CHEV_DN'), 'Flows app button needs subtle caret cue');
 	assert.ok(/\.zora-lf-app-btn\.is-unclassified\s*\{[^}]*border-style:\s*dashed[^}]*background:\s*var\(--surface-recessed\)/.test(css), 'unclassified app badge needs dashed hairline + recessed affordance');
 	assert.ok(/\.zora-lf-app-btn:hover\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--accent-soft\)/.test(css), 'app badge hover needs crisp focus ring');
 	assert.ok(/\.zora-lf-app-cue\s*\{[^}]*opacity:/.test(css), 'app badge cue styling missing');
@@ -5069,6 +5069,57 @@ await checkAsync('P6.38 Standalone Web Panel (:9530): zora-panel.html, standalon
 	assert.equal(dlLuci.file, 'zora-backup-1.tar.gz');
 	assert.equal(dlLuci.bytes, 99);
 	assert.equal(clickedDownload, 'zora-backup-1.tar.gz');
+
+	// PWA manifest, apple-mobile-web-app tags, and packaging scripts parity
+	const manifestPath = path.join(REPO_ROOT, 'luci-theme-zora/htdocs/manifest.webmanifest');
+	assert.ok(fs.existsSync(manifestPath), 'luci-theme-zora/htdocs/manifest.webmanifest must exist');
+	const manifestRaw = fs.readFileSync(manifestPath);
+	assert.equal(manifestRaw.includes(13), false, 'manifest.webmanifest must have 0 CR bytes');
+	const manifest = JSON.parse(manifestRaw.toString('utf8'));
+	assert.equal(manifest.name, 'Zora Console');
+	assert.equal(manifest.short_name, 'Zora');
+	assert.equal(manifest.start_url, '/zora-panel.html');
+	assert.equal(manifest.display, 'standalone');
+	assert.equal(manifest.background_color, '#16181C');
+	assert.equal(manifest.theme_color, '#16181C');
+	assert.ok(Array.isArray(manifest.icons) && manifest.icons.some(ic => ic && ic.src === '/luci-static/zora/logo.svg'), 'manifest.webmanifest must reference /luci-static/zora/logo.svg');
+	for (const pwaTag of [
+		'<link rel="manifest" href="/manifest.webmanifest">',
+		'name="apple-mobile-web-app-capable" content="yes"',
+		'name="apple-mobile-web-app-status-bar-style" content="black-translucent"',
+		'name="apple-mobile-web-app-title" content="Zora"'
+	]) {
+		assert.ok(panelHtml.includes(pwaTag), `zora-panel.html missing PWA tag: ${pwaTag}`);
+	}
+	for (const scriptName of ['install.sh', 'uninstall.sh', 'get-zora.sh']) {
+		const sRaw = fs.readFileSync(path.join(REPO_ROOT, scriptName));
+		assert.equal(sRaw.includes(13), false, `${scriptName} must have 0 CR bytes`);
+		assert.ok(sRaw.toString('utf8').includes('/www/manifest.webmanifest'), `${scriptName} must manage /www/manifest.webmanifest alongside /www/zora-panel.html`);
+	}
+
+	// Cross-node L2 module JS URL, Token Management helpers, and silent LuCI translations in Standalone
+	assert.ok(
+		shimJs.includes('/api/v1/modules/') && shimJs.includes("'/luci/'") && shimJs.includes('zora\\.modules\\.([A-Za-z0-9_-]+)'),
+		'standalone-shim.js must fetch remote L2 module JS via /api/v1/modules/<stem>/luci/<stem>.js with local fallback'
+	);
+	assert.ok(
+		shimJs.includes('/api/v1/tokens') && shimJs.includes('listTokens: listTokens') && shimJs.includes('createToken: createToken') && shimJs.includes('revokeToken: revokeToken'),
+		'standalone-shim.js must expose listTokens, createToken, revokeToken on window.__ZORA_STANDALONE'
+	);
+	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
+	assert.ok(
+		/refreshLuciTranslations:\s*function\(\)\s*\{[\s\S]{0,160}window\.__ZORA_STANDALONE/.test(menuSrc),
+		'menu-zora.js refreshLuciTranslations must skip fetching LuCI translations in Standalone mode'
+	);
+
+	// Settings -> System UI: timeslice_archive_max_mb input & Standalone API Token Management card
+	assert.ok(
+		sysSrc.includes('zora-sp-ts-max-mb') && sysSrc.includes('timeslice_archive_max_mb') && sysSrc.includes('min="16" max="2048"'),
+		'settings/system.js must render #zora-sp-ts-max-mb (16-2048 MB) wired into storagepolicyset'
+	);
+	for (const tokUi of ['zora-api-tokens-card', 'zora-tok-list', 'zora-tok-label', 'zora-tok-scope', 'zora-tok-ttl', 'zora-tok-create', 'zora-tok-created-banner', 'data-tok-revoke', 'window.__ZORA_STANDALONE.listTokens']) {
+		assert.ok(sysSrc.includes(tokUi), `settings/system.js missing API Token Management UI hook: ${tokUi}`);
+	}
 });
 
 await checkAsync('P6.39 Modules UI: top compact catalog strip, right config drawer, Version History modal, and multi-source manager', async () => {
@@ -5394,8 +5445,17 @@ check('P6.41 Symmetric 3-pill Latency range bar + Scheme B 4-way proto tags/filt
 	const rtLight = rules.find((r) => /prefers-reduced-transparency:\s*reduce/i.test(r.media) && r.selectors.includes('html[data-zora-surface="liquid"]'));
 	assert.ok(rootRule && rootRule.decls['--rail-backdrop'] === 'var(--glass-blur-2)' && rootRule.decls['--card-backdrop'] === 'none', ':root must set --rail-backdrop: var(--glass-blur-2) and keep --card-backdrop: none');
 	assert.ok(liquidLight && liquidLight.decls['--rail-backdrop'] === 'var(--glass-blur-2)' && liquidDark && liquidDark.decls['--rail-backdrop'] === 'var(--glass-blur-2)', 'liquid light/dark must set --rail-backdrop: var(--glass-blur-2)');
-	assert.ok(liquidLight && /blur\(\d+px\)\s+saturate\(\d+%\)\s+brightness\([\d.]+\)/.test(liquidLight.decls['--glass-blur-2'] || ''), 'liquid light --glass-blur-2 must define refractive blur + saturate + brightness');
-	assert.ok(liquidDark && /blur\(\d+px\)\s+saturate\(\d+%\)\s+brightness\([\d.]+\)/.test(liquidDark.decls['--glass-blur-2'] || ''), 'liquid dark --glass-blur-2 must define refractive blur + saturate + brightness');
+	assert.ok(liquidLight && /^blur\(\d+px\)\s+saturate\(\d+%\)$/.test(liquidLight.decls['--glass-blur-2'] || ''), 'liquid light --glass-blur-2 must define blur + saturate without chained brightness()');
+	assert.ok(liquidDark && /^blur\(\d+px\)\s+saturate\(\d+%\)$/.test(liquidDark.decls['--glass-blur-2'] || ''), 'liquid dark --glass-blur-2 must define blur + saturate without chained brightness()');
+	const topbarRule = css.match(/^\.zora-topbar\s*\{([^}]*)\}/m);
+	const topbarBeforeRule = css.match(/^\.zora-topbar::before\s*\{([^}]*)\}/m);
+	const editToolbarRule = css.match(/^\.bento-edit-toolbar\s*\{([^}]*)\}/m);
+	const editToolbarBeforeRule = css.match(/^\.bento-edit-toolbar::before\s*\{([^}]*)\}/m);
+	assert.ok(topbarRule && /box-shadow:\s*var\(--topbar-shadow\)/.test(topbarRule[1]) && !/\bisolation\s*:\s*isolate\b/.test(topbarRule[1]), '.zora-topbar must own outer --topbar-shadow without Backdrop Root isolation');
+	assert.ok(topbarBeforeRule && /box-shadow:\s*none/.test(topbarBeforeRule[1]) && /contain:\s*strict/.test(topbarBeforeRule[1]) && /overflow:\s*hidden/.test(topbarBeforeRule[1]) && /backdrop-filter:\s*var\(--rail-backdrop\)/.test(topbarBeforeRule[1]), '.zora-topbar::before must decouple live backdrop-filter with box-shadow:none + contain:strict + overflow:hidden');
+	assert.ok(!/html\[data-zora-surface="liquid"\]\s+\.zora-topbar::before\s*\{[^}]*translateZ\(0\)/.test(css), 'liquid .zora-topbar::before must not force transform: translateZ(0)');
+	assert.ok(editToolbarRule && /box-shadow:\s*var\(--rail-shadow\)/.test(editToolbarRule[1]) && /backdrop-filter:\s*none/.test(editToolbarRule[1]) && !/\bisolation\s*:\s*isolate\b/.test(editToolbarRule[1]), '.bento-edit-toolbar must own outer --rail-shadow without Backdrop Root isolation');
+	assert.ok(editToolbarBeforeRule && /box-shadow:\s*none/.test(editToolbarBeforeRule[1]) && /contain:\s*strict/.test(editToolbarBeforeRule[1]) && /overflow:\s*hidden/.test(editToolbarBeforeRule[1]) && /backdrop-filter:\s*var\(--rail-backdrop\)/.test(editToolbarBeforeRule[1]), '.bento-edit-toolbar::before must decouple live backdrop-filter with box-shadow:none + contain:strict + overflow:hidden');
 	assert.ok(rtLight && rtLight.decls['--rail-backdrop'] === 'none', 'prefers-reduced-transparency must keep --rail-backdrop: none');
 	assert.ok(!/initLiquidRailSheen/.test(menuSrc) && !menuSrc.includes('--lg-x') && !menuSrc.includes('--lg-y') && !menuSrc.includes('--lg-o'), 'menu-zora.js must not retain initLiquidRailSheen or --lg-* spotlight variables');
 	assert.ok(!css.includes('--lg-x') && !css.includes('--lg-y') && !css.includes('--lg-o'), 'cascade.css must not retain --lg-* pointer-tracking spotlight rules');
@@ -5929,12 +5989,13 @@ check('P6.50 Honk-vs-OpenClash UI parity: dynamic labels, proxy start commands, 
 	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
 	const qosSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/qos.js'), 'utf8');
 
-	// 1) overview.js Gateway svcDefs derives proxySvcLbl dynamically (no hardcoded lbl: 'Honk')
+	// 1) overview.js Gateway summarizeOrbServices derives proxy label dynamically (no hardcoded 5-item svcDefs or lbl: 'Honk')
 	assert.ok(
-		ovSrc.includes("var proxySvcLbl = String((svcMap.honk && svcMap.honk.label) || (this.capabilities && this.capabilities.proxy_label) || '').trim() || Ltxt('代理', 'Proxy');") &&
-		ovSrc.includes("{ id: 'honk', lbl: proxySvcLbl, opt: true }") &&
+		ovSrc.includes('function summarizeOrbServices(svcs, capProxyLbl)') &&
+		ovSrc.includes("var proxyFallback = String(capProxyLbl || '').trim() || Ltxt('代理', 'Proxy');") &&
+		!ovSrc.includes('var svcDefs =') &&
 		!ovSrc.includes("lbl: 'Honk'"),
-		'overview.js Gateway svcDefs must derive proxySvcLbl dynamically without hardcoded lbl: Honk'
+		'overview.js Gateway summarizeOrbServices must derive proxy label dynamically without hardcoded svcDefs or lbl: Honk'
 	);
 
 	// 2) proxy_map.js & widgets.js avoid hardcoded 'Honk' fallback badge labels
@@ -6823,6 +6884,518 @@ check('P6.59 Design System v1 invariants: DESIGN.md, dual-material primitives, z
 	const settingsRootSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings.js'), 'utf8');
 	assert.ok(settingsRootSrc.includes('this._evAbort = (typeof AbortController === \'function\') ? new AbortController() : null;') && settingsRootSrc.includes('this._evAbort.abort();'), 'settings.js must manage window listeners with AbortController');
 	assert.ok(/zora:subview-changed[\s\S]{0,300}?clearInterval\(self\._updPollTimer\)/.test(settingsRootSrc), 'settings.js must clear _updPollTimer on zora:subview-changed when leaving settings');
+});
+
+await checkAsync('P6.60 Zero-Drift Global Search Coverage: all Settings tabs/cards, Logs subtabs, runtime WidgetCatalog/L2 modules, Gateway quick actions & full device search', async () => {
+	const sb = createLuciSandbox();
+	const shared = sb.load('zora.settings.shared');
+	const zsearch = sb.load('zora.search_index');
+	const zrpc = sb.load('zora.rpc');
+	const zi18n = sb.load('zora.i18n');
+	const menu = sb.load('menu-zora');
+	const menuSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'menu-zora.js'), 'utf8');
+	const overviewSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const i18nSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/i18n.js'), 'utf8');
+
+	// 0) Fix stale i18n settings.notify_full copy & hardReload includes search_index.js
+	assert.ok(!String(zi18n.DICT.zh['settings.notify_full']).includes('自动直连') && !String(zi18n.DICT.en['settings.notify_full']).includes('Auto-Direct'), 'settings.notify_full must no longer reference Auto-Direct');
+	assert.ok(menuSrc.includes("'/luci-static/resources/zora/search_index.js'"), 'menu-zora.js hardReload must include zora/search_index.js');
+
+	// 1) Every search manifest entry has non-empty bilingual zh/en titles, keywords, tab, anchor
+	const cards = zsearch.SETTINGS_CARDS;
+	assert.ok(Array.isArray(cards) && cards.length >= 30, `SETTINGS_CARDS must list all settings cards (got ${cards && cards.length})`);
+	const entryIdSet = new Set();
+	const anchorByTab = new Map();
+	for (const c of cards) {
+		assert.ok(c && typeof c.id === 'string' && c.id.trim(), 'every search entry needs non-empty id');
+		assert.ok(!entryIdSet.has(c.id), `duplicate search entry id: ${c.id}`);
+		entryIdSet.add(c.id);
+		assert.ok(typeof c.tab === 'string' && shared.SECTION_IDS.includes(c.tab), `search entry ${c.id} has invalid tab: ${c.tab}`);
+		assert.ok(typeof c.anchor === 'string' && c.anchor.trim(), `search entry ${c.id} missing anchor`);
+		assert.ok(typeof c.zh === 'string' && c.zh.trim().length > 0, `search entry ${c.id} missing zh title`);
+		assert.ok(typeof c.en === 'string' && c.en.trim().length > 0, `search entry ${c.id} missing en title`);
+		assert.ok(typeof c.keywords === 'string' && c.keywords.trim().length > 0, `search entry ${c.id} missing keywords`);
+		if (!anchorByTab.has(c.tab)) anchorByTab.set(c.tab, new Set());
+		anchorByTab.get(c.tab).add(c.anchor);
+	}
+
+	// 2) Every SECTION_IDS tab in shared.js exists in getZoraTabs() AND in SETTINGS_CARDS
+	for (const sec of shared.SECTION_IDS) {
+		assert.ok(menuSrc.includes(`id: 'settings:${sec}'`), `menu-zora.js getZoraTabs() missing settings:${sec}`);
+		assert.ok(anchorByTab.has(sec) && anchorByTab.get(sec).size > 0, `zora/search_index.js missing card entries for tab: ${sec}`);
+	}
+
+	// 3) Every static settings card across all 9 zora/settings/*.js files has an explicit id AND matching anchor in SETTINGS_CARDS
+	const IGNORED_CARD_IDS = new Set(['zora-modules-unavailable', 'zora-modules-empty', 'zora-ad-set-card', 'zora-ext-mod-set-card']);
+	function extractSecCardIds(src, tabFile) {
+		const found = [];
+		const re = /\bsecCard\s*\(/g;
+		let m;
+		while ((m = re.exec(src)) !== null) {
+			// Skip function definition/export lines
+			const before = src.slice(Math.max(0, m.index - 20), m.index);
+			if (/\bfunction\s+$/.test(before)) continue;
+			// Walk balanced parens to capture the full secCard(...) call
+			let depth = 1, i = m.index + m[0].length, inStr = null, escNext = false;
+			while (i < src.length && depth > 0) {
+				const ch = src[i++];
+				if (escNext) { escNext = false; continue; }
+				if (inStr) {
+					if (ch === '\\') escNext = true;
+					else if (ch === inStr) inStr = null;
+					continue;
+				}
+				if (ch === '\'' || ch === '"' || ch === '`') inStr = ch;
+				else if (ch === '(') depth++;
+				else if (ch === ')') depth--;
+			}
+			const callText = src.slice(m.index, i);
+			let idMatch = callText.match(/\bid\s*:\s*['"]([a-zA-Z0-9_-]+)['"]/);
+			if (!idMatch) {
+				// Allow options variable like `adPresetsOpts` defined immediately above with `{ id: '...' }`
+				const varArg = callText.match(/,\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\)$/);
+				if (varArg) {
+					const declRe = new RegExp(`\\b${varArg[1]}\\s*=\\s*\\{[^}]*\\bid\\s*:\\s*['"]([a-zA-Z0-9_-]+)['"]`);
+					const dm = src.slice(Math.max(0, m.index - 400), m.index).match(declRe);
+					if (dm) idMatch = dm;
+				}
+			}
+			assert.ok(idMatch, `${tabFile} has a secCard(...) without an explicit DOM id: ${callText.slice(0, 140)}`);
+			found.push(idMatch[1]);
+		}
+		return found;
+	}
+	function extractArticleCardIds(src, tabFile) {
+		const found = [];
+		const re = /<article\b[^>]*class="[^"]*\bzora-set-card\b[^"]*"[^>]*>/g;
+		let m;
+		while ((m = re.exec(src)) !== null) {
+			const tag = m[0];
+			// Ignore dynamic per-module cards and drawer cards
+			if (tag.includes('data-module-card') || tag.includes('zora-mod-drawer-card')) continue;
+			const idMatch = tag.match(/\bid="([a-zA-Z0-9_-]+)"/);
+			assert.ok(idMatch, `${tabFile} has a static <article class="...zora-set-card..."> without an explicit DOM id: ${tag}`);
+			if (!IGNORED_CARD_IDS.has(idMatch[1])) found.push(idMatch[1]);
+		}
+		return found;
+	}
+
+	const allDiscoveredAnchors = new Set();
+	for (const sec of shared.SECTION_IDS) {
+		const rel = `zora/settings/${sec}.js`;
+		const tabSrc = fs.readFileSync(path.join(RESOURCES_DIR, rel), 'utf8');
+		const ids = [...new Set([...extractSecCardIds(tabSrc, rel), ...extractArticleCardIds(tabSrc, rel)])];
+		const registered = anchorByTab.get(sec) || new Set();
+		for (const cardId of ids) {
+			allDiscoveredAnchors.add(cardId);
+			assert.ok(registered.has(cardId), `Zero-drift violation: card #${cardId} in ${rel} is missing from zora/search_index.js SETTINGS_CARDS!`);
+		}
+		// Bidirectional check: every registered anchor for this tab must exist in the tab's source
+		for (const anc of registered) {
+			assert.ok(
+				tabSrc.includes(`id="${anc}"`) || tabSrc.includes(`id: '${anc}'`) || tabSrc.includes(`id: "${anc}"`),
+				`Zero-drift violation: anchor #${anc} registered for tab "${sec}" in zora/search_index.js does not exist in ${rel}`
+			);
+		}
+	}
+	assert.ok(allDiscoveredAnchors.size >= 30, `expected >= 30 static settings cards across 9 tabs (found ${allDiscoveredAnchors.size})`);
+
+	// 4) Every logs subtab (events, dns, flows) has a search entry
+	for (const sub of ['events', 'dns', 'flows']) {
+		const hit = cards.find((c) => c.tab === 'logs' && c.subtab === sub);
+		assert.ok(hit, `zora/search_index.js missing logs subtab entry for "${sub}"`);
+	}
+
+	// 5) Runtime auto-indexing in menu-zora.js:
+	//    (a) Every WIDGET_DEFS entry is indexed via getWidgetCatalog()
+	//    (b) Calling registerDynamicWidget() automatically appears in buildCommandList()
+	//    (c) window.__zoraModuleListCache automatically appears in buildCommandList()
+	//    (d) filterCommands() matches across full device list (> 24) while capping empty query cleanly
+	const bus = installTestEventBus(sb.ctx);
+	const shellInst = Object.create(menu);
+	shellInst.routes = [];
+	shellInst._cmdProviders = {};
+	shellInst.zoraVersion = '4.6.1';
+	shellInst.isZoraRoute = () => true;
+	shellInst.currentZoraTab = () => 'dashboard';
+	shellInst.navigateZoraSubView = () => {};
+	shellInst.renderCommandResults = () => {};
+
+	const baseCmds = shellInst.buildCommandList();
+	const catalogIds = zrpc.getWidgetCatalog().map((w) => w.id);
+	assert.ok(catalogIds.length >= 15, `expected >= 15 built-in widgets in WIDGET_DEFS (got ${catalogIds.length})`);
+	for (const wid of catalogIds) {
+		assert.ok(baseCmds.some((it) => it.id === `widget:${wid}`), `buildCommandList() missing Dashboard card widget:${wid}`);
+	}
+	for (const c of cards) {
+		assert.ok(baseCmds.some((it) => it.id === c.id), `buildCommandList() missing settings manifest entry ${c.id}`);
+	}
+
+	// Register a dynamic L2/SDUI widget at runtime -> must auto-appear without editing search_index.js or menu-zora.js
+	zrpc.registerDynamicWidget({
+		id: 'game_boost_sdui',
+		title: { zh: '游戏加速', en: 'Game Boost' },
+		badge: 'L2',
+		desc: { zh: 'UDP 加速状态', en: 'UDP boost status' },
+		extModId: 'zora.game.boost'
+	});
+	sb.ctx.window.__zoraModuleListCache = [
+		{ id: 'zora.ap.ssh', name: 'AP SSH Monitor', kind: 'l2', description: 'Wi-Fi AP telemetry' },
+		{ id: 'zora.game.boost', name: 'Game Boost', kind: 'l2', description: 'Latency optimizer' }
+	];
+	const dynCmds = shellInst.buildCommandList();
+	assert.ok(dynCmds.some((it) => it.id === 'widget:game_boost_sdui'), 'registerDynamicWidget must auto-appear in buildCommandList()');
+	const apModCmd = dynCmds.find((it) => it.id === 'mod:zora.ap.ssh');
+	assert.ok(apModCmd && dynCmds.some((it) => it.id === 'mod:zora.game.boost'), 'installed L2 modules in __zoraModuleListCache must auto-appear in buildCommandList()');
+
+	// Executing an installed module entry must set __zoraPendingModuleConfig & dispatch zora:open-settings { tab: 'modules' }
+	const dispatched = [];
+	sb.ctx.addEventListener('zora:open-settings', (ev) => dispatched.push(ev.detail));
+	sb.ctx.addEventListener('zora:open-logs', (ev) => dispatched.push({ logs: ev.detail }));
+	apModCmd.run();
+	assert.equal(sb.ctx.window.__zoraPendingModuleConfig, 'zora.ap.ssh', 'executing module command must set __zoraPendingModuleConfig');
+	assert.ok(dispatched.some((d) => d && d.tab === 'modules'), 'executing module command must dispatch zora:open-settings tab=modules');
+
+	// Executing a logs subtab entry dispatches zora:open-logs { subtab: 'dns' }
+	const dnsLogCmd = dynCmds.find((it) => it.id === 'logs:dns');
+	assert.ok(dnsLogCmd, 'buildCommandList() must contain logs:dns');
+	dnsLogCmd.run();
+	assert.ok(dispatched.some((d) => d && d.logs && d.logs.subtab === 'dns'), 'executing logs:dns must dispatch zora:open-logs subtab=dns');
+
+	// Full device search beyond old 24-device slice + crisp empty-query cap
+	shellInst.registerCommandProvider('overview', () => {
+		const devs = [];
+		for (let i = 1; i <= 60; i++) {
+			devs.push({
+				id: `dev:00:11:22:33:44:${String(i).padStart(2, '0')}`,
+				icon: 'device',
+				group: 'LAN Clients',
+				title: `Device-${i}`,
+				kbd: `192.168.1.${100 + i}`,
+				search: `device-${i} 192.168.1.${100 + i} 00:11:22:33:44:${String(i).padStart(2, '0')}`,
+				run: () => {}
+			});
+		}
+		return devs;
+	});
+	shellInst.filterCommands('');
+	assert.ok(shellInst.cmdFiltered.length <= 48, `unqueried Cmd+K view must stay crisp (got ${shellInst.cmdFiltered.length})`);
+	shellInst.filterCommands('Device-57');
+	assert.ok(shellInst.cmdFiltered.some((it) => it.title === 'Device-57'), 'queried Cmd+K must search full device inventory beyond 24');
+
+	// 6) Overview Gateway quick actions (ipv6, panic, sync, adblock) & no slice(0, 24) pre-truncation
+	const provIdx = overviewSrc.indexOf("registerCommandProvider('overview'");
+	assert.ok(provIdx > 0, 'overview.js must register overview command provider');
+	const provSlice = overviewSrc.slice(provIdx, provIdx + 2800);
+	for (const actId of ['gw:ipv6', 'gw:panic', 'gw:sync', 'gw:adblock']) {
+		assert.ok(provSlice.includes(`'${actId}'`), `overview.js command provider missing Gateway quick action ${actId}`);
+	}
+	assert.ok(provSlice.includes('handleToggleIpv6'), 'gw:ipv6 must invoke handleToggleIpv6');
+	assert.ok(!provSlice.includes('.slice(0, 24)'), 'overview.js must not pre-truncate devInv.slice(0, 24)');
+	assert.ok(provSlice.includes('d.alias') && provSlice.includes('d.device_type') && provSlice.includes('d.ingress'), 'overview.js device search must index alias, device_type, and ingress');
+	assert.ok(i18nSrc.includes("'settings.notify_full': ['通知、日报与告警阈值', 'Alerts, Digest & Thresholds']"), 'i18n.js must update settings.notify_full');
+});
+
+await checkAsync('P6.61 L2 Module Version History Modal UX Polish: multiline pre-line, auto-load catalog on idle, and current/.prev changelog cross-match', async () => {
+	const cssSrc = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	assert.ok(/\.zora-mod-ver-sub\s*\{[^}]*white-space:\s*pre-line;[^}]*\}/.test(cssSrc), 'cascade.css .zora-mod-ver-sub must set white-space: pre-line');
+	assert.ok(/\.zora-mod-ver-sub\s*\{[^}]*line-height:\s*1\.5;[^}]*\}/.test(cssSrc), 'cascade.css .zora-mod-ver-sub must set line-height: 1.5');
+
+	const sb = createLuciSandbox();
+	const modRes = sb.load('zora.settings.modules', ['buildVersionModalHtml']);
+	const { buildVersionModalHtml } = modRes.locals;
+
+	// Cross-match changelogs for both current installed version and .prev snapshot (incl. top-level catItem.version + catItem.versions[])
+	const matchedHtml = buildVersionModalHtml(
+		{ id: 'zora.ap.ssh', name: 'AP SSH', version: '1.2.0', has_prev: true, prev_version: '1.1.0', verified: true },
+		{
+			id: 'zora.ap.ssh',
+			version: '1.2.0',
+			changelog: 'Line 1: MLO telemetry\nLine 2: Faster SSH poll',
+			versions: [
+				{ version: '1.1.0', changelog: 'Prev fix: dual-band SNR' },
+				{ version: '1.0.0', changelog: 'Initial release' }
+			]
+		},
+		{ status: 'loaded', verified: true, modules: [] }
+	);
+	assert.ok(matchedHtml.includes('Line 1: MLO telemetry\nLine 2: Faster SSH poll'), 'current installed version row must display matching changelog from catalog');
+	assert.ok(matchedHtml.includes('Prev fix: dual-band SNR'), 'local .prev snapshot row must display matching changelog from catalog');
+
+	// Muted fallback when loaded catalog has no changelog for current/.prev
+	const emptyHtml = buildVersionModalHtml(
+		{ id: 'zora.ap.ssh', name: 'AP SSH', version: '0.5.0', has_prev: true, prev_version: '0.4.0', verified: true },
+		{ id: 'zora.ap.ssh', version: '1.0.0', changelog: 'Latest only', versions: [] },
+		{ status: 'loaded', verified: true, modules: [] }
+	);
+	assert.ok(emptyHtml.includes('暂无更新说明') || emptyHtml.includes('No release notes'), 'empty changelog rows must display muted No release notes fallback');
+
+	// openModuleVersions auto-triggers loadCatalog(false) when catalogData.status === 'idle' and repaints open modal
+	const fakeModal = makeFakeElement('div'), fakeBackdrop = makeFakeElement('div');
+	sb.ctx.document.getElementById = (id) => (id === 'zora-mod-ver-modal' ? fakeModal : (id === 'zora-mod-ver-backdrop' ? fakeBackdrop : null));
+	const ctrl = Object.create(modRes.exports);
+	ctrl.section = 'modules';
+	ctrl.bodyEl = makeFakeElement('div');
+	ctrl.modulesData = { available: true, modules: [{ id: 'zora.ap.ssh', name: 'AP SSH', version: '1.2.0', has_prev: true, prev_version: '1.1.0', verified: true }], error: '' };
+	ctrl.catalogData = { status: 'idle', url: '', modules: [], sources: [], source_results: null, activeSource: 'all', sourcesOpen: false, sourcesLoaded: false, verified: false, error: '' };
+	let loadCalls = [];
+	ctrl.loadCatalog = (forceRefresh) => {
+		loadCalls.push(forceRefresh);
+		ctrl.catalogData = Object.assign({}, ctrl.catalogData, {
+			status: 'loaded',
+			verified: true,
+			modules: [{ id: 'zora.ap.ssh', version: '1.2.0', changelog: 'Auto-loaded release note', versions: [{ version: '1.1.0', changelog: 'Auto-loaded prev note' }] }]
+		});
+		return Promise.resolve();
+	};
+	ctrl.openModuleVersions('zora.ap.ssh');
+	await flushMicrotasks();
+	assert.deepEqual(loadCalls, [false], 'openModuleVersions must auto-trigger loadCatalog(false) when catalog status is idle');
+	assert.ok(fakeModal.innerHTML.includes('Auto-loaded release note') && fakeModal.innerHTML.includes('Auto-loaded prev note'), 'openModuleVersions must re-paint open modal after auto-loading catalog');
+});
+
+check('P6.62 Gateway (orb) Adaptive 3-Column Hairline Tree-Grid, header order, 6/6 dynamic services, and proxy_dns contract', () => {
+	const ovSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const cssSrc = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+
+	// 1) Header title row: flush-left without .zora-orb-stage / #zora-orb; #zora-orb-status-pill directly precedes #zora-orb-ver inside .orb-title-meta beside #zora-orb-live-tag
+	assert.ok(!ovSrc.includes('zora-orb-stage') && !ovSrc.includes("'id': 'zora-orb'") && !ovSrc.includes('SVG_GATEWAY_HOST'), 'overview.js Gateway header must not render redundant .zora-orb-stage / #zora-orb icon box');
+	assert.ok(!cssSrc.includes('.zora-orb-stage') && !cssSrc.includes('.zora-gw-icon'), 'cascade.css must remove dead .zora-orb-stage and .zora-gw-icon box rules');
+	assert.ok(ovSrc.includes("'class': 'orb-hero-band', 'id': 'zora-orb-hero', 'data-gw-state': 'healthy', 'data-orb-state': 'healthy'"), 'overview.js .orb-hero-band must carry data-gw-state and data-orb-state');
+	const titleRowIdx = ovSrc.indexOf("E('div', { 'class': 'orb-title-row' }");
+	assert.ok(titleRowIdx > 0, '.orb-title-row markup missing in overview.js');
+	const titleRowSlice = ovSrc.slice(titleRowIdx, titleRowIdx + 900);
+	const titlePos = titleRowSlice.indexOf("'id': 'zora-orb-title'");
+	const pillPos = titleRowSlice.indexOf("'id': 'zora-orb-status-pill'");
+	const metaPos = titleRowSlice.indexOf("'class': 'orb-title-meta'");
+	const verPos = titleRowSlice.indexOf("'id': 'zora-orb-ver'");
+	const livePos = titleRowSlice.indexOf("'id': 'zora-orb-live-tag'");
+	assert.ok(titlePos > 0 && pillPos > titlePos && metaPos > pillPos && verPos > metaPos && livePos > verPos,
+		'orb-title-row order must be #zora-orb-title -> #zora-orb-status-pill -> .orb-title-meta(#zora-orb-ver, #zora-orb-live-tag)');
+
+	// 2) Adaptive 3-Column Hairline Tree-Grid group order: WAN -> LAN -> DNS · Dnsmasq -> NAT · STUN
+	const treeStart = ovSrc.indexOf('<div class="orb-tree tabular">');
+	const treeEnd = ovSrc.indexOf("specsEl.setAttribute('data-gw-lang'", treeStart);
+	assert.ok(treeStart > 0 && treeEnd > treeStart, '.orb-tree container missing in overview.js');
+	const treeSlice = ovSrc.slice(treeStart, treeEnd);
+	const wanPos = treeSlice.indexOf('data-gw-grp="wan"');
+	const lanPos = treeSlice.indexOf('data-gw-grp="lan"');
+	const dnsPos = treeSlice.indexOf('DNS · Dnsmasq');
+	const natPos = treeSlice.indexOf('NAT · STUN');
+	assert.ok(wanPos > 0 && lanPos > wanPos && dnsPos > lanPos && natPos > dnsPos,
+		'orb-tree group order must be WAN -> LAN -> DNS · Dnsmasq -> NAT · STUN');
+	assert.ok(treeSlice.includes('data-gw="dns-up-row"') && treeSlice.includes('data-gw="dns-proxy-row"'),
+		'DNS group must include adaptive Direct DNS and Proxy DNS rows');
+	assert.ok(!ovSrc.includes('orb-net-rows') && !ovSrc.includes('orb-v6-copy'),
+		'legacy flat .orb-net-rows and redundant .orb-v6-copy pill must be removed');
+
+	// 3) Hairline tree CSS & responsive rules (no banned tokens)
+	assert.ok(/\.orb-title-meta\s*\{[^}]*margin-left:\s*auto[^}]*display:\s*inline-flex/.test(cssSrc), '.orb-title-meta must right-align flex group');
+	assert.ok(/\.orb-tree-row\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*62px minmax\(0,\s*1fr\) auto/.test(cssSrc), '.orb-tree-row must use 3-column CSS Grid');
+	assert.ok(/\.orb-tree-row::before\s*\{/.test(cssSrc) && /\.orb-tree-row\.is-last::before\s*\{/.test(cssSrc) && /\.orb-tree-row::after\s*\{/.test(cssSrc), 'hairline tree connectors must terminate cleanly on .is-last');
+	assert.ok(/@media \(max-width: 520px\)[\s\S]{0,260}?\.orb-tree-row\s*\{[^}]*grid-template-columns:\s*52px/.test(cssSrc), 'mobile <= 520px must adjust column 1 width smoothly');
+
+	// 4) Runtime verification of summarizeOrbServices (6/6 dynamic count), parseOrbProxyDns, and collectExtraWans
+	const sb = createLuciSandbox();
+	const i18nMod = sb.load('zora.i18n');
+	i18nMod.setLang('zh', true);
+	const ovMod = sb.load('view.zora.overview', ['summarizeOrbServices', 'parseOrbProxyDns', 'collectExtraWans']);
+	const { summarizeOrbServices, parseOrbProxyDns, collectExtraWans } = ovMod.locals;
+
+	const sixSvcs = [
+		{ id: 'honk', label: 'Honk', ok: true, installed: true, optional: true },
+		{ id: 'qosmate', label: 'QoS', ok: true, installed: true, optional: true },
+		{ id: 'wghome', label: 'WG', ok: true, installed: true, optional: true },
+		{ id: 'lucky', label: 'Lucky', ok: true, installed: true, optional: true },
+		{ id: 'dnsmasq', label: 'Dnsmasq', ok: true, installed: true, optional: false },
+		{ id: 'zorawatch', label: 'ZoraWatch', ok: true, installed: true, optional: false }
+	];
+	const sum6 = summarizeOrbServices(sixSvcs, 'Honk');
+	assert.equal(sum6.installed, 6, 'all 6 installed services including zorawatch must be counted');
+	assert.equal(sum6.running, 6);
+	assert.equal(sum6.allOk, true);
+	assert.equal(sum6.summaryTxt, '6/6 服务');
+
+	i18nMod.setLang('en', true);
+	assert.equal(summarizeOrbServices(sixSvcs, 'Honk').summaryTxt, '6/6 svcs');
+
+	// Optional not-installed skipped; required stopped counted as down; empty honk label falls back to capProxyLbl
+	const mixedSvcs = [
+		{ id: 'honk', ok: true, installed: true, optional: true },
+		{ id: 'wghome', label: 'WG', ok: false, state: 'not_installed', installed: false, optional: true },
+		{ id: 'zorawatch', label: 'ZoraWatch', ok: false, installed: true, optional: false }
+	];
+	const sumMix = summarizeOrbServices(mixedSvcs, 'OpenClash');
+	assert.equal(sumMix.installed, 2);
+	assert.equal(sumMix.running, 1);
+	assert.deepEqual(Array.from(sumMix.downNames), ['ZoraWatch']);
+	assert.ok(sumMix.tipLines[0].startsWith('OpenClash:'), 'empty honk label must fall back to capProxyLbl');
+
+	// gw.proxy_dns parsing: object, deduplicated protocols, array fallback, and empty returns null
+	assert.equal(parseOrbProxyDns(null), null);
+	assert.equal(parseOrbProxyDns({ engine: 'honk', upstreams: [] }), null);
+	assert.equal(parseOrbProxyDns([]), null);
+
+	i18nMod.setLang('zh', true);
+	const pdObj = parseOrbProxyDns({
+		engine: 'honk',
+		label: 'Honk',
+		upstreams: [
+			{ name: 'ali', addr: 'udp://223.5.5.5:53', proto: 'UDP' },
+			{ name: 'cf', addr: 'https://1.1.1.1/dns-query', proto: 'DoH' },
+			{ name: 'google', addr: 'https://8.8.8.8/dns-query', proto: 'DoH' }
+		]
+	});
+	assert.ok(pdObj, 'valid gw.proxy_dns object must parse');
+	assert.equal(pdObj.mainTxt, 'Honk · 3 上游');
+	assert.equal(pdObj.protoTxt, 'UDP / DoH', 'duplicate protocols must be deduplicated');
+	assert.ok(pdObj.tipSub.includes('udp://223.5.5.5:53') && pdObj.tipSub.includes('https://1.1.1.1/dns-query'), 'tooltip must list all proxy DNS upstreams');
+
+	const pdArr = parseOrbProxyDns([
+		{ name: 'ali', addr: 'udp://223.5.5.5:53', proto: 'UDP' },
+		{ name: 'dot-google', addr: 'tls://8.8.8.8:853' }
+	]);
+	assert.ok(pdArr && pdArr.mainTxt === 'ali, dot-google' && pdArr.protoTxt === 'UDP / DoT', 'array fallback must infer scheme proto and summarize names');
+
+	// Multi-WAN capability adaptation: zero rows for single-WAN, rows only when >1 distinct active interface
+	assert.equal(collectExtraWans({ wan_devs: ['eth1'] }, {}, 'pppoe-wan', 'eth1').length, 0);
+	assert.equal(collectExtraWans({}, {}, 'pppoe-wan', 'eth1').length, 0);
+	const dualWans = collectExtraWans({ wan_devs: [{ dev: 'eth1', ip: '1.1.1.1', up: true }, { dev: 'eth2', ip: '2.2.2.2', up: true }, { dev: 'eth3', ip: '3.3.3.3', up: false }] }, {}, 'pppoe-wan', 'eth1');
+	assert.equal(dualWans.length, 1);
+	assert.equal(dualWans[0].dev, 'eth2');
+	assert.equal(dualWans[0].ip, '2.2.2.2');
+});
+
+await checkAsync('P6.63 Gateway WAN alignment & sub-10ms RTT, LAN VLAN tree child rows, and API Tokens card in LuCI + Standalone', async () => {
+	const ovSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'view/zora/overview.js'), 'utf8');
+	const cssSrc = fs.readFileSync(CASCADE_CSS_PATH, 'utf8');
+	const rpcSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/rpc.js'), 'utf8');
+	const sysSrc = fs.readFileSync(path.join(RESOURCES_DIR, 'zora/settings/system.js'), 'utf8');
+	const themeAcl = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'luci-theme-zora/root/usr/share/rpcd/acl.d/luci-theme-zora.json'), 'utf8'));
+
+	// 1) Task 1: WAN row unified flex alignment + sub-10ms RTT formatting
+	assert.ok(/\.orb-wan-meta\s*\{[^}]*display:\s*inline-flex[^}]*align-items:\s*center[^}]*gap:\s*4px[^}]*max-width:\s*190px[^}]*line-height:\s*1\.25/.test(cssSrc),
+		'cascade.css .orb-wan-meta must use inline-flex + align-items:center + gap:4px + max-width:190px + line-height:1.25');
+	assert.ok(/\.orb-wan-isp\s*\{[^}]*display:\s*inline-flex[^}]*align-items:\s*center[^}]*gap:\s*5px[^}]*line-height:\s*1\.25/.test(cssSrc),
+		'cascade.css .orb-wan-isp must use inline-flex + align-items:center + gap:5px + line-height:1.25');
+	assert.ok(/@media \(max-width: 520px\)[\s\S]{0,260}?\.orb-wan-meta\s*\{\s*max-width:\s*140px;\s*\}/.test(cssSrc),
+		'cascade.css mobile .orb-wan-meta must widen to max-width: 140px');
+	assert.ok(!cssSrc.includes('.orb-wan-sep') && !cssSrc.includes('.orb-wan-ping'),
+		'cascade.css must not keep dead .orb-wan-sep or .orb-wan-ping rules');
+	assert.ok(ovSrc.includes('<span class="orb-net-meta orb-wan-meta tabular" data-gw="wan-meta" style="display:none"><span class="orb-wan-isp" data-gw="wan-isp"></span></span>'),
+		'overview.js wan-v4-row must render .orb-wan-isp cleanly without visible #zora-gw-ping or .orb-wan-sep');
+	assert.ok(!ovSrc.includes('zora-gw-ping') && !ovSrc.includes('orb-wan-sep') && !ovSrc.includes("'gw-ping'"),
+		'overview.js must remove dead #zora-gw-ping, .orb-wan-sep, and gw-ping tween code');
+	assert.ok(!ovSrc.includes("Math.round(Number(cnMs)) + 'ms'"),
+		'overview.js must not round WAN latency with Math.round(Number(cnMs))');
+	assert.ok(ovSrc.includes('fmtWanPing(Number(cnMs))') && ovSrc.includes("setTitleIf(gr.wanMeta, [wanMeta, wanV6Info].filter(Boolean).join(' · '))"),
+		'overview.js must keep fmtWanPing latency inside wanMeta hover tooltip');
+
+	const sbOv = createLuciSandbox();
+	const ovMod = sbOv.load('view.zora.overview', ['fmtWanPing', 'collectLanVlans']);
+	const { fmtWanPing, collectLanVlans } = ovMod.locals;
+	assert.equal(fmtWanPing(0.2), '0.2ms', '0.2ms must format with 1 decimal place, never 0ms');
+	assert.equal(fmtWanPing(0.04), '0.1ms', 'positive sub-0.05ms must never collapse to 0ms');
+	assert.equal(fmtWanPing(1.8), '1.8ms');
+	assert.equal(fmtWanPing(9.94), '9.9ms');
+	assert.equal(fmtWanPing(9.96), '10ms');
+	assert.equal(fmtWanPing(12.4), '12ms');
+	assert.equal(fmtWanPing(0), '0ms');
+
+	// 2) Task 2: LAN VLANs moved out of header into real LAN tree child rows
+	assert.ok(!ovSrc.includes("+ ' VLAN'") && !ovSrc.includes("VLAN')"),
+		'overview.js LAN header must no longer append +N VLAN suffix');
+	assert.ok(ovSrc.includes("var lanLblTxt = 'LAN · ' + lanPhys;"),
+		'overview.js LAN header must stay clean as LAN · <lanPhys>');
+	const lanGrpStart = ovSrc.indexOf('data-gw-grp="lan"');
+	const dnsGrpStart = ovSrc.indexOf('data-gw-grp="dns"');
+	assert.ok(lanGrpStart > 0 && dnsGrpStart > lanGrpStart, 'LAN group must precede DNS group');
+	const lanGrpSlice = ovSrc.slice(lanGrpStart, dnsGrpStart);
+	assert.ok(lanGrpSlice.includes('<div class="orb-tree-extra-slot" data-gw="lan-vlan-slot" style="display:none"></div>'),
+		'LAN children must include data-gw="lan-vlan-slot" extra slot');
+
+	const explicitVlans = collectLanVlans(
+		{
+			lan_vlans: [
+				{ dev: 'br-lan.10', ip: '192.168.10.1', subnet: '192.168.10.0/24', label: 'VLAN 10' },
+				{ dev: 'eth1', ip: '10.0.0.1', subnet: '10.0.0.0/24', label: 'WAN leak' }
+			]
+		},
+		'br-lan', 'eth0', 'pppoe-wan', 'eth1'
+	);
+	assert.equal(explicitVlans.length, 1, 'collectLanVlans must filter out wanPhys/wanDev entries');
+	assert.equal(explicitVlans[0].label, 'VLAN 10');
+	assert.equal(explicitVlans[0].ip, '192.168.10.1');
+	assert.equal(explicitVlans[0].subnet, '192.168.10.0/24');
+
+	assert.equal(
+		collectLanVlans({ lan_vlans: [], lan_devs: ['br-lan', 'br-lan.20'] }, 'br-lan', 'eth0', 'pppoe-wan', 'eth1').length,
+		0,
+		'explicit empty gw.lan_vlans must not fall back to raw lan_devs'
+	);
+	const fallbackVlans = collectLanVlans(
+		{ lan_devs: ['br-lan', 'eth0', 'eth1', 'pppoe-wan', 'br-lan.10', 'br-lan.20'] },
+		'br-lan', 'eth0', 'pppoe-wan', 'eth1'
+	);
+	assert.equal(fallbackVlans.length, 2, 'fallback lan_devs must exclude primary LAN and WAN devs');
+	assert.equal(fallbackVlans[0].dev, 'br-lan.10');
+	assert.equal(fallbackVlans[0].label, 'VLAN 10');
+	assert.equal(fallbackVlans[1].dev, 'br-lan.20');
+	assert.equal(fallbackVlans[1].label, 'VLAN 20');
+
+	// 3) Task 3: API Tokens card enabled in BOTH LuCI (ubus RPC) and Standalone (:9530 REST)
+	const themeRead = themeAcl['luci-theme-zora'].read.ubus['zora.core'];
+	const themeWrite = themeAcl['luci-theme-zora'].write.ubus['zora.core'];
+	assert.ok(themeRead.includes('tokenlist'), 'luci-theme-zora.json read ACL must include tokenlist');
+	assert.ok(themeWrite.includes('tokencreate') && themeWrite.includes('tokenrevoke'), 'luci-theme-zora.json write ACL must include tokencreate & tokenrevoke');
+	assert.ok(
+		rpcSrc.includes("callTokenList: ['tokenlist']") &&
+		rpcSrc.includes("callTokenCreate: ['tokencreate'") &&
+		rpcSrc.includes("callTokenRevoke: ['tokenrevoke', 'id', 1]"),
+		'rpc.js must declare callTokenList, callTokenCreate, callTokenRevoke'
+	);
+	assert.ok(!/function buildApiTokensCardHtml\(\)\s*\{\s*if \(!hasStandaloneTokenApi\(\)\) return '';/.test(sysSrc),
+		'settings/system.js buildApiTokensCardHtml must not hide #zora-api-tokens-card in LuCI');
+
+	const rpcCalls = [];
+	const sbSys = createLuciSandbox({
+		rpcHandlers: {
+			tokenlist: () => { rpcCalls.push(['tokenlist']); return { success: true, tokens: [{ id: 'tok_1', label: 'PWA', scope: 'admin' }] }; },
+			tokencreate: (label, scope, ttlDays) => { rpcCalls.push(['tokencreate', label, scope, ttlDays]); return { success: true, token: 'zora_tok_secret_123' }; },
+			tokenrevoke: (id) => { rpcCalls.push(['tokenrevoke', id]); return { success: true }; }
+		}
+	});
+	const sysMod = sbSys.load('zora.settings.system', ['buildApiTokensCardHtml', 'apiListTokens', 'apiCreateToken', 'apiRevokeToken']);
+	const luciCardHtml = sysMod.locals.buildApiTokensCardHtml();
+	assert.ok(luciCardHtml.includes('id="zora-api-tokens-card"'), 'buildApiTokensCardHtml must render #zora-api-tokens-card in LuCI (without __ZORA_STANDALONE)');
+	assert.ok(luciCardHtml.includes(':9530'), 'LuCI API Tokens card must display :9530 standalone/PWA usage hint');
+
+	const listed = await sysMod.locals.apiListTokens();
+	assert.equal(listed.tokens.length, 1);
+	const created = await sysMod.locals.apiCreateToken({ label: 'Phone PWA', scope: 'read_only', ttl_days: 30 });
+	assert.equal(created.token, 'zora_tok_secret_123');
+	await sysMod.locals.apiRevokeToken('tok_1');
+	assert.deepEqual(rpcCalls, [
+		['tokenlist'],
+		['tokencreate', 'Phone PWA', 'read_only', '30'],
+		['tokenrevoke', 'tok_1']
+	], 'LuCI mode must dispatch token list/create/revoke through zora.core ubus RPCs');
+
+	// Verify Standalone mode still routes through window.__ZORA_STANDALONE.*
+	const standaloneCalls = [];
+	sbSys.ctx.__ZORA_STANDALONE = {
+		listTokens: () => { standaloneCalls.push(['list']); return Promise.resolve({ tokens: [] }); },
+		createToken: (p) => { standaloneCalls.push(['create', p]); return Promise.resolve({ token: 'zora_tok_st' }); },
+		revokeToken: (id) => { standaloneCalls.push(['revoke', id]); return Promise.resolve({ ok: true }); }
+	};
+	await sysMod.locals.apiListTokens();
+	await sysMod.locals.apiCreateToken({ label: 'TV', scope: 'read_only' });
+	await sysMod.locals.apiRevokeToken('tok_2');
+	assert.deepEqual(standaloneCalls, [
+		['list'],
+		['create', { label: 'TV', scope: 'read_only' }],
+		['revoke', 'tok_2']
+	], 'Standalone mode must continue dispatching through window.__ZORA_STANDALONE REST helpers');
 });
 
 // ============================================================================

@@ -78,7 +78,8 @@
 					"module_status",
 					"module_read",
 					"doctor",
-					"backuplist"
+					"backuplist",
+					"tokenlist"
 				]
 			}
 		},
@@ -192,7 +193,9 @@
 					"deviceforget",
 					"backupcreate",
 					"backuprestore",
-					"backupdelete"
+					"backupdelete",
+					"tokencreate",
+					"tokenrevoke"
 				]
 			}
 		}

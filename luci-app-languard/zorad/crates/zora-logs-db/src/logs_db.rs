@@ -814,6 +814,12 @@ impl LogsDb {
         Ok(())
     }
 
+    /// Current byte size of the `<db_path>-wal` sidecar, or `0` if absent.
+    pub fn wal_size_bytes(&self) -> u64 {
+        let wal = PathBuf::from(format!("{}-wal", self.path.display()));
+        fs::metadata(wal).map(|m| m.len()).unwrap_or(0)
+    }
+
     pub fn quick_check_ok(&self) -> Result<bool, LogsError> {
         let v: String = self
             .conn
@@ -982,6 +988,8 @@ pub(crate) fn open_writable_base(path: &Path, cache_size: i64) -> Result<Connect
         )));
     }
     conn.execute_batch("PRAGMA synchronous=NORMAL;")?;
+    // ~1 MiB at default 4 KiB page size so high-churn WAL never sits at 4+ MiB on Flash.
+    conn.execute_batch("PRAGMA wal_autocheckpoint=256;")?;
     conn.execute_batch(&format!("PRAGMA cache_size={cache_size};"))?;
     Ok(conn)
 }
@@ -1517,6 +1525,43 @@ mod tests {
         assert!(matches!(ro.clear_table("dns_log"), Err(LogsError::ReadOnly)));
 
         drop(ro);
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writable_open_sets_wal_autocheckpoint_256_and_wal_size_tracks_checkpoint() {
+        let dir = unique_tmp_dir("wal-control");
+        let db_path = dir.join("logs.db");
+        let mut db = LogsDb::open_default(&db_path).unwrap();
+
+        let auto_cp: i64 = db
+            .conn
+            .query_row("PRAGMA wal_autocheckpoint", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(auto_cp, 256);
+
+        db.insert_evlog_batch(&[EvlogRow {
+            ts: 1_767_000_001,
+            level: "info".to_string(),
+            kind: "system".to_string(),
+            device_key: String::new(),
+            summary: "wal-growth-probe".to_string(),
+            detail_json: "{}".to_string(),
+        }])
+        .unwrap();
+        assert!(
+            db.wal_size_bytes() > 0,
+            "expected non-empty -wal after write"
+        );
+
+        db.checkpoint_truncate().unwrap();
+        assert_eq!(
+            db.wal_size_bytes(),
+            0,
+            "checkpoint_truncate must shrink -wal back to 0 bytes"
+        );
+
         drop(db);
         let _ = fs::remove_dir_all(&dir);
     }

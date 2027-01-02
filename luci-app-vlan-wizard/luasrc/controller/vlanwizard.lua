@@ -280,7 +280,7 @@ local function apply_bridge_preset()
 	local wan_mode = trim(luci.http.formvalue("wan_mode"))
 	local user = trim(luci.http.formvalue("pppoe_user"))
 	local pass = trim(luci.http.formvalue("pppoe_pass"))
-	local unique_mac = luci.http.formvalue("unique_mac") == "1"
+	local unique_mac = true -- 保存时始终为每个 VLAN 自动分配不同的 MAC
 	if wan_mode == "" then wan_mode = "pppoe" end
 
 	local function is_port(p)
@@ -418,7 +418,7 @@ local function apply_preset()
 	local iptv_ip = trim(luci.http.formvalue("iptv_ip"))
 	local iptv_mask = trim(luci.http.formvalue("iptv_mask"))
 	local multicast = luci.http.formvalue("multicast") == "1"
-	local unique_mac = luci.http.formvalue("unique_mac") == "1"
+	local unique_mac = true -- 保存时始终为每个 VLAN 自动分配不同的 MAC
 
 	local port_ok = false
 	for _, p in ipairs(ports) do
@@ -539,58 +539,6 @@ local function apply_single()
 	if in_wan then attach_to_wan_zone(ifname) end
 	uci:commit("network")
 	return "ok_saved"
-end
-
--- 给现有 802.1Q 设备补/改 MAC：缺失的、非法格式的、与其他 VLAN 重复的都重新分配
-local function fix_vlan_macs()
-	local uci = require("luci.model.uci").cursor()
-	local items = {}
-	uci:foreach("network", "device", function(s)
-		if s.type == "8021q" and s.name then
-			local port = s.ifname or s.name:match("^([^%.]+)") or "eth0"
-			items[#items + 1] = {
-				sid = s[".name"],
-				port = port,
-				vid = s.vid or s.name:match("(%d+)$") or "1",
-				mac = (s.macaddr or ""):lower()
-			}
-		end
-	end)
-	if #items == 0 then return "ok_mac" end
-
-	local seen = {}
-	for _, it in ipairs(items) do
-		local m = it.mac
-		local need = (m == "" or not valid_mac(m) or it.mac ~= m)
-		if not need then
-			if seen[m] then need = true end
-		end
-		if need then
-			local newmac = gen_vlan_mac(it.port, it.vid)
-			-- 极小概率与别的设备撞车：撞了就换个序号再试
-			local tries = 0
-			while seen[newmac] and tries < 20 do
-				tries = tries + 1
-				newmac = gen_vlan_mac(it.port, tonumber(it.vid) + tries * 4096)
-			end
-			it.newmac = newmac
-		end
-		seen[it.newmac or it.mac] = true
-	end
-
-	local dirty = false
-	for _, it in ipairs(items) do
-		if it.newmac then
-			uci:set("network", it.sid, "macaddr", it.newmac)
-			dirty = true
-		end
-	end
-	if dirty then
-		do_backup()
-		uci:commit("network")
-		return "ok_mac"
-	end
-	return "ok_mac_same"
 end
 
 local function delete_vlan()
@@ -720,8 +668,6 @@ function action()
 		result = apply_single()
 	elseif act == "delete" then
 		result = delete_vlan()
-	elseif act == "fixmac" then
-		result = fix_vlan_macs()
 	elseif act == "backup" then
 		do_backup()
 		result = "ok_backup"

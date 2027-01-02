@@ -3,6 +3,7 @@
 'require zora.dom as dom';
 'require zora.i18n as zi18n';
 'require zora.rpc as zrpc';
+'require zora.icons as zicons';
 'require zora.ui_controls as zui';
 'require zora.widgets as zwidgets';
 'require zora.settings.shared as S';
@@ -118,7 +119,7 @@ return baseclass.extend({
 				'</div>')
 				: '';
 			var sumCls = activeCnt > 0 ? 'is-ok' : 'is-muted';
-			return '<article class="bento-card zora-set-card" style="grid-column:1 / -1;">' +
+			return '<article class="bento-card zora-set-card" id="zora-wg-providers-card" style="grid-column:1 / -1;">' +
 				'<div class="card-head">' +
 					'<div style="min-width:0;"><h2 class="card-title">' + esc(L('隧道与入口提供方', 'Tunnel & Ingress Providers')) + '</h2>' +
 					'<p class="zora-card-desc">' + esc(L('自动探测本机 VPN、Mesh 组网与入站代理组件', 'Auto-detected local VPN, mesh, and inbound proxy providers')) + '</p></div>' +
@@ -143,7 +144,7 @@ return baseclass.extend({
 				? zwidgets.renderDepGuideHtml('wg', wgEffCaps)
 				: '<div class="alert-message warning"><h4>' + esc(L('WireGuard 端点未就绪', 'WireGuard Endpoint Not Ready')) + '</h4><p>' + esc(d.error || L('无法读取 WireGuard 配置', 'Unable to read WireGuard config')) + '</p></div>';
 			var wgErrNote = d.error ? ('<div class="zora-muted-note mono" style="margin-top:8px;">' + esc(String(d.error)) + '</div>') : '';
-			this.bodyEl.innerHTML = '<div class="zora-settings-grid">' + pCardOnly + '<article class="bento-card zora-set-card" style="grid-column:1 / -1;">' + wgGuideHtml + wgErrNote + '</article></div>';
+			this.bodyEl.innerHTML = '<div class="zora-settings-grid">' + pCardOnly + '<article class="bento-card zora-set-card" id="zora-wg-server-card" style="grid-column:1 / -1;">' + wgGuideHtml + wgErrNote + '</article></div>';
 			if (zwidgets && typeof zwidgets.bindDepGuideActions === 'function') zwidgets.bindDepGuideActions(this.bodyEl);
 			return;
 		}
@@ -165,7 +166,7 @@ return baseclass.extend({
 		this.bodyEl.innerHTML =
 			'<div class="zora-settings-grid">' +
 				buildProvidersCard() +
-				'<article class="bento-card zora-set-card">' +
+				'<article class="bento-card zora-set-card" id="zora-wg-server-card">' +
 					'<div class="card-head">' +
 						'<div style="min-width:0;">' +
 							'<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">' +
@@ -198,7 +199,7 @@ return baseclass.extend({
 					'</div>' +
 				'</article>' +
 
-				'<article class="bento-card zora-set-card">' +
+				'<article class="bento-card zora-set-card" id="zora-wg-peers-card">' +
 					'<div class="card-head">' +
 						'<div style="min-width:0;"><h2 class="card-title">' + esc(L('节点管理', 'Peers')) + '</h2><p class="zora-card-desc">' + esc(L('新建节点自动分配隧道 IP 并生成配置文件与二维码', 'New peers receive an automatic tunnel IP, config, and QR code')) + '</p></div>' +
 						(peers.length > 0
@@ -224,7 +225,7 @@ return baseclass.extend({
 									var epGeoHtml = formatGeoHtml(p.endpoint_geo, p.endpoint_cc || p.cc || p.country_code);
 									liveItems.push('<span class="zora-wg-live-item" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="zora-mono-token mono">' + esc(p.endpoint) + '</span>' + (epGeoHtml ? ('<span class="zora-muted-note">' + epGeoHtml + '</span>') : '') + '</span>');
 								}
-								if (rxB > 0 || txB > 0) liveItems.push('<span class="zora-wg-live-item zora-mono-token mono tabular">↓ ' + esc(fmtBytes(rxB)) + '  ↑ ' + esc(fmtBytes(txB)) + '</span>');
+								if (rxB > 0 || txB > 0) liveItems.push('<span class="zora-wg-live-item zora-mono-token mono tabular">' + zicons.ARROW_DN + ' ' + esc(fmtBytes(rxB)) + '  ' + zicons.ARROW_UP + ' ' + esc(fmtBytes(txB)) + '</span>');
 								var ipsArr = Array.isArray(p.allowed_ips) ? p.allowed_ips.filter(Boolean) : [];
 								var ipsHtml = ipsArr.length
 									? ipsArr.map(function(ip) { return '<span class="zora-mono-token mono">' + esc(ip) + '</span>'; }).join(' ')

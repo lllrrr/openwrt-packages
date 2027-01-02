@@ -39,7 +39,7 @@ var calcAppBarPcts = F.calcAppBarPcts, buildAppBarHtml = F.buildAppBarHtml, dscp
 var VALID_SORTS = F.VALID_SORTS, rangeTriggerInner = F.rangeTriggerInner;
 var SVG_LIVE_PLAY = F.SVG_LIVE_PLAY, SVG_LIVE_PAUSE = F.SVG_LIVE_PAUSE, SVG_CHEVRON_RIGHT = F.SVG_CHEVRON_RIGHT;
 var SVG_SEARCH = F.SVG_SEARCH, SVG_CLOSE_X = F.SVG_CLOSE_X, SVG_SHIELD_OK = F.SVG_SHIELD_OK, SVG_CLOCK = F.SVG_CLOCK;
-var SVG_GATEWAY_HOST = F.SVG_GATEWAY_HOST, SVG_SETTINGS_SM = F.SVG_SETTINGS_SM;
+var SVG_SETTINGS_SM = F.SVG_SETTINGS_SM;
 var ACT_ICO_SHIELD_CHECK = F.ACT_ICO_SHIELD_CHECK, ACT_ICO_BAN = F.ACT_ICO_BAN, ACT_ICO_UNLOCK = F.ACT_ICO_UNLOCK;
 var parseSchedule = F.parseSchedule, fmtScheduleRange = F.fmtScheduleRange, fmtScheduleDays = F.fmtScheduleDays;
 var copyText = F.copyText, dismissDynamicOverlay = F.dismissDynamicOverlay, positionAnchoredPopover = F.positionAnchoredPopover, fmtOrbHwInfo = F.fmtOrbHwInfo;
@@ -86,6 +86,194 @@ function capabilitySig(cap) {
 		depSt('autodirect'),
 		b(c.supports_1s_sampling)
 	].join('|');
+}
+
+function summarizeOrbServices(svcs, capProxyLbl) {
+	var installed = 0, running = 0, downNames = [], tipLines = [];
+	var proxyFallback = String(capProxyLbl || '').trim() || Ltxt('代理', 'Proxy');
+	asArr(svcs).forEach(function(sv) {
+		if (!sv || typeof sv !== 'object') return;
+		var ok = !!sv.ok;
+		var isOptUninst = !ok && (sv.state === 'not_installed' || sv.installed === false) && sv.optional !== false;
+		if (isOptUninst) return;
+		var idStr = String(sv.id || '').trim();
+		var lbl = String(sv.label || '').trim() || (idStr === 'honk' ? proxyFallback : idStr);
+		if (!lbl) return;
+		installed++;
+		if (ok) running++; else downNames.push(lbl);
+		tipLines.push(lbl + ': ' + (ok ? Ltxt('运行中', 'running') : Ltxt('已停止', 'stopped')));
+	});
+	var allOk = downNames.length === 0;
+	var summaryTxt = installed > 0
+		? (allOk ? Ltxt(running + '/' + installed + ' 服务', running + '/' + installed + ' svcs') : (downNames[0] + Ltxt(' 异常', ' down')))
+		: Ltxt('服务', 'Services');
+	return { installed: installed, running: running, downNames: downNames, tipLines: tipLines, allOk: allOk, summaryTxt: summaryTxt };
+}
+
+function parseOrbProxyDns(rawProxyDns) {
+	if (!rawProxyDns) return null;
+	var isArr = Array.isArray(rawProxyDns);
+	if (!isArr && typeof rawProxyDns !== 'object') return null;
+	var rawList = isArr ? rawProxyDns : asArr(rawProxyDns.upstreams || rawProxyDns.servers);
+	if (!rawList.length) return null;
+	var normProto = function(rawP, addr) {
+		var p = String(rawP || '').trim().toLowerCase();
+		if (!p && addr) {
+			var a = addr.toLowerCase();
+			if (a.indexOf('https://') === 0) p = 'doh';
+			else if (a.indexOf('h3://') === 0) p = 'doh3';
+			else if (a.indexOf('tls://') === 0) p = 'dot';
+			else if (a.indexOf('quic://') === 0) p = 'doq';
+			else if (a.indexOf('tcp://') === 0) p = 'tcp';
+			else if (a.indexOf('udp://') === 0) p = 'udp';
+		}
+		if (p === 'doh' || p === 'https') return 'DoH';
+		if (p === 'doh3' || p === 'h3') return 'DoH3';
+		if (p === 'dot' || p === 'tls') return 'DoT';
+		if (p === 'doq' || p === 'quic') return 'DoQ';
+		if (p === 'tcp') return 'TCP';
+		if (p === 'udp') return 'UDP';
+		return p ? p.toUpperCase() : '';
+	};
+	var hostFromAddr = function(addr) {
+		var s = String(addr || '').trim().replace(/^[a-z0-9+.-]+:\/\//i, '');
+		s = s.split('/')[0] || s;
+		return s.replace(/:(53|443|853)$/, '');
+	};
+	var upstreams = [], protos = [], seenProto = {};
+	rawList.forEach(function(item) {
+		var name = '', addr = '', proto = '';
+		if (typeof item === 'string') {
+			addr = item.trim();
+			name = hostFromAddr(addr);
+			proto = normProto('', addr);
+		} else if (item && typeof item === 'object') {
+			addr = String(item.addr || item.server || item.url || '').trim();
+			name = String(item.name || item.tag || '').trim() || hostFromAddr(addr);
+			proto = normProto(item.proto || item.protocol || item.type || '', addr);
+		}
+		if (!name && !addr) return;
+		upstreams.push({ name: name, addr: addr, proto: proto });
+		if (proto && !seenProto[proto]) { seenProto[proto] = true; protos.push(proto); }
+	});
+	if (!upstreams.length) return null;
+	var engine = !isArr ? String(rawProxyDns.engine || '').trim() : '';
+	var label = !isArr ? String(rawProxyDns.label || '').trim() : '';
+	if (!label && engine) {
+		var lowEng = engine.toLowerCase();
+		if (lowEng === 'honk') label = 'Honk';
+		else if (lowEng === 'openclash') label = 'OpenClash';
+		else if (lowEng === 'singbox' || lowEng === 'sing-box') label = 'sing-box';
+		else if (lowEng === 'mihomo') label = 'Mihomo';
+		else if (lowEng === 'nikki') label = 'Nikki';
+		else label = engine;
+	}
+	var cnt = upstreams.length;
+	var shortNames = upstreams.slice(0, 2).map(function(u) { return u.name || u.addr; }).filter(Boolean).join(', ');
+	var mainTxt = label
+		? (label + ' · ' + Ltxt(cnt + ' 上游', cnt + (cnt === 1 ? ' server' : ' servers')))
+		: (shortNames + (cnt > 2 ? (' +' + (cnt - 2)) : ''));
+	var protoTxt = protos.join(' / ');
+	var tip = (label ? (label + ' · ') : '') + Ltxt('代理 DNS 上游 (' + cnt + ')', 'Proxy DNS Upstreams (' + cnt + ')') + (protoTxt ? (' · ' + protoTxt) : '');
+	var tipSub = upstreams.map(function(u) {
+		var detail = (u.addr && u.addr !== u.name) ? (u.name + ' (' + u.addr + ')') : (u.addr || u.name);
+		return u.proto ? (detail + ' [' + u.proto + ']') : detail;
+	}).join(' · ');
+	return { engine: engine, label: label, upstreams: upstreams, mainTxt: mainTxt, protoTxt: protoTxt, tip: tip, tipSub: tipSub };
+}
+
+function fmtWanPing(v) {
+	var n = Number(v);
+	if (!isFinite(n) || n <= 0) return '0ms';
+	if (n < 10) {
+		var r = Math.round(n * 10) / 10;
+		if (r >= 10) return Math.round(n) + 'ms';
+		return (r > 0 ? r : 0.1).toFixed(1) + 'ms';
+	}
+	return Math.round(n) + 'ms';
+}
+
+function collectExtraWans(h, gw, wanDev, wanPhys) {
+	var raw = asArr(h && h.wan_devs).length ? asArr(h.wan_devs) : asArr(gw && gw.wan_devs);
+	if (!raw.length) return [];
+	var primarySet = {}, seen = {}, active = [];
+	if (wanDev) primarySet[String(wanDev).trim()] = true;
+	if (wanPhys) primarySet[String(wanPhys).trim()] = true;
+	raw.forEach(function(item) {
+		var dev = '', ip = '', up = true;
+		if (typeof item === 'string') {
+			dev = item.trim();
+		} else if (item && typeof item === 'object') {
+			dev = String(item.dev || item.iface || item.name || '').trim();
+			ip = String(item.ip || item.wan_ip || '').trim();
+			up = item.up !== false && item.active !== false;
+		}
+		if (!dev || !up || seen[dev]) return;
+		seen[dev] = true;
+		active.push({ dev: dev, ip: ip, up: up });
+	});
+	var extras = active.filter(function(w) { return !primarySet[w.dev]; });
+	var totalDistinct = extras.length + (Object.keys(primarySet).length > 0 ? 1 : 0);
+	return (totalDistinct > 1 && extras.length > 0) ? extras : [];
+}
+
+function collectLanVlans(gw, lanDev, lanPhys, wanDev, wanPhys) {
+	var g = (gw && typeof gw === 'object') ? gw : {};
+	var wanSet = {}, seen = {}, out = [];
+	if (wanDev) wanSet[String(wanDev).trim()] = true;
+	if (wanPhys) wanSet[String(wanPhys).trim()] = true;
+	var inferVlanLabel = function(dev) {
+		var m = /\.(\d+)$/.exec(dev) || /^vlan[_-]?(\d+)$/i.exec(dev);
+		return m ? ('VLAN ' + m[1]) : dev;
+	};
+	if (Array.isArray(g.lan_vlans)) {
+		g.lan_vlans.forEach(function(item) {
+			if (!item || typeof item !== 'object') return;
+			var dev = String(item.dev || item.iface || item.name || '').trim();
+			var ip = String(item.ip || '').trim();
+			var subnet = String(item.subnet || item.cidr || '').trim();
+			var label = String(item.label || '').trim();
+			if (!dev && !label) return;
+			if (dev && wanSet[dev]) return;
+			var key = dev || label;
+			if (seen[key]) return;
+			seen[key] = true;
+			out.push({ dev: dev, ip: ip, subnet: subnet, label: label || inferVlanLabel(dev) });
+		});
+		return out;
+	}
+	var primarySet = {};
+	if (lanDev) primarySet[String(lanDev).trim()] = true;
+	if (lanPhys) primarySet[String(lanPhys).trim()] = true;
+	asArr(g.lan_devs).forEach(function(item, idx) {
+		var dev = '', ip = '', subnet = '', label = '';
+		if (typeof item === 'string') {
+			dev = item.trim();
+		} else if (item && typeof item === 'object') {
+			dev = String(item.dev || item.iface || item.name || '').trim();
+			ip = String(item.ip || '').trim();
+			subnet = String(item.subnet || item.cidr || '').trim();
+			label = String(item.label || '').trim();
+		}
+		if (!dev || wanSet[dev] || primarySet[dev] || seen[dev]) return;
+		if (idx === 0 && !Object.keys(primarySet).length) return;
+		seen[dev] = true;
+		out.push({ dev: dev, ip: ip, subnet: subnet, label: label || inferVlanLabel(dev) });
+	});
+	return out;
+}
+
+function syncOrbTreeLast(childrenEl) {
+	if (!childrenEl || typeof childrenEl.querySelectorAll !== 'function') return;
+	var rows = childrenEl.querySelectorAll('.orb-tree-row');
+	var lastVis = null;
+	for (var i = 0; i < rows.length; i++) {
+		if (rows[i].style.display !== 'none') lastVis = rows[i];
+	}
+	for (var j = 0; j < rows.length; j++) {
+		var isLast = rows[j] === lastVis;
+		if (rows[j].classList.contains('is-last') !== isLast) rows[j].classList.toggle('is-last', isLast);
+	}
 }
 
 var viewSpec = {
@@ -857,6 +1045,7 @@ var viewSpec = {
 			if (inactiveWrap) clearTransientAnim(inactiveWrap, ['zora-sec-enter']);
 			if (activeWrap) triggerTransientAnim(activeWrap, 'zora-sec-enter', ['zora-sec-enter'], 260);
 		}
+		var hadSettingsJump = !!(nextSurf === 'settings' && (window._zoraSettingsAnchor || window.__zoraPendingSettingsFocus));
 		if (nextSurf === 'settings') {
 			this.setEditMode(false, true);
 			this.settingsCtrl.mount(this.settingsWrapEl, this.settingsSection);
@@ -870,7 +1059,7 @@ var viewSpec = {
 				if (Date.now() - this.lastSlowFetch >= this.getSlowPollMs()) this.fetchAllDashboardData(true).then(function() { self.updateAllWidgets(true); });
 			}
 		}
-		if (surfaceChanged && !(nextSurf === 'settings' && (window._zoraSettingsAnchor || window.__zoraPendingSettingsFocus))) {
+		if (surfaceChanged && !(nextSurf === 'settings' && (hadSettingsJump || window._zoraSettingsAnchor || window.__zoraPendingSettingsFocus))) {
 			var targetY = (nextSurf === 'settings' && sectionChanged) ? 0 : ((this._surfaceScrollY && this._surfaceScrollY[nextSurf]) || 0);
 			var innerSnap = (nextSurf === 'dashboard') ? (this._dashInnerScroll || []) : null;
 			var restoreScroll = function() {
@@ -988,8 +1177,6 @@ var viewSpec = {
 		}
 
 		if (id === 'orb') {
-			var orbStage = E('div', { 'class': 'zora-orb-stage' }, [E('div', { 'class': 'zora-gw-icon zora-orb', 'id': 'zora-orb', 'data-gw-state': 'healthy', 'data-orb-state': 'healthy' })]);
-			orbStage.querySelector('#zora-orb').innerHTML = SVG_GATEWAY_HOST;
 			var orbSyncBtn = E('button', { 'type': 'button', 'class': 'orb-action-pill', 'id': 'zora-act-sync', 'data-orb-act': 'sync', 'title': Ltxt('重新下发并校验防火墙规则', 'Re-apply and verify firewall rules'), 'click': function(ev) { self.handleSync(ev.currentTarget); } });
 			orbSyncBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>' + esc(Ltxt('刷新规则', 'Sync Rules')) + '</span>';
 			var orbAdBtn = E('button', { 'type': 'button', 'class': 'orb-action-pill', 'id': 'zora-act-adblock', 'data-orb-act': 'adblock', 'title': Ltxt('点击停用 DNS 广告防护（持续放行，再次点击恢复）', 'Disable DNS adblock persistently until toggled off'), 'click': function(ev) { self.handleToggleAdblock(ev.currentTarget); } }, [E('span', { 'class': 'pill-dot' }), E('span', { 'id': 'zora-act-adblock-lbl' }, Ltxt('广告放行', 'Allow Ads'))]);
@@ -1006,15 +1193,16 @@ var viewSpec = {
 				if (allSvcBtn) self.toggleServicesPopover(allSvcBtn);
 			});
 			return E('div', { 'class': 'bento-inner orb-widget-inner' }, [
-				E('div', { 'class': 'orb-hero-band' }, [
-					orbStage,
+				E('div', { 'class': 'orb-hero-band', 'id': 'zora-orb-hero', 'data-gw-state': 'healthy', 'data-orb-state': 'healthy' }, [
 					E('div', { 'class': 'orb-heading-wrap' }, [
 						E('div', { 'class': 'orb-title-row' }, [
 							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, meta.title),
-							E('span', { 'class': 'mono zora-muted-note zora-orb-ver', 'id': 'zora-orb-ver' }, 'v4.6.1'),
-							E('span', { 'style': 'opacity:0.35;font-size:11px;' }, '·'),
 							E('span', { 'class': 'z-status is-ok', 'id': 'zora-orb-status-pill' }, [E('span', { 'class': 'z-status-dot', 'aria-hidden': 'true' }), E('span', {}, T('common.healthy'))]),
-							E('span', { 'class': 'orb-live-tag mono tabular zora-muted-note', 'id': 'zora-orb-live-tag', 'title': T('orb.live_tag_title') }, self.formatOrbLiveTag())
+							E('span', { 'class': 'orb-title-meta' }, [
+								E('span', { 'class': 'mono zora-muted-note zora-orb-ver', 'id': 'zora-orb-ver' }, 'v4.6.2'),
+								E('span', { 'class': 'orb-title-meta-sep', 'aria-hidden': 'true' }, '·'),
+								E('span', { 'class': 'orb-live-tag mono tabular zora-muted-note', 'id': 'zora-orb-live-tag', 'title': T('orb.live_tag_title') }, self.formatOrbLiveTag())
+							])
 						]),
 						E('div', { 'class': 'orb-hw-line mono tabular', 'id': 'zora-orb-hw-line' }, 'Load -- · Up --')
 					])
@@ -1419,15 +1607,15 @@ var viewSpec = {
 				splitEl.innerHTML =
 					'<div class="split-metrics tabular"><span style="font-weight:600;color:var(--ink-primary);"><span data-sp="prefix"></span> <span class="tabular" data-sp="total"></span></span>' +
 					'<span class="split-ct mono tabular">' +
-					(showDir ? (esc(T('common.direct')) + ' ↓ <span class="tabular" data-sp="dd-bps"></span> ↑ <span class="tabular" data-sp="du-bps"></span>') : '') +
+					(showDir ? (esc(T('common.direct')) + ' ' + zicons.ARROW_DN + ' <span class="tabular" data-sp="dd-bps"></span> ' + zicons.ARROW_UP + ' <span class="tabular" data-sp="du-bps"></span>') : '') +
 					(showDir && showPrx ? ' · ' : '') +
-					(showPrx ? (esc(T('common.proxy')) + ' ↓ <span class="tabular" data-sp="pd-bps"></span> ↑ <span class="tabular" data-sp="pu-bps"></span>') : '') +
+					(showPrx ? (esc(T('common.proxy')) + ' ' + zicons.ARROW_DN + ' <span class="tabular" data-sp="pd-bps"></span> ' + zicons.ARROW_UP + ' <span class="tabular" data-sp="pu-bps"></span>') : '') +
 					' · CT <span class="tabular" data-sp="ct"></span>' + (mode === 'all' ? ' / <span data-sp="ct-max"></span>' : '') + '</span></div>' +
 					'<div class="split-track"><div class="split-seg is-dd" data-sp="seg-dd" style="width:0%"></div><div class="split-seg is-du" data-sp="seg-du" style="width:0%"></div><div class="split-seg is-pd" data-sp="seg-pd" style="width:0%"></div><div class="split-seg is-pu" data-sp="seg-pu" style="width:0%"></div></div>' +
 					'<div class="split-metrics split-metrics-bottom tabular"><div class="split-metric-group">' +
-					(showDir ? '<span class="split-metric"><span class="split-legend-dot" style="background:var(--direct-down)"></span>' + esc(T('common.direct')) + ' ↓ <span class="tabular" data-sp="dd-b"></span> <span class="split-legend-dot" style="background:var(--direct-up);margin-left:3px"></span>↑ <span class="tabular" data-sp="du-b"></span></span>' : '') +
-					(showPrx ? '<span class="split-metric"><span class="split-legend-dot" style="background:var(--proxy-down)"></span>' + esc(T('common.proxy')) + ' ↓ <span class="tabular" data-sp="pd-b"></span> <span class="split-legend-dot" style="background:var(--proxy-up);margin-left:3px"></span>↑ <span class="tabular" data-sp="pu-b"></span></span>' : '') + '</div>' +
-					'<span class="split-live-speed mono tabular"><span class="split-live-item">↓ <strong id="zora-wan-dn" class="tabular">0 B/s</strong></span><span class="split-live-item">↑ <strong id="zora-wan-up" class="tabular">0 B/s</strong></span></span></div>';
+					(showDir ? '<span class="split-metric"><span class="split-legend-dot" style="background:var(--direct-down)"></span>' + esc(T('common.direct')) + ' ' + zicons.ARROW_DN + ' <span class="tabular" data-sp="dd-b"></span> <span class="split-legend-dot" style="background:var(--direct-up);margin-left:3px"></span>' + zicons.ARROW_UP + ' <span class="tabular" data-sp="du-b"></span></span>' : '') +
+					(showPrx ? '<span class="split-metric"><span class="split-legend-dot" style="background:var(--proxy-down)"></span>' + esc(T('common.proxy')) + ' ' + zicons.ARROW_DN + ' <span class="tabular" data-sp="pd-b"></span> <span class="split-legend-dot" style="background:var(--proxy-up);margin-left:3px"></span>' + zicons.ARROW_UP + ' <span class="tabular" data-sp="pu-b"></span></span>' : '') + '</div>' +
+					'<span class="split-live-speed mono tabular"><span class="split-live-item">' + zicons.ARROW_DN + '<strong id="zora-wan-dn" class="tabular">0 B/s</strong></span><span class="split-live-item">' + zicons.ARROW_UP + '<strong id="zora-wan-up" class="tabular">0 B/s</strong></span></span></div>';
 				splitEl.setAttribute('data-split-sig', splitSig);
 				var qSp = function(k) { return splitEl.querySelector('[data-sp="' + k + '"]'); };
 				splitEl._refs = {
@@ -1577,16 +1765,17 @@ var viewSpec = {
 			'<div class="client-id"><span class="zora-ico-badge is-hero" aria-hidden="true"></span><div class="client-id-text"><span class="client-name-row"><span class="client-name"></span></span><span class="client-sub mono tabular"></span></div></div>' +
 			'<div class="client-bar-zone client-mid"><div class="client-bar-top"><div class="luminous-track" aria-hidden="true"><div class="luminous-fill" style="width:0%"><span class="seg-dd" style="width:0%;display:none"></span><span class="seg-du" style="width:0%;display:none"></span><span class="seg-pd" style="width:0%;display:none"></span><span class="seg-pu" style="width:0%;display:none"></span></div></div>' +
 			'<div class="client-total tabular"><span data-cl="tot-txt"></span><span class="client-chevron" aria-hidden="true">' + SVG_CHEVRON_RIGHT + '</span></div></div>' +
-			'<div class="client-split-meta tabular"><span class="client-split-item" data-cl="dir-item"><span class="split-dot is-dir"></span><span class="client-split-k" data-cl="dir-k"></span> <strong class="tabular" data-cl="dir-v"></strong><span class="client-split-sub tabular" data-cl="dir-sub"></span></span>' +
-			'<span class="client-split-item" data-cl="prx-item"><span class="split-dot is-prx"></span><span class="client-split-k" data-cl="prx-k"></span> <strong class="tabular" data-cl="prx-v"></strong><span class="client-split-sub tabular" data-cl="prx-sub"></span></span>' +
-			'<div class="client-rate tabular"><span class="client-state-dot is-idle" aria-hidden="true"></span><span class="client-rate-live" style="display:none"><span class="zora-dir-dn">↓ <span class="tabular" data-cl="r-dn"></span></span> <span class="zora-dir-sep" aria-hidden="true">·</span> <span class="zora-dir-up">↑ <span class="tabular" data-cl="r-up"></span></span></span><span class="is-idle" data-cl="r-state"></span></div></div></div>';
+			'<div class="client-split-meta tabular"><span class="client-split-item" data-cl="dir-item"><span class="split-dot is-dir"></span><span class="client-split-k" data-cl="dir-k"></span> <strong class="tabular" data-cl="dir-v"></strong><span class="client-split-sub tabular" data-cl="dir-sub">' + zicons.ARROW_DN + '<span data-cl="dir-dn"></span> ' + zicons.ARROW_UP + '<span data-cl="dir-up"></span></span></span>' +
+			'<span class="client-split-item" data-cl="prx-item"><span class="split-dot is-prx"></span><span class="client-split-k" data-cl="prx-k"></span> <strong class="tabular" data-cl="prx-v"></strong><span class="client-split-sub tabular" data-cl="prx-sub">' + zicons.ARROW_DN + '<span data-cl="prx-dn"></span> ' + zicons.ARROW_UP + '<span data-cl="prx-up"></span></span></span>' +
+			'<div class="client-rate tabular"><span class="client-state-dot is-idle" aria-hidden="true"></span><span class="client-rate-live" style="display:none"><span class="zora-dir-dn">' + zicons.ARROW_DN + ' <span class="tabular" data-cl="r-dn"></span></span> <span class="zora-dir-sep" aria-hidden="true">·</span> <span class="zora-dir-up">' + zicons.ARROW_UP + ' <span class="tabular" data-cl="r-up"></span></span></span><span class="is-idle" data-cl="r-state"></span></div></div></div>';
 		var qC = function(k) { return el.querySelector('[data-cl="' + k + '"]'); }, idWrap = el.querySelector('.client-id');
 		el._refs = {
 			idWrap: idWrap, badgeEl: idWrap.firstElementChild, badgeSig: '', nameRow: el.querySelector('.client-name-row'), nameEl: el.querySelector('.client-name'), linkEl: null, linkSig: '', ingressEl: null, ingressSig: '', subEl: el.querySelector('.client-sub'),
 			barTop: el.querySelector('.client-bar-top'), fillEl: el.querySelector('.luminous-fill'),
 			segDD: el.querySelector('.seg-dd'), segDU: el.querySelector('.seg-du'), segPD: el.querySelector('.seg-pd'), segPU: el.querySelector('.seg-pu'),
 			pillEl: null, pillSig: '', splitMeta: el.querySelector('.client-split-meta'),
-			dirItem: qC('dir-item'), dirK: qC('dir-k'), dirV: qC('dir-v'), dirSub: qC('dir-sub'), prxItem: qC('prx-item'), prxK: qC('prx-k'), prxV: qC('prx-v'), prxSub: qC('prx-sub'),
+			dirItem: qC('dir-item'), dirK: qC('dir-k'), dirV: qC('dir-v'), dirSub: qC('dir-sub'), dirDn: qC('dir-dn'), dirUp: qC('dir-up'),
+			prxItem: qC('prx-item'), prxK: qC('prx-k'), prxV: qC('prx-v'), prxSub: qC('prx-sub'), prxDn: qC('prx-dn'), prxUp: qC('prx-up'),
 			rateWrap: el.querySelector('.client-rate'), rateDot: el.querySelector('.client-state-dot'), rateLive: el.querySelector('.client-rate-live'),
 			rateDn: qC('r-dn'), rateUp: qC('r-up'), rateState: qC('r-state'), totTxt: qC('tot-txt')
 		};
@@ -1695,8 +1884,9 @@ var viewSpec = {
 				var pBtn = document.createElement('button');
 				pBtn.type = 'button'; pBtn.style.cursor = 'pointer';
 				if (pillKind === 'limit') {
+					var limHtml = (r.down_mbps || 0) > 0 ? (zicons.ARROW_DN + esc(r.down_mbps + 'M')) : ((r.up_mbps || 0) > 0 ? (zicons.ARROW_UP + esc(r.up_mbps + 'M')) : esc('CT ' + r.ct_limit));
 					pBtn.className = 'flow-status-pill is-limit-glass'; pBtn.setAttribute('data-limit-ip', d.ip || ''); pBtn.setAttribute('data-limit-mac', d.mac || '');
-					pBtn.innerHTML = '<span class="pill-mini-dot"></span>' + Ltxt('限速 ', 'Limit ') + esc(limTxt);
+					pBtn.innerHTML = '<span class="pill-mini-dot"></span>' + Ltxt('限速 ', 'Limit ') + limHtml;
 				} else {
 					pBtn.className = 'flow-status-pill is-new'; pBtn.setAttribute('data-open-ip', d.ip || ''); pBtn.setAttribute('data-open-mac', d.mac || '');
 					pBtn.title = Ltxt('点击打开设备详情审核准入', 'Click to inspect & review device'); pBtn.innerHTML = '<span class="pill-mini-dot"></span>' + Ltxt('待准入', 'Pending');
@@ -1711,9 +1901,9 @@ var viewSpec = {
 		if (showPrxItem) metaTitleParts.push(proxyLbl + ' ' + fmtBytes(proxy) + ' (↓ ' + fmtBytes(d.proxy_dn) + ' · ↑ ' + fmtBytes(d.proxy_up) + ')');
 		setTitleIf(refs.splitMeta, metaTitleParts.join(' · '));
 		setStyleIf(refs.dirItem, 'display', showDirItem ? '' : 'none');
-		if (showDirItem) { setTextIf(refs.dirK, directLbl); setTextIf(refs.dirV, fmtBytes(d.direct)); setTextIf(refs.dirSub, '↓' + fmtBytesCompact(d.direct_dn) + ' ↑' + fmtBytesCompact(d.direct_up)); }
+		if (showDirItem) { setTextIf(refs.dirK, directLbl); setTextIf(refs.dirV, fmtBytes(d.direct)); setTextIf(refs.dirDn, fmtBytesCompact(d.direct_dn)); setTextIf(refs.dirUp, fmtBytesCompact(d.direct_up)); }
 		setStyleIf(refs.prxItem, 'display', showPrxItem ? '' : 'none');
-		if (showPrxItem) { setTextIf(refs.prxK, proxyLbl); setTextIf(refs.prxV, fmtBytes(proxy)); setTextIf(refs.prxSub, '↓' + fmtBytesCompact(d.proxy_dn) + ' ↑' + fmtBytesCompact(d.proxy_up)); }
+		if (showPrxItem) { setTextIf(refs.prxK, proxyLbl); setTextIf(refs.prxV, fmtBytes(proxy)); setTextIf(refs.prxDn, fmtBytesCompact(d.proxy_dn)); setTextIf(refs.prxUp, fmtBytesCompact(d.proxy_up)); }
 		if (d.blocked) {
 			cancelTween(this._tweens, 'cl-dn:' + key); cancelTween(this._tweens, 'cl-up:' + key);
 			setTitleIf(refs.rateWrap, Ltxt('点击打开设备详情解除断网', 'Click to inspect & unblock'));
@@ -1757,12 +1947,12 @@ var viewSpec = {
 
 	updateOrbCard: function() {
 		var d = this.dash || {}, h = this.health || {}, gw = h.gateway || {}, mem = h.memory || {}, sysm = h.system || {}, ct = h.conntrack || {}, sto = gw.storage || {}, svcs = asArr(h.services);
-		var orb = this.byId('zora-orb'), statusPill = this.byId('zora-orb-status-pill'), hwLine = this.byId('zora-orb-hw-line'), specsEl = this.byId('zora-orb-specs');
+		var orbHero = this.byId('zora-orb-hero'), statusPill = this.byId('zora-orb-status-pill'), hwLine = this.byId('zora-orb-hw-line'), specsEl = this.byId('zora-orb-specs');
 		var mismatch = d.health_ok === false, panicOn = !!d.panic_on, gwState = (mismatch || panicOn) ? 'mismatch' : 'healthy';
-		if (orb) { setAttrIf(orb, 'data-gw-state', gwState); setAttrIf(orb, 'data-orb-state', gwState); }
+		if (orbHero) { setAttrIf(orbHero, 'data-gw-state', gwState); setAttrIf(orbHero, 'data-orb-state', gwState); }
 		var orbMeta = zrpc.getWidgetMeta('orb');
 		setTextIf(this.byId('zora-orb-title'), (orbMeta && orbMeta.title) || Ltxt('网关', 'Gateway'));
-		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '4.6.1'));
+		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '4.6.2'));
 		if (statusPill) {
 			var stTone = panicOn ? 'is-danger' : (mismatch ? 'is-warn' : 'is-ok');
 			var stLabel = panicOn ? T('common.lockdown') : (mismatch ? T('common.drift') : T('common.healthy'));
@@ -1846,32 +2036,24 @@ var viewSpec = {
 			var locCompactRaw = locCity ? compactCnLoc(locCity) : compactCnLoc(locRaw);
 			var locCompactCc = locCc || (/^[\u4e00-\u9fff]{2,}(?:省|自治区|市)/.test(locRaw) ? 'CN' : '');
 			var locTxt = (locRaw || locCc) ? fmtGeoFlag(locRaw, locCc) : '';
-			var locHtml = (locCompactRaw || locCompactCc) ? fmtGeoHtml(locCompactRaw, locCompactCc) : '';
-			var ispOnly = gw.wan_isp || (locObj ? locObj.isp : '');
+			var ispOnly = String(gw.wan_isp || (locObj ? locObj.isp : '') || '').trim();
 			var ispTxt = [locTxt, ispOnly].filter(Boolean).join(' · ');
-			var ispHtml = [locHtml, ispOnly ? esc(ispOnly) : ''].filter(Boolean).join(' · ');
-			var cnMs = (gw.wan_latency && gw.wan_latency.cn_ms != null) ? gw.wan_latency.cn_ms : gw.wan_latency_ms, hasPing = (cnMs != null && isFinite(Number(cnMs)) && Number(cnMs) > 0);
-			var wanMeta = [ispTxt, hasPing ? (Math.round(Number(cnMs)) + 'ms') : ''].filter(Boolean).join(' · '), lanIp = gw.lan_ip || window.location.hostname || '--', lanIp6 = String(gw.lan_ip6 || '').trim();
-
-			var svcMap = {}, svcInstalled = 0, svcRunning = 0, svcDownNames = [];
-			svcs.forEach(function(sv) { if (sv && sv.id) svcMap[sv.id] = sv; });
-			var proxySvcLbl = String((svcMap.honk && svcMap.honk.label) || (this.capabilities && this.capabilities.proxy_label) || '').trim() || Ltxt('代理', 'Proxy');
-			var svcDefs = [{ id: 'honk', lbl: proxySvcLbl, opt: true }, { id: 'qosmate', lbl: 'QoS', opt: true }, { id: 'wghome', lbl: 'WG', opt: true }, { id: 'lucky', lbl: 'Lucky', opt: true }, { id: 'dnsmasq', lbl: 'DNS', opt: false }];
-			var svcTipLines = [];
-			svcDefs.forEach(function(def) {
-				var item = svcMap[def.id], ok = !!item && !!item.ok;
-				var isOptional = !!(item && !ok && (item.state === 'not_installed' || item.installed === false) && (item.optional !== false && (item.optional === true || def.opt)));
-				if (item && !isOptional) {
-					svcInstalled++;
-					if (ok) svcRunning++; else svcDownNames.push(def.lbl);
-					svcTipLines.push(def.lbl + ': ' + (ok ? Ltxt('运行中', 'running') : Ltxt('已停止', 'stopped')));
+			var ispCompactTxt = [locCompactRaw, ispOnly].filter(Boolean).join(' · ');
+			var ispHtml = '';
+			if (locCompactRaw || locCompactCc) {
+				var geoInput = locCompactRaw ? ispCompactTxt : (ispOnly ? (locCompactCc + ' · ' + ispOnly) : locCompactCc);
+				ispHtml = fmtGeoHtml(geoInput, locCompactCc);
+				if (ispHtml && ispHtml.indexOf('zora-geo-wrap') === -1) {
+					ispHtml = '<span class="zora-geo-txt">' + ispHtml + '</span>';
 				}
-			});
-			var svcAllOk = svcDownNames.length === 0;
-			var svcSummaryTxt = svcInstalled > 0
-				? (svcAllOk ? Ltxt(svcRunning + '/' + svcInstalled + ' 服务', svcRunning + '/' + svcInstalled + ' svcs') : (svcDownNames[0] + Ltxt(' 异常', ' down')))
-				: Ltxt('服务', 'Services');
-			var svcHtml = '<button type="button" class="orb-svc-chip ' + (svcInstalled === 0 ? 'is-idle' : (svcAllOk ? 'is-ok' : 'is-down')) + '" data-orb-svc-all="1" title="' + esc((svcTipLines.length ? (svcTipLines.join(' · ') + ' · ') : '') + Ltxt('点击查看全部服务', 'Click to view all services')) + '"><i class="orb-svc-dot" aria-hidden="true"></i><span>' + esc(svcSummaryTxt) + '</span><span style="opacity:0.55;margin-left:2px;">···</span></button>';
+			} else if (ispOnly) {
+				ispHtml = '<span class="zora-geo-txt">' + esc(ispOnly) + '</span>';
+			}
+			var cnMs = (gw.wan_latency && gw.wan_latency.cn_ms != null) ? gw.wan_latency.cn_ms : gw.wan_latency_ms, hasPing = (cnMs != null && isFinite(Number(cnMs)) && Number(cnMs) > 0);
+			var wanMeta = [ispTxt, hasPing ? fmtWanPing(Number(cnMs)) : ''].filter(Boolean).join(' · '), lanIp = gw.lan_ip || window.location.hostname || '--', lanIp6 = String(gw.lan_ip6 || '').trim();
+
+			var svcSum = summarizeOrbServices(svcs, this.capabilities && this.capabilities.proxy_label);
+			var svcHtml = '<button type="button" class="orb-svc-chip ' + (svcSum.installed === 0 ? 'is-idle' : (svcSum.allOk ? 'is-ok' : 'is-down')) + '" data-orb-svc-all="1" title="' + esc((svcSum.tipLines.length ? (svcSum.tipLines.join(' · ') + ' · ') : '') + Ltxt('点击查看全部服务', 'Click to view all services')) + '"><i class="orb-svc-dot" aria-hidden="true"></i><span>' + esc(svcSum.summaryTxt) + '</span><span style="opacity:0.55;margin-left:2px;">···</span></button>';
 
 			var stun = this._orbStun || gw.stun || null, stunBusy = !!this._orbStunBusy, natDotCls = 'is-nat', natStatusHtml = '';
 			var buildStunTip = function(st, fallbackVerdict, okCnt, totCnt) {
@@ -1953,21 +2135,23 @@ var viewSpec = {
 			var dnsMetaParts = [];
 			if (dnssecOn) dnsMetaParts.push('DNSSEC');
 			if (dnsMsRaw != null) dnsMetaParts.push((dnsMsRaw < 10 ? (Math.round(dnsMsRaw * 10) / 10) : Math.round(dnsMsRaw)) + 'ms');
-			if (dnsUpstreamCnt > 0) dnsMetaParts.push(Ltxt(dnsUpstreamCnt + ' 上游', dnsUpstreamCnt + ' DNS'));
 			var dnsMetaTxt = dnsMetaParts.join(' · ');
 			var dnsTip = [
 				'Dnsmasq',
 				Ltxt('广告防护: ', 'Adblock: ') + (adFeatOff ? Ltxt('模块未启用', 'module off') : (adBypassed ? Ltxt('放行中', 'bypassed') : (adCnt + Ltxt(' 条规则', ' rules')))),
 				Ltxt('DNSSEC 透传：', 'DNSSEC Proxy: ') + (dnssecOn ? Ltxt('已启用', 'Enabled') : Ltxt('未启用', 'Off')),
-				dnsMsRaw != null ? (Ltxt('本地解析: ', 'Local DNS: ') + dnsMsRaw + 'ms') : '',
-				dnsUpstreamCnt > 0 ? Ltxt('上游 DNS (' + dnsUpstreamCnt + ')', 'Upstream DNS (' + dnsUpstreamCnt + ')') : ''
+				dnsMsRaw != null ? (Ltxt('本地解析: ', 'Local DNS: ') + dnsMsRaw + 'ms') : ''
 			].filter(Boolean).join(' · ');
 			var dnsSubParts = [];
 			if (dnsV4.length) dnsSubParts.push('IPv4: ' + dnsV4.join(', '));
 			if (dnsV6.length) dnsSubParts.push('IPv6: ' + dnsV6.join(', '));
 			var dnsTipSub = dnsSubParts.join(' · ');
-			var dnsSubAttr = dnsTipSub ? (' data-tip-sub="' + esc(dnsTipSub) + '"') : '';
-			var dnsStatusHtml = '<span class="orb-nat-val ' + dnsMainCls + '" title="' + esc(dnsTip) + '"' + dnsSubAttr + '>' + esc(dnsMainTxt) + '</span>';
+			var dnsUpTip = Ltxt('直连上游 DNS (' + dnsUpstreamCnt + ')', 'Direct Upstream DNS (' + dnsUpstreamCnt + ')');
+			var dnsUpValTxt = Ltxt(dnsUpstreamCnt + ' 个上游', dnsUpstreamCnt + (dnsUpstreamCnt === 1 ? ' server' : ' servers'));
+			var dnsFamTxt = (dnsV4.length && dnsV6.length) ? 'IPv4 + IPv6' : (dnsV4.length ? 'IPv4' : (dnsV6.length ? 'IPv6' : ''));
+			var proxyDns = parseOrbProxyDns(gw.proxy_dns);
+			var extraWans = collectExtraWans(h, gw, wanDev, wanPhys);
+			var dnsStatusHtml = '<span class="orb-nat-val ' + dnsMainCls + '" title="' + esc(dnsTip) + '">' + esc(dnsMainTxt) + '</span>';
 
 			if (!specsEl._refs || specsEl.getAttribute('data-gw-lang') !== lang) {
 				specsEl.innerHTML =
@@ -1982,11 +2166,37 @@ var viewSpec = {
 							return '<div class="orb-metric-cell" data-gw="' + m[6] + '"><div class="orb-metric-top"><span class="orb-metric-k">' + esc(m[0]) + '</span><span class="orb-metric-v tabular" id="' + m[1] + '">' + m[2] + '</span></div><div class="orb-metric-sub" data-gw="' + m[3] + '">--</div>' + barHtml + '</div>';
 						}).join('') +
 					'</div>' +
-					'<div class="orb-net-rows">' +
-						'<div class="orb-net-row"><span class="orb-net-k"><i class="orb-dot is-wan" data-gw="wan-dot" aria-hidden="true"></i><span class="orb-net-k-txt" data-gw="wan-lbl">WAN · eth1</span></span><span class="orb-net-main tabular" data-gw="wan-ip-slot"></span><span class="orb-net-end tabular"><span class="orb-net-meta tabular" data-gw="wan-meta" style="display:none"><span data-gw="wan-isp"></span><span data-gw="wan-sep" style="display:none"> · </span><span class="tabular" id="zora-gw-ping" style="display:none"></span></span></span></div>' +
-						'<div class="orb-net-row"><span class="orb-net-k"><i class="orb-dot is-lan" aria-hidden="true"></i><span class="orb-net-k-txt" data-gw="lan-lbl">LAN · eth0</span></span><span class="orb-net-main tabular" data-gw="lan-ip-slot"></span><div class="orb-net-end tabular"><div class="orb-svc-dots" id="zora-orb-svc-dots"></div></div></div>' +
-						'<div class="orb-net-row"><span class="orb-net-k"><span class="orb-dot is-nat" data-gw="nat-dot" aria-hidden="true"></span><span class="orb-net-k-txt">NAT · STUN</span></span><span class="orb-net-main tabular" data-gw="nat-status"></span><span class="orb-net-end tabular"><span class="orb-net-meta mono" data-gw="nat-meta" style="display:none"></span><button type="button" class="orb-stun-btn" data-orb-stun="1" data-gw="stun-btn"></button></span></div>' +
-						'<div class="orb-net-row" data-gw="dns-row"><span class="orb-net-k"><span class="orb-dot is-dns" data-gw="dns-dot" aria-hidden="true"></span><span class="orb-net-k-txt">DNS · Dnsmasq</span></span><span class="orb-net-main tabular" data-gw="dns-status"></span><span class="orb-net-end tabular"><span class="orb-net-meta tabular" data-gw="dns-meta" style="display:none"></span></span></div>' +
+					'<div class="orb-tree tabular">' +
+						'<div class="orb-tree-grp" data-gw-grp="wan">' +
+							'<div class="orb-tree-hd"><i class="orb-dot is-wan" data-gw="wan-dot" aria-hidden="true"></i><span class="orb-tree-hd-txt" data-gw="wan-lbl">WAN · eth1</span></div>' +
+							'<div class="orb-tree-children" data-gw="wan-children">' +
+								'<div class="orb-tree-row is-last" data-gw="wan-v4-row"><span class="orb-tree-k">IPv4</span><span class="orb-tree-v tabular" data-gw="wan-ip-slot"></span><span class="orb-tree-end tabular"><span class="orb-net-meta orb-wan-meta tabular" data-gw="wan-meta" style="display:none"><span class="orb-wan-isp" data-gw="wan-isp"></span></span></span></div>' +
+								'<div class="orb-tree-row" data-gw="wan-v6-row" style="display:none"><span class="orb-tree-k">IPv6</span><span class="orb-tree-v tabular" data-gw="wan-ip6-slot"></span><span class="orb-tree-end tabular"><span class="orb-nat-val is-ok" data-gw="wan-v6-meta">' + esc(Ltxt('双栈', 'Dual-Stack')) + '</span></span></div>' +
+								'<div class="orb-tree-extra-slot" data-gw="wan-extra-slot" style="display:none"></div>' +
+							'</div>' +
+						'</div>' +
+						'<div class="orb-tree-grp" data-gw-grp="lan">' +
+							'<div class="orb-tree-hd"><i class="orb-dot is-lan" aria-hidden="true"></i><span class="orb-tree-hd-txt" data-gw="lan-lbl">LAN · eth0</span></div>' +
+							'<div class="orb-tree-children" data-gw="lan-children">' +
+								'<div class="orb-tree-row is-last" data-gw="lan-v4-row"><span class="orb-tree-k">' + esc(Ltxt('主网', 'Primary')) + '</span><span class="orb-tree-v tabular" data-gw="lan-ip-slot"></span><div class="orb-tree-end tabular"><div class="orb-svc-dots" id="zora-orb-svc-dots"></div></div></div>' +
+								'<div class="orb-tree-row" data-gw="lan-v6-row" style="display:none"><span class="orb-tree-k">IPv6</span><span class="orb-tree-v tabular" data-gw="lan-ip6-slot"></span><span class="orb-tree-end tabular"><span class="orb-net-meta" data-gw="lan-v6-meta">' + esc(Ltxt('内网前缀', 'LAN Prefix')) + '</span></span></div>' +
+								'<div class="orb-tree-extra-slot" data-gw="lan-vlan-slot" style="display:none"></div>' +
+							'</div>' +
+						'</div>' +
+						'<div class="orb-tree-grp" data-gw-grp="dns">' +
+							'<div class="orb-tree-hd"><span class="orb-dot is-dns" data-gw="dns-dot" aria-hidden="true"></span><span class="orb-tree-hd-txt">DNS · Dnsmasq</span></div>' +
+							'<div class="orb-tree-children" data-gw="dns-children">' +
+								'<div class="orb-tree-row is-last" data-gw="dns-row"><span class="orb-tree-k">' + esc(Ltxt('本地过滤', 'Filter')) + '</span><span class="orb-tree-v tabular" data-gw="dns-status"></span><span class="orb-tree-end tabular"><span class="orb-net-meta tabular" data-gw="dns-meta" style="display:none"></span></span></div>' +
+								'<div class="orb-tree-row" data-gw="dns-up-row" style="display:none"><span class="orb-tree-k">' + esc(Ltxt('直连上游', 'Direct DNS')) + '</span><span class="orb-tree-v tabular" data-gw="dns-up-val"></span><span class="orb-tree-end tabular"><span class="orb-net-meta mono" data-gw="dns-up-meta"></span></span></div>' +
+								'<div class="orb-tree-row" data-gw="dns-proxy-row" style="display:none"><span class="orb-tree-k">' + esc(Ltxt('代理 DNS', 'Proxy DNS')) + '</span><span class="orb-tree-v tabular" data-gw="dns-proxy-val"></span><span class="orb-tree-end tabular"><span class="orb-net-meta mono" data-gw="dns-proxy-meta"></span></span></div>' +
+							'</div>' +
+						'</div>' +
+						'<div class="orb-tree-grp" data-gw-grp="nat">' +
+							'<div class="orb-tree-hd"><span class="orb-dot is-nat" data-gw="nat-dot" aria-hidden="true"></span><span class="orb-tree-hd-txt">NAT · STUN</span></div>' +
+							'<div class="orb-tree-children" data-gw="nat-children">' +
+								'<div class="orb-tree-row is-last" data-gw="nat-row"><span class="orb-tree-k">' + esc(Ltxt('类型', 'Type')) + '</span><span class="orb-tree-v tabular" data-gw="nat-status"></span><span class="orb-tree-end tabular"><span class="orb-net-meta mono" data-gw="nat-meta" style="display:none"></span><button type="button" class="orb-stun-btn" data-orb-stun="1" data-gw="stun-btn"></button></span></div>' +
+							'</div>' +
+						'</div>' +
 					'</div>';
 				specsEl.setAttribute('data-gw-lang', lang);
 				var qG = function(k) { return specsEl.querySelector('[data-gw="' + k + '"]'); };
@@ -1996,11 +2206,19 @@ var viewSpec = {
 					ctVal: specsEl.querySelector('#zora-gw-ct-val'), ctSub: qG('ct-sub'), ctFill: qG('ct-fill'),
 					upCell: qG('up-cell'), upVal: specsEl.querySelector('#zora-gw-uptime'), upSub: qG('up-sub'),
 					devFill: qG('dev-fill'), devBlkFill: qG('dev-blk-fill'), devOffFill: qG('dev-off-fill'),
-					wanDot: qG('wan-dot'), wanLbl: qG('wan-lbl'), wanIpSlot: qG('wan-ip-slot'), wanIpSig: null,
-					wanMeta: qG('wan-meta'), wanIsp: qG('wan-isp'), wanIspSig: null, wanSep: qG('wan-sep'), wanPing: specsEl.querySelector('#zora-gw-ping'),
-					lanLbl: qG('lan-lbl'), lanIpSlot: qG('lan-ip-slot'), lanIpSig: null, svcDots: specsEl.querySelector('#zora-orb-svc-dots'), svcHtmlSig: null,
-					natDot: qG('nat-dot'), natStatus: qG('nat-status'), natMeta: qG('nat-meta'), natHtmlSig: null, stunBtn: qG('stun-btn'),
-					dnsRow: qG('dns-row'), dnsDot: qG('dns-dot'), dnsStatus: qG('dns-status'), dnsMeta: qG('dns-meta'), dnsHtmlSig: null
+					wanDot: qG('wan-dot'), wanLbl: qG('wan-lbl'), wanChildren: qG('wan-children'),
+					wanIpSlot: qG('wan-ip-slot'), wanIpSig: null,
+					wanV6Row: qG('wan-v6-row'), wanIp6Slot: qG('wan-ip6-slot'), wanIp6Sig: null, wanV6Meta: qG('wan-v6-meta'),
+					wanExtraSlot: qG('wan-extra-slot'), wanExtraSig: null,
+					wanMeta: qG('wan-meta'), wanIsp: qG('wan-isp'), wanIspSig: null,
+					lanLbl: qG('lan-lbl'), lanChildren: qG('lan-children'),
+					lanIpSlot: qG('lan-ip-slot'), lanIpSig: null, svcDots: specsEl.querySelector('#zora-orb-svc-dots'), svcHtmlSig: null,
+					lanV6Row: qG('lan-v6-row'), lanIp6Slot: qG('lan-ip6-slot'), lanIp6Sig: null,
+					lanVlanSlot: qG('lan-vlan-slot'), lanVlanSig: null,
+					dnsChildren: qG('dns-children'), dnsRow: qG('dns-row'), dnsDot: qG('dns-dot'), dnsStatus: qG('dns-status'), dnsMeta: qG('dns-meta'), dnsHtmlSig: null,
+					dnsUpRow: qG('dns-up-row'), dnsUpVal: qG('dns-up-val'), dnsUpMeta: qG('dns-up-meta'), dnsUpSig: null,
+					dnsProxyRow: qG('dns-proxy-row'), dnsProxyVal: qG('dns-proxy-val'), dnsProxyMeta: qG('dns-proxy-meta'), dnsProxySig: null,
+					natDot: qG('nat-dot'), natStatus: qG('nat-status'), natMeta: qG('nat-meta'), natHtmlSig: null, stunBtn: qG('stun-btn')
 				};
 			}
 
@@ -2021,47 +2239,142 @@ var viewSpec = {
 			setTitleIf(gr.upCell, upTip);
 			if (upTipSub) setAttrIf(gr.upCell, 'data-tip-sub', upTipSub);
 			else if (gr.upCell && gr.upCell.hasAttribute('data-tip-sub')) gr.upCell.removeAttribute('data-tip-sub');
+
+			// Group 1: WAN
 			var wanLblBase = wanDev !== wanPhys ? (wanPhys + ' (' + wanDev + ')') : wanPhys;
 			setClassIf(gr.wanDot, 'orb-dot is-wan' + (wanUp ? '' : ' is-down')); setTextIf(gr.wanLbl, 'WAN · ' + wanPhys); setTitleIf(gr.wanLbl, [wanLblBase, wanV6Info].filter(Boolean).join(' · '));
-			var lanDevs = asArr(gw.lan_devs), lanSubnets = asArr(gw.lan_subnets), extraVlans = lanDevs.length > 1 ? (lanDevs.length - 1) : 0;
-			var lanLblTxt = 'LAN · ' + lanPhys + (extraVlans > 0 ? (' +' + extraVlans + ' VLAN') : '');
-			var lanLblTip = extraVlans > 0
-				? (lanDevs.join(', ') + (lanSubnets.length ? (' · ' + lanSubnets.join(', ')) : ''))
-				: (lanDev !== lanPhys ? (lanPhys + ' (' + lanDev + ')') : lanPhys);
-			if (lanIp6) lanLblTip = [lanLblTip, 'LAN IPv6: ' + lanIp6].filter(Boolean).join(' · ');
-			setTextIf(gr.lanLbl, lanLblTxt); setTitleIf(gr.lanLbl, lanLblTip);
-
-			var wanIpSig = wanIp + '|' + wanIp6 + '|' + wanIp6Prefix + '|' + lang;
+			var wanIpSig = wanIp + '|' + lang;
 			if (gr.wanIpSig !== wanIpSig) {
 				gr.wanIpSig = wanIpSig;
-				var wanSlotParts = [];
-				if (wanIp) {
-					wanSlotParts.push(hBtn('orb-net-copy mono', esc(wanIp), { id: 'zora-orb-wan-copy', 'data-copy-ip': wanIp, 'data-copy-lbl': 'WAN IP', title: Ltxt('点击复制 WAN IP: ', 'Copy WAN IP: ') + wanIp }));
-				}
-				if (wanIp6) {
-					var wanV6Tip = ['WAN IPv6: ' + wanIp6, wanIp6Prefix ? (Ltxt('前缀: ', 'Prefix: ') + wanIp6Prefix) : '', Ltxt('点击复制', 'Click to copy')].filter(Boolean).join(' · ');
-					wanSlotParts.push(hBtn('z-tag is-mono orb-v6-copy', 'IPv6', { 'data-copy-ip': wanIp6, 'data-copy-lbl': 'WAN IPv6', title: wanV6Tip }));
-				}
-				gr.wanIpSlot.innerHTML = wanSlotParts.length
-					? wanSlotParts.join('')
+				gr.wanIpSlot.innerHTML = wanIp
+					? hBtn('orb-net-copy mono', esc(wanIp), { id: 'zora-orb-wan-copy', 'data-copy-ip': wanIp, 'data-copy-lbl': 'WAN IP', title: Ltxt('点击复制 WAN IP: ', 'Copy WAN IP: ') + wanIp })
 					: '<span class="orb-net-empty">' + esc(Ltxt('未分配', 'Unassigned')) + '</span>';
 			}
-			var lanIpSig = lanIp + '|' + lanIp6 + '|' + lang;
+			if (ispHtml) {
+				setStyleIf(gr.wanMeta, 'display', ''); setTitleIf(gr.wanMeta, [wanMeta, wanV6Info].filter(Boolean).join(' · '));
+				if (gr.wanIspSig !== ispHtml) { gr.wanIspSig = ispHtml; gr.wanIsp.innerHTML = ispHtml; }
+			} else { setStyleIf(gr.wanMeta, 'display', 'none'); }
+			setStyleIf(gr.wanV6Row, 'display', wanIp6 ? '' : 'none');
+			if (wanIp6) {
+				var wanIp6Sig = wanIp6 + '|' + wanIp6Prefix + '|' + lang;
+				if (gr.wanIp6Sig !== wanIp6Sig) {
+					gr.wanIp6Sig = wanIp6Sig;
+					var wanV6Tip = ['WAN IPv6: ' + wanIp6, wanIp6Prefix ? (Ltxt('前缀: ', 'Prefix: ') + wanIp6Prefix) : '', Ltxt('点击复制', 'Click to copy')].filter(Boolean).join(' · ');
+					gr.wanIp6Slot.innerHTML = hBtn('orb-net-copy mono', esc(wanIp6), { id: 'zora-orb-wan6-copy', 'data-copy-ip': wanIp6, 'data-copy-lbl': 'WAN IPv6', title: wanV6Tip });
+					setTitleIf(gr.wanV6Meta, wanIp6Prefix ? (Ltxt('前缀: ', 'Prefix: ') + wanIp6Prefix) : wanIp6);
+				}
+			}
+			var wanExtraSig = extraWans.map(function(w) { return w.dev + '=' + w.ip; }).join(',') + '|' + lang;
+			if (gr.wanExtraSig !== wanExtraSig) {
+				gr.wanExtraSig = wanExtraSig;
+				if (extraWans.length) {
+					setStyleIf(gr.wanExtraSlot, 'display', '');
+					gr.wanExtraSlot.innerHTML = extraWans.map(function(w, idx) {
+						var rowLbl = 'WAN' + (idx + 2);
+						var valHtml = w.ip
+							? hBtn('orb-net-copy mono', esc(w.ip), { 'data-copy-ip': w.ip, 'data-copy-lbl': rowLbl + ' IP', title: Ltxt('点击复制 ' + rowLbl + ' IP: ', 'Copy ' + rowLbl + ' IP: ') + w.ip })
+							: ('<span class="orb-tree-val mono">' + esc(w.dev) + '</span>');
+						var endHtml = w.ip
+							? ('<span class="orb-net-meta mono">' + esc(w.dev) + '</span>')
+							: ('<span class="orb-nat-val is-ok">' + esc(Ltxt('在线', 'Online')) + '</span>');
+						return '<div class="orb-tree-row"><span class="orb-tree-k">' + esc(rowLbl) + '</span><span class="orb-tree-v tabular">' + valHtml + '</span><span class="orb-tree-end tabular">' + endHtml + '</span></div>';
+					}).join('');
+				} else {
+					setStyleIf(gr.wanExtraSlot, 'display', 'none');
+					gr.wanExtraSlot.innerHTML = '';
+				}
+			}
+			syncOrbTreeLast(gr.wanChildren);
+
+			// Group 2: LAN
+			var lanVlans = collectLanVlans(gw, lanDev, lanPhys, wanDev, wanPhys), lanSubnets = asArr(gw.lan_subnets);
+			var lanLblTxt = 'LAN · ' + lanPhys;
+			var lanLblTip = lanDev !== lanPhys ? (lanPhys + ' (' + lanDev + ')') : lanPhys;
+			if (lanVlans.length) lanLblTip = [lanLblTip, lanVlans.map(function(v) { return v.label || v.dev; }).join(', ')].filter(Boolean).join(' · ');
+			else if (lanSubnets.length) lanLblTip = [lanLblTip, lanSubnets.join(', ')].filter(Boolean).join(' · ');
+			if (lanIp6) lanLblTip = [lanLblTip, 'LAN IPv6: ' + lanIp6].filter(Boolean).join(' · ');
+			setTextIf(gr.lanLbl, lanLblTxt); setTitleIf(gr.lanLbl, lanLblTip);
+			var lanIpSig = lanIp + '|' + lang;
 			if (gr.lanIpSig !== lanIpSig) {
 				gr.lanIpSig = lanIpSig;
-				var lanCopyTip = (Ltxt('点击复制 LAN IP: ', 'Copy LAN IP: ') + lanIp) + (lanIp6 ? (' · LAN IPv6: ' + lanIp6) : '');
+				var lanCopyTip = Ltxt('点击复制 LAN IP: ', 'Copy LAN IP: ') + lanIp;
 				gr.lanIpSlot.innerHTML = (lanIp && lanIp !== '--')
 					? hBtn('orb-net-copy mono', esc(lanIp), { id: 'zora-orb-lan-copy', 'data-copy-ip': lanIp, 'data-copy-lbl': 'LAN IP', title: lanCopyTip })
 					: '<span class="orb-net-empty">--</span>';
 			}
-			if (wanMeta) {
-				setStyleIf(gr.wanMeta, 'display', ''); setTitleIf(gr.wanMeta, [wanMeta, wanV6Info].filter(Boolean).join(' · '));
-				if (gr.wanIspSig !== ispHtml) { gr.wanIspSig = ispHtml; gr.wanIsp.innerHTML = ispHtml; }
-				setStyleIf(gr.wanSep, 'display', (ispTxt && hasPing) ? '' : 'none');
-				if (hasPing) { setStyleIf(gr.wanPing, 'display', ''); tweenNum(this._tweens, 'gw-ping', gr.wanPing, Number(cnMs), function(v) { return Math.round(v) + 'ms'; }, 240); }
-				else { cancelTween(this._tweens, 'gw-ping'); setStyleIf(gr.wanPing, 'display', 'none'); }
-			} else { cancelTween(this._tweens, 'gw-ping'); setStyleIf(gr.wanMeta, 'display', 'none'); }
 			if (gr.svcHtmlSig !== svcHtml) { gr.svcHtmlSig = svcHtml; gr.svcDots.innerHTML = svcHtml; }
+			setStyleIf(gr.lanV6Row, 'display', lanIp6 ? '' : 'none');
+			if (lanIp6) {
+				var lanIp6Sig = lanIp6 + '|' + lang;
+				if (gr.lanIp6Sig !== lanIp6Sig) {
+					gr.lanIp6Sig = lanIp6Sig;
+					var lanV6Tip = 'LAN IPv6: ' + lanIp6 + ' · ' + Ltxt('点击复制', 'Click to copy');
+					gr.lanIp6Slot.innerHTML = hBtn('orb-net-copy mono', esc(lanIp6), { id: 'zora-orb-lan6-copy', 'data-copy-ip': lanIp6, 'data-copy-lbl': 'LAN IPv6', title: lanV6Tip });
+				}
+			}
+			var lanVlanSig = lanVlans.map(function(v) { return [v.dev, v.ip, v.subnet, v.label].join('='); }).join(',') + '|' + lang;
+			if (gr.lanVlanSig !== lanVlanSig) {
+				gr.lanVlanSig = lanVlanSig;
+				if (lanVlans.length) {
+					setStyleIf(gr.lanVlanSlot, 'display', '');
+					gr.lanVlanSlot.innerHTML = lanVlans.map(function(v) {
+						var rowLbl = v.label || v.dev;
+						var copyVal = v.ip || v.dev;
+						var copyLbl = v.ip ? (rowLbl + ' IP') : rowLbl;
+						var copyTip = Ltxt('点击复制 ' + copyLbl + ': ', 'Copy ' + copyLbl + ': ') + copyVal;
+						var valHtml = copyVal
+							? hBtn('orb-net-copy mono', esc(copyVal), { 'data-copy-ip': copyVal, 'data-copy-lbl': copyLbl, title: copyTip })
+							: '<span class="orb-net-empty">--</span>';
+						var endTxt = v.subnet || v.dev;
+						var endTip = [v.dev, v.subnet].filter(Boolean).join(' · ');
+						var endHtml = endTxt ? ('<span class="orb-net-meta mono" title="' + esc(endTip) + '">' + esc(endTxt) + '</span>') : '';
+						return '<div class="orb-tree-row"><span class="orb-tree-k" title="' + esc(rowLbl) + '">' + esc(rowLbl) + '</span><span class="orb-tree-v tabular">' + valHtml + '</span><span class="orb-tree-end tabular">' + endHtml + '</span></div>';
+					}).join('');
+				} else {
+					setStyleIf(gr.lanVlanSlot, 'display', 'none');
+					gr.lanVlanSlot.innerHTML = '';
+				}
+			}
+			syncOrbTreeLast(gr.lanChildren);
+
+			// Group 3: DNS · Dnsmasq
+			setTitleIf(gr.dnsRow, dnsTip);
+			if (gr.dnsHtmlSig !== dnsStatusHtml) { gr.dnsHtmlSig = dnsStatusHtml; gr.dnsStatus.innerHTML = dnsStatusHtml; }
+			if (dnsMetaTxt) {
+				setStyleIf(gr.dnsMeta, 'display', ''); setTextIf(gr.dnsMeta, dnsMetaTxt); setTitleIf(gr.dnsMeta, dnsTip);
+			} else {
+				setStyleIf(gr.dnsMeta, 'display', 'none'); setTextIf(gr.dnsMeta, '');
+			}
+			setStyleIf(gr.dnsUpRow, 'display', dnsUpstreamCnt > 0 ? '' : 'none');
+			if (dnsUpstreamCnt > 0) {
+				var dnsUpSig = dnsUpValTxt + '|' + dnsFamTxt + '|' + dnsTipSub;
+				if (gr.dnsUpSig !== dnsUpSig) {
+					gr.dnsUpSig = dnsUpSig;
+					setTitleIf(gr.dnsUpRow, dnsUpTip);
+					if (dnsTipSub) setAttrIf(gr.dnsUpRow, 'data-tip-sub', dnsTipSub);
+					else if (gr.dnsUpRow && gr.dnsUpRow.hasAttribute('data-tip-sub')) gr.dnsUpRow.removeAttribute('data-tip-sub');
+					var subAttr = dnsTipSub ? (' data-tip-sub="' + esc(dnsTipSub) + '"') : '';
+					gr.dnsUpVal.innerHTML = '<span class="orb-tree-val" title="' + esc(dnsUpTip) + '"' + subAttr + '>' + esc(dnsUpValTxt) + '</span>';
+					setTextIf(gr.dnsUpMeta, dnsFamTxt);
+				}
+			}
+			setStyleIf(gr.dnsProxyRow, 'display', proxyDns ? '' : 'none');
+			if (proxyDns) {
+				var dnsProxySig = proxyDns.mainTxt + '|' + proxyDns.protoTxt + '|' + proxyDns.tip + '|' + proxyDns.tipSub;
+				if (gr.dnsProxySig !== dnsProxySig) {
+					gr.dnsProxySig = dnsProxySig;
+					setTitleIf(gr.dnsProxyRow, proxyDns.tip);
+					if (proxyDns.tipSub) setAttrIf(gr.dnsProxyRow, 'data-tip-sub', proxyDns.tipSub);
+					else if (gr.dnsProxyRow && gr.dnsProxyRow.hasAttribute('data-tip-sub')) gr.dnsProxyRow.removeAttribute('data-tip-sub');
+					var pSubAttr = proxyDns.tipSub ? (' data-tip-sub="' + esc(proxyDns.tipSub) + '"') : '';
+					gr.dnsProxyVal.innerHTML = '<span class="orb-tree-val" title="' + esc(proxyDns.tip) + '"' + pSubAttr + '>' + esc(proxyDns.mainTxt) + '</span>';
+					setStyleIf(gr.dnsProxyMeta, 'display', proxyDns.protoTxt ? '' : 'none');
+					setTextIf(gr.dnsProxyMeta, proxyDns.protoTxt);
+				}
+			}
+			syncOrbTreeLast(gr.dnsChildren);
+
+			// Group 4: NAT · STUN
 			setClassIf(gr.natDot, 'orb-dot ' + natDotCls);
 			if (gr.natHtmlSig !== natStatusHtml) { gr.natHtmlSig = natStatusHtml; gr.natStatus.innerHTML = natStatusHtml; }
 			if (natMetaTxt) {
@@ -2069,18 +2382,6 @@ var viewSpec = {
 				setTextIf(gr.natMeta, natMetaTxt); setTitleIf(gr.natMeta, natMetaTip);
 			} else {
 				setStyleIf(gr.natMeta, 'display', 'none'); setTextIf(gr.natMeta, '');
-			}
-			setTitleIf(gr.dnsRow, dnsTip);
-			if (dnsTipSub) setAttrIf(gr.dnsRow, 'data-tip-sub', dnsTipSub);
-			else if (gr.dnsRow && gr.dnsRow.hasAttribute('data-tip-sub')) gr.dnsRow.removeAttribute('data-tip-sub');
-			var dnsSig = dnsStatusHtml + '|' + dnsTipSub;
-			if (gr.dnsHtmlSig !== dnsSig) { gr.dnsHtmlSig = dnsSig; gr.dnsStatus.innerHTML = dnsStatusHtml; }
-			if (dnsMetaTxt) {
-				setStyleIf(gr.dnsMeta, 'display', ''); setTextIf(gr.dnsMeta, dnsMetaTxt); setTitleIf(gr.dnsMeta, dnsTip);
-				if (dnsTipSub) setAttrIf(gr.dnsMeta, 'data-tip-sub', dnsTipSub);
-				else if (gr.dnsMeta && gr.dnsMeta.hasAttribute('data-tip-sub')) gr.dnsMeta.removeAttribute('data-tip-sub');
-			} else {
-				setStyleIf(gr.dnsMeta, 'display', 'none'); setTextIf(gr.dnsMeta, '');
 			}
 			setTextIf(gr.stunBtn, stunBtnLabel);
 			if (gr.stunBtn.disabled !== stunBusy) gr.stunBtn.disabled = stunBusy;
@@ -2107,8 +2408,8 @@ var viewSpec = {
 	buildTrendDetailHtml: function(item, isDirectOnly) {
 		return '<span class="ztd-time" style="white-space:nowrap;flex-shrink:0;">' + esc(this.formatTrendDetailTitle(item.pt.label)) + '</span>' +
 			'<span class="ztd-sep" style="flex-shrink:0;">·</span><span class="ztd-total" style="white-space:nowrap;flex-shrink:0;"><strong>' + fmtBytes(item.tot) + '</strong></span>' +
-			'<span class="ztd-seg" style="min-width:0;overflow:hidden;text-overflow:ellipsis;"><span class="cbd-dot is-direct"></span>↓' + fmtBytesCompact(item.dd) + ' ↑' + fmtBytesCompact(item.du) + '</span>' +
-			(!isDirectOnly ? ('<span class="ztd-seg" style="min-width:0;overflow:hidden;text-overflow:ellipsis;"><span class="cbd-dot is-proxy"></span>↓' + fmtBytesCompact(item.pd) + ' ↑' + fmtBytesCompact(item.pu) + '</span>') : '') +
+			'<span class="ztd-seg" style="min-width:0;overflow:hidden;text-overflow:ellipsis;"><span class="cbd-dot is-direct"></span>' + zicons.ARROW_DN + fmtBytesCompact(item.dd) + ' ' + zicons.ARROW_UP + fmtBytesCompact(item.du) + '</span>' +
+			(!isDirectOnly ? ('<span class="ztd-seg" style="min-width:0;overflow:hidden;text-overflow:ellipsis;"><span class="cbd-dot is-proxy"></span>' + zicons.ARROW_DN + fmtBytesCompact(item.pd) + ' ' + zicons.ARROW_UP + fmtBytesCompact(item.pu) + '</span>') : '') +
 			'<span class="ztd-drill-link" style="flex-shrink:0;">' + Ltxt('明细 ', 'By Client ') + SVG_CHEVRON_RIGHT + '</span>';
 	},
 
@@ -2174,8 +2475,8 @@ var viewSpec = {
 		if (box._lastTrendSig === trendSig && box._trendRefs && existingBars) return;
 
 		var totalLblTxt = rangeLabel + Ltxt('总流量', ' Total');
-		var dirSubTitle = '↓ ' + fmtBytes(sDD) + ' · ↑ ' + fmtBytes(sDU), dirSubText = '↓' + fmtBytesCompact(sDD) + ' ↑' + fmtBytesCompact(sDU);
-		var prxSubTitle = '↓ ' + fmtBytes(sPD) + ' · ↑ ' + fmtBytes(sPU), prxSubText = '↓' + fmtBytesCompact(sPD) + ' ↑' + fmtBytesCompact(sPU);
+		var dirSubTitle = '↓ ' + fmtBytes(sDD) + ' · ↑ ' + fmtBytes(sDU), dirDnCompact = fmtBytesCompact(sDD), dirUpCompact = fmtBytesCompact(sDU);
+		var prxSubTitle = '↓ ' + fmtBytes(sPD) + ' · ↑ ' + fmtBytes(sPU), prxDnCompact = fmtBytesCompact(sPD), prxUpCompact = fmtBytesCompact(sPU);
 		var peakTitle = rawMax > 0 ? (peakLabel + ' · ' + fmtBytes(rawMax)) : '0 B', peakText = rawMax > 0 ? (peakLabel + ' · ' + fmtBytesCompact(rawMax)) : '0 B';
 		/* space #1: compact header summary replaces the duplicate 4-cell KPI row unless tall/wide */
 		var compactKpi = !(cfg.h >= 3 || cfg.w >= 8);
@@ -2190,8 +2491,8 @@ var viewSpec = {
 		if (box._trendStructSig === structSig && box._trendRefs && existingBars) {
 			var tr = box._trendRefs;
 			setTextIf(tr.kpiTotalLbl, totalLblTxt); setTextIf(tr.kpiTotalVal, fmtBytes(sTotal)); setTextIf(tr.kpiDirectVal, fmtBytes(sDirect));
-			if (tr.kpiDirectSub) { setTextIf(tr.kpiDirectSub, dirSubText); setAttrIf(tr.kpiDirectSub, 'title', dirSubTitle); }
-			if (!isDirectOnly) { setTextIf(tr.kpiProxyVal, fmtBytes(sProxy)); if (tr.kpiProxySub) { setTextIf(tr.kpiProxySub, prxSubText); setAttrIf(tr.kpiProxySub, 'title', prxSubTitle); } }
+			if (tr.kpiDirectSub) { setTextIf(tr.kpiDirectDn, dirDnCompact); setTextIf(tr.kpiDirectUp, dirUpCompact); setAttrIf(tr.kpiDirectSub, 'title', dirSubTitle); }
+			if (!isDirectOnly) { setTextIf(tr.kpiProxyVal, fmtBytes(sProxy)); if (tr.kpiProxySub) { setTextIf(tr.kpiProxyDn, prxDnCompact); setTextIf(tr.kpiProxyUp, prxUpCompact); setAttrIf(tr.kpiProxySub, 'title', prxSubTitle); } }
 			if (tr.kpiPeakVal) { setTextIf(tr.kpiPeakVal, peakText); setAttrIf(tr.kpiPeakVal, 'title', peakTitle); }
 			setTextIf(tr.yMax, fmtBytes(axisMax)); setTextIf(tr.yTwoThirds, fmtBytes(axisMax * 2 / 3)); setTextIf(tr.yOneThird, fmtBytes(axisMax / 3));
 
@@ -2227,8 +2528,8 @@ var viewSpec = {
 
 		var kpiHtml = compactKpi ? '' : hRow('zora-trend-kpis tabular', [
 			'<div class="zora-trend-kpi"><span class="zora-kpi-lbl" data-tk="tot-lbl">' + esc(totalLblTxt) + '</span><span class="zora-kpi-val" data-tk="tot-val">' + fmtBytes(sTotal) + '</span></div>',
-			'<div class="zora-trend-kpi"><span class="zora-kpi-lbl"><span class="cbd-dot is-direct"></span>' + T('common.direct') + '</span><span class="zora-kpi-val" data-tk="dir-val">' + fmtBytes(sDirect) + '</span><span class="zora-kpi-sub" data-tk="dir-sub" title="' + esc(dirSubTitle) + '">' + dirSubText + '</span></div>',
-			!isDirectOnly ? '<div class="zora-trend-kpi"><span class="zora-kpi-lbl"><span class="cbd-dot is-proxy"></span>' + T('common.proxy') + '</span><span class="zora-kpi-val" data-tk="prx-val">' + fmtBytes(sProxy) + '</span><span class="zora-kpi-sub" data-tk="prx-sub" title="' + esc(prxSubTitle) + '">' + prxSubText + '</span></div>' : '',
+			'<div class="zora-trend-kpi"><span class="zora-kpi-lbl"><span class="cbd-dot is-direct"></span>' + T('common.direct') + '</span><span class="zora-kpi-val" data-tk="dir-val">' + fmtBytes(sDirect) + '</span><span class="zora-kpi-sub" data-tk="dir-sub" title="' + esc(dirSubTitle) + '">' + zicons.ARROW_DN + '<span data-tk="dir-dn">' + esc(dirDnCompact) + '</span> ' + zicons.ARROW_UP + '<span data-tk="dir-up">' + esc(dirUpCompact) + '</span></span></div>',
+			!isDirectOnly ? '<div class="zora-trend-kpi"><span class="zora-kpi-lbl"><span class="cbd-dot is-proxy"></span>' + T('common.proxy') + '</span><span class="zora-kpi-val" data-tk="prx-val">' + fmtBytes(sProxy) + '</span><span class="zora-kpi-sub" data-tk="prx-sub" title="' + esc(prxSubTitle) + '">' + zicons.ARROW_DN + '<span data-tk="prx-dn">' + esc(prxDnCompact) + '</span> ' + zicons.ARROW_UP + '<span data-tk="prx-up">' + esc(prxUpCompact) + '</span></span></div>' : '',
 			'<div class="zora-trend-kpi"><span class="zora-kpi-lbl">' + Ltxt('峰值时段', 'Peak Bucket') + '</span><span class="zora-kpi-val" data-tk="peak-val" title="' + esc(peakTitle) + '">' + esc(peakText) + '</span></div>'
 		]);
 		var barsHtml = pts.map(function(item, idx) {
@@ -2262,7 +2563,7 @@ var viewSpec = {
 			colRefs.push({ col: cEl, topVal: cEl.querySelector('.zora-bar-top-val'), stack: cEl.querySelector('.zora-bar-stack'), segPU: cEl.querySelector('.zora-bar-seg.is-pu'), segPD: cEl.querySelector('.zora-bar-seg.is-pd'), segDU: cEl.querySelector('.zora-bar-seg.is-du'), segDD: cEl.querySelector('.zora-bar-seg.is-dd') });
 		}
 		var detailEl = box.querySelector('#zora-trend-detail'), qTk = function(k) { return box.querySelector('[data-tk="' + k + '"]'); };
-		box._trendRefs = { kpiTotalLbl: qTk('tot-lbl'), kpiTotalVal: qTk('tot-val'), kpiDirectVal: qTk('dir-val'), kpiDirectSub: qTk('dir-sub'), kpiProxyVal: qTk('prx-val'), kpiProxySub: qTk('prx-sub'), kpiPeakVal: qTk('peak-val'), yMax: box.querySelector('[data-ty="max"]'), yTwoThirds: box.querySelector('[data-ty="two"]'), yOneThird: box.querySelector('[data-ty="one"]'), detailEl: detailEl, cols: colRefs };
+		box._trendRefs = { kpiTotalLbl: qTk('tot-lbl'), kpiTotalVal: qTk('tot-val'), kpiDirectVal: qTk('dir-val'), kpiDirectSub: qTk('dir-sub'), kpiDirectDn: qTk('dir-dn'), kpiDirectUp: qTk('dir-up'), kpiProxyVal: qTk('prx-val'), kpiProxySub: qTk('prx-sub'), kpiProxyDn: qTk('prx-dn'), kpiProxyUp: qTk('prx-up'), kpiPeakVal: qTk('peak-val'), yMax: box.querySelector('[data-ty="max"]'), yTwoThirds: box.querySelector('[data-ty="two"]'), yOneThird: box.querySelector('[data-ty="one"]'), detailEl: detailEl, cols: colRefs };
 		box._trendStructSig = structSig; box._lastTrendSig = trendSig;
 		this._trendState = { pts: pts, isDirectOnly: isDirectOnly, activeIdx: activeIdx };
 		var item = pts[activeIdx] || pts[0];
@@ -3172,19 +3473,21 @@ var viewSpec = {
 				if (!(self.dash && self.dash.adblock_feature === false)) {
 					out.push({ id: 'gw:adblock', icon: 'shield', group: gAct, title: abBypassed ? Ltxt('恢复 DNS 广告防护', 'Resume DNS Adblock') : Ltxt('开启广告放行（停用 DNS 拦截）', 'Allow Ads (Disable DNS Adblock)'), kbd: 'DNS', search: 'adblock adguard ads dns allow bypass 广告 放行 拦截 屏蔽', run: function() { self.handleToggleAdblock(dom.byId('zora-act-adblock')); } });
 				}
+				out.push({ id: 'gw:ipv6', icon: 'action', group: gAct, title: (self.dash && self.dash.ipv6_on) ? Ltxt('关闭 IPv6 双栈（切换纯 IPv4）', 'Disable IPv6 (IPv4 Only)') : Ltxt('开启 IPv6 双栈', 'Enable IPv6 Dual-Stack'), kbd: 'IPv6', search: 'ipv6 ipv4 dual stack network toggle 双栈 开关 网络', run: function() { self.handleToggleIpv6(dom.byId('zora-act-ipv6')); } });
 				if (self.zwidgets && typeof self.zwidgets.openSplitDrawer === 'function') {
 					out.push({ id: 'gw:splitip', icon: 'action', group: gAct, title: Ltxt('打开出口分流自检 (国内 / 海外 / ASN)', 'Open Split-Routing IP Check'), kbd: 'IP', search: 'split ip asn skk proxy check 分流 自检 出口 延迟', run: function() { self.zwidgets.openSplitDrawer(); } });
 				}
 				out.push({ id: 'gw:sync', icon: 'shield', group: gAct, title: Ltxt('刷新并校验防火墙规则', 'Re-sync Firewall Rules'), kbd: 'Sync', search: 'sync firewall nft rules 刷新 规则 对账 防火墙', run: function() { self.handleSync(dom.byId('zora-act-sync')); } });
 				out.push({ id: 'gw:panic', icon: 'shield', group: gAct, title: (self.dash && self.dash.panic_on) ? Ltxt('解除陌生设备隔离', 'Disable Lockdown') : Ltxt('开启陌生设备隔离', 'Enable Lockdown'), kbd: 'Guard', search: 'panic lockdown stranger block 陌生 隔离 封禁', run: function() { self.handleTogglePanic(dom.byId('zora-act-panic')); } });
 				var seen = {};
-				asArr(self.devInv).slice(0, 24).forEach(function(d) {
+				asArr(self.devInv).forEach(function(d) {
 					var mac = String(d.mac || '').toLowerCase(), ip = String(d.ip || '');
 					var key = mac || ip; if (!key || seen[key]) return; seen[key] = true;
-					var nm = zrpc.stripEmoji(d.host || d.vendor || '') || ip || mac;
+					var nm = zrpc.stripEmoji(d.alias || d.name || d.host || d.vendor || '') || ip || mac;
+					var srch = [d.alias, d.name, d.host, nm, ip, mac, d.vendor, d.device_type, d.ingress].filter(Boolean).join(' ').toLowerCase();
 					out.push({
 						id: 'dev:' + key, icon: 'device', iconHtml: zicons.deviceBadgeHTML(d, 18, 'is-micro'), group: gDev,
-						title: nm, kbd: ip || mac, search: (nm + ' ' + ip + ' ' + mac + ' ' + (d.vendor || '')).toLowerCase(),
+						title: nm, kbd: ip || mac, search: srch,
 						run: function() { self.openInspector(ip, mac, false, d); }
 					});
 				});
@@ -3236,6 +3539,54 @@ var viewSpec = {
 			self.switchSurface('settings', false, sec);
 		};
 		window.addEventListener('zora:open-settings', this._onOpenSettings, evSig);
+		var focusWidgetById = function(wid, title) {
+			var id = String(wid || '').trim();
+			if (!id) return;
+			if (self.surface !== 'dashboard') self.switchSurface('dashboard', false);
+			var scrollAndFlash = function(el) {
+				if (!el) return;
+				var behavior = dom.prefersReducedMotion() ? 'auto' : 'smooth';
+				try { el.scrollIntoView({ behavior: behavior, block: 'center' }); } catch (e) { try { el.scrollIntoView(); } catch (e2) {} }
+				el.classList.remove('zora-anchor-flash');
+				void el.offsetWidth;
+				el.classList.add('zora-anchor-flash');
+				setTimeout(function() { el.classList.remove('zora-anchor-flash'); }, 1800);
+			};
+			var locate = function() {
+				var safeId = id.replace(/"/g, '\\"');
+				var card = (self.gridEl && self.gridEl.querySelector('[data-widget-id="' + safeId + '"]')) ||
+					(document && document.querySelector && document.querySelector('[data-widget-id="' + safeId + '"]'));
+				if (card) { scrollAndFlash(card); return; }
+				var meta = zrpc.getWidgetMeta ? zrpc.getWidgetMeta(id) : null;
+				var label = String(title || (meta && meta.title) || id);
+				toast(Ltxt('卡片「' + label + '」当前已隐藏', 'Card "' + label + '" is currently hidden'), 'info', {
+					actionLabel: Ltxt('启用并显示', 'Enable & Show'),
+					onAction: function() {
+						if (typeof self.toggleWidgetVisibility === 'function') {
+							self.toggleWidgetVisibility(id, true, true);
+							requestAnimationFrame(function() {
+								var shown = (self.gridEl && self.gridEl.querySelector('[data-widget-id="' + safeId + '"]')) ||
+									(document && document.querySelector && document.querySelector('[data-widget-id="' + safeId + '"]'));
+								if (shown) scrollAndFlash(shown);
+							});
+						}
+					}
+				});
+			};
+			if (typeof requestAnimationFrame === 'function') requestAnimationFrame(locate);
+			else locate();
+		};
+		window.addEventListener('zora:focus-widget', function(ev) {
+			var d = (ev && ev.detail) || {};
+			focusWidgetById(d.id, d.title);
+		}, evSig);
+		try {
+			var pendingWidget = sessionStorage.getItem('zora_pending_widget');
+			if (pendingWidget) {
+				sessionStorage.removeItem('zora_pending_widget');
+				setTimeout(function() { focusWidgetById(pendingWidget, ''); }, 60);
+			}
+		} catch (e) {}
 		window.addEventListener('zora:navigate', function(ev) {
 			if (!ev || !ev.detail) return;
 			var sub = String(ev.detail.sub || '');

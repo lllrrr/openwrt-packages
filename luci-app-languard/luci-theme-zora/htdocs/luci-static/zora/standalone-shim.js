@@ -335,6 +335,51 @@
 		});
 	}
 
+	function tokenFetch(pathSuffix, method, body) {
+		var node = getActiveNode();
+		if (!node || !node.endpoint || !node.token) {
+			return Promise.reject(new Error(S('未连接到路由器', 'No active router connection')));
+		}
+		var headers = { 'Authorization': 'Bearer ' + node.token };
+		var opts = { method: method, headers: headers, credentials: 'omit' };
+		if (body !== undefined) {
+			headers['Content-Type'] = 'application/json';
+			opts.body = JSON.stringify(body);
+		}
+		return fetch(node.endpoint + '/api/v1/tokens' + (pathSuffix || ''), opts).then(function (resp) {
+			if (resp.status === 401) {
+				return parseJsonSafe(resp).then(function (doc) {
+					var m = (doc && doc.error) || S('令牌无效或已过期 (HTTP 401)', 'Invalid or expired Bearer token (HTTP 401)');
+					triggerAuthModal(m);
+					throw new Error(m);
+				});
+			}
+			if (resp.status === 403) {
+				return parseJsonSafe(resp).then(function (doc) {
+					throw new Error((doc && doc.error) || S('管理 API 令牌需要管理员令牌 (HTTP 403)', 'Admin token required to manage API tokens (HTTP 403)'));
+				});
+			}
+			return parseJsonSafe(resp).then(function (doc) {
+				if (!resp.ok) throw new Error((doc && doc.error) || S('API 令牌请求失败 (HTTP ' + resp.status + ')', 'Token request failed (HTTP ' + resp.status + ')'));
+				return doc;
+			});
+		});
+	}
+
+	function listTokens() {
+		return tokenFetch('', 'GET');
+	}
+
+	function createToken(payload) {
+		return tokenFetch('', 'POST', payload || {});
+	}
+
+	function revokeToken(id) {
+		var tid = String(id || '').trim();
+		if (!tid) return Promise.reject(new Error(S('缺少令牌 ID', 'Missing token ID')));
+		return tokenFetch('/' + encodeURIComponent(tid), 'DELETE');
+	}
+
 	/* ---- 4. Virtual LuCI Core Modules ---- */
 	var _pollTasks = [];
 	var _pollRunning = false;
@@ -487,6 +532,49 @@
 		return '/luci-static/resources/' + String(name).replace(/\./g, '/') + '.js';
 	}
 
+	function isSameOriginEndpoint(ep) {
+		try {
+			return !!(window.location && window.location.origin && new URL(ep).origin === window.location.origin);
+		} catch (e) {
+			return false;
+		}
+	}
+
+	function fetchModuleSource(name) {
+		var localUrl = moduleUrl(name);
+		var modMatch = String(name || '').match(/^zora\.modules\.([A-Za-z0-9_-]+)$/);
+		if (modMatch) {
+			var stem = modMatch[1];
+			var node = getActiveNode();
+			if (node && node.endpoint && node.token && !isSameOriginEndpoint(node.endpoint)) {
+				var remoteUrl = node.endpoint + '/api/v1/modules/' + encodeURIComponent(stem) + '/luci/' + encodeURIComponent(stem + '.js');
+				return fetch(remoteUrl, {
+					method: 'GET',
+					headers: { 'Authorization': 'Bearer ' + node.token },
+					credentials: 'omit'
+				}).then(function (res) {
+					if (res.ok) return res.text();
+					if (res.status === 404) {
+						return fetch(localUrl).then(function (localRes) {
+							if (!localRes.ok) throw new Error('Failed to load module ' + name + ' (HTTP ' + localRes.status + ')');
+							return localRes.text();
+						});
+					}
+					throw new Error('Failed to load remote module ' + name + ' (HTTP ' + res.status + ')');
+				}, function () {
+					return fetch(localUrl).then(function (localRes) {
+						if (!localRes.ok) throw new Error('Failed to load module ' + name + ' (HTTP ' + localRes.status + ')');
+						return localRes.text();
+					});
+				});
+			}
+		}
+		return fetch(localUrl).then(function (res) {
+			if (!res.ok) throw new Error('Failed to load module ' + name + ' (HTTP ' + res.status + ')');
+			return res.text();
+		});
+	}
+
 	function parseModuleSource(src) {
 		var deps = [];
 		var re = /^\s*['"]require\s+([A-Za-z0-9_.\-/]+)(?:\s+as\s+([A-Za-z0-9_$]+))?['"]\s*;?/gm;
@@ -501,10 +589,7 @@
 	function loadModule(name) {
 		if (_modules[name]) return Promise.resolve(_modules[name]);
 		if (_pendingLoads[name]) return _pendingLoads[name];
-		var p = fetch(moduleUrl(name)).then(function (res) {
-			if (!res.ok) throw new Error('Failed to load module ' + name + ' (HTTP ' + res.status + ')');
-			return res.text();
-		}).then(function (src) {
+		var p = fetchModuleSource(name).then(function (src) {
 			var parsed = parseModuleSource(src);
 			return Promise.all(parsed.deps.map(function (d) {
 				return loadModule(d.dep).then(function (mod) { return { alias: d.alias, mod: mod }; });
@@ -580,7 +665,10 @@
 		getNodes: loadNodes,
 		openConnectModal: openConnectModal,
 		upload: uploadFile,
-		downloadBackup: downloadBackup
+		downloadBackup: downloadBackup,
+		listTokens: listTokens,
+		createToken: createToken,
+		revokeToken: revokeToken
 	};
 
 	/* ---- 6. Topbar & WS Configuration ---- */

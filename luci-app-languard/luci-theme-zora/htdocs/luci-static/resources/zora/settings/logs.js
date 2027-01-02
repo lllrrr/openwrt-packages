@@ -3,6 +3,7 @@
 'require zora.dom as dom';
 'require zora.i18n as zi18n';
 'require zora.rpc as zrpc';
+'require zora.icons as zicons';
 'require zora.ui_controls as zui';
 'require zora.widgets as zwidgets';
 'require zora.settings.shared as S';
@@ -258,7 +259,7 @@ return baseclass.extend({
 		];
 
 		panel.innerHTML =
-			'<article class="bento-card zora-set-card">' +
+			'<article class="bento-card zora-set-card" id="zora-logs-events-card">' +
 				'<div class="card-head">' +
 					'<div style="min-width:0;flex:1;">' +
 						'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
@@ -475,7 +476,7 @@ return baseclass.extend({
 		];
 
 		panel.innerHTML =
-			'<article class="bento-card zora-set-card">' +
+			'<article class="bento-card zora-set-card" id="zora-logs-dns-card">' +
 				'<div class="card-head">' +
 					'<div style="min-width:0;flex:1;">' +
 						'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
@@ -776,7 +777,7 @@ return baseclass.extend({
 		];
 
 		panel.innerHTML =
-			'<article class="bento-card zora-set-card">' +
+			'<article class="bento-card zora-set-card" id="zora-logs-flows-card">' +
 				'<div class="card-head">' +
 					'<div style="min-width:0;flex:1;">' +
 						'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
@@ -1043,7 +1044,7 @@ return baseclass.extend({
 						'<td class="col-traffic mono tabular">' +
 							'<div class="zora-log-traffic">' +
 								'<span class="zora-log-bytes-tot">' + esc(fmtBytes(totBytes)) + '</span>' +
-								'<span class="zora-log-bytes-sub"><span class="zora-dir-dn">&darr; ' + esc(fmtBytes(dn)) + '</span> / <span class="zora-dir-up">&uarr; ' + esc(fmtBytes(up)) + '</span></span>' +
+								'<span class="zora-log-bytes-sub"><span class="zora-dir-dn">' + zicons.ARROW_DN + ' ' + esc(fmtBytes(dn)) + '</span> / <span class="zora-dir-up">' + zicons.ARROW_UP + ' ' + esc(fmtBytes(up)) + '</span></span>' +
 							'</div>' +
 						'</td>' +
 					'</tr>';

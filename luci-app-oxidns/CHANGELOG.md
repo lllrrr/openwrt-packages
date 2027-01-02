@@ -31,6 +31,12 @@ All notable changes to `luci-app-oxidns` are documented here. The format follows
 | `rules-v*` | Geo/rules data snapshots, not app versions | Data channel, not versioned here |
 | `backup/*`, `pre-*`, `ui-consolidation-baseline` | Internal checkpoints | Archive only |
 
+## [0.5.20] - 2027-01-02
+
+### Changed
+- LuCI probe tables: remove the `Details` button column from both "Core probe (full)" and "Upstream probe"; clicking a row (or pressing Enter/Space) now opens the detail dialog, with focus restored to that row. Replace the wide `Recommendation` column in the core probe table with `answer_ttl` and narrow the shared table min-width to 52rem.
+- i18n: route every probe table header and detail-dialog label in both modules through `_()`, adding Chinese translations for all new msgids in both catalogues.
+
 ## [0.5.19] - 2027-01-01
 
 ### Added

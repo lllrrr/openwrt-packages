@@ -505,7 +505,8 @@ var RPC_DEFS = {
 	callDevicePinMode: ['devicepinmode', 'id,mode', 1], callDeviceMerge: ['devicemerge', 'src_id,dst_id', 1],
 	callDeviceMergeUndo: ['devicemergeundo', 'alias_key', 1], callDeviceForget: ['deviceforget', 'ip,mac,id,force', 1],
 	callDoctor: ['doctor'], callBackupCreate: ['backupcreate', 'kind', 1], callBackupRestore: ['backuprestore', 'kind,source', 1],
-	callBackupList: ['backuplist', '', 0], callBackupDelete: ['backupdelete', 'file', 1]
+	callBackupList: ['backuplist', '', 0], callBackupDelete: ['backupdelete', 'file', 1],
+	callTokenList: ['tokenlist'], callTokenCreate: ['tokencreate', 'label,scope,ttl_days', 1], callTokenRevoke: ['tokenrevoke', 'id', 1]
 };
 
 function declareMap(defs) {

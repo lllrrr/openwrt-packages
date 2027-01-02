@@ -376,16 +376,19 @@ return baseclass.extend({
 			return { cls: 'is-muted', kind: 'is-unknown', label: '—' };
 		};
 		var routePillHtml = function(info) { return '<span class="z-status ' + info.cls + '" data-route-kind="' + info.kind + '"><span class="z-status-dot" aria-hidden="true"></span><span>' + esc(info.label) + '</span></span>'; };
+		var ratePairHtml = function(dn, up, fallback) {
+			return (Number(dn) || Number(up)) ? (zicons.ARROW_DN + ' ' + esc(fmtRate(dn)) + ' ' + zicons.ARROW_UP + ' ' + esc(fmtRate(up))) : (fallback || '');
+		};
 		var subflowHtml = function(f) {
 			var target = f.target || '-';
 			var routeTxt = String(f.route || (f.is_direct ? 'direct' : 'proxy'));
 			var pill = routePillHtml(routeInfo(!!f.is_direct, !f.is_direct, 0, 0));
-			var rateTxt = (Number(f.dn_bps) || Number(f.up_bps)) ? ('↓ ' + fmtRate(f.dn_bps) + ' ↑ ' + fmtRate(f.up_bps)) : '';
+			var rateHtml = ratePairHtml(f.dn_bps, f.up_bps, '');
 			var nodeHtml = (routeTxt && routeTxt.toLowerCase() !== 'direct' && routeTxt.toLowerCase() !== 'proxy') ? '<span class="zora-ts-subflow-node" title="' + esc(routeTxt) + '">' + esc(routeTxt) + '</span>' : '';
 			return '<div class="zora-ts-subflow" data-ts-flow="' + esc(target) + '">' +
 				'<span class="zora-ts-subflow-target mono" title="' + esc(target) + '">' + esc(target) + '</span>' +
 				nodeHtml + pill + (f.is_final ? '<span class="z-tag">Final</span>' : '') +
-				(rateTxt ? '<span class="zora-ts-subflow-rate mono tabular">' + esc(rateTxt) + '</span>' : '') +
+				(rateHtml ? '<span class="zora-ts-subflow-rate mono tabular">' + rateHtml + '</span>' : '') +
 				'<span class="zora-ts-subflow-bytes mono tabular' + deltaCls + '"' + deltaTitleAttr + '>' + esc(fmtSliceBytes(f.bytes || 0)) + '</span></div>';
 		};
 		var appFlowsFor = function(clientIp, appName) {
@@ -495,7 +498,7 @@ return baseclass.extend({
 			var appName = formatAppName(a.app) || a.app || Ltxt('未知应用', 'Unknown App');
 			var info = routeInfo(!!a.is_direct, !!a.is_proxy, a.direct_bps, a.proxy_bps);
 			var hasRate = !!(Number(a.dn_bps) || Number(a.up_bps));
-			var rateTxt = hasRate ? ('↓ ' + fmtRate(a.dn_bps) + ' ↑ ' + fmtRate(a.up_bps)) : '—';
+			var rateHtml = hasRate ? (zicons.ARROW_DN + ' ' + esc(fmtRate(a.dn_bps)) + ' ' + zicons.ARROW_UP + ' ' + esc(fmtRate(a.up_bps))) : '—';
 			var rateCls = (isExactSlice && hasRate) ? ' is-primary-rate' : '';
 			var bytesTxt = isExactSlice ? ((Number(a.bytes) || 0) > 0 ? ('+' + fmtBytes(a.bytes || 0)) : '0 B') : fmtBytes(a.bytes || 0);
 			return '<details class="zora-ts-app" data-ts-app="' + esc(appRaw) + '" data-ts-app-ip="' + esc(String(c.ip || '')) + '">' +
@@ -504,7 +507,7 @@ return baseclass.extend({
 					'<span class="zora-ts-app-ico" aria-hidden="true">' + appIconHtml(appRaw, a.class) + '</span>' +
 					'<span class="zora-ts-app-name" title="' + esc(appName) + '">' + esc(appName) + '</span>' +
 					routePillHtml(info) +
-					'<span class="zora-ts-app-rate tabular' + rateCls + '">' + esc(rateTxt) + '</span>' +
+					'<span class="zora-ts-app-rate tabular' + rateCls + '">' + rateHtml + '</span>' +
 					'<span class="zora-ts-app-bytes mono tabular' + deltaCls + '"' + deltaTitleAttr + '>' + esc(bytesTxt) + '</span>' +
 				'</summary>' +
 				'<div class="zora-ts-app-flows">' + appFlowsHtml(c.ip, appRaw) + '</div></details>';
@@ -512,7 +515,7 @@ return baseclass.extend({
 		var renderDeviceCard = function(c) {
 			var devName = zrpc.stripEmoji(c.name) || c.name || c.ip || '-';
 			var dn = Number(c.dn_bps) || 0, up = Number(c.up_bps) || 0;
-			var rateTxt = (dn || up) ? ('↓ ' + fmtRate(dn) + ' ↑ ' + fmtRate(up)) : '—';
+			var rateHtml = (dn || up) ? ratePairHtml(dn, up, '—') : '—';
 			var rateCls = (isExactSlice && (dn || up)) ? ' is-primary-rate' : '';
 			var dirBps = Number(c.direct_bps) || 0, prxBps = Number(c.proxy_bps) || 0;
 			var splitTag = (dirBps > 0 && prxBps > 0) ? '<span class="z-tag"><span class="zora-ts-split-dot is-dir" aria-hidden="true"></span><span class="zora-ts-split-dot is-prx" aria-hidden="true"></span><span>' + esc(Ltxt('直连/代理', 'Direct/Proxy')) + '</span></span>' : '';
@@ -521,14 +524,14 @@ return baseclass.extend({
 				: '<div class="zora-ts-empty zora-ts-dev-empty">' + esc(Ltxt('该设备无应用明细', 'No app breakdown for this device')) + '</div>';
 			return '<div class="zora-ts-dev-card zora-drawer-card" data-ts-device="' + esc(String(c.ip || '')) + '">' +
 				'<div class="zora-ts-dev-head"><div class="zora-ts-dev-id"><span class="zora-ts-dev-name" title="' + esc(devName) + '">' + esc(devName) + '</span><span class="zora-ts-dev-ip mono">' + esc(c.ip || '-') + '</span></div>' +
-				'<div class="zora-ts-dev-stats"><span class="zora-ts-dev-rate tabular' + rateCls + '">' + esc(rateTxt) + '</span><span class="zora-ts-dev-bytes mono tabular' + deltaCls + '"' + deltaTitleAttr + '>' + esc(fmtSliceBytes(c.bytes || 0)) + '</span>' + splitTag + '</div></div>' +
+				'<div class="zora-ts-dev-stats"><span class="zora-ts-dev-rate tabular' + rateCls + '">' + rateHtml + '</span><span class="zora-ts-dev-bytes mono tabular' + deltaCls + '"' + deltaTitleAttr + '>' + esc(fmtSliceBytes(c.bytes || 0)) + '</span>' + splitTag + '</div></div>' +
 				nestedApps + '</div>';
 		};
 		var renderAppGroupCard = function(g) {
 			var appName = formatAppName(g.app) || g.app || Ltxt('未知应用', 'Unknown App');
 			var info = routeInfo(g.is_direct, g.is_proxy, g.direct_bps, g.proxy_bps);
 			var gDn = Number(g.dn_bps) || 0, gUp = Number(g.up_bps) || 0;
-			var rateTxt = (gDn || gUp) ? ('↓ ' + fmtRate(gDn) + ' ↑ ' + fmtRate(gUp)) : '—';
+			var rateHtml = (gDn || gUp) ? ratePairHtml(gDn, gUp, '—') : '—';
 			var gRateCls = (isExactSlice && (gDn || gUp)) ? ' is-primary-rate' : '';
 			var devCountTxt = g.devices.length === 1 ? Ltxt('1 台设备', '1 device') : (g.devices.length + Ltxt(' 台设备', ' devices'));
 			var devRows = g.devices.map(function(d) {
@@ -536,14 +539,14 @@ return baseclass.extend({
 				var devName = zrpc.stripEmoji(c.name) || c.name || c.ip || '-';
 				var dInfo = routeInfo(!!a.is_direct, !!a.is_proxy, a.direct_bps, a.proxy_bps);
 				var dDn = Number(a.dn_bps) || 0, dUp = Number(a.up_bps) || 0;
-				var dRate = (dDn || dUp) ? ('↓ ' + fmtRate(dDn) + ' ↑ ' + fmtRate(dUp)) : '—';
+				var dRateHtml = (dDn || dUp) ? ratePairHtml(dDn, dUp, '—') : '—';
 				var dRateCls = (isExactSlice && (dDn || dUp)) ? ' is-primary-rate' : '';
 				return '<details class="zora-ts-app-dev" data-ts-app-dev="' + esc(String(c.ip || '')) + '">' +
 					'<summary class="zora-ts-app-dev-row">' +
 						'<span class="zora-ts-app-chev" aria-hidden="true">▸</span>' +
 						'<span class="zora-ts-app-dev-id"><span class="zora-ts-app-dev-name">' + esc(devName) + '</span><span class="zora-ts-app-dev-ip mono">' + esc(c.ip || '-') + '</span></span>' +
 						routePillHtml(dInfo) +
-						'<span class="zora-ts-app-rate tabular' + dRateCls + '">' + esc(dRate) + '</span>' +
+						'<span class="zora-ts-app-rate tabular' + dRateCls + '">' + dRateHtml + '</span>' +
 						'<span class="zora-ts-app-bytes mono tabular' + deltaCls + '"' + deltaTitleAttr + '>' + esc(fmtSliceBytes(a.bytes || 0)) + '</span>' +
 					'</summary>' +
 					'<div class="zora-ts-app-flows">' + appFlowsHtml(c.ip, g.app) + '</div></details>';
@@ -553,7 +556,7 @@ return baseclass.extend({
 					'<span class="zora-ts-app-ico" aria-hidden="true">' + appIconHtml(g.app, g.class) + '</span>' +
 					'<span class="zora-ts-app-name" title="' + esc(appName) + '">' + esc(appName) + '</span>' +
 					routePillHtml(info) +
-					'<span class="zora-ts-app-rate tabular' + gRateCls + '">' + esc(rateTxt) + '</span>' +
+					'<span class="zora-ts-app-rate tabular' + gRateCls + '">' + rateHtml + '</span>' +
 					'<span class="zora-ts-app-bytes mono tabular' + deltaCls + '"' + deltaTitleAttr + '>' + esc(fmtSliceBytes(g.bytes || 0)) + '</span>' +
 					(g.devices.length ? ('<span class="z-tag is-mono">' + esc(devCountTxt) + '</span>') : '') +
 				'</div>' + (devRows ? ('<div class="zora-ts-app-devs">' + devRows + '</div>') : '') + '</div>';
@@ -586,7 +589,7 @@ return baseclass.extend({
 			var html = vis.length
 				? '<div class="zora-ts-list">' + vis.map(function(f) {
 					var route = f.route || (f.is_direct ? 'direct' : 'proxy'), target = f.target || '-';
-					return '<div class="zora-ts-row"><div class="zora-ts-row-main"><div class="zora-ts-line"><span class="zora-ts-name">' + esc(formatAppName(f.app) || f.app || Ltxt('未知应用', 'Unknown App')) + '</span><span class="z-status ' + (f.is_direct ? 'is-ok' : 'is-accent') + '"><span class="z-status-dot" aria-hidden="true"></span><span>' + esc(f.is_direct ? Ltxt('直连', 'Direct') : Ltxt('代理', 'Proxy')) + '</span></span>' + (f.is_final ? '<span class="z-tag">Final</span>' : '') + '</div><span class="zora-ts-meta mono" title="' + esc(target) + '">' + esc((f.src_ip || '-') + ' → ' + target + ' · ' + route) + '</span></div><div class="zora-ts-metrics"><strong class="tabular">' + esc('↓ ' + fmtRate(f.dn_bps) + ' ↑ ' + fmtRate(f.up_bps)) + '</strong><span class="zora-ts-meta mono' + deltaCls + '"' + deltaTitleAttr + '>' + esc(fmtSliceBytes(f.bytes)) + '</span></div></div>';
+					return '<div class="zora-ts-row"><div class="zora-ts-row-main"><div class="zora-ts-line"><span class="zora-ts-name">' + esc(formatAppName(f.app) || f.app || Ltxt('未知应用', 'Unknown App')) + '</span><span class="z-status ' + (f.is_direct ? 'is-ok' : 'is-accent') + '"><span class="z-status-dot" aria-hidden="true"></span><span>' + esc(f.is_direct ? Ltxt('直连', 'Direct') : Ltxt('代理', 'Proxy')) + '</span></span>' + (f.is_final ? '<span class="z-tag">Final</span>' : '') + '</div><span class="zora-ts-meta mono" title="' + esc(target) + '">' + esc((f.src_ip || '-') + ' → ' + target + ' · ' + route) + '</span></div><div class="zora-ts-metrics"><strong class="tabular">' + zicons.ARROW_DN + ' ' + esc(fmtRate(f.dn_bps)) + ' ' + zicons.ARROW_UP + ' ' + esc(fmtRate(f.up_bps)) + '</strong><span class="zora-ts-meta mono' + deltaCls + '"' + deltaTitleAttr + '>' + esc(fmtSliceBytes(f.bytes)) + '</span></div></div>';
 				}).join('') + '</div>' + moreHtml
 				: (hasQ && flows.length
 					? '<div class="z-empty is-inline">' + esc(Ltxt('没有匹配的活跃连接', 'No matching active connections')) + '</div>'

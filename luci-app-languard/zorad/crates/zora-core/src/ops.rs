@@ -67,6 +67,35 @@ impl Default for RestoreTargets {
     }
 }
 
+impl RestoreTargets {
+    /// Resolve external WireGuard restore destinations for `state_dir`.
+    /// When restoring into a non-default sandbox directory (`state_dir != /etc/zora`),
+    /// keep `wg/*` files confined under `<state_dir>/wg/` so rehearsal restores never
+    /// overwrite live `/etc/wg-home/*` configuration.
+    pub(crate) fn for_state_dir(state_dir: &Path) -> Self {
+        if state_dir == Path::new("/etc/zora") {
+            Self::default()
+        } else {
+            Self {
+                wg_conf_path: state_dir.join("wg").join("wg0.conf"),
+                wg_sb_conf_path: state_dir.join("wg").join("config.json"),
+            }
+        }
+    }
+}
+
+/// Resolve the destination `history.db` path during restore.
+/// When restoring into a non-default sandbox `--state-dir` (e.g. `/tmp/zora-restore-rehearsal`),
+/// prevent a default `"/etc/zora/history.db"` entry inside the archived `storage_policy.json`
+/// from escaping the sandbox and overwriting live `/etc/zora/*.db` files.
+fn resolve_restore_history_db_path(state_dir: &Path, policy: &StoragePolicy) -> PathBuf {
+    let trimmed = policy.history_db_path.trim();
+    if state_dir != Path::new("/etc/zora") && trimmed == "/etc/zora/history.db" {
+        return state_dir.join(HISTORY_DB_FILE);
+    }
+    resolve_history_db_path(state_dir, policy)
+}
+
 /// Compute lowercase hex SHA-256 of bytes.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
@@ -980,7 +1009,7 @@ impl VerifiedRestore {
         targets: &RestoreTargets,
     ) -> Result<(), String> {
         let pol = self.effective_storage_policy(state_dir);
-        let hist_target = resolve_history_db_path(state_dir, &pol);
+        let hist_target = resolve_restore_history_db_path(state_dir, &pol);
         let tier = tier_for_path(&hist_target);
         let logs_target =
             resolve_logs_db_path(tier, hist_target.parent().unwrap_or(state_dir), tmp_dir);
@@ -1335,7 +1364,7 @@ pub(crate) fn apply_verified_restore(
 
     // Parse restored `storage_policy.json` FIRST so DB targets resolve to restored paths.
     let pol = verified.effective_storage_policy(state_dir);
-    let hist_target = resolve_history_db_path(state_dir, &pol);
+    let hist_target = resolve_restore_history_db_path(state_dir, &pol);
     let tier = tier_for_path(&hist_target);
     let logs_target =
         resolve_logs_db_path(tier, hist_target.parent().unwrap_or(state_dir), tmp_dir);
@@ -1476,8 +1505,7 @@ pub(crate) fn apply_verified_restore(
         }
     }
 
-    let mut applied_count = 0usize;
-    for item in &plan {
+    for (applied_count, item) in plan.iter().enumerate() {
         let step_res = match item {
             PlannedWrite::Bytes { dest, data, mode } => write_bytes_atomic(dest, data, *mode),
             PlannedWrite::Sqlite { dest, staged } => {
@@ -1491,7 +1519,6 @@ pub(crate) fn apply_verified_restore(
             let _ = fs::remove_dir_all(&rollback_dir);
             return Err(format!("restore failed and rolled back cleanly: {e}"));
         }
-        applied_count += 1;
     }
 
     let _ = fs::remove_dir_all(&rollback_dir);
@@ -1514,7 +1541,8 @@ pub fn run_restore(
     in_path: &Path,
     dry_run: bool,
 ) -> Result<Value, String> {
-    run_restore_with_targets(state_dir, tmp_dir, in_path, dry_run, &RestoreTargets::default())
+    let targets = RestoreTargets::for_state_dir(state_dir);
+    run_restore_with_targets(state_dir, tmp_dir, in_path, dry_run, &targets)
 }
 
 pub(crate) fn run_restore_with_targets(
@@ -2740,6 +2768,103 @@ mod tests {
             "expected trusted proxy lockout error, got: {err3}"
         );
         assert!(!state2.join("blocked_ips.json").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_sandbox_restore_isolates_default_etc_zora_and_wg_targets() {
+        let root = std::env::temp_dir().join(format!("zora-ops-sandbox-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sandbox = root.join("rehearsal");
+        let tmp_dir = root.join("tmp");
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::create_dir_all(&tmp_dir).unwrap();
+
+        let pol = StoragePolicy {
+            history_db_path: "/etc/zora/history.db".to_string(),
+            ..StoragePolicy::default()
+        };
+        assert_eq!(
+            resolve_restore_history_db_path(&sandbox, &pol),
+            sandbox.join(HISTORY_DB_FILE)
+        );
+        let targets = RestoreTargets::for_state_dir(&sandbox);
+        assert_eq!(targets.wg_conf_path, sandbox.join("wg").join("wg0.conf"));
+        assert_eq!(
+            targets.wg_sb_conf_path,
+            sandbox.join("wg").join("config.json")
+        );
+
+        let prod_targets = RestoreTargets::for_state_dir(Path::new("/etc/zora"));
+        assert_eq!(
+            prod_targets.wg_conf_path,
+            PathBuf::from("/etc/wg-home/wg0.conf")
+        );
+        assert_eq!(
+            prod_targets.wg_sb_conf_path,
+            PathBuf::from("/etc/wg-home/config.json")
+        );
+
+        // End-to-end sandbox restore with archived storage_policy pointing at /etc/zora/history.db + wg/wg0.conf.
+        let src_db_dir = root.join("src_dbs");
+        fs::create_dir_all(&src_db_dir).unwrap();
+        let src_hist = src_db_dir.join(HISTORY_DB_FILE);
+        let hdb = HistoryDb::open_writable(&src_hist).unwrap();
+        drop(hdb);
+        let hist_bytes = fs::read(&src_hist).unwrap();
+        let pol_bytes = br#"{"history_db_path":"/etc/zora/history.db","traffic_1m_days":90}"#.to_vec();
+        let wg_bytes = b"[Interface]\nPrivateKey = sandbox-test\n".to_vec();
+
+        let manifest = json!({
+            "schema_version": BACKUP_SCHEMA_VERSION,
+            "zora_version": env!("CARGO_PKG_VERSION"),
+            "created_ts": 1_775_000_000u64,
+            "files": [
+                { "path": "state/storage_policy.json", "sha256": sha256_hex(&pol_bytes), "size": pol_bytes.len(), "mode": 0o644 },
+                { "path": "db/history.db", "sha256": sha256_hex(&hist_bytes), "size": hist_bytes.len(), "mode": 0o644 },
+                { "path": "wg/wg0.conf", "sha256": sha256_hex(&wg_bytes), "size": wg_bytes.len(), "mode": 0o600 }
+            ]
+        });
+        let bak_path = root.join("sandbox.tar.gz");
+        let mut tar_buf = Vec::new();
+        write_tar_gz(
+            &mut tar_buf,
+            &[
+                TarEntry {
+                    path: "manifest.json".to_string(),
+                    mode: 0o644,
+                    mtime: 1,
+                    data: serde_json::to_vec(&manifest).unwrap(),
+                },
+                TarEntry {
+                    path: "state/storage_policy.json".to_string(),
+                    mode: 0o644,
+                    mtime: 1,
+                    data: pol_bytes,
+                },
+                TarEntry {
+                    path: "db/history.db".to_string(),
+                    mode: 0o644,
+                    mtime: 1,
+                    data: hist_bytes,
+                },
+                TarEntry {
+                    path: "wg/wg0.conf".to_string(),
+                    mode: 0o600,
+                    mtime: 1,
+                    data: wg_bytes.clone(),
+                },
+            ],
+        )
+        .unwrap();
+        fs::write(&bak_path, &tar_buf).unwrap();
+
+        let res = run_restore(&sandbox, &tmp_dir, &bak_path, false).unwrap();
+        assert_eq!(res["success"], json!(true));
+        assert!(sandbox.join(HISTORY_DB_FILE).is_file());
+        verify_sqlite_integrity(&sandbox.join(HISTORY_DB_FILE)).unwrap();
+        assert_eq!(fs::read(sandbox.join("wg").join("wg0.conf")).unwrap(), wg_bytes);
 
         let _ = fs::remove_dir_all(&root);
     }

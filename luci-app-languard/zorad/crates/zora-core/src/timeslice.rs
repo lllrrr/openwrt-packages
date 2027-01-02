@@ -1151,15 +1151,33 @@ pub fn flush_archive_frames(
 /// Remove `YYYY-MM-DD.jsonl.gz` files older than `keep_days` relative to `now_ts`.
 /// Does nothing when `keep_days == 0`. Returns number of files removed.
 pub fn prune_archive_dir(archive_dir: &Path, keep_days: u64, now_ts: u64) -> usize {
-    if keep_days == 0 {
+    prune_archive_dir_with_budget(archive_dir, keep_days, 0, now_ts)
+}
+
+/// Remove `YYYY-MM-DD.jsonl.gz` files older than `retain_days` relative to `now_ts`,
+/// then enforce a hard `max_bytes` total-size cap (when `max_bytes > 0`) by evicting
+/// the oldest remaining daily archives first while always preserving at least the newest file.
+/// Returns total number of files removed.
+pub fn prune_archive_dir_with_budget(
+    archive_dir: &Path,
+    retain_days: u64,
+    max_bytes: u64,
+    now_ts: u64,
+) -> usize {
+    if retain_days == 0 && max_bytes == 0 {
         return 0;
     }
     let Ok(entries) = fs::read_dir(archive_dir) else {
         return 0;
     };
-    let cutoff = local_day_start_ts(now_ts.saturating_sub(keep_days.saturating_mul(86400)) as i64);
-    let cutoff_u64 = cutoff.max(0) as u64;
+    let cutoff_u64 = if retain_days > 0 {
+        local_day_start_ts(now_ts.saturating_sub(retain_days.saturating_mul(86400)) as i64).max(0)
+            as u64
+    } else {
+        0
+    };
     let mut removed = 0usize;
+    let mut remaining: Vec<(u64, PathBuf, u64)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
@@ -1168,8 +1186,33 @@ pub fn prune_archive_dir(archive_dir: &Path, keep_days: u64, now_ts: u64) -> usi
         let Some(day_ts) = parse_archive_filename_day_ts(name) else {
             continue;
         };
-        if day_ts < cutoff_u64 && fs::remove_file(&path).is_ok() {
-            removed = removed.saturating_add(1);
+        if retain_days > 0 && day_ts < cutoff_u64 {
+            if fs::remove_file(&path).is_ok() {
+                removed = removed.saturating_add(1);
+            }
+            continue;
+        }
+        let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        remaining.push((day_ts, path, sz));
+    }
+
+    if max_bytes > 0 && remaining.len() > 1 {
+        let mut total_bytes: u64 = remaining
+            .iter()
+            .fold(0u64, |acc, (_, _, sz)| acc.saturating_add(*sz));
+        if total_bytes > max_bytes {
+            // Sort oldest-first; keep at least the newest (last) active daily file.
+            remaining.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let evictable = remaining.len() - 1;
+            for (_, path, sz) in remaining.into_iter().take(evictable) {
+                if total_bytes <= max_bytes {
+                    break;
+                }
+                if fs::remove_file(&path).is_ok() {
+                    removed = removed.saturating_add(1);
+                    total_bytes = total_bytes.saturating_sub(sz);
+                }
+            }
         }
     }
     removed
@@ -4061,6 +4104,50 @@ mod tests {
         assert_eq!(freed, 16);
         assert_eq!(archive_stats(&arch_dir), (0, 0, None));
         assert!(arch_dir.join("notes.txt").exists());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_prune_archive_dir_enforces_hard_byte_budget() {
+        let dir = test_dir("archive-budget");
+        let arch_dir = archive_dir_for(&dir);
+        fs::create_dir_all(&arch_dir).unwrap();
+
+        let now_ts: u64 = 1_767_000_000;
+        let d_0 = format_local_day(now_ts as i64);
+        let d_1 = format_local_day((now_ts - 86400) as i64);
+        let d_2 = format_local_day((now_ts - 2 * 86400) as i64);
+        let d_3 = format_local_day((now_ts - 3 * 86400) as i64);
+
+        let payload = vec![b'x'; 4096];
+        for d in [&d_0, &d_1, &d_2, &d_3] {
+            fs::write(arch_dir.join(format!("{d}.jsonl.gz")), &payload).unwrap();
+        }
+        // Non-archive files are never counted or removed.
+        fs::write(arch_dir.join("notes.txt"), b"keep-me").unwrap();
+
+        // All 4 files are well within retain_days=30, totaling 16384 bytes.
+        // Budget 9000 bytes must evict oldest two (-3d, -2d), leaving 8192 <= 9000.
+        let removed = prune_archive_dir_with_budget(&arch_dir, 30, 9000, now_ts);
+        assert_eq!(removed, 2);
+        assert!(!arch_dir.join(format!("{d_3}.jsonl.gz")).exists());
+        assert!(!arch_dir.join(format!("{d_2}.jsonl.gz")).exists());
+        assert!(arch_dir.join(format!("{d_1}.jsonl.gz")).exists());
+        assert!(arch_dir.join(format!("{d_0}.jsonl.gz")).exists());
+        assert!(arch_dir.join("notes.txt").exists());
+        let (cnt, total_bytes, _) = archive_stats(&arch_dir);
+        assert_eq!(cnt, 2);
+        assert!(total_bytes <= 9000);
+        assert_eq!(total_bytes, 8192);
+
+        // Even when budget is smaller than a single file, always preserve the newest file.
+        let removed2 = prune_archive_dir_with_budget(&arch_dir, 30, 100, now_ts);
+        assert_eq!(removed2, 1);
+        assert!(!arch_dir.join(format!("{d_1}.jsonl.gz")).exists());
+        assert!(arch_dir.join(format!("{d_0}.jsonl.gz")).exists());
+        assert_eq!(prune_archive_dir_with_budget(&arch_dir, 30, 100, now_ts), 0);
+        assert!(arch_dir.join(format!("{d_0}.jsonl.gz")).exists());
 
         let _ = fs::remove_dir_all(dir);
     }

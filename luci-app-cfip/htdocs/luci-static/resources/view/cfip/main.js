@@ -55,6 +55,24 @@ var callClearLog = rpc.declare({
 	expect: {}
 });
 
+var callCheckUpdate = rpc.declare({
+	object: 'luci.cfip',
+	method: 'check_update',
+	expect: {}
+});
+
+var callGetUpdateStatus = rpc.declare({
+	object: 'luci.cfip',
+	method: 'get_update_status',
+	expect: {}
+});
+
+var callSelfUpdate = rpc.declare({
+	object: 'luci.cfip',
+	method: 'self_update',
+	expect: {}
+});
+
 var WORKER_CODE = [
 	"// Cloudflare Workers 測速端點（免改代碼版：所有設定皆透過 Worker 環境變數注入）",
 	"// 必填環境變數 (Settings -> Variables and Secrets):",
@@ -729,6 +747,24 @@ function formatDirectText(st) {
 	return _('已啟用強制直連（WAN: %s + cgroupv2/nft 旁路）').format(wan);
 }
 
+function formatVersionText(curVer, latestVer, hasUpdate) {
+	var curStr = (curVer && curVer !== 'unknown') ? ('v' + curVer) : _('未知');
+	if (hasUpdate && latestVer)
+		return curStr + ' → ' + _('發現新版 v%s').format(latestVer);
+	if (latestVer)
+		return curStr + ' (' + _('已是最新') + ')';
+	return curStr;
+}
+
+function formatUpdateProgress(st) {
+	var map = {
+		checking: _('正在檢查版本...'),
+		downloading: _('正在下載更新包...'),
+		installing: _('正在安裝更新...')
+	};
+	return map[st] || _('正在更新...');
+}
+
 function renderResultsRows(tbody, data) {
 	while (tbody.firstChild)
 		tbody.removeChild(tbody.firstChild);
@@ -759,7 +795,8 @@ return view.extend({
 			uci.load('cfip'),
 			callGetStatus(),
 			callGetResults(),
-			callGetLog()
+			callGetLog(),
+			callGetUpdateStatus()
 		]);
 	},
 
@@ -767,12 +804,17 @@ return view.extend({
 		var statusData = data[1] || {};
 		var resultsData = data[2] || {};
 		var logData = data[3] || {};
+		var updData = data[4] || {};
 
 		var isRunning = !!statusData.running;
 		var isStopping = false;
 		var optimisticUntil = 0;
+		var cachedLatestVer = '';
+		var cachedHasUpdate = false;
+		var updatePollTimer = null;
 
 		var statusStateEl = E('strong', {}, formatPhase(statusData.phase));
+		var pkgVerEl = E('span', {}, formatVersionText(statusData.pkg_version, '', false));
 		var engineEl = E('span', {}, statusData.cfst_ready ? _('CloudflareST 就緒') : _('未安裝 cfst（將自動使用 curl 備援）'));
 		var directEl = E('span', {}, formatDirectText(statusData));
 		var lastRunEl = E('span', {}, statusData.last_run || _('尚未執行'));
@@ -788,7 +830,52 @@ return view.extend({
 		var tbody = E('tbody', {});
 		renderResultsRows(tbody, resultsData);
 
-		var runBtn, syncBtn;
+		var runBtn, syncBtn, checkUpdBtn, doUpdBtn, m, s, o;
+
+		function warnUnsavedProxy(actionLabel) {
+			var curProxyPreset = getFormOptionValue(m, 'main', 'github_proxy_preset', '');
+			var savedProxyPreset = String(uci.get('cfip', 'main', 'github_proxy_preset') || '');
+			var curApiProxy = getFormOptionValue(m, 'main', 'github_api_proxy', '');
+			var savedApiProxy = String(uci.get('cfip', 'main', 'github_api_proxy') || '');
+			if (curProxyPreset !== savedProxyPreset || curApiProxy !== savedApiProxy) {
+				ui.addNotification(null, E('p', _('提醒：GitHub 下載反代鏡像變更尚未「儲存並套用」，本次%s仍會使用已儲存的設定。').format(actionLabel)), 'warning');
+			}
+		}
+
+		function startUpdatePolling() {
+			if (updatePollTimer)
+				return;
+			updatePollTimer = window.setInterval(function() {
+				callGetUpdateStatus().then(function(st) {
+					if (!st)
+						return;
+					if (st.updating) {
+						doUpdBtn.style.display = '';
+						doUpdBtn.disabled = true;
+						checkUpdBtn.disabled = true;
+						doUpdBtn.textContent = formatUpdateProgress(st.status);
+						return;
+					}
+					window.clearInterval(updatePollTimer);
+					updatePollTimer = null;
+					checkUpdBtn.disabled = false;
+					if (st.status === 'done') {
+						doUpdBtn.style.display = 'none';
+						pkgVerEl.textContent = formatVersionText(st.latest_version || st.current_version, st.latest_version, false);
+						pkgVerEl.style.color = '';
+						pkgVerEl.style.fontWeight = '';
+						ui.addNotification(null, E('p', _('已成功更新至 v%s，頁面將在 2 秒後自動重新載入...').format(st.latest_version || st.current_version)), 'info');
+						window.setTimeout(function() {
+							window.location.reload();
+						}, 1800);
+					} else if (st.status === 'failed') {
+						doUpdBtn.disabled = false;
+						doUpdBtn.textContent = cachedLatestVer ? _('立即更新 (v%s)').format(cachedLatestVer) : _('重試更新');
+						ui.addNotification(null, E('p', String(st.message || _('更新失敗'))), 'error');
+					}
+				}).catch(function() {});
+			}, 1500);
+		}
 
 		function syncRunButtonState() {
 			if (isRunning) {
@@ -815,6 +902,8 @@ return view.extend({
 		function applyStatusUpdate(st, r, lg) {
 			var nextLog = (lg && lg.log) || '';
 			statusStateEl.textContent = formatPhase(st.phase);
+			if (st.pkg_version && !cachedHasUpdate)
+				pkgVerEl.textContent = formatVersionText(st.pkg_version, cachedLatestVer, false);
 			engineEl.textContent = st.cfst_ready ? _('CloudflareST 就緒') : _('未安裝 cfst（將自動使用 curl 備援）');
 			directEl.textContent = formatDirectText(st);
 			lastRunEl.textContent = st.last_run || _('尚未執行');
@@ -906,20 +995,15 @@ return view.extend({
 
 		syncRunButtonState();
 
-		var m, s, o;
-
 		var dlBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-positive',
 			'click': ui.createHandlerFn(this, function() {
 				var arch = getFormOptionValue(m, 'main', 'cfst_arch', 'amd64');
-				var curProxyPreset = getFormOptionValue(m, 'main', 'github_proxy_preset', '');
-				var savedProxyPreset = String(uci.get('cfip', 'main', 'github_proxy_preset') || '');
-				var curApiProxy = getFormOptionValue(m, 'main', 'github_api_proxy', '');
-				var savedApiProxy = String(uci.get('cfip', 'main', 'github_api_proxy') || '');
 				var curBin = getFormOptionValue(m, 'main', 'cfst_bin', '/usr/bin/cfst');
 				var savedBin = String(uci.get('cfip', 'main', 'cfst_bin') || '/usr/bin/cfst');
-				if (curProxyPreset !== savedProxyPreset || curApiProxy !== savedApiProxy || curBin !== savedBin) {
-					ui.addNotification(null, E('p', _('提醒：下載反代或路徑變更尚未「儲存並套用」，本次下載仍會使用已儲存的設定。')), 'warning');
+				warnUnsavedProxy(_('下載'));
+				if (curBin !== savedBin) {
+					ui.addNotification(null, E('p', _('提醒：CloudflareST 路徑變更尚未「儲存並套用」，本次下載仍會安裝到已儲存的路徑。')), 'warning');
 				}
 				ui.addNotification(null, E('p', _('正在下載 CloudflareST (%s)...').format(arch)), 'info');
 				return callDownloadCfst(arch).then(function(res) {
@@ -930,6 +1014,77 @@ return view.extend({
 				});
 			})
 		}, _('下載 / 更新 CloudflareST'));
+
+		checkUpdBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-neutral',
+			'click': function(ev) {
+				ev.preventDefault();
+				warnUnsavedProxy(_('檢查更新'));
+				checkUpdBtn.disabled = true;
+				checkUpdBtn.textContent = _('正在檢查...');
+				callCheckUpdate().then(function(res) {
+					checkUpdBtn.disabled = false;
+					checkUpdBtn.textContent = _('檢查更新');
+					if (!res || !res.ok) {
+						ui.addNotification(null, E('p', String((res && res.message) || _('檢查更新失敗'))), 'error');
+						return;
+					}
+					cachedLatestVer = String(res.latest_version || '');
+					cachedHasUpdate = !!res.has_update;
+					pkgVerEl.textContent = formatVersionText(res.current_version, cachedLatestVer, cachedHasUpdate);
+					var viaText = res.mirror ? _('（透過鏡像 %s）').format(res.mirror) : _('（直連 GitHub）');
+					if (cachedHasUpdate) {
+						pkgVerEl.style.color = '#28a745';
+						pkgVerEl.style.fontWeight = 'bold';
+						doUpdBtn.textContent = _('立即更新 (v%s)').format(cachedLatestVer);
+						doUpdBtn.disabled = false;
+						doUpdBtn.style.display = '';
+						ui.addNotification(null, E('p', _('發現新版本 v%s（目前 v%s）%s，請點擊「立即更新」按鈕。').format(cachedLatestVer, res.current_version, viaText)), 'info');
+					} else {
+						pkgVerEl.style.color = '';
+						pkgVerEl.style.fontWeight = '';
+						doUpdBtn.style.display = 'none';
+						ui.addNotification(null, E('p', _('目前已是最新版本 v%s %s。').format(res.current_version, viaText)), 'info');
+					}
+				}).catch(function(err) {
+					checkUpdBtn.disabled = false;
+					checkUpdBtn.textContent = _('檢查更新');
+					ui.addNotification(null, E('p', _('檢查更新失敗: ') + String((err && err.message) || err)), 'error');
+				});
+			}
+		}, _('檢查更新'));
+
+		doUpdBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-positive',
+			'style': 'display:none;',
+			'click': function(ev) {
+				ev.preventDefault();
+				warnUnsavedProxy(_('更新'));
+				doUpdBtn.disabled = true;
+				checkUpdBtn.disabled = true;
+				doUpdBtn.textContent = _('正在啟動更新...');
+				callSelfUpdate().then(function() {
+					ui.addNotification(null, E('p', _('已啟動背景更新任務，安裝完成後將自動重整頁面...')), 'info');
+					startUpdatePolling();
+				}).catch(function(err) {
+					doUpdBtn.disabled = false;
+					checkUpdBtn.disabled = false;
+					doUpdBtn.textContent = cachedLatestVer ? _('立即更新 (v%s)').format(cachedLatestVer) : _('立即更新');
+					ui.addNotification(null, E('p', _('啟動更新失敗: ') + String((err && err.message) || err)), 'error');
+				});
+			}
+		}, _('立即更新'));
+
+		if (updData && updData.updating) {
+			cachedLatestVer = String(updData.latest_version || '');
+			doUpdBtn.style.display = '';
+			doUpdBtn.disabled = true;
+			checkUpdBtn.disabled = true;
+			doUpdBtn.textContent = formatUpdateProgress(updData.status);
+			startUpdatePolling();
+		}
 
 		var clearLogBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-reset',
@@ -949,6 +1104,10 @@ return view.extend({
 					E('div', { 'class': 'td left' }, statusStateEl)
 				]),
 				E('div', { 'class': 'tr' }, [
+					E('div', { 'class': 'td left' }, _('套件版本')),
+					E('div', { 'class': 'td left' }, pkgVerEl)
+				]),
+				E('div', { 'class': 'tr' }, [
 					E('div', { 'class': 'td left' }, _('測速引擎狀態')),
 					E('div', { 'class': 'td left' }, engineEl)
 				]),
@@ -966,7 +1125,7 @@ return view.extend({
 				])
 			]),
 			E('div', { 'style': 'margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;' }, [
-				runBtn, syncBtn, dlBtn
+				runBtn, syncBtn, dlBtn, checkUpdBtn, doUpdBtn
 			])
 		]);
 
@@ -1017,8 +1176,8 @@ return view.extend({
 		o.value('mips64', 'MIPS64 (Big-Endian)');
 		o.value('mips64le', 'MIPS64 (Little-Endian)');
 
-		o = s.taboption('general', form.ListValue, 'github_proxy_preset', _('GitHub 下載反代鏡像（用於下載 CloudflareST）'),
-			_('若路由器直連 github.com 下載二進制檔緩慢或失敗，可選擇鏡像加速（不會用於傳送 PAT Token）。'));
+		o = s.taboption('general', form.ListValue, 'github_proxy_preset', _('GitHub 下載反代鏡像（用於下載 CloudflareST 與檢查/更新本插件）'),
+			_('若路由器直連 github.com 緩慢或失敗，可選擇鏡像加速；此反代將同時套用於 CloudflareST 下載與 LuCI 檢查更新（不會用於傳送 PAT Token）。'));
 		o.value('', _('不使用反代（直連 / 走路由器預設網路）'));
 		o.value('https://ghfast.top', 'ghfast.top（韓國首爾節點）');
 		o.value('https://gh-proxy.org', 'gh-proxy.org（gh-proxy 官方新網域）');

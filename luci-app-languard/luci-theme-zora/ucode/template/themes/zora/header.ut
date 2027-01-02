@@ -50,12 +50,12 @@
 				srv_wp_url = `/luci-static/zora/custom-wallpaper.jpg?t=${cst.mtime ?? 1}`;
 		} catch (e) {}
 	}
-	let css_v = '4.6.1';
-	let zora_build = '4.6.1';
+	let css_v = '4.6.2';
+	let zora_build = '4.6.2';
 	let zora_mod_js = [];
 	try {
 		const cst_css = fs.stat('/www/luci-static/zora/cascade.css');
-		if (cst_css && cst_css.mtime) css_v = '4.6.1-' + cst_css.mtime;
+		if (cst_css && cst_css.mtime) css_v = '4.6.2-' + cst_css.mtime;
 		let max_mt = cst_css?.mtime ?? 0;
 		const single_assets = [
 			'/www/luci-static/resources/menu-zora.js',
@@ -90,7 +90,7 @@
 				}
 			} catch (e) {}
 		}
-		if (max_mt > 0) zora_build = '4.6.1-' + max_mt;
+		if (max_mt > 0) zora_build = '4.6.2-' + max_mt;
 	} catch (e) {}
 	sort(zora_mod_js);
 	const zora_mod_js_attr = join(',', zora_mod_js);
@@ -225,7 +225,7 @@
 		<style title="text/css">{{ css }}</style>
 		{% endif %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
-		<script src="{{ resource }}/cbi.js?v=4.6.1"></script>
+		<script src="{{ resource }}/cbi.js?v=4.6.2"></script>
 	</head>
 
 	<body class="lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}{{ blank_page ? ' zora-blank-page' : '' }}" data-page="{{ entityencode(req_key, true) }}">

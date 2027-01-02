@@ -17,18 +17,19 @@ use crate::honk::ProxyEngineInfo;
 use crate::netlink;
 use crate::state::{
     detect_wan_dev, detect_wan_devs, extract_ep_ip, is_private_or_special_ip,
-    is_private_or_special_ipv6, list_sys_net_devs, now_unix_secs, parse_wg_ini,
-    proc_find_pid_by_cmdline, proc_find_pid_by_name, read_conntrack_stat, read_gateway_static,
-    read_loadavg, read_meminfo, read_string_bounded, read_sys_br_ports, read_sys_net_attr,
-    read_temp_c, read_u64_file, read_uci_option, read_uptime_secs, read_wg_uapi_socket, scan_procs,
-    statvfs_storage, udp_port_listening, ProcEntry,
+    is_private_or_special_ipv6, list_sys_net_devs, now_unix_secs, parse_uci_interface_ipv4,
+    parse_wg_ini, proc_find_pid_by_cmdline, proc_find_pid_by_name, read_conntrack_stat,
+    read_gateway_static, read_loadavg, read_meminfo, read_string_bounded, read_sys_br_ports,
+    read_sys_net_attr, read_temp_c, read_u64_file, read_uci_option, read_uptime_secs,
+    read_wg_uapi_socket, scan_procs, statvfs_storage, udp_port_listening, ProcEntry,
 };
 
 use super::helpers::{
-    check_dnssec_proxy, count_ipv4_tokens, extract_nft_block, json_id_opt, make_opt_svc,
-    make_req_svc, parse_cake_qdisc, parse_proc_stat_cpu, parse_tc_dir_ex, probe_https_proxy_readonly,
-    probe_socks_http_readonly, read_global_ipv6_prefer_netlink, read_wg_live_ipv4,
-    run_nft_list_table, run_nft_list_zora_block, val_u64,
+    check_dnssec_proxy, count_ipv4_tokens, extract_nft_block, ifindex_to_name, ipv4_network_cidr,
+    json_id_opt, make_opt_svc, make_req_svc, parse_cake_qdisc, parse_proc_stat_cpu,
+    parse_tc_dir_ex, probe_https_proxy_readonly, probe_socks_http_readonly,
+    read_global_ipv6_prefer_netlink, read_wg_live_ipv4, run_nft_list_table,
+    run_nft_list_zora_block, val_u64,
 };
 use super::ZoraDispatcher;
 
@@ -51,7 +52,9 @@ impl ZoraDispatcher {
             .and_then(|c| c.get("qosmate"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let qosmate_from_sys = net_devs.iter().any(|d| d.starts_with("ifb-"));
+        let qosmate_from_sys = net_devs
+            .iter()
+            .any(|d| d.starts_with("ifb-") && !d.starts_with("ifb-zora"));
         let qosmate = qosmate_from_cache || qosmate_from_sys;
         let sqm_installed =
             Path::new("/etc/init.d/sqm").exists() || Path::new("/etc/config/sqm").exists();
@@ -754,6 +757,11 @@ impl ZoraDispatcher {
 
         let dnssec_proxy = check_dnssec_proxy(Path::new("/etc/dnsmasq.conf"));
         let dns_servers = self.collect_upstream_dns_servers();
+        let proxy_dns = if proxy_active {
+            probe_proxy_dns(&engine_info.engine)
+        } else {
+            None
+        };
         let ebpf_st = self.ebpf.stats();
         let wal_st = self.wal_status_with_stats(&ebpf_st);
         let cred = self.build_memory_credibility(&ebpf_st, &wal_st);
@@ -776,6 +784,7 @@ impl ZoraDispatcher {
                 "dns_ms": l.get("dns_ms"),
             })
         });
+        let lan_vlans = self.build_lan_vlans(&lan_dev, &lan_info.devs);
         let gateway = json!({
             "hostname": gws.hostname,
             "model": gws.model,
@@ -790,6 +799,7 @@ impl ZoraDispatcher {
             "storage": &storage,
             "lan_dev": &lan_dev,
             "lan_devs": lan_info.devs,
+            "lan_vlans": lan_vlans,
             "lan_subnets": lan_info.subnets,
             "lan_phys": lan_phys,
             "lan_ip": lan_info.primary_ip,
@@ -811,6 +821,7 @@ impl ZoraDispatcher {
             "wan_latency": wan_latency,
             "dnssec_proxy": dnssec_proxy,
             "dns_servers": dns_servers,
+            "proxy_dns": proxy_dns,
             "stun": stun,
         });
 
@@ -858,6 +869,90 @@ impl ZoraDispatcher {
                 "down": qos_down,
             }
         })
+    }
+
+    /// Build `gateway.lan_vlans` for every extra LAN interface (`dev != lan_dev`), probing IPv4
+    /// addresses via zero-fork rtnetlink `RTM_GETADDR` first with a zero-fork UCI fallback.
+    pub(crate) fn build_lan_vlans(&self, lan_dev: &str, lan_devs: &[String]) -> Vec<Value> {
+        let extra_devs: Vec<&String> = lan_devs
+            .iter()
+            .filter(|d| d.as_str() != lan_dev)
+            .collect();
+        if extra_devs.is_empty() {
+            return Vec::new();
+        }
+
+        // 1. Live kernel IPv4 addresses via zero-fork rtnetlink RTM_GETADDR (Linux).
+        let mut dev_ipv4: HashMap<String, (String, String)> = HashMap::new();
+        if let Ok(addrs) = netlink::dump_ipv4_addrs() {
+            for a in addrs {
+                let dev = ifindex_to_name(a.ifindex);
+                if !dev.is_empty() {
+                    let subnet = ipv4_network_cidr(&a.addr, u32::from(a.prefix_len));
+                    dev_ipv4.entry(dev).or_insert((a.addr, subnet));
+                }
+            }
+        }
+
+        // 2. Zero-fork UCI /etc/config/network fallback for devices absent from netlink.
+        if extra_devs.iter().any(|d| !dev_ipv4.contains_key(d.as_str())) {
+            if let Some(uci_raw) =
+                read_string_bounded(&self.cfg.uci_dir.join("network"), 128 * 1024)
+            {
+                for (dev, (ip, plen)) in parse_uci_interface_ipv4(&uci_raw) {
+                    let subnet = ipv4_network_cidr(&ip, u32::from(plen));
+                    dev_ipv4.entry(dev).or_insert((ip, subnet));
+                }
+            }
+        }
+
+        // 3. Zero-fork zora-lan.json cache fallback if per-device subnet metadata was cached.
+        if extra_devs.iter().any(|d| !dev_ipv4.contains_key(d.as_str())) {
+            if let Some(doc) = self.cache.load(&self.tmp_path("zora-lan.json")) {
+                if let Some(arr) = doc.get("subnets").and_then(Value::as_array) {
+                    for s in arr {
+                        let Some(dev) = s.get("dev").and_then(Value::as_str).filter(|d| !d.is_empty()) else {
+                            continue;
+                        };
+                        let ip = s.get("ip").and_then(Value::as_str).unwrap_or("");
+                        let plen = s.get("plen").and_then(Value::as_u64).unwrap_or(24).min(32) as u32;
+                        let subnet = s
+                            .get("cidr")
+                            .and_then(Value::as_str)
+                            .filter(|c| !c.is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| {
+                                if ip.is_empty() {
+                                    String::new()
+                                } else {
+                                    ipv4_network_cidr(ip, plen)
+                                }
+                            });
+                        if !ip.is_empty() || !subnet.is_empty() {
+                            dev_ipv4
+                                .entry(dev.to_string())
+                                .or_insert((ip.to_string(), subnet));
+                        }
+                    }
+                }
+            }
+        }
+
+        extra_devs
+            .into_iter()
+            .map(|dev| {
+                let (ip, subnet) = dev_ipv4
+                    .get(dev.as_str())
+                    .cloned()
+                    .unwrap_or_default();
+                json!({
+                    "dev": dev,
+                    "ip": ip,
+                    "subnet": subnet,
+                    "label": lan_vlan_label(dev),
+                })
+            })
+            .collect()
     }
 
     // =========================================================================
@@ -2508,9 +2603,727 @@ fn ipv6_network_prefix(addr: Ipv6Addr, prefix_len: u8) -> String {
     format!("{net}/{plen}")
 }
 
+const MAX_PROXY_DNS_UPSTREAMS: usize = 16;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProxyDnsUpstream {
+    name: String,
+    addr: String,
+    host: String,
+    proto: &'static str,
+    route: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProxyDnsInfo {
+    engine: &'static str,
+    label: &'static str,
+    bind: String,
+    upstreams: Vec<ProxyDnsUpstream>,
+}
+
+impl ProxyDnsInfo {
+    fn to_json(&self) -> Value {
+        json!({
+            "engine": self.engine,
+            "label": self.label,
+            "bind": self.bind,
+            "upstreams": self
+                .upstreams
+                .iter()
+                .map(|u| {
+                    json!({
+                        "name": u.name,
+                        "addr": u.addr,
+                        "host": u.host,
+                        "proto": u.proto,
+                        "route": u.route,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        })
+    }
+}
+
+fn classify_dns_proto(scheme_lower: &str) -> &'static str {
+    match scheme_lower {
+        "https" => "DoH",
+        "tls" => "DoT",
+        "quic" => "DoQ",
+        "tcp" => "TCP",
+        "udp" => "UDP",
+        "h3" => "DoH3",
+        _ => "DNS",
+    }
+}
+
+fn is_pseudo_dns_addr(raw: &str) -> bool {
+    let s = raw.trim().to_ascii_lowercase();
+    s.is_empty()
+        || matches!(
+            s.as_str(),
+            "local" | "system" | "fakeip" | "dhcp" | "hosts" | "predefined" | "tailscale"
+        )
+        || s.starts_with("rcode://")
+        || s.starts_with("dhcp://")
+        || s.starts_with("fakeip://")
+}
+
+/// Sanitize a DNS upstream URL/address by stripping `user:pass@`, `?query`, and `#fragment`,
+/// returning `(sanitized_addr, safe_host, proto)`.
+fn parse_safe_dns_endpoint(raw: &str) -> Option<(String, String, &'static str)> {
+    let trimmed = raw.trim();
+    if is_pseudo_dns_addr(trimmed) {
+        return None;
+    }
+    let no_qf = trimmed.split(['?', '#']).next().unwrap_or("").trim();
+    if no_qf.is_empty() {
+        return None;
+    }
+
+    let (scheme_opt, rest) = match no_qf.split_once("://") {
+        Some((sc, r))
+            if !sc.is_empty()
+                && sc
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')) =>
+        {
+            (Some(sc.to_ascii_lowercase()), r)
+        }
+        _ => (None, no_qf),
+    };
+
+    let (authority_raw, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+
+    let authority = authority_raw
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority_raw)
+        .trim();
+    if authority.is_empty() {
+        return None;
+    }
+
+    let host = if let Some(inner) = authority.strip_prefix('[') {
+        let close = inner.find(']')?;
+        inner[..close].trim()
+    } else if authority.parse::<Ipv6Addr>().is_ok()
+        || authority.bytes().filter(|&b| b == b':').count() > 1
+    {
+        authority
+    } else if let Some((h, _port)) = authority.split_once(':') {
+        h.trim()
+    } else {
+        authority
+    };
+    if host.is_empty() {
+        return None;
+    }
+
+    let (proto, addr) = match scheme_opt {
+        Some(sc) => {
+            let p = classify_dns_proto(&sc);
+            (p, format!("{sc}://{authority}{path}"))
+        }
+        None => ("DNS", format!("{authority}{path}")),
+    };
+
+    Some((addr, host.to_string(), proto))
+}
+
+fn strip_dae_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_double && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if !in_double && ch == '\'' {
+            in_single = !in_single;
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+            continue;
+        }
+        if !in_single && !in_double && ch == '#' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn count_unquoted_braces(line: &str) -> (usize, usize) {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut opens = 0usize;
+    let mut closes = 0usize;
+    for ch in line.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_double && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if !in_double && ch == '\'' {
+            in_single = !in_single;
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+            continue;
+        }
+        if !in_single && !in_double {
+            if ch == '{' {
+                opens += 1;
+            } else if ch == '}' {
+                closes += 1;
+            }
+        }
+    }
+    (opens, closes)
+}
+
+fn unquote_trimmed(s: &str) -> &str {
+    let t = s.trim().trim_end_matches([',', ';']).trim();
+    if let Some(inner) = t.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')) {
+        inner
+    } else if let Some(inner) = t.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+        inner
+    } else {
+        t
+    }
+}
+
+fn parse_honk_upstream_entry(line: &str) -> Option<ProxyDnsUpstream> {
+    let (name_raw, rest_raw) = line.split_once(':')?;
+    let name = name_raw.trim();
+    if name.is_empty()
+        || name.contains(char::is_whitespace)
+        || name.contains('{')
+        || name.contains('}')
+    {
+        return None;
+    }
+    let rest = rest_raw.trim();
+    let (url_raw, after) = if let Some(q) = rest.chars().next().filter(|&c| c == '\'' || c == '"') {
+        let body = &rest[q.len_utf8()..];
+        let end = body.find(q)?;
+        (&body[..end], &body[end + q.len_utf8()..])
+    } else if let Some((u, _)) = rest.split_once("->") {
+        (u.trim(), &rest[u.len()..])
+    } else {
+        (rest.trim_end_matches([',', ';']).trim(), "")
+    };
+    let route = after
+        .trim()
+        .strip_prefix("->")
+        .map(|r| {
+            r.trim()
+                .trim_end_matches([',', ';'])
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_matches(['\'', '"'])
+                .to_string()
+        })
+        .unwrap_or_default();
+
+    let (addr, host, proto) = parse_safe_dns_endpoint(url_raw)?;
+    Some(ProxyDnsUpstream {
+        name: name.to_string(),
+        addr,
+        host,
+        proto,
+        route,
+    })
+}
+
+fn parse_honk_dns(raw: &str) -> Option<ProxyDnsInfo> {
+    let mut depth = 0usize;
+    let mut in_dns = false;
+    let mut in_upstream = false;
+    let mut pending_dns = false;
+    let mut pending_upstream = false;
+    let mut bind = String::new();
+    let mut upstreams: Vec<ProxyDnsUpstream> = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+
+    for raw_line in raw.lines() {
+        let line = strip_dae_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (opens, closes) = count_unquoted_braces(line);
+
+        if !in_dns {
+            if depth == 0 {
+                if let Some(before) = line.split_once('{').map(|(b, _)| b.trim()) {
+                    if before == "dns" || (before.is_empty() && pending_dns) {
+                        in_dns = true;
+                        pending_dns = false;
+                    }
+                } else {
+                    pending_dns = line == "dns";
+                }
+            }
+            depth = depth.saturating_add(opens).saturating_sub(closes);
+            if depth == 0 {
+                in_dns = false;
+                in_upstream = false;
+            }
+            continue;
+        }
+
+        if !in_upstream && depth == 1 {
+            if let Some(before) = line.split_once('{').map(|(b, _)| b.trim()) {
+                if before == "upstream" || (before.is_empty() && pending_upstream) {
+                    in_upstream = true;
+                    pending_upstream = false;
+                }
+            } else if line == "upstream" {
+                pending_upstream = true;
+            } else {
+                pending_upstream = false;
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.trim() == "bind" && bind.is_empty() {
+                        let b = unquote_trimmed(v);
+                        if !b.is_empty() {
+                            bind = b.to_string();
+                        }
+                    }
+                }
+            }
+        } else if in_upstream && depth == 2 && opens == 0 && closes <= 1 {
+            let entry_line = if closes == 1 {
+                line.trim_end_matches('}').trim()
+            } else {
+                line
+            };
+            if !entry_line.is_empty() && upstreams.len() < MAX_PROXY_DNS_UPSTREAMS {
+                if let Some(u) = parse_honk_upstream_entry(entry_line) {
+                    if seen.insert((u.name.clone(), u.addr.clone())) {
+                        upstreams.push(u);
+                    }
+                }
+            }
+        }
+
+        depth = depth.saturating_add(opens).saturating_sub(closes);
+        if depth < 2 {
+            in_upstream = false;
+        }
+        if depth == 0 {
+            in_dns = false;
+            pending_upstream = false;
+        }
+    }
+
+    if upstreams.is_empty() {
+        return None;
+    }
+    Some(ProxyDnsInfo {
+        engine: "honk",
+        label: "Honk",
+        bind,
+        upstreams,
+    })
+}
+
+fn parse_singbox_dns(raw: &str) -> Option<ProxyDnsInfo> {
+    let doc: Value = serde_json::from_str(raw).ok()?;
+    let dns = doc.get("dns")?;
+    let servers = dns.get("servers")?.as_array()?;
+    let bind = dns
+        .get("listen")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+
+    let mut upstreams: Vec<ProxyDnsUpstream> = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+
+    for srv in servers {
+        if upstreams.len() >= MAX_PROXY_DNS_UPSTREAMS {
+            break;
+        }
+        let tag = srv
+            .get("tag")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let detour = srv
+            .get("detour")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+
+        let raw_addr = if let Some(addr) = srv
+            .get("address")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            addr.to_string()
+        } else {
+            let ty = srv
+                .get("type")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(
+                ty.as_str(),
+                "local" | "fakeip" | "dhcp" | "hosts" | "rcode" | "predefined" | "tailscale"
+            ) {
+                continue;
+            }
+            let Some(server) = srv
+                .get("server")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            if server.contains("://") {
+                server.to_string()
+            } else {
+                let port = srv.get("server_port").and_then(Value::as_u64);
+                let path = srv
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                let scheme = match ty.as_str() {
+                    "https" | "h3" | "tls" | "quic" | "tcp" | "udp" => ty.as_str(),
+                    _ => "",
+                };
+                let host_part = if server.parse::<Ipv6Addr>().is_ok()
+                    && (port.is_some() || !scheme.is_empty())
+                {
+                    format!("[{server}]")
+                } else {
+                    server.to_string()
+                };
+                let port_part = port.map(|p| format!(":{p}")).unwrap_or_default();
+                let path_part = if matches!(scheme, "https" | "h3") && !path.is_empty() {
+                    if path.starts_with('/') {
+                        path.to_string()
+                    } else {
+                        format!("/{path}")
+                    }
+                } else {
+                    String::new()
+                };
+                if scheme.is_empty() {
+                    format!("{host_part}{port_part}")
+                } else {
+                    format!("{scheme}://{host_part}{port_part}{path_part}")
+                }
+            }
+        };
+
+        let Some((addr, host, proto)) = parse_safe_dns_endpoint(&raw_addr) else {
+            continue;
+        };
+        let name = if tag.is_empty() {
+            host.clone()
+        } else {
+            tag.to_string()
+        };
+        if seen.insert((name.clone(), addr.clone())) {
+            upstreams.push(ProxyDnsUpstream {
+                name,
+                addr,
+                host,
+                proto,
+                route: detour.to_string(),
+            });
+        }
+    }
+
+    if upstreams.is_empty() {
+        return None;
+    }
+    Some(ProxyDnsInfo {
+        engine: "singbox",
+        label: "sing-box",
+        bind,
+        upstreams,
+    })
+}
+
+fn strip_yaml_inline_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut prev_ws = true;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            prev_ws = false;
+            continue;
+        }
+        if in_double && ch == '\\' {
+            escaped = true;
+            prev_ws = false;
+            continue;
+        }
+        if !in_double && ch == '\'' {
+            in_single = !in_single;
+            prev_ws = false;
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+            prev_ws = false;
+            continue;
+        }
+        if !in_single && !in_double && ch == '#' && prev_ws {
+            return &line[..idx];
+        }
+        prev_ws = ch.is_whitespace();
+    }
+    line
+}
+
+fn parse_openclash_dns(
+    raw: &str,
+    engine: &'static str,
+    label: &'static str,
+) -> Option<ProxyDnsInfo> {
+    let mut in_dns = false;
+    let mut dns_child_indent: Option<usize> = None;
+    let mut section: Option<&'static str> = None;
+    let mut section_indent = 0usize;
+    let mut bind = String::new();
+    let mut upstreams: Vec<ProxyDnsUpstream> = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+
+    let mut push_item = |raw_item: &str, sec: &'static str| {
+        if upstreams.len() >= MAX_PROXY_DNS_UPSTREAMS {
+            return;
+        }
+        let cleaned = unquote_trimmed(raw_item);
+        let Some((addr, host, proto)) = parse_safe_dns_endpoint(cleaned) else {
+            return;
+        };
+        if seen.insert((sec.to_string(), addr.clone())) {
+            upstreams.push(ProxyDnsUpstream {
+                name: sec.to_string(),
+                addr,
+                host,
+                proto,
+                route: sec.to_string(),
+            });
+        }
+    };
+
+    for raw_line in raw.lines() {
+        let stripped = strip_yaml_inline_comment(raw_line);
+        let trimmed = stripped.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let indent = raw_line
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .map(|c| if c == '\t' { 2 } else { 1 })
+            .sum::<usize>();
+
+        if !in_dns {
+            if indent == 0 && trimmed == "dns:" {
+                in_dns = true;
+                dns_child_indent = None;
+                section = None;
+            }
+            continue;
+        }
+
+        if indent == 0 {
+            break;
+        }
+
+        if let Some(item_rest) = trimmed.strip_prefix('-') {
+            if item_rest.is_empty() || item_rest.starts_with(char::is_whitespace) {
+                if let Some(sec) = section {
+                    if indent >= section_indent {
+                        let item = item_rest.trim();
+                        if !item.is_empty() {
+                            push_item(item, sec);
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+
+        let child_indent = *dns_child_indent.get_or_insert(indent);
+        if indent != child_indent {
+            if indent < child_indent {
+                section = None;
+            }
+            continue;
+        }
+
+        section = None;
+        if let Some((k_raw, v_raw)) = trimmed.split_once(':') {
+            let key = k_raw.trim();
+            let val = v_raw.trim();
+            if key == "listen" && bind.is_empty() && !val.is_empty() {
+                let b = unquote_trimmed(val);
+                if !b.is_empty() {
+                    bind = b.to_string();
+                }
+            } else if key == "nameserver" || key == "fallback" {
+                let sec = if key == "nameserver" {
+                    "nameserver"
+                } else {
+                    "fallback"
+                };
+                if let Some(inner) = val.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                    for elem in inner.split(',') {
+                        let e = elem.trim();
+                        if !e.is_empty() {
+                            push_item(e, sec);
+                        }
+                    }
+                } else if val.is_empty() {
+                    section = Some(sec);
+                    section_indent = indent;
+                }
+            }
+        }
+    }
+
+    if upstreams.is_empty() {
+        return None;
+    }
+    Some(ProxyDnsInfo {
+        engine,
+        label,
+        bind,
+        upstreams,
+    })
+}
+
+/// Strictly read-only file probe for the active proxy engine's upstream DNS configuration.
+fn probe_proxy_dns(engine: &str) -> Option<Value> {
+    match engine {
+        "honk" => {
+            for path in ["/etc/honk/config.dae", "/etc/dae/config.dae"] {
+                if let Some(raw) = read_string_bounded(Path::new(path), 256 * 1024) {
+                    if let Some(info) = parse_honk_dns(&raw) {
+                        return Some(info.to_json());
+                    }
+                }
+            }
+            None
+        }
+        "singbox" => {
+            for path in [
+                "/etc/sing-box/config.json",
+                "/var/run/homeproxy/sing-box-c.json",
+                "/var/run/sing-box/config.json",
+            ] {
+                if let Some(raw) = read_string_bounded(Path::new(path), 512 * 1024) {
+                    if let Some(info) = parse_singbox_dns(&raw) {
+                        return Some(info.to_json());
+                    }
+                }
+            }
+            None
+        }
+        "openclash" => {
+            if let Some(cfg_path) =
+                read_uci_option(Path::new("/etc/config/openclash"), "config", "config_path")
+                    .filter(|p| !p.trim().is_empty())
+            {
+                if let Some(raw) = read_string_bounded(Path::new(cfg_path.trim()), 512 * 1024) {
+                    if let Some(info) = parse_openclash_dns(&raw, "openclash", "OpenClash") {
+                        return Some(info.to_json());
+                    }
+                }
+            }
+            let dir = Path::new("/etc/openclash/config");
+            if let Ok(entries) = fs::read_dir(dir) {
+                let mut paths: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+                            ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
+                        })
+                    })
+                    .collect();
+                paths.sort();
+                for p in paths.into_iter().take(8) {
+                    if let Some(raw) = read_string_bounded(&p, 512 * 1024) {
+                        if let Some(info) = parse_openclash_dns(&raw, "openclash", "OpenClash") {
+                            return Some(info.to_json());
+                        }
+                    }
+                }
+            }
+            None
+        }
+        "mihomo" => {
+            for path in [
+                "/etc/nikki/run/config.yaml",
+                "/etc/mihomo/config.yaml",
+                "/etc/mihomo/config.yml",
+                "/var/run/mihomo/config.yaml",
+            ] {
+                if let Some(raw) = read_string_bounded(Path::new(path), 512 * 1024) {
+                    if let Some(info) = parse_openclash_dns(&raw, "mihomo", "Mihomo") {
+                        return Some(info.to_json());
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Derive a clean human label for an extra LAN interface (`br-lan.10` -> `"VLAN 10"`,
+/// `br-guest` -> `"br-guest"`).
+pub(crate) fn lan_vlan_label(dev: &str) -> String {
+    if let Some((_, suffix)) = dev.rsplit_once('.') {
+        if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            return format!("VLAN {suffix}");
+        }
+    }
+    dev.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_lan_vlan_label() {
+        assert_eq!(lan_vlan_label("br-lan.10"), "VLAN 10");
+        assert_eq!(lan_vlan_label("eth0.100"), "VLAN 100");
+        assert_eq!(lan_vlan_label("br-lan.1"), "VLAN 1");
+        assert_eq!(lan_vlan_label("br-guest"), "br-guest");
+        assert_eq!(lan_vlan_label("vlan20"), "vlan20");
+        assert_eq!(lan_vlan_label("br-lan."), "br-lan.");
+        assert_eq!(lan_vlan_label("br-lan.iot"), "br-lan.iot");
+    }
 
     #[test]
     fn test_parse_resolv_dns_servers_multi_iface_and_dedup() {
@@ -2653,5 +3466,274 @@ fd123456789a00000000000000000001 05 40 00 80 br-lan
         assert_eq!(got[3].dev, "pppoe-wan");
         assert_eq!(got[3].cidr(), "2408:823c:a616:8300::2/64");
         assert!(got[3].deprecated);
+    }
+
+    #[test]
+    fn test_parse_honk_dns_real_config_with_ipv6_routes_and_comments() {
+        let raw = "\
+global {
+    lan_interface: br-lan
+    # bind inside global must not be confused with dns.bind
+    bind: '0.0.0.0:9999'
+}
+
+dns {
+    bind: '127.0.0.1:5399' # local dns listener
+    # upstream DNS servers
+    upstream {
+        isp_dns: 'udp://221.6.4.66:53' -> direct # ISP IPv4
+        fast_dns: 'https://1.1.1.1/dns-query' -> auto
+        alt_dns: 'tls://8.8.8.8:853' # no explicit route
+        isp_dns6: 'udp://[2408:8000:aaaa::]:53' -> direct
+        q_dns: 'quic://dns.adguard.com:784' -> proxy
+        h3_dns: 'h3://dns.google/dns-query' -> auto
+        tcp_dns: 'tcp://9.9.9.9:53'
+        # commented_out: 'udp://4.2.2.1:53' -> direct
+    }
+    routing {
+        request {
+            qtype(https) -> reject
+            fallback: fast_dns
+        }
+    }
+}
+";
+        let info = parse_honk_dns(raw).expect("honk dns should parse");
+        assert_eq!(info.engine, "honk");
+        assert_eq!(info.label, "Honk");
+        assert_eq!(info.bind, "127.0.0.1:5399");
+        assert_eq!(info.upstreams.len(), 7);
+
+        assert_eq!(
+            info.upstreams[0],
+            ProxyDnsUpstream {
+                name: "isp_dns".into(),
+                addr: "udp://221.6.4.66:53".into(),
+                host: "221.6.4.66".into(),
+                proto: "UDP",
+                route: "direct".into(),
+            }
+        );
+        assert_eq!(
+            info.upstreams[1],
+            ProxyDnsUpstream {
+                name: "fast_dns".into(),
+                addr: "https://1.1.1.1/dns-query".into(),
+                host: "1.1.1.1".into(),
+                proto: "DoH",
+                route: "auto".into(),
+            }
+        );
+        assert_eq!(
+            info.upstreams[2],
+            ProxyDnsUpstream {
+                name: "alt_dns".into(),
+                addr: "tls://8.8.8.8:853".into(),
+                host: "8.8.8.8".into(),
+                proto: "DoT",
+                route: String::new(),
+            }
+        );
+        assert_eq!(
+            info.upstreams[3],
+            ProxyDnsUpstream {
+                name: "isp_dns6".into(),
+                addr: "udp://[2408:8000:aaaa::]:53".into(),
+                host: "2408:8000:aaaa::".into(),
+                proto: "UDP",
+                route: "direct".into(),
+            }
+        );
+        assert_eq!(info.upstreams[4].proto, "DoQ");
+        assert_eq!(info.upstreams[4].host, "dns.adguard.com");
+        assert_eq!(info.upstreams[5].proto, "DoH3");
+        assert_eq!(info.upstreams[5].host, "dns.google");
+        assert_eq!(info.upstreams[6].proto, "TCP");
+        assert_eq!(info.upstreams[6].host, "9.9.9.9");
+
+        // Verify JSON output shape matches contract.
+        let v = info.to_json();
+        assert_eq!(v["engine"], "honk");
+        assert_eq!(v["label"], "Honk");
+        assert_eq!(v["bind"], "127.0.0.1:5399");
+        assert_eq!(v["upstreams"][0]["name"], "isp_dns");
+        assert_eq!(v["upstreams"][3]["host"], "2408:8000:aaaa::");
+    }
+
+    #[test]
+    fn test_parse_honk_dns_caps_at_16_upstreams() {
+        let mut lines = vec![
+            "dns {".to_string(),
+            "  bind: '127.0.0.1:5399'".to_string(),
+            "  upstream {".to_string(),
+        ];
+        for i in 1..=25 {
+            lines.push(format!("    u{i}: 'udp://198.51.100.{i}:53' -> direct"));
+        }
+        lines.push("  }".to_string());
+        lines.push("}".to_string());
+        let raw = lines.join("\n");
+        let info = parse_honk_dns(&raw).expect("honk dns should parse");
+        assert_eq!(info.upstreams.len(), MAX_PROXY_DNS_UPSTREAMS);
+        assert_eq!(info.upstreams[0].name, "u1");
+        assert_eq!(info.upstreams[15].name, "u16");
+    }
+
+    #[test]
+    fn test_parse_singbox_dns_legacy_and_typed_servers() {
+        let raw = r#"{
+          "dns": {
+            "servers": [
+              { "tag": "cf-doh", "address": "https://1.1.1.1/dns-query", "detour": "proxy" },
+              { "tag": "alidns", "address": "223.5.5.5", "detour": "direct" },
+              { "tag": "typed-dot", "type": "tls", "server": "8.8.8.8", "server_port": 853, "detour": "proxy" },
+              { "tag": "typed-v6-doh", "type": "https", "server": "2606:4700:4700::1111", "server_port": 443, "path": "/dns-query", "detour": "auto" },
+              { "tag": "block-rcode", "address": "rcode://success" },
+              { "tag": "sys-local", "address": "local" },
+              { "tag": "fake", "type": "fakeip" }
+            ]
+          }
+        }"#;
+        let info = parse_singbox_dns(raw).expect("singbox dns should parse");
+        assert_eq!(info.engine, "singbox");
+        assert_eq!(info.label, "sing-box");
+        assert_eq!(info.upstreams.len(), 4);
+
+        assert_eq!(info.upstreams[0].name, "cf-doh");
+        assert_eq!(info.upstreams[0].addr, "https://1.1.1.1/dns-query");
+        assert_eq!(info.upstreams[0].host, "1.1.1.1");
+        assert_eq!(info.upstreams[0].proto, "DoH");
+        assert_eq!(info.upstreams[0].route, "proxy");
+
+        assert_eq!(info.upstreams[1].name, "alidns");
+        assert_eq!(info.upstreams[1].addr, "223.5.5.5");
+        assert_eq!(info.upstreams[1].host, "223.5.5.5");
+        assert_eq!(info.upstreams[1].proto, "DNS");
+        assert_eq!(info.upstreams[1].route, "direct");
+
+        assert_eq!(info.upstreams[2].name, "typed-dot");
+        assert_eq!(info.upstreams[2].addr, "tls://8.8.8.8:853");
+        assert_eq!(info.upstreams[2].host, "8.8.8.8");
+        assert_eq!(info.upstreams[2].proto, "DoT");
+        assert_eq!(info.upstreams[2].route, "proxy");
+
+        assert_eq!(info.upstreams[3].name, "typed-v6-doh");
+        assert_eq!(
+            info.upstreams[3].addr,
+            "https://[2606:4700:4700::1111]:443/dns-query"
+        );
+        assert_eq!(info.upstreams[3].host, "2606:4700:4700::1111");
+        assert_eq!(info.upstreams[3].proto, "DoH");
+        assert_eq!(info.upstreams[3].route, "auto");
+    }
+
+    #[test]
+    fn test_parse_openclash_dns_nameserver_and_fallback() {
+        let raw = "\
+port: 7890
+dns:
+  enable: true
+  listen: 0.0.0.0:7874 # openclash dns port
+  enhanced-mode: fake-ip
+  nameserver:
+    - 223.5.5.5 # alidns
+    - 'https://dns.alidns.com/dns-query'
+    - 2400:3200::1
+    - system
+  fallback:
+    - https://1.1.1.1/dns-query#Proxy
+    - tls://8.8.8.8:853
+    - quic://dns.adguard.com:784
+  fallback-filter:
+    geoip: true
+    domain:
+      - '+.google.com'
+proxies:
+  - name: demo
+";
+        let info = parse_openclash_dns(raw, "openclash", "OpenClash")
+            .expect("openclash dns should parse");
+        assert_eq!(info.engine, "openclash");
+        assert_eq!(info.label, "OpenClash");
+        assert_eq!(info.bind, "0.0.0.0:7874");
+        assert_eq!(info.upstreams.len(), 6);
+
+        assert_eq!(info.upstreams[0].addr, "223.5.5.5");
+        assert_eq!(info.upstreams[0].host, "223.5.5.5");
+        assert_eq!(info.upstreams[0].proto, "DNS");
+        assert_eq!(info.upstreams[0].route, "nameserver");
+
+        assert_eq!(info.upstreams[1].addr, "https://dns.alidns.com/dns-query");
+        assert_eq!(info.upstreams[1].host, "dns.alidns.com");
+        assert_eq!(info.upstreams[1].proto, "DoH");
+
+        assert_eq!(info.upstreams[2].addr, "2400:3200::1");
+        assert_eq!(info.upstreams[2].host, "2400:3200::1");
+        assert_eq!(info.upstreams[2].proto, "DNS");
+
+        assert_eq!(info.upstreams[3].addr, "https://1.1.1.1/dns-query");
+        assert_eq!(info.upstreams[3].host, "1.1.1.1");
+        assert_eq!(info.upstreams[3].proto, "DoH");
+        assert_eq!(info.upstreams[3].route, "fallback");
+
+        assert_eq!(info.upstreams[4].addr, "tls://8.8.8.8:853");
+        assert_eq!(info.upstreams[4].proto, "DoT");
+        assert_eq!(info.upstreams[5].proto, "DoQ");
+    }
+
+    #[test]
+    fn test_proxy_dns_strips_credentials_queries_and_fragments_safely() {
+        let honk_raw = "\
+dns {
+    bind: '127.0.0.1:5399'
+    upstream {
+        priv_doh: 'https://user:secret@1.1.1.1/dns-query?token=xyz#fragsecret' -> auto
+        v6_doh: 'https://admin:p@ssword@[2606:4700:4700::1111]:443/dns-query?api_key=999' -> proxy
+    }
+}
+";
+        let honk_info = parse_honk_dns(honk_raw).expect("honk cred test should parse");
+        let honk_json = honk_info.to_json().to_string();
+        for forbidden in ["user", "secret", "xyz", "fragsecret", "admin", "p@ssword", "api_key", "999"] {
+            assert!(
+                !honk_json.contains(forbidden),
+                "honk output must not leak `{forbidden}`: {honk_json}"
+            );
+        }
+        assert_eq!(honk_info.upstreams[0].addr, "https://1.1.1.1/dns-query");
+        assert_eq!(honk_info.upstreams[0].host, "1.1.1.1");
+        assert_eq!(honk_info.upstreams[0].proto, "DoH");
+        assert_eq!(
+            honk_info.upstreams[1].addr,
+            "https://[2606:4700:4700::1111]:443/dns-query"
+        );
+        assert_eq!(honk_info.upstreams[1].host, "2606:4700:4700::1111");
+
+        let sb_raw = r#"{
+          "dns": {
+            "servers": [
+              { "tag": "priv", "address": "https://user:secret@1.1.1.1/dns-query?token=xyz", "detour": "proxy" }
+            ]
+          }
+        }"#;
+        let sb_info = parse_singbox_dns(sb_raw).expect("singbox cred test should parse");
+        let sb_json = sb_info.to_json().to_string();
+        assert!(!sb_json.contains("secret") && !sb_json.contains("xyz") && !sb_json.contains("user"));
+        assert_eq!(sb_info.upstreams[0].addr, "https://1.1.1.1/dns-query");
+        assert_eq!(sb_info.upstreams[0].host, "1.1.1.1");
+
+        let oc_raw = "\
+dns:
+  nameserver:
+    - https://user:secret@1.1.1.1/dns-query?token=xyz
+";
+        let oc_info = parse_openclash_dns(oc_raw, "openclash", "OpenClash")
+            .expect("openclash cred test should parse");
+        let oc_json = oc_info.to_json().to_string();
+        assert!(!oc_json.contains("secret") && !oc_json.contains("xyz") && !oc_json.contains("user"));
+        assert_eq!(oc_info.upstreams[0].addr, "https://1.1.1.1/dns-query");
+        assert_eq!(oc_info.upstreams[0].host, "1.1.1.1");
+
+        assert!(probe_proxy_dns("none").is_none());
     }
 }

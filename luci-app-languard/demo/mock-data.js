@@ -469,11 +469,12 @@
 			conntrack: { count: 158, max: 65536, pct: 0.2 },
 			storage: { used_mb: 62, total_mb: 1024, pct: 6.1 },
 			services: [
-				{ id: 'honk', ok: true, installed: true, optional: true },
-				{ id: 'qosmate', ok: true, installed: true, optional: true },
-				{ id: 'wghome', ok: true, installed: true, optional: true },
-				{ id: 'lucky', ok: true, installed: true, optional: true },
-				{ id: 'dnsmasq', ok: true, installed: true, optional: false }
+				{ id: 'honk', label: 'Honk', ok: true, installed: true, optional: true },
+				{ id: 'qosmate', label: 'QoS', ok: true, installed: true, optional: true },
+				{ id: 'wghome', label: 'WireGuard', ok: true, installed: true, optional: true },
+				{ id: 'lucky', label: 'Lucky', ok: true, installed: true, optional: true },
+				{ id: 'dnsmasq', label: 'Dnsmasq', ok: true, installed: true, optional: false },
+				{ id: 'zorawatch', label: 'ZoraWatch', ok: true, installed: true, optional: false }
 			],
 			gateway: {
 				cpu_pct: cpu, mem_used_mb: memUsed, mem_total_mb: memTotal,
@@ -495,13 +496,23 @@
 					{ addr: '119.29.29.29', family: 'v4' },
 					{ addr: '2400:3200::1', family: 'v6' }
 				],
+				proxy_dns: {
+					engine: 'honk',
+					label: 'Honk',
+					upstreams: [
+						{ name: 'ali', addr: 'udp://223.5.5.5:53', proto: 'UDP' },
+						{ name: 'cloudflare', addr: 'https://1.1.1.1/dns-query', proto: 'DoH' },
+						{ name: 'google', addr: 'tls://8.8.8.8:853', proto: 'DoT' }
+					]
+				},
 				stun: buildStunResult(),
 				services: [
-					{ id: 'honk', ok: true, installed: true, optional: true },
-					{ id: 'qosmate', ok: true, installed: true, optional: true },
-					{ id: 'wghome', ok: true, installed: true, optional: true },
-					{ id: 'lucky', ok: true, installed: true, optional: true },
-					{ id: 'dnsmasq', ok: true, installed: true, optional: false }
+					{ id: 'honk', label: 'Honk', ok: true, installed: true, optional: true },
+					{ id: 'qosmate', label: 'QoS', ok: true, installed: true, optional: true },
+					{ id: 'wghome', label: 'WireGuard', ok: true, installed: true, optional: true },
+					{ id: 'lucky', label: 'Lucky', ok: true, installed: true, optional: true },
+					{ id: 'dnsmasq', label: 'Dnsmasq', ok: true, installed: true, optional: false },
+					{ id: 'zorawatch', label: 'ZoraWatch', ok: true, installed: true, optional: false }
 				]
 			}
 		};
@@ -2224,7 +2235,7 @@
 			modules: [
 				{
 					id: 'zora.autodirect', name: 'AutoDirect', display_name: 'AutoDirect',
-					kind: 'l1', scope: 'local', source: 'builtin', version: '4.6.1',
+					kind: 'l1', scope: 'local', source: 'builtin', version: '4.6.2',
 					enabled: true, state: 'running', verified: true,
 					description: 'Built-in L1 passive direct-routing engine (Demo)',
 					read_actions: ['autodirect_status', 'autodirect_view'],
@@ -2292,7 +2303,7 @@
 		];
 		return {
 			success: true, ok: true, verified: true,
-			catalog_url: catalogUrl, arch: 'x86_64', zorad_version: '4.6.1',
+			catalog_url: catalogUrl, arch: 'x86_64', zorad_version: '4.6.2',
 			generated_at: NOW(),
 			sources: sources,
 			source_results: [{ source_id: 'official', ok: true, count: modules.length, verified: true }],
@@ -2517,7 +2528,7 @@
 			case 'featuresget': return { success: true, features: Object.assign({}, FEATURES) };
 			case 'selfcheck': return { success: true, ok: true, running: true, checks: [{ id: 'nftset', ok: true, detail: 'synced' }, { id: 'demo', ok: true, msg: 'Demo mode active' }] };
 			case 'doctor': return buildDoctor();
-			case 'updatecheck': return { success: true, current: '4.6.1', latest: '4.6.1', has_update: false };
+			case 'updatecheck': return { success: true, current: '4.6.2', latest: '4.6.2', has_update: false };
 			case 'updatestatus': return { success: true, state: 'idle' };
 			case 'wgget': return { success: true, running: true, enabled: true, listen_port: 51820, address: '10.66.0.1/24', peers: [{ name: 'Demo-Laptop', pubkey: 'DEMO_PUBKEY_PLACEHOLDER', allowed_ips: '10.66.0.2/32', online: true }, { name: 'Demo-Phone', pubkey: 'DEMO_PUBKEY_PLACEHOLDER_2', allowed_ips: '10.66.0.3/32', online: false }] };
 			case 'tunnelsget': return { success: true, running: true, tunnels: [{ id: 'wg-home', name: 'wg-home', kind: 'wireguard', online: true, peers: 2 }] };
@@ -2621,6 +2632,30 @@
 			case 'rename':
 				DEVICES.forEach(function (d) { if (d.mac === p.mac && p.name) d.host = String(p.name); });
 				return { success: true };
+			case 'tokenlist': {
+				if (!window.__ZORA_DEMO_TOKENS__) {
+					window.__ZORA_DEMO_TOKENS__ = [
+						{ id: 'tok_demo_wall01', label: 'Wallboard TV', scope: 'read_only', created_at: NOW() - 86400 * 12, expires_at: null },
+						{ id: 'tok_demo_pwa02', label: 'iPhone PWA', scope: 'admin', created_at: NOW() - 86400 * 3, expires_at: NOW() + 86400 * 87 }
+					];
+				}
+				return { success: true, tokens: window.__ZORA_DEMO_TOKENS__.slice() };
+			}
+			case 'tokencreate': {
+				if (!window.__ZORA_DEMO_TOKENS__) window.__ZORA_DEMO_TOKENS__ = [];
+				var tId = 'tok_demo_' + Math.random().toString(36).slice(2, 8);
+				var tScope = (p.scope === 'admin') ? 'admin' : 'read_only';
+				var tDays = Number(p.ttl_days) || 0;
+				var rec = { id: tId, label: String(p.label || 'Token'), scope: tScope, created_at: NOW(), expires_at: tDays > 0 ? (NOW() + tDays * 86400) : null };
+				window.__ZORA_DEMO_TOKENS__.unshift(rec);
+				return { success: true, ok: true, token: 'zora_tok_demo_' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2), record: rec };
+			}
+			case 'tokenrevoke': {
+				if (Array.isArray(window.__ZORA_DEMO_TOKENS__)) {
+					window.__ZORA_DEMO_TOKENS__ = window.__ZORA_DEMO_TOKENS__.filter(function (t) { return String(t.id) !== String(p.id); });
+				}
+				return { success: true, ok: true };
+			}
 			default:
 				return { success: true, running: true, demo: true };
 		}

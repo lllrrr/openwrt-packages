@@ -99,12 +99,13 @@ impl ZoraDispatcher {
             "updatecheck" => Ok(self.rpc_updatecheck(&params).await),
             "updatestatus" => Ok(self.rpc_updatestatus()),
             "wallpaperget" => Ok(self.rpc_wallpaperget()),
-            // Module Broker & Ops Diagnostics (5)
+            // Module Broker & Ops Diagnostics (6)
             "module_list" => Ok(self.rpc_module_list()),
             "module_status" => self.rpc_module_status(&params).await,
             "module_read" => self.rpc_module_read(&params).await,
             "doctor" => Ok(self.rpc_doctor()),
             "backuplist" => Ok(self.rpc_backuplist()),
+            "tokenlist" => Ok(self.rpc_tokenlist()),
             _ => Err(format!("unknown or disabled RPC method: {method}")),
         }
     }
@@ -132,6 +133,8 @@ impl ZoraDispatcher {
             "evlogclear" => Ok(self.rpc_evlogclear()),
             "evlogdebug" => Ok(self.rpc_evlogdebug(&params)),
             "backupdelete" => Ok(self.rpc_backupdelete(&params)),
+            "tokencreate" => Ok(self.rpc_tokencreate(&params)),
+            "tokenrevoke" => Ok(self.rpc_tokenrevoke(&params)),
             "wallpaperupload" => Ok(self.rpc_wallpaperupload(&params)),
             // M3A Notify / Alerts / Auto-Ban / Trusted Proxies (sync)
             "notifyadd" => Ok(self.rpc_notifyadd(&params)),

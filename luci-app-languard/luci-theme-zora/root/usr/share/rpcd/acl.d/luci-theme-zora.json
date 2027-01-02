@@ -78,7 +78,8 @@
 					"module_status",
 					"module_read",
 					"doctor",
-					"backuplist"
+					"backuplist",
+					"tokenlist"
 				],
 				"system": [
 					"board",
@@ -199,7 +200,9 @@
 					"deviceforget",
 					"backupcreate",
 					"backuprestore",
-					"backupdelete"
+					"backupdelete",
+					"tokencreate",
+					"tokenrevoke"
 				]
 			},
 			"uci": [

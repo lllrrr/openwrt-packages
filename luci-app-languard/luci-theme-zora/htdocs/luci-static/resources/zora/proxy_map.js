@@ -2,6 +2,7 @@
 'require baseclass';
 'require zora.rpc as zrpc';
 'require zora.i18n as zi18n';
+'require zora.icons as zicons';
 'require zora.ui_controls as zui';
 
 var esc = zrpc.esc, safeCall = zrpc.safeCall, fmtBytes = zrpc.fmtBytes, stripEmoji = zrpc.stripEmoji, toast = zrpc.toast;
@@ -387,7 +388,7 @@ function pmDrillItemHtml(kind, key, tone, cc, name, meta, metric, metricTone) {
 			(metric ? '<span class="zora-pm-drill-metric mono tabular' + (metricTone ? ' ' + metricTone : '') + '">' + esc(metric) + '</span>' : '') +
 		'</span>' +
 		'<span class="zora-pm-drill-row2"><span class="zora-pm-drill-meta mono tabular">' + esc(meta) + '</span>' +
-			'<span class="zora-pm-drill-arrow" aria-hidden="true">›</span></span>' +
+			'<span class="zora-pm-drill-arrow" aria-hidden="true">' + zicons.CHEV_RIGHT + '</span></span>' +
 		'</button>';
 }
 
@@ -1653,13 +1654,13 @@ return baseclass.extend({
 			var wgRows = model.wg.peers.map(function(pr, idx) {
 				var pName = stripEmoji(pr.name) || pr.name || (en ? 'Unnamed Peer' : '未命名终端'), hasKey = !!(pr.public_key && wgCache[pr.public_key]);
 				var hsTs = Number(pr.last_handshake) || 0;
-				var liveParts = [hsTs > 0 ? ((en ? 'Handshake ' : '握手 ') + fmtAgo(hsTs, en)) : (en ? 'Never connected' : '从未握手')];
+				var liveParts = [esc(hsTs > 0 ? ((en ? 'Handshake ' : '握手 ') + fmtAgo(hsTs, en)) : (en ? 'Never connected' : '从未握手'))];
 				var epGeo = String(pr.endpoint_geo || '').trim();
-				if (pr.endpoint) liveParts.push(pr.endpoint + (epGeo ? (' (' + epGeo + ')') : ''));
-				if (pr.rx_bytes > 0 || pr.tx_bytes > 0) liveParts.push('↓ ' + fmtBytes(pr.rx_bytes) + ' · ↑ ' + fmtBytes(pr.tx_bytes));
+				if (pr.endpoint) liveParts.push(esc(pr.endpoint + (epGeo ? (' (' + epGeo + ')') : '')));
+				if (pr.rx_bytes > 0 || pr.tx_bytes > 0) liveParts.push(zicons.ARROW_DN + ' ' + esc(fmtBytes(pr.rx_bytes)) + ' · ' + zicons.ARROW_UP + ' ' + esc(fmtBytes(pr.tx_bytes)));
 				return '<div class="zora-audit-row"><div class="zora-audit-ip" style="display:flex;flex-direction:column;gap:2px;white-space:normal;">' +
 					'<span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="zora-wg-dot' + (pr.online ? ' is-on' : '') + '" title="' + esc(pr.online ? (en ? 'Online' : '在线') : (en ? 'Offline' : '离线')) + '"></span><strong>' + esc(pName) + '</strong> <span class="mono zora-muted-note zora-mono-token">' + esc(pr.tunnel_ip || '') + '</span></span>' +
-					'<span class="mono zora-muted-note tabular" style="font-size:var(--fs-xs);white-space:normal;overflow-wrap:anywhere;">' + esc(liveParts.join(' · ')) + '</span></div>' +
+					'<span class="mono zora-muted-note tabular" style="font-size:var(--fs-xs);white-space:normal;overflow-wrap:anywhere;">' + liveParts.join(' · ') + '</span></div>' +
 					'<button type="button" class="btn-ghost is-xs zora-pm-mini-btn" data-pmd-wg-qr="' + idx + '">' + (hasKey ? 'QR' : (en ? 'QR / Config' : 'QR / 配置')) + '</button></div>';
 			}).join('');
 			var otherIngresses = asArr(model.ingresses).filter(function(p) {

@@ -10,14 +10,51 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
+msgid "\". Runtime only; restored after a config reload."
+msgstr "」。仅运行时生效，配置重载后复原。"
+
+msgid "\"; positive references are always"
+msgstr "」，正向引用恒为"
+
+msgid "%d lines"
+msgstr "%d 行"
+
+msgid "%d of %d lines"
+msgstr "%d / %d 行"
+
 msgid "%s of %s planned"
 msgstr "%s / %s（计划）"
 
 msgid "%s of %s queries"
 msgstr "%s / %s 个查询"
 
+msgid "%s pipeline mismatches"
+msgstr "%s 次管线响应错配"
+
+msgid "%s pipeline timeouts"
+msgstr "%s 次管线超时"
+
+msgid "%s, %s"
+msgstr "%s，%s"
+
+msgid "(click any row to view its execution path)"
+msgstr "（点击任意行查看执行路径）"
+
 msgid "- running"
 msgstr "· 运行中"
+
+msgid "."
+msgstr "」的全部动态规则。"
+
+msgid ". Runtime only; restored on service restart or config reload."
+msgstr "。仅运行时生效，服务重启或配置重载后自动恢复。"
+
+msgid "/ total"
+msgstr "/ 共"
+
+msgid "0 = follow the OxiDNS listener in config.yaml (currently %s)."
+msgstr "0 = 跟随 config.yaml 里的 OxiDNS 监听口（当前为 %s）。"
+
 msgid "0 = startup-only: one initial pass plus up to two short catch-up passes if the network is late; no periodic warming afterwards."
 msgstr "0 = 仅在服务启动阶段预热：首轮加最多两次网络就绪补跑，此后不再周期预热。"
 
@@ -33,276 +70,17 @@ msgstr "03 分类缓存统计（明细 + 合计）"
 msgid "04 Abroad-to-CN & dynamic learning"
 msgstr "04 转内销与学习"
 
-msgid "4 hours"
-msgstr "4 小时"
-
-msgid "Abroad / prewarm"
-msgstr "国外 · 预热专区"
-
-msgid "Abroad forwarder (incl. Quad9)"
-msgstr "国外转发器（含 Quad9 全链路）"
-
-msgid "All percentages state their own denominator. Cumulative metrics and window samples are never mixed."
-msgstr "所有百分比均标注分母；累计指标与所选时间段的样本不混算。"
-
-
-msgid "Another prewarm pass is already running; try again after it finishes."
-msgstr "另一个预热任务正在运行，请待其结束后重试。"
-msgid "Blocked"
-msgstr "拦截"
-
-msgid "CN request (Apple direct)"
-msgstr "国内请求·Apple直连名单"
-
-
-msgid "Cache entries refilled before expiry"
-msgstr "到期前回填的缓存条目"
-msgid "Cache instances are managed by the OxiDNS core; hit rates and entry counts are shown on the Statistics page."
-msgstr "缓存实例由 OxiDNS 内核管理；命中率与条目数请查看「统计」页。"
-
-msgid "Cache statistics (detail + total)"
-msgstr "按缓存实例逐项展示（含合计）"
-msgid "Configuration saved and the core reloaded in place."
-msgstr "配置已保存，内核已原地重载。"
-
-msgid "Core repository, runtime paths, proxy and API credentials."
-msgstr "内核仓库、运行路径、代理与 API 凭据等低频系统设置。"
-
-msgid "DNS hijack enabled. LAN DNS requests on the target port are redirected to OxiDNS."
-msgstr "DNS 劫持已开启，局域网对该目标端口的 DNS 请求会被重定向到 OxiDNS。"
-
-
-msgid "DNS replies (answered)"
-msgstr "DNS 应答数（answered）"
-msgid "Domestic forwarder"
-msgstr "国内转发器"
-msgid "Fixed domain list and dynamic warm keeper."
-msgstr "固定域名清单与动态热域名发现（Warm Keeper）两套独立机制。"
-
-
-msgid "Foreign replies rechecked domestically in this window"
-msgstr "所选时间段内，国外应答回查国内的次数"
-
-msgid "Fresh hit rate"
-msgstr "新鲜命中率"
-
-msgid "Geo data"
-msgstr "Geo 数据"
-
-msgid "Geo data and runtime data files."
-msgstr "Geo 数据与运行时数据文件的状态管理。"
-
-
-msgid "Hijack rules are active, but OxiDNS is listening on only one protocol on the target port. LAN DNS on the other protocol may fail."
-msgstr "劫持规则已生效，但 OxiDNS 仅在目标端口监听一个协议，另一协议的局域网 DNS 可能失败。"
-msgid "Hit rate (incl. stale)"
-msgstr "命中率（含陈旧命中）"
-
-msgid "Hit rate / fresh hit rate / stale share use cache_lookup_total (cumulative); cache share uses the recorder sample."
-msgstr "命中率 / 新鲜命中率 / 陈旧占比以 cache_lookup_total 为分母（自核心启动累计）；缓存占比以所选时间段的查询样本为分母。"
-msgid "Install, update, repair and remove the OxiDNS core with SHA-256 verification."
-msgstr "安装、在线更新、修复与卸载 OxiDNS 内核，含 SHA-256 校验。"
-
-
-msgid "Internal"
-msgstr "内网"
-
-msgid "Internal forwarder"
-msgstr "内网上游"
-
-
-msgid "Last warm pass time"
-msgstr "上次预热时间"
-msgid "Learned-domain hits"
-msgstr "动态学习命中"
-msgid "Mutually exclusive; Other = blocked / local / internal. Privacy-chain queries are excluded, but their Quad9 upstream requests are folded into Abroad."
-msgstr "各类互斥；其他 = 拦截 / 本地应答 / 内网。隐私链查询不展示，但其 Quad9 上游请求已并入国外统计，保证总量完整。"
-
-
-msgid "One screen of OxiDNS health: core and service status, key metrics, prewarm and cache overview, upstream health and recent errors."
-msgstr "一屏掌握 OxiDNS 的运行健康度：核心与服务状态、关键指标、预热与缓存概况、上游健康与最近异常。"
-
-
-msgid "Outbound-to-CN triggered"
-msgstr "出口转内销触发"
-
-
-msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed)."
-msgstr "预热完成：应答 %s/%s 个查询（协议 %s；仅统计 DNS 应答，不保证缓存已回填）。"
-msgid "Privacy-chain queries are excluded; Quad9 upstream requests are folded into Abroad."
-msgstr "隐私链路查询不展示；其 Quad9 上游请求已并入国外统计，保证总量完整。"
-msgid "Redirect DNS queries from selected networks to OxiDNS."
-msgstr "将指定网络的 DNS 查询劫持到 OxiDNS 处理。"
-
-
-msgid "Requests served directly via learned CN domains"
-msgstr "所选时间段内，由动态学习的国内域名直接命中的次数"
-
-msgid "Role"
-msgstr "归属"
-msgid "Routing share, upstream success rate, cache statistics and abroad-to-CN learning, derived from query records and core metrics."
-msgstr "分流占比、上游成功率、分类缓存统计与转内销学习，数据来自查询记录与内核指标。"
-
-msgid "Save & Reload"
-msgstr "保存并重载"
-
-msgid "Save & Reload applies the config in place without restarting DNS; faster, but startup-only settings such as log.level need Save & Restart."
-msgstr "保存并重载：内核原地生效，不中断 DNS，更快；但日志级别等启动期参数需要「保存并重启」。"
-
-msgid "Save & Restart fully restarts OxiDNS so startup-only settings such as log.level take effect."
-msgstr "保存并重启：完整重启 OxiDNS，使日志级别等启动期参数立即生效。"
-
-msgid "Saving configuration and reloading the core in place..."
-msgstr "正在保存配置并原地重载内核……"
-
-
-msgid "Selected recorder window, max 10,000 / 24h"
-msgstr "所选时间段的查询样本（上限 10,000 条 / 24 小时）"
-
-msgid "Stale share of hits"
-msgstr "陈旧占命中"
-
-msgid "Statistics"
-msgstr "统计"
-
-msgid "Success / query per upstream"
-msgstr "按上游请求数加权的成功率"
-
-msgid "Success rate = upstream success / upstream query. Quad9 chain folded into abroad."
-msgstr "成功率 = 上游成功 ÷ 上游查询；Quad9 全链路已并入国外上游统计。"
-
-msgid "The credential file is incomplete; generate new credentials."
-msgstr "凭据文件不完整，请重新生成凭据。"
-
-
-msgid "The dynamic warm keeper flag must be true or false."
-msgstr "动态热域名开关必须为 true 或 false。"
-
-msgid "The prewarm enabled flag must be true or false."
-msgstr "预热开关必须为 true 或 false。"
-
-msgid "The prewarm helper is not installed on this device."
-msgstr "此设备未安装预热辅助程序。"
-msgid "The prewarm interval must be 0 (startup only) or between 60 and 86400 seconds."
-msgstr "预热间隔必须为 0（仅启动阶段）或 60 到 86400 秒之间。"
-
-
-msgid "The prewarm pass failed."
-msgstr "预热执行失败。"
-msgid "These credentials are now active. Copy them before closing this dialog."
-msgstr "这些凭据现已生效，请在关闭此对话框前复制保存。"
-msgid "This page shows plugin status only; see Statistics for cache hit rates and entry counts."
-msgstr "本页仅展示插件状态；缓存命中率与条目数请查看「统计」页。"
-
-msgid "Total requests"
-msgstr "总请求数"
-msgid "Tracks frequently queried foreign domains from query history, promotes them into the dynamic warm pool, refreshes them by TTL and retires cold ones. Runs independently of the fixed list above; turning it off stops dynamic promotion and warming, while the fixed list and already promoted entries remain on the routing side."
-msgstr "从查询记录中追踪高频国外域名，晋级到动态预热池，按 TTL 刷新并淘汰冷域名。与上方固定列表独立；关闭后不再动态晋级和预热，但固定列表及已晋级的域名仍保留在分流路由中。"
-
-msgid "Upstream probes, query execution path and live logs for resolving DNS issues."
-msgstr "上游探测、查询执行路径与实时日志，用于定位解析异常。"
-
-
-msgid "Upstream stats"
-msgstr "逐上游成功率与延迟"
-
-
-msgid "WebUI credentials generated and activated."
-msgstr "WebUI 凭据已生成并生效。"
-
-
-msgid "(click any row to view its execution path)"
-msgstr "（点击任意行查看执行路径）"
-
-msgid "/ total"
-msgstr "/ 共"
-
-msgid "Done"
-msgstr "完成"
-msgid "Weighted upstream success"
-msgstr "上游平均成功率"
-msgid "When disabled, OxiDNS no longer writes runtime logs to the system log (logread). Restart OxiDNS after changing this setting."
-msgstr "关闭后，OxiDNS 不再将运行日志写入系统日志（logread）；修改后需重启 OxiDNS 服务。"
-
-
-msgid "YAML configuration editing, DNS hijack, API credentials and core management."
-msgstr "YAML 配置编辑、DNS 劫持、API 凭据与内核管理。"
-
-
-msgid "entries"
-msgstr "条"
-
-msgid "failed:"
-msgstr "失败："
-
-msgid "items"
-msgstr "项"
-
-msgid "once; the schedule is unchanged."
-msgstr "」的一次执行；不影响定时任务计划。"
-
-msgid "records"
-msgstr "条记录"
-
-msgid "runtime set."
-msgstr "」运行时集合中移除所列规则。"
-
-msgid "to \""
-msgstr "」强制为「"
-
-msgid "to runtime domain set \""
-msgstr "」加入运行时动态域名集「"
-
-msgid "Copied to clipboard."
-msgstr "已复制到剪贴板。"
-
-msgid "Copy credentials"
-msgstr "复制凭据"
-
-msgid "Copy failed; select the values manually."
-msgstr "复制失败，请手动选择并复制。"
-
-msgid "The OxiDNS core was restarted to apply the credentials."
-msgstr "已重启 OxiDNS 核心以应用新凭据。"
-
-msgid "The credential file was updated, but the OxiDNS service could not be restarted; restart it manually."
-msgstr "凭据文件已更新，但 OxiDNS 服务未能重启，请手动重启。"
-
-msgid "\". Runtime only; restored after a config reload."
-msgstr "」。仅运行时生效，配置重载后复原。"
-
-msgid "\"; positive references are always"
-msgstr "」，正向引用恒为"
-
-msgid "%d lines"
-msgstr "%d 行"
-
-msgid "%d of %d lines"
-msgstr "%d / %d 行"
-
-msgid "%s pipeline mismatches"
-msgstr "%s 次管线响应错配"
-
-msgid "%s pipeline timeouts"
-msgstr "%s 次管线超时"
-
-msgid "%s, %s"
-msgstr "%s，%s"
-
-msgid "."
-msgstr "」的全部动态规则。"
-
-msgid ". Runtime only; restored on service restart or config reload."
-msgstr "。仅运行时生效，服务重启或配置重载后自动恢复。"
-
-msgid "0 = follow the OxiDNS listener in config.yaml (currently %s)."
-msgstr "0 = 跟随 config.yaml 里的 OxiDNS 监听口（当前为 %s）。"
-
 msgid "1 hour"
 msgstr "1 小时"
 
 msgid "127.0.0.1 (local listener)"
 msgstr "127.0.0.1（本机监听）"
+
+msgid "30 min"
+msgstr "30 分钟"
+
+msgid "4 hours"
+msgstr "4 小时"
 
 msgid "5353"
 msgstr "5353"
@@ -328,8 +106,14 @@ msgstr "API 鉴权失败"
 msgid "Abroad"
 msgstr "国外"
 
+msgid "Abroad / prewarm"
+msgstr "国外 · 预热专区"
+
 msgid "Abroad cache"
 msgstr "国外缓存"
+
+msgid "Abroad forwarder (incl. Quad9)"
+msgstr "国外转发器（含 Quad9 全链路）"
 
 msgid "Abroad request"
 msgstr "国外请求"
@@ -352,11 +136,20 @@ msgstr "添加域名规则？"
 msgid "Add rule"
 msgstr "加规则"
 
+msgid "Address"
+msgstr "地址"
+
 msgid "Advanced: manual target"
 msgstr "高级：手动指定目标"
 
 msgid "All"
 msgstr "全部"
+
+msgid "All four checks passed; warm pool published and first warm pass started"
+msgstr "四项检查全部通过；已发布预热池并自动启动第一轮预热"
+
+msgid "All percentages state their own denominator. Cumulative metrics and window samples are never mixed."
+msgstr "所有百分比均标注分母；累计指标与所选时间段的样本不混算。"
 
 msgid "All statuses"
 msgstr "全部状态"
@@ -370,14 +163,32 @@ msgstr "允许手动上传内核"
 msgid "Always false"
 msgstr "恒假"
 
+msgid "Always false: every reference is forced to false, so every replied query is logged as missing. Use it to verify that the downstream \"Missing wanted answer\" log branch is actually connected."
+msgstr "恒假：所有引用都被强制为假，于是每一条有应答的查询都会被记为「应答缺目标记录」，用来验证下游「应答缺目标记录」日志分支是否真的接通。"
+
 msgid "Always true"
 msgstr "恒真"
+
+msgid "Always true: every reference is forced to true, so no reply is ever logged as missing. Use it to confirm a surge of \"Missing wanted answer\" entries was caused by this matcher itself."
+msgstr "恒真：所有引用都被强制为真，于是任何应答都不会被记为「应答缺目标记录」，用来确认「应答缺目标记录」突然增多是否由本匹配器本身造成。"
+
+msgid "Another prewarm pass is already running; try again after it finishes."
+msgstr "另一个预热任务正在运行，请待其结束后重试。"
 
 msgid "Answer"
 msgstr "应答"
 
 msgid "Answer IP"
 msgstr "应答 IP"
+
+msgid "Answer completeness matcher"
+msgstr "应答完整性匹配器"
+
+msgid "Answer count"
+msgstr "答案数"
+
+msgid "Applicable"
+msgstr "适用"
 
 msgid "Applies when probing config.yaml upstreams."
 msgstr "仅在探测 config.yaml 中的上游时生效。"
@@ -406,11 +217,20 @@ msgstr "自动模式先用 UDP；仅当整轮 UDP 都没有应答时才用 TCP �
 msgid "Available"
 msgstr "可用"
 
+msgid "Average latency (ms)"
+msgstr "平均耗时（毫秒）"
+
 msgid "Avg latency"
 msgstr "平均延迟"
 
 msgid "Binary path"
 msgstr "二进制路径"
+
+msgid "Blocked"
+msgstr "拦截"
+
+msgid "Bootstrap"
+msgstr "引导服务器"
 
 msgid "Bootstrap (optional)"
 msgstr "Bootstrap（可选）"
@@ -427,6 +247,9 @@ msgstr "国内"
 msgid "CN cache"
 msgstr "国内缓存"
 
+msgid "CN request (Apple direct)"
+msgstr "国内请求·Apple直连名单"
+
 msgid "CN request (geosite hit)"
 msgstr "国内请求·geosite命中"
 
@@ -435,6 +258,21 @@ msgstr "国内请求·动态学习"
 
 msgid "Cache"
 msgstr "缓存"
+
+msgid "Cache entries refilled before expiry"
+msgstr "到期前回填的缓存条目"
+
+msgid "Cache instance"
+msgstr "缓存实例"
+
+msgid "Cache instances are managed by the OxiDNS core; hit rates and entry counts are shown on the Statistics page."
+msgstr "缓存实例由 OxiDNS 内核管理；命中率与条目数请查看「统计」页。"
+
+msgid "Cache share"
+msgstr "缓存占比"
+
+msgid "Cache statistics (detail + total)"
+msgstr "按缓存实例逐项展示（含合计）"
 
 msgid "Cancel"
 msgstr "取消"
@@ -448,8 +286,23 @@ msgstr "无法添加规则"
 msgid "Cannot parse plugin tags from the plugins configuration"
 msgstr "无法解析 plugins 配置中的插件 tag"
 
+msgid "Capacity used"
+msgstr "容量使用率"
+
+msgid "Check & remove CN/local domains"
+msgstr "检测并剔除 CN/本地域名"
+
 msgid "Check Update"
 msgstr "检查更新"
+
+msgid "Checking"
+msgstr "检查中"
+
+msgid "Checking prewarm list against CN/local routing..."
+msgstr "正在按 CN/本地路由检测预热列表..."
+
+msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
+msgstr "检查应答里是否真的含有请求类型（A / AAAA）的记录。仅有 CNAME、NODATA 或 SERVFAIL 都算「没有目标记录」。它只做观测，从不改动应答；一旦落空，配置会记录一条「应答缺目标记录」日志。"
 
 msgid "Clear"
 msgstr "清空"
@@ -484,6 +337,9 @@ msgstr "命令输出"
 msgid "Completed normally"
 msgstr "正常完成"
 
+msgid "Concurrency"
+msgstr "并发度"
+
 msgid "Config File"
 msgstr "配置文件"
 
@@ -505,11 +361,14 @@ msgstr "配置已更改"
 msgid "Configuration reloaded from the device."
 msgstr "已从设备重新加载配置。"
 
-msgid "Configuration saved, but the core API did not become ready after the restart."
-msgstr "配置已保存，但重启后核心 API 未就绪。"
+msgid "Configuration saved and the core reloaded in place."
+msgstr "配置已保存，内核已原地重载。"
 
 msgid "Configuration saved and the service restarted."
 msgstr "配置已保存，服务已重启。"
+
+msgid "Configuration saved, but the core API did not become ready after the restart."
+msgstr "配置已保存，但重启后核心 API 未就绪。"
 
 msgid "Configuration saved, but the core rejected the reload."
 msgstr "配置已保存，但内核拒绝了重载。"
@@ -535,8 +394,17 @@ msgstr "连接参数"
 msgid "Control the OpenWrt init service for OxiDNS."
 msgstr "控制 OxiDNS 的 OpenWrt init 服务。"
 
+msgid "Copied to clipboard."
+msgstr "已复制到剪贴板。"
+
 msgid "Copy"
 msgstr "复制"
+
+msgid "Copy credentials"
+msgstr "复制凭据"
+
+msgid "Copy failed; select the values manually."
+msgstr "复制失败，请手动选择并复制。"
 
 msgid "Core"
 msgstr "内核"
@@ -571,8 +439,14 @@ msgstr "内核已原地重载，未重启 DNS 服务。"
 msgid "Core repository"
 msgstr "内核仓库"
 
+msgid "Core repository, runtime paths, proxy and API credentials."
+msgstr "内核仓库、运行路径、代理与 API 凭据等低频系统设置。"
+
 msgid "Core updates are pinned by firmware. The latest-release check is disabled; the firmware controls which version may be installed."
 msgstr "核心更新已被固件固定版本。最新版本检查已禁用；由固件决定可安装的版本。"
+
+msgid "Core uploads are disabled; enable them in Settings and grant the upload ACL groups."
+msgstr "内核上传已禁用；请在设置中启用并授予上传 ACL 组权限。"
 
 msgid "Could not generate credentials."
 msgstr "无法生成凭据。"
@@ -613,8 +487,14 @@ msgstr "无法刷新日志，正在重试..."
 msgid "Could not refresh logs. Use Refresh to try again."
 msgstr "无法刷新日志，请点击“刷新”重试。"
 
+msgid "Counts domains from the fixed list and active warm pool across all cache instances, not only cache_warm. cache_warm is the foreign prewarm slice and is included in the Abroad cache totals."
+msgstr "统计固定列表与活跃预热池中的域名在所有缓存实例里的真实条目，不只统计 cache_warm。cache_warm 是国外预热切片，计入国外缓存汇总。"
+
 msgid "Credentials are configured"
 msgstr "凭据已配置"
+
+msgid "Cumulative since core start"
+msgstr "自核心启动以来累计"
 
 msgid "Current credentials"
 msgstr "当前凭据"
@@ -634,8 +514,14 @@ msgstr "DNS 劫持"
 msgid "DNS hijack disabled."
 msgstr "DNS 劫持已关闭。"
 
+msgid "DNS hijack enabled. LAN DNS requests on the target port are redirected to OxiDNS."
+msgstr "DNS 劫持已开启，局域网对该目标端口的 DNS 请求会被重定向到 OxiDNS。"
+
 msgid "DNS listener"
 msgstr "DNS 监听器"
+
+msgid "DNS replies (answered)"
+msgstr "DNS 应答数（answered）"
 
 msgid "Degraded"
 msgstr "降级"
@@ -645,6 +531,9 @@ msgstr "删除配置文件"
 
 msgid "Delete listed rules"
 msgstr "删除所列规则"
+
+msgid "Delete rule"
+msgstr "删除规则"
 
 msgid "Delete rules?"
 msgstr "删除规则？"
@@ -663,6 +552,9 @@ msgstr "详情"
 
 msgid "Diagnostics"
 msgstr "诊断"
+
+msgid "Dial address"
+msgstr "拨号地址"
 
 msgid "Dial address (optional)"
 msgstr "连接地址（可选）"
@@ -694,11 +586,23 @@ msgstr "域名"
 msgid "Domain contains"
 msgstr "域名包含"
 
+msgid "Domestic forwarder"
+msgstr "国内转发器"
+
+msgid "Done"
+msgstr "完成"
+
 msgid "Download"
 msgstr "下载"
 
 msgid "Download all"
 msgstr "全部下载"
+
+msgid "Download and replace"
+msgstr "下载并替换"
+
+msgid "Download and replace all"
+msgstr "全部下载并替换"
 
 msgid "Download core archive"
 msgstr "下载内核压缩包"
@@ -711,6 +615,9 @@ msgstr "下载 release 元数据"
 
 msgid "Download status unavailable:"
 msgstr "下载状态不可用："
+
+msgid "Dynamic rules"
+msgstr "动态规则"
 
 msgid "Dynamic warm keeper status"
 msgstr "动态预热状态"
@@ -754,14 +661,23 @@ msgstr "请先输入至少一条规则"
 msgid "Enter the rules to delete"
 msgstr "请先输入要删除的规则"
 
+msgid "Entries / capacity"
+msgstr "条目数 / 容量"
+
 msgid "Error"
 msgstr "错误"
 
 msgid "Error code"
 msgstr "错误码"
 
+msgid "Error count"
+msgstr "错误数"
+
 msgid "Errors"
 msgstr "出错"
+
+msgid "Evictions"
+msgstr "淘汰次数"
 
 msgid "Example: http://127.0.0.1:7890"
 msgstr "示例：http://127.0.0.1:7890"
@@ -781,6 +697,9 @@ msgstr "添加规则失败"
 msgid "Failed to apply DNS hijack"
 msgstr "应用 DNS 劫持失败"
 
+msgid "Failed to check the prewarm list"
+msgstr "预热列表检测失败"
+
 msgid "Failed to download the OxiDNS core archive."
 msgstr "下载 OxiDNS 内核压缩包失败。"
 
@@ -790,6 +709,9 @@ msgstr "安装 OxiDNS 内核失败。"
 msgid "Failed to install the uploaded core file."
 msgstr "安装上传的内核文件失败。"
 
+msgid "Failed to prune the prewarm list"
+msgstr "剔除 CN/本地域名失败"
+
 msgid "Failed to read credentials"
 msgstr "读取凭据失败"
 
@@ -798,6 +720,12 @@ msgstr "读取插件配置失败"
 
 msgid "Failed to remove the OxiDNS core."
 msgstr "删除 OxiDNS 内核失败。"
+
+msgid "Failed to restart the OxiDNS service."
+msgstr "重启 OxiDNS 服务失败。"
+
+msgid "Failed to rotate the WebUI credentials."
+msgstr "轮换 WebUI 凭据失败。"
 
 msgid "Failed to save prewarm settings"
 msgstr "保存预热设置失败"
@@ -820,14 +748,26 @@ msgstr "写入凭据文件失败。"
 msgid "Failed to write the firewall redirect."
 msgstr "写入防火墙重定向规则失败。"
 
+msgid "Failure count"
+msgstr "失败数"
+
 msgid "Fallback"
 msgstr "回退"
+
+msgid "Fetches the file now and replaces the target only on success; a failed download keeps the existing file."
+msgstr "立即抓取文件，仅在下载成功时替换目标文件；下载失败则保留现有文件。"
 
 msgid "Firmware pinned release"
 msgstr "固件固定版本"
 
+msgid "Fixed domain list and dynamic warm keeper."
+msgstr "固定域名清单与动态热域名发现（Warm Keeper）两套独立机制。"
+
 msgid "Follow config (%s)"
 msgstr "跟随配置（%s）"
+
+msgid "Foreign replies rechecked domestically in this window"
+msgstr "所选时间段内，国外应答回查国内的次数"
 
 msgid "Format: http://host:port, https://host:port, socks5://host:port, or socks5h://host:port. Use http://user:pass@host:port when authentication is required."
 msgstr "格式：http://主机:端口、https://主机:端口、socks5://主机:端口 或 socks5h://主机:端口。需要认证时使用 http://用户:密码@主机:端口。"
@@ -838,8 +778,23 @@ msgstr "转发请求"
 msgid "Forwarder"
 msgstr "转发器"
 
+msgid "Fresh hit rate"
+msgstr "新鲜命中率"
+
+msgid "Fresh in cache"
+msgstr "缓存中有效"
+
+msgid "Generate a new username and password for the built-in WebUI? The current pair stops working immediately."
+msgstr "为内置 WebUI 生成新的用户名和密码？当前凭据将立即失效。"
+
 msgid "Generate credentials"
 msgstr "生成凭据"
+
+msgid "Geo data"
+msgstr "Geo 数据"
+
+msgid "Geo data and runtime data files."
+msgstr "Geo 数据与运行时数据文件的状态管理。"
 
 msgid "GitHub token"
 msgstr "GitHub Token"
@@ -856,11 +811,26 @@ msgstr "健康检查"
 msgid "Health checks"
 msgstr "健康检查"
 
+msgid "Health checks all passed; the first warm pass has started."
+msgstr "健康检查全部通过，已自动开始第一轮预热。"
+
 msgid "Health gate not ready"
 msgstr "健康检查未通过"
 
+msgid "Hijack rules are active, but OxiDNS is listening on only one protocol on the target port. LAN DNS on the other protocol may fail."
+msgstr "劫持规则已生效，但 OxiDNS 仅在目标端口监听一个协议，另一协议的局域网 DNS 可能失败。"
+
 msgid "Hijack rules are active, but OxiDNS is not listening on the target port. LAN DNS resolution may fail until the service is started."
 msgstr "劫持规则已生效，但 OxiDNS 未在目标端口监听。在服务启动前，局域网 DNS 解析可能失败。"
+
+msgid "Hit rate (incl. stale)"
+msgstr "命中率（含陈旧命中）"
+
+msgid "Hit rate / fresh hit rate / stale share use cache_lookup_total (cumulative); cache share uses the recorder sample."
+msgstr "命中率 / 新鲜命中率 / 陈旧占比以 cache_lookup_total 为分母（自核心启动累计）；缓存占比以所选时间段的查询样本为分母。"
+
+msgid "Host"
+msgstr "主机"
 
 msgid "Hot reload"
 msgstr "热重载"
@@ -886,8 +856,14 @@ msgstr "启用 DNS 劫持前请先安装 OxiDNS 内核。"
 msgid "Install the OxiDNS core before editing the configuration."
 msgstr "请先安装 OxiDNS 内核，再编辑配置。"
 
+msgid "Install the OxiDNS core before restarting the service."
+msgstr "请先安装 OxiDNS 内核，再重启服务。"
+
 msgid "Install the OxiDNS core before using service controls."
 msgstr "请先安装 OxiDNS 内核，再使用服务控制。"
+
+msgid "Install, update, repair and remove the OxiDNS core with SHA-256 verification."
+msgstr "安装、在线更新、修复与卸载 OxiDNS 内核，含 SHA-256 校验。"
 
 msgid "Installed"
 msgstr "已安装"
@@ -898,8 +874,14 @@ msgstr "正在安装 OxiDNS 内核..."
 msgid "Installing uploaded OxiDNS core..."
 msgstr "正在安装上传的 OxiDNS 内核..."
 
+msgid "Internal"
+msgstr "内网"
+
 msgid "Internal cache"
 msgstr "内网缓存"
+
+msgid "Internal forwarder"
+msgstr "内网上游"
 
 msgid "Internal group"
 msgstr "内网组"
@@ -922,11 +904,17 @@ msgstr "上次冷域名检查"
 msgid "Last cycle"
 msgstr "上一轮"
 
+msgid "Last warm pass time"
+msgstr "上次预热时间"
+
 msgid "Latency"
 msgstr "耗时"
 
 msgid "Latest version"
 msgstr "最新版本"
+
+msgid "Learned-domain hits"
+msgstr "动态学习命中"
 
 msgid "Leave empty to probe every upstream in config.yaml."
 msgstr "留空则探测 config.yaml 中的全部上游。"
@@ -967,6 +955,9 @@ msgstr "加载中…"
 msgid "Local answer"
 msgstr "本地应答"
 
+msgid "Local resolver not answering yet; retrying every 5s, warming starts once all checks pass"
+msgstr "本地解析尚未响应，每 5 秒重试；全部检查通过后自动开始预热"
+
 msgid "Local resolver probe failed; warming is paused"
 msgstr "本地解析探测失败，预热已暂停"
 
@@ -979,6 +970,9 @@ msgstr "LuCI 后端"
 msgid "LuCI can download the official OxiDNS release archive, install an uploaded .tar.gz archive or single oxidns binary matching the firmware pin, check for new releases and update the core in place."
 msgstr "LuCI 可下载官方 OxiDNS 发布包，安装与固件版本固定一致的上传 .tar.gz 归档或单个 oxidns 二进制，也可检查新版本并就地更新内核。"
 
+msgid "Managing WebUI credentials requires the luci-app-oxidns-credentials ACL group."
+msgstr "管理 WebUI 凭据需要 luci-app-oxidns-credentials ACL 组权限。"
+
 msgid "Manually trigger \""
 msgstr "将手动触发「"
 
@@ -987,6 +981,21 @@ msgstr "匹配模式不可用："
 
 msgid "Max upstreams"
 msgstr "上游数量上限"
+
+msgid "Mismatch count"
+msgstr "不一致数"
+
+msgid "Miss"
+msgstr "未命中"
+
+msgid "Mode meanings"
+msgstr "各模式含义"
+
+msgid "Mutually exclusive; Other = blocked / local / internal. Privacy-chain queries are excluded, but their Quad9 upstream requests are folded into Abroad."
+msgstr "各类互斥；其他 = 拦截 / 本地应答 / 内网。隐私链查询不展示，但其 Quad9 上游请求已并入国外统计，保证总量完整。"
+
+msgid "Neither external probe passed; retrying until TCP or UDP answers"
+msgstr "外部 TCP/UDP 探测均未通过，持续重试直到至少一项响应"
 
 msgid "Never"
 msgstr "从未"
@@ -1039,8 +1048,14 @@ msgstr "未找到可用的 DNS 监听端口。"
 msgid "Normal"
 msgstr "正常"
 
+msgid "Normal: judge by the real reply. Use this in production."
+msgstr "正常：按真实应答判定，生产环境请用此模式。"
+
 msgid "Not applicable"
 msgstr "不适用"
+
+msgid "Not cached"
+msgstr "未缓存"
 
 msgid "Not installed"
 msgstr "未安装"
@@ -1063,8 +1078,17 @@ msgstr "未设置"
 msgid "Observation"
 msgstr "观测"
 
+msgid "One domain per line. Blank lines and lines starting with # are ignored. CN / local domains are excluded automatically (they resolve instantly and need no warming), so this list stays foreign-only. Changes apply on the next pass; use Run now to apply immediately."
+msgstr "每行一个域名，空行与 # 开头的行会被忽略。CN / 本地域名会被自动剔除（解析极快，无需预热），列表保持纯国外域名。修改在下一轮生效，也可点「立即预热」立即应用。"
+
+msgid "One or more checks failed; all four must pass to start warming"
+msgstr "部分检查未通过；四项全部通过后才开始预热"
+
 msgid "One rule per line, e.g. example.com or full:foo.bar"
 msgstr "每行一条规则，例如 example.com 或 full:foo.bar"
+
+msgid "One screen of OxiDNS health: core and service status, key metrics, prewarm and cache overview, upstream health and recent errors."
+msgstr "一屏掌握 OxiDNS 的运行健康度：核心与服务状态、关键指标、预热与缓存概况、上游健康与最近异常。"
 
 msgid "Only the first %s are shown."
 msgstr "仅显示前 %s 个。"
@@ -1087,8 +1111,14 @@ msgstr "可选。保存后不会再显示 Token。"
 msgid "Other"
 msgstr "其他"
 
+msgid "Outbound profile"
+msgstr "出站配置"
+
 msgid "Outbound profile (optional)"
 msgstr "出站配置（可选）"
+
+msgid "Outbound-to-CN triggered"
+msgstr "出口转内销触发"
 
 msgid "Overrides config.yaml for this run."
 msgstr "本次运行覆盖 config.yaml 中的对应值。"
@@ -1117,6 +1147,9 @@ msgstr "OxiDNS 已经停止。"
 msgid "OxiDNS log output"
 msgstr "OxiDNS 日志输出"
 
+msgid "OxiDNS restarted; the new settings are now active."
+msgstr "OxiDNS 已重启，新设置现已生效。"
+
 msgid "Partial (one protocol)"
 msgstr "部分监听（仅一种协议）"
 
@@ -1141,11 +1174,20 @@ msgstr "将「"
 msgid "Pin matcher result?"
 msgstr "临时固定匹配结果？"
 
+msgid "Pinning is for troubleshooting only and takes effect at runtime; a service restart or config reload restores normal mode."
+msgstr "固定模式仅用于排查问题，且只在运行时生效；重启服务或重载配置后会恢复为「正常」。"
+
 msgid "Pipeline"
 msgstr "并发管线"
 
+msgid "Pipeline latency"
+msgstr "管线耗时"
+
 msgid "Pipeline probe"
 msgstr "并发管线探测"
+
+msgid "Pipeline verdict"
+msgstr "管线判定"
 
 msgid "Plugin"
 msgstr "插件"
@@ -1165,11 +1207,26 @@ msgstr "端口"
 msgid "Prepare download"
 msgstr "准备下载"
 
+msgid "Press Ctrl+F in the editor to search the entire YAML file; Ctrl+H for find and replace."
+msgstr "在编辑器内按 Ctrl+F 全文查找 YAML；按 Ctrl+H 查找并替换。"
+
+msgid "Press Enter in any field to run."
+msgstr "在任意输入框按回车即可开始探测。"
+
 msgid "Prewarm"
 msgstr "预热"
 
 msgid "Prewarm completed."
 msgstr "预热完成。"
+
+msgid "Prewarm completed: answered %s/%s queries via %s (DNS replies counted; cache refill is not guaranteed)."
+msgstr "预热完成：应答 %s/%s 个查询（协议 %s；仅统计 DNS 应答，不保证缓存已回填）。"
+
+msgid "Prewarm coverage (actual cache state)"
+msgstr "预热覆盖度（实际缓存状态）"
+
+msgid "Prewarm domains"
+msgstr "预热域名数"
 
 msgid "Prewarm failed"
 msgstr "预热失败"
@@ -1177,8 +1234,14 @@ msgstr "预热失败"
 msgid "Prewarm list"
 msgstr "预热列表"
 
+msgid "Prewarm list is clean: no CN/local domains found."
+msgstr "预热列表已纯粹：未发现 CN/本地域名。"
+
 msgid "Prewarm settings saved."
 msgstr "预热设置已保存。"
+
+msgid "Privacy-chain queries are excluded; Quad9 upstream requests are folded into Abroad."
+msgstr "隐私链路查询不展示；其 Quad9 上游请求已并入国外统计，保证总量完整。"
 
 msgid "Probe target"
 msgstr "探测目标"
@@ -1261,6 +1324,9 @@ msgstr "建议"
 msgid "Records load failed:"
 msgstr "记录加载失败："
 
+msgid "Redirect DNS queries from selected networks to OxiDNS."
+msgstr "将指定网络的 DNS 查询劫持到 OxiDNS 处理。"
+
 msgid "Refresh"
 msgstr "刷新"
 
@@ -1297,6 +1363,12 @@ msgstr "删除 OxiDNS 内核二进制和 Web UI 文件。"
 msgid "Removed"
 msgstr "已移除"
 
+msgid "Removed %s CN/local domain(s) from the prewarm list: %s."
+msgstr "已从预热列表剔除 %s 个 CN/本地域名：%s。"
+
+msgid "Removed %s CN/local domain(s) that do not need prewarming: %s."
+msgstr "已剔除 %s 个无需预热的 CN/本地域名：%s。"
+
 msgid "Removing OxiDNS core..."
 msgstr "正在删除 OxiDNS 内核..."
 
@@ -1315,8 +1387,17 @@ msgstr "仓库"
 msgid "Requests"
 msgstr "请求数"
 
+msgid "Requests served directly via learned CN domains"
+msgstr "所选时间段内，由动态学习的国内域名直接命中的次数"
+
 msgid "Reset"
 msgstr "重置"
+
+msgid "Resolution error"
+msgstr "解析错误"
+
+msgid "Resolution source"
+msgstr "解析来源"
 
 msgid "Resolved IP"
 msgstr "解析 IP"
@@ -1333,17 +1414,41 @@ msgstr "重启"
 msgid "Restart service"
 msgstr "重启服务"
 
+msgid "Restart to apply"
+msgstr "重启以生效"
+
+msgid "Restarting OxiDNS..."
+msgstr "正在重启 OxiDNS..."
+
+msgid "Restored to"
+msgstr "已恢复为"
+
 msgid "Result"
 msgstr "结果"
 
 msgid "Resume"
 msgstr "继续"
 
+msgid "Retry firewall reload"
+msgstr "重试重载防火墙"
+
 msgid "Reveal/hide password"
 msgstr "显示/隐藏密码"
 
+msgid "Role"
+msgstr "归属"
+
 msgid "Root-only file"
 msgstr "仅 root 可读文件"
+
+msgid "Rotate credentials"
+msgstr "轮换凭据"
+
+msgid "Rounds"
+msgstr "轮次"
+
+msgid "Routing share, upstream success rate, cache statistics and abroad-to-CN learning, derived from query records and core metrics."
+msgstr "分流占比、上游成功率、分类缓存统计与转内销学习，数据来自查询记录与内核指标。"
 
 msgid "Rows"
 msgstr "行数"
@@ -1360,20 +1465,14 @@ msgstr "规则已清空"
 msgid "Rules deleted"
 msgstr "规则已删除"
 
-msgid "Rules unavailable:"
-msgstr "规则不可用："
-
-msgid "The DNS hijack settings were saved, but the firewall reload failed. The redirect rules are not active yet."
-msgstr "DNS 劫持设置已保存，但防火墙重载失败，重定向规则尚未生效。"
-
-msgid "Rules were written, but the firewall reload failed. The DNS hijack rules are NOT active yet."
-msgstr "规则已写入，但防火墙重载失败，DNS 劫持规则尚未生效。"
-
 msgid "Rules not applied - firewall reload failed"
 msgstr "规则未生效 - 防火墙重载失败"
 
-msgid "Retry firewall reload"
-msgstr "重试重载防火墙"
+msgid "Rules unavailable:"
+msgstr "规则不可用："
+
+msgid "Rules were written, but the firewall reload failed. The DNS hijack rules are NOT active yet."
+msgstr "规则已写入，但防火墙重载失败，DNS 劫持规则尚未生效。"
 
 msgid "Run core probe"
 msgstr "运行内核探测"
@@ -1383,6 +1482,9 @@ msgstr "立即运行任务？"
 
 msgid "Run now"
 msgstr "立即预热"
+
+msgid "Run once"
+msgstr "运行一次"
 
 msgid "Run settings"
 msgstr "运行设置"
@@ -1402,8 +1504,17 @@ msgstr "运行状态"
 msgid "Save"
 msgstr "保存"
 
+msgid "Save & Reload"
+msgstr "保存并重载"
+
+msgid "Save & Reload applies the config in place without restarting DNS; faster, but startup-only settings such as log.level need Save & Restart."
+msgstr "保存并重载：内核原地生效，不中断 DNS，更快；但日志级别等启动期参数需要「保存并重启」。"
+
 msgid "Save & Restart"
 msgstr "保存并重启"
+
+msgid "Save & Restart fully restarts OxiDNS so startup-only settings such as log.level take effect."
+msgstr "保存并重启：完整重启 OxiDNS，使日志级别等启动期参数立即生效。"
 
 msgid "Save Settings"
 msgstr "保存设置"
@@ -1413,6 +1524,9 @@ msgstr "保存预热设置"
 
 msgid "Save writes config.yaml only; the running core keeps its current configuration."
 msgstr "保存仅写入 config.yaml，运行中的内核仍使用当前配置。"
+
+msgid "Saving configuration and reloading the core in place..."
+msgstr "正在保存配置并原地重载内核……"
 
 msgid "Saving configuration and restarting OxiDNS; waiting for the new process to be ready..."
 msgstr "正在保存配置并重启 OxiDNS，等待新进程就绪……"
@@ -1426,6 +1540,12 @@ msgstr "正在保存预热设置..."
 msgid "Saving settings..."
 msgstr "正在保存设置..."
 
+msgid "Scheduled jobs"
+msgstr "定时任务"
+
+msgid "Scheme"
+msgstr "协议类型"
+
 msgid "Security block"
 msgstr "安全拦截"
 
@@ -1435,14 +1555,23 @@ msgstr "请选择本机的回环地址或局域网地址。"
 msgid "Select release archive"
 msgstr "选择 release 压缩包"
 
+msgid "Selected recorder window, max 10,000 / 24h"
+msgstr "所选时间段的查询样本（上限 10,000 条 / 24 小时）"
+
 msgid "Serial"
 msgstr "串行基线"
 
 msgid "Serial baseline"
 msgstr "串行基线"
 
+msgid "Serial verdict"
+msgstr "串行判定"
+
 msgid "Server IP"
 msgstr "服务器 IP"
+
+msgid "Server name"
+msgstr "服务器名"
 
 msgid "Service"
 msgstr "服务"
@@ -1456,17 +1585,38 @@ msgstr "服务操作失败"
 msgid "Service status"
 msgstr "服务状态"
 
+msgid "Set mode"
+msgstr "设置模式"
+
 msgid "Settings"
 msgstr "设置"
 
 msgid "Settings saved."
 msgstr "设置已保存。"
 
+msgid "Settings saved. Restart OxiDNS to apply the changed config path, working directory or log setting."
+msgstr "设置已保存。请重启 OxiDNS，使更改后的配置路径、工作目录或日志设置生效。"
+
+msgid "Single-flight lock"
+msgstr "单飞锁"
+
+msgid "Some cache instances could not be read; counts are partial."
+msgstr "部分缓存实例读取失败，当前统计不完整。"
+
+msgid "Some checks passed; retrying every 5s until all four pass, then the first warm pass starts automatically"
+msgstr "部分检查已通过，每 5 秒重试直到四项全过，随后自动启动第一轮预热"
+
 msgid "Some fields are pinned manually below; the rest follow config.yaml."
 msgstr "下方有手动指定的字段，其余跟随 config.yaml。"
 
 msgid "Stage"
 msgstr "阶段"
+
+msgid "Stale only"
+msgstr "仅 stale"
+
+msgid "Stale share of hits"
+msgstr "陈旧占命中"
 
 msgid "Start"
 msgstr "启动"
@@ -1482,6 +1632,9 @@ msgstr "请先启动 OxiDNS 服务再打开 WebUI。"
 
 msgid "State"
 msgstr "状态"
+
+msgid "Statistics"
+msgstr "统计"
 
 msgid "Status"
 msgstr "状态"
@@ -1501,8 +1654,17 @@ msgstr "存储位置"
 msgid "Store the core binary and webui under /etc/oxidns/core, which is kept during firmware upgrades. Requires enough free space on the overlay partition."
 msgstr "把内核二进制和 WebUI 存放到 /etc/oxidns/core，固件升级时会保留。需要 overlay 分区有足够剩余空间。"
 
+msgid "Success / query per upstream"
+msgstr "按上游请求数加权的成功率"
+
+msgid "Success count"
+msgstr "成功数"
+
 msgid "Success rate"
 msgstr "成功率"
+
+msgid "Success rate = upstream success / upstream query. Quad9 chain folded into abroad."
+msgstr "成功率 = 上游成功 ÷ 上游查询；Quad9 全链路已并入国外上游统计。"
 
 msgid "Summary"
 msgstr "概要"
@@ -1531,14 +1693,26 @@ msgstr "目标：%s → %s:%s"
 msgid "The API listens outside loopback without TLS. Basic Auth sends credentials as Base64."
 msgstr "API 正在监听回环地址之外且未启用 TLS。Basic Auth 会以 Base64 传输凭据。"
 
+msgid "The DNS hijack settings were saved, but the firewall reload failed. The redirect rules are not active yet."
+msgstr "DNS 劫持设置已保存，但防火墙重载失败，重定向规则尚未生效。"
+
 msgid "The LuCI backend is unavailable."
 msgstr "LuCI 后端不可用。"
+
+msgid "The OxiDNS core API is unavailable; classification could not be verified."
+msgstr "OxiDNS 内核 API 不可用，无法核验域名分类。"
 
 msgid "The OxiDNS core is already up to date."
 msgstr "OxiDNS 内核已是最新版本。"
 
 msgid "The OxiDNS core is not installed."
 msgstr "OxiDNS 内核未安装。"
+
+msgid "The OxiDNS core was restarted to apply the credentials."
+msgstr "已重启 OxiDNS 核心以应用新凭据。"
+
+msgid "The OxiDNS init script is not available."
+msgstr "OxiDNS 启动脚本不可用。"
 
 msgid "The OxiDNS service is not available."
 msgstr "OxiDNS 服务不可用。"
@@ -1576,9 +1750,6 @@ msgstr "配置内容无效。"
 msgid "The configuration path is invalid."
 msgstr "配置路径无效。"
 
-msgid "The device is still working. Click Cancel again to stop waiting."
-msgstr "设备仍在执行。请再次点击取消以停止等待。"
-
 msgid "The core bundle must be full, standard or minimal."
 msgstr "内核类型必须为 full、standard 或 minimal。"
 
@@ -1590,6 +1761,18 @@ msgstr "内核上传设置无效。"
 
 msgid "The credential file has unsafe permissions. It was ignored."
 msgstr "凭据文件权限不安全，已被忽略。"
+
+msgid "The credential file is incomplete; generate new credentials."
+msgstr "凭据文件不完整，请重新生成凭据。"
+
+msgid "The credential file was updated, but the OxiDNS service could not be restarted; restart it manually."
+msgstr "凭据文件已更新，但 OxiDNS 服务未能重启，请手动重启。"
+
+msgid "The device is still working. Click Cancel again to stop waiting."
+msgstr "设备仍在执行。请再次点击取消以停止等待。"
+
+msgid "The dynamic warm keeper flag must be true or false."
+msgstr "动态热域名开关必须为 true 或 false。"
 
 msgid "The hijack port must be a number between 1 and 65535."
 msgstr "劫持端口必须是 1 到 65535 之间的数字。"
@@ -1618,6 +1801,15 @@ msgstr "端口模式必须为自动或手动。"
 msgid "The previous configuration could not be backed up."
 msgstr "无法备份之前的配置。"
 
+msgid "The prewarm enabled flag must be true or false."
+msgstr "预热开关必须为 true 或 false。"
+
+msgid "The prewarm helper is not installed on this device."
+msgstr "此设备未安装预热辅助程序。"
+
+msgid "The prewarm interval must be 0 (startup only) or between 60 and 86400 seconds."
+msgstr "预热间隔必须为 0（仅启动阶段）或 60 到 86400 秒之间。"
+
 msgid "The prewarm list cannot be written."
 msgstr "无法写入预热列表。"
 
@@ -1629,6 +1821,9 @@ msgstr "预热列表过大。"
 
 msgid "The prewarm operation failed."
 msgstr "预热操作失败。"
+
+msgid "The prewarm pass failed."
+msgstr "预热执行失败。"
 
 msgid "The prewarm port must be 0 (follow config) or between 1 and 65535."
 msgstr "预热端口必须是 0（跟随配置）或 1 到 65535 之间。"
@@ -1663,6 +1858,18 @@ msgstr "无法读取系统日志。"
 msgid "The system log setting is invalid."
 msgstr "系统日志设置无效。"
 
+msgid "The uploaded archive contains unsafe paths or file types."
+msgstr "上传的压缩包含有不安全的路径或文件类型。"
+
+msgid "The uploaded core does not match this device architecture or pinned checksum."
+msgstr "上传的内核与本机架构或固定校验和不匹配。"
+
+msgid "The uploaded core is not a valid OxiDNS ELF binary."
+msgstr "上传的文件不是有效的 OxiDNS ELF 二进制。"
+
+msgid "The uploaded core path is not allowed."
+msgstr "上传内核的路径不被允许。"
+
 msgid "The upstream, dial, bootstrap or outbound value is invalid."
 msgstr "上游地址、连接地址、Bootstrap 或出站配置无效。"
 
@@ -1672,11 +1879,23 @@ msgstr "用户名或密码不符合要求。"
 msgid "The working directory is invalid."
 msgstr "工作目录无效。"
 
+msgid "These Basic Auth credentials protect the built-in OxiDNS WebUI and its management API. They are kept in a root-only file, never in UCI. The LuCI login password is managed by OpenWrt."
+msgstr "这些 Basic Auth 凭据用于保护 OxiDNS 内置 WebUI 及其管理 API。它们保存在仅 root 可读的文件中，不写入 UCI。LuCI 登录密码由 OpenWrt 管理。"
+
+msgid "These credentials are now active. Copy them before closing this dialog."
+msgstr "这些凭据现已生效，请在关闭此对话框前复制保存。"
+
+msgid "This page shows plugin status only; see Statistics for cache hit rates and entry counts."
+msgstr "本页仅展示插件状态；缓存命中率与条目数请查看「统计」页。"
+
 msgid "This plugin has no configured downloads"
 msgstr "该插件没有配置下载项"
 
 msgid "This plugin has no manually runnable jobs"
 msgstr "该插件未注册可手动运行的任务"
+
+msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP/upstream every 5s until all four pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action."
+msgstr "此域名池每 5 分钟从查询历史自动发现高频国外域名并预热。重启后 keeper 每 5 秒轮询 local/TCP/UDP 及国外域名上游探针，四项全部通过后发布 prewarm_pool 并自动启动第一轮预热；本页会持续轮询直到就绪。「立即预热」仅预热固定列表，不更新此池。冷域名清理每天自动执行一次，无需手动操作。"
 
 msgid "This port differs from the OxiDNS listener (%s). Queries here reach nothing, so prewarming has no effect."
 msgstr "该端口与 OxiDNS 监听口（%s）不一致。查询到这里不会被应答，预热无效。"
@@ -1687,8 +1906,23 @@ msgstr "时间"
 msgid "Timed out with dial_addr %s; retried without the pinned IP."
 msgstr "使用 dial_addr %s 超时；已去掉钉住的 IP 重试。"
 
+msgid "Timeout (ms)"
+msgstr "超时（毫秒）"
+
+msgid "Timeout count"
+msgstr "超时数"
+
 msgid "Total"
 msgstr "总量"
+
+msgid "Total queries"
+msgstr "查询总数"
+
+msgid "Total requests"
+msgstr "总请求数"
+
+msgid "Tracks frequently queried foreign domains from query history, promotes them into the dynamic warm pool, refreshes them by TTL and retires cold ones. Runs independently of the fixed list above; turning it off stops dynamic promotion and warming, while the fixed list and already promoted entries remain on the routing side."
+msgstr "从查询记录中追踪高频国外域名，晋级到动态预热池，按 TTL 刷新并淘汰冷域名。与上方固定列表独立；关闭后不再动态晋级和预热，但固定列表及已晋级的域名仍保留在分流路由中。"
 
 msgid "Traffic destination"
 msgstr "流量去向"
@@ -1701,6 +1935,9 @@ msgstr "已触发下载"
 
 msgid "Triggered download all"
 msgstr "已触发全部下载"
+
+msgid "Triggered job"
+msgstr "已触发任务"
 
 msgid "Type"
 msgstr "类型"
@@ -1771,11 +2008,23 @@ msgstr "上游探测详情"
 msgid "Upstream probe failed"
 msgstr "上游探测失败"
 
+msgid "Upstream probe failed; retrying until foreign domains resolve through forward_abroad"
+msgstr "上游业务探针未通过；持续重试直到国外域名能经 forward_abroad 正常解析"
+
+msgid "Upstream probes, query execution path and live logs for resolving DNS issues."
+msgstr "上游探测、查询执行路径与实时日志，用于定位解析异常。"
+
+msgid "Upstream stats"
+msgstr "逐上游成功率与延迟"
+
 msgid "Use a manual port"
 msgstr "手动指定端口"
 
 msgid "Username"
 msgstr "用户名"
+
+msgid "Uses bootstrap"
+msgstr "使用引导服务器"
 
 msgid "Validate"
 msgstr "校验"
@@ -1795,6 +2044,9 @@ msgstr "正在校验配置..."
 msgid "Values below are read-only. Copy them before closing this dialog."
 msgstr "以下值仅供查看。请在关闭此对话框前复制。"
 
+msgid "Verdict"
+msgstr "判定"
+
 msgid "Verify checksum"
 msgstr "校验 checksum"
 
@@ -1804,8 +2056,17 @@ msgstr "校验 release 摘要"
 msgid "Version"
 msgstr "版本"
 
+msgid "Via"
+msgstr "经由"
+
 msgid "View credentials"
 msgstr "查看凭据"
+
+msgid "Waiting for another prewarm pass"
+msgstr "等待其他预热任务"
+
+msgid "Waiting for another prewarm pass to finish"
+msgstr "等待其他预热任务完成"
 
 msgid "Waiting for command output..."
 msgstr "正在等待命令输出..."
@@ -1822,17 +2083,38 @@ msgstr "正在预热...在较慢的网络中可能需要数分钟。"
 msgid "WebUI"
 msgstr "WebUI"
 
+msgid "WebUI credentials"
+msgstr "WebUI 凭据"
+
+msgid "WebUI credentials generated and activated."
+msgstr "WebUI 凭据已生成并生效。"
+
+msgid "WebUI credentials rotated."
+msgstr "WebUI 凭据已轮换。"
+
 msgid "WebUI files are not installed."
 msgstr "WebUI 文件尚未安装。"
 
 msgid "WebUI listens on loopback only. Configure the HTTP listen address to a LAN-reachable address, or use an SSH tunnel."
 msgstr "WebUI 仅监听 loopback。请把 HTTP 监听地址配置为局域网可访问地址，或使用 SSH 隧道。"
 
+msgid "Weighted upstream success"
+msgstr "上游平均成功率"
+
+msgid "What this matcher does"
+msgstr "此匹配器的作用"
+
+msgid "When disabled, OxiDNS no longer writes runtime logs to the system log (logread). Restart OxiDNS after changing this setting."
+msgstr "关闭后，OxiDNS 不再将运行日志写入系统日志（logread）；修改后需重启 OxiDNS 服务。"
+
 msgid "Working directory"
 msgstr "工作目录"
 
 msgid "Write to system log"
 msgstr "写入系统日志"
+
+msgid "YAML configuration editing, DNS hijack, API credentials and core management."
+msgstr "YAML 配置编辑、DNS 劫持、API 凭据与内核管理。"
 
 msgid "YAML document"
 msgstr "YAML 文档"
@@ -1846,14 +2128,26 @@ msgstr "编辑器中有本地修改。从设备重新加载会丢弃这些修改
 msgid "You have unsaved changes. Remote updates are paused until you Apply or Cancel."
 msgstr "存在未保存的更改。点击“应用”或“取消”之前，暂停接收远程更新。"
 
+msgid "curl is not installed on this device."
+msgstr "本机未安装 curl。"
+
+msgid "entries"
+msgstr "条"
+
 msgid "fail"
 msgstr "未通过"
+
+msgid "failed:"
+msgstr "失败："
 
 msgid "from config.yaml"
 msgstr "来自 config.yaml"
 
 msgid "full"
 msgstr "完整"
+
+msgid "items"
+msgstr "项"
 
 msgid "logread"
 msgstr "logread"
@@ -1867,14 +2161,41 @@ msgstr "精简"
 msgid "none yet"
 msgstr "暂无"
 
+msgid "not cached"
+msgstr "未缓存"
+
+msgid "once; the schedule is unchanged."
+msgstr "」的一次执行；不影响定时任务计划。"
+
 msgid "pass"
 msgstr "通过"
+
+msgid "plugins; all actions affect the running process only, not the config file."
+msgstr "个插件；所有操作仅影响当前运行进程，不改动配置文件。"
 
 msgid "port %s (TCP/UDP)"
 msgstr "端口 %s（TCP/UDP）"
 
+msgid "records"
+msgstr "条记录"
+
+msgid "reloaded"
+msgstr "已重载"
+
+msgid "runtime set."
+msgstr "」运行时集合中移除所列规则。"
+
+msgid "stale only"
+msgstr "仅 stale"
+
 msgid "standard"
 msgstr "标准"
+
+msgid "to \""
+msgstr "」强制为「"
+
+msgid "to runtime domain set \""
+msgstr "」加入运行时动态域名集「"
 
 msgid "unknown error"
 msgstr "未知错误"
@@ -1882,241 +2203,3 @@ msgstr "未知错误"
 msgid "unsupported"
 msgstr "不支持"
 
-msgid "Restored to"
-msgstr "已恢复为"
-
-msgid "plugins; all actions affect the running process only, not the config file."
-msgstr "个插件；所有操作仅影响当前运行进程，不改动配置文件。"
-
-msgid "reloaded"
-msgstr "已重载"
-
-msgid "Always false: every reference is forced to false, so every replied query is logged as missing. Use it to verify that the downstream \"Missing wanted answer\" log branch is actually connected."
-msgstr "恒假：所有引用都被强制为假，于是每一条有应答的查询都会被记为「应答缺目标记录」，用来验证下游「应答缺目标记录」日志分支是否真的接通。"
-
-msgid "Always true: every reference is forced to true, so no reply is ever logged as missing. Use it to confirm a surge of \"Missing wanted answer\" entries was caused by this matcher itself."
-msgstr "恒真：所有引用都被强制为真，于是任何应答都不会被记为「应答缺目标记录」，用来确认「应答缺目标记录」突然增多是否由本匹配器本身造成。"
-
-msgid "Answer completeness matcher"
-msgstr "应答完整性匹配器"
-
-msgid "Checks whether the reply actually contains a record of the requested type (A / AAAA). A CNAME-only reply, NODATA or SERVFAIL counts as \"no wanted answer\". It is observation-only: it never changes the reply; when it misses, the config logs \"Missing wanted answer\"."
-msgstr "检查应答里是否真的含有请求类型（A / AAAA）的记录。仅有 CNAME、NODATA 或 SERVFAIL 都算「没有目标记录」。它只做观测，从不改动应答；一旦落空，配置会记录一条「应答缺目标记录」日志。"
-
-msgid "Delete rule"
-msgstr "删除规则"
-
-msgid "Download and replace"
-msgstr "下载并替换"
-
-msgid "Download and replace all"
-msgstr "全部下载并替换"
-
-msgid "Dynamic rules"
-msgstr "动态规则"
-
-msgid "Fetches the file now and replaces the target only on success; a failed download keeps the existing file."
-msgstr "立即抓取文件，仅在下载成功时替换目标文件；下载失败则保留现有文件。"
-
-msgid "Mode meanings"
-msgstr "各模式含义"
-
-msgid "Normal: judge by the real reply. Use this in production."
-msgstr "正常：按真实应答判定，生产环境请用此模式。"
-
-msgid "Pinning is for troubleshooting only and takes effect at runtime; a service restart or config reload restores normal mode."
-msgstr "固定模式仅用于排查问题，且只在运行时生效；重启服务或重载配置后会恢复为「正常」。"
-
-msgid "Run once"
-msgstr "运行一次"
-
-msgid "Scheduled jobs"
-msgstr "定时任务"
-
-msgid "Set mode"
-msgstr "设置模式"
-
-msgid "Triggered job"
-msgstr "已触发任务"
-
-msgid "What this matcher does"
-msgstr "此匹配器的作用"
-msgid "Capacity used"
-msgstr "容量使用率"
-
-msgid "Entries / capacity"
-msgstr "条目数 / 容量"
-
-msgid "Evictions"
-msgstr "淘汰次数"
-
-msgid "Miss"
-msgstr "未命中"
-
-msgid "30 min"
-msgstr "30 分钟"
-
-msgid "Cumulative since core start"
-msgstr "自核心启动以来累计"
-
-msgid "Cache instance"
-msgstr "缓存实例"
-
-msgid "Cache share"
-msgstr "缓存占比"
-
-msgid "Failed to rotate the WebUI credentials."
-msgstr "轮换 WebUI 凭据失败。"
-
-msgid "Generate a new username and password for the built-in WebUI? The current pair stops working immediately."
-msgstr "为内置 WebUI 生成新的用户名和密码？当前凭据将立即失效。"
-
-msgid "Rotate credentials"
-msgstr "轮换凭据"
-
-msgid "These Basic Auth credentials protect the built-in OxiDNS WebUI and its management API. They are kept in a root-only file, never in UCI. The LuCI login password is managed by OpenWrt."
-msgstr "这些 Basic Auth 凭据用于保护 OxiDNS 内置 WebUI 及其管理 API。它们保存在仅 root 可读的文件中，不写入 UCI。LuCI 登录密码由 OpenWrt 管理。"
-
-msgid "WebUI credentials"
-msgstr "WebUI 凭据"
-
-msgid "WebUI credentials rotated."
-msgstr "WebUI 凭据已轮换。"
-
-msgid "Press Enter in any field to run."
-msgstr "在任意输入框按回车即可开始探测。"
-
-msgid "Press Ctrl+F in the editor to search the entire YAML file; Ctrl+H for find and replace."
-msgstr "在编辑器内按 Ctrl+F 全文查找 YAML；按 Ctrl+H 查找并替换。"
-
-msgid "Check & remove CN/local domains"
-msgstr "检测并剔除 CN/本地域名"
-
-msgid "Checking prewarm list against CN/local routing..."
-msgstr "正在按 CN/本地路由检测预热列表..."
-
-msgid "Counts domains from the fixed list and active warm pool across all cache instances, not only cache_warm. cache_warm is the foreign prewarm slice and is included in the Abroad cache totals."
-msgstr "统计固定列表与活跃预热池中的域名在所有缓存实例里的真实条目，不只统计 cache_warm。cache_warm 是国外预热切片，计入国外缓存汇总。"
-
-msgid "Failed to check the prewarm list"
-msgstr "预热列表检测失败"
-
-msgid "Failed to prune the prewarm list"
-msgstr "剔除 CN/本地域名失败"
-
-msgid "Fresh in cache"
-msgstr "缓存中有效"
-
-msgid "Not cached"
-msgstr "未缓存"
-
-msgid "One domain per line. Blank lines and lines starting with # are ignored. CN / local domains are excluded automatically (they resolve instantly and need no warming), so this list stays foreign-only. Changes apply on the next pass; use Run now to apply immediately."
-msgstr "每行一个域名，空行与 # 开头的行会被忽略。CN / 本地域名会被自动剔除（解析极快，无需预热），列表保持纯国外域名。修改在下一轮生效，也可点「立即预热」立即应用。"
-
-msgid "Prewarm coverage (actual cache state)"
-msgstr "预热覆盖度（实际缓存状态）"
-
-msgid "Prewarm domains"
-msgstr "预热域名数"
-
-msgid "Prewarm list is clean: no CN/local domains found."
-msgstr "预热列表已纯粹：未发现 CN/本地域名。"
-
-msgid "Removed %s CN/local domain(s) from the prewarm list: %s."
-msgstr "已从预热列表剔除 %s 个 CN/本地域名：%s。"
-
-msgid "Removed %s CN/local domain(s) that do not need prewarming: %s."
-msgstr "已剔除 %s 个无需预热的 CN/本地域名：%s。"
-
-msgid "Some cache instances could not be read; counts are partial."
-msgstr "部分缓存实例读取失败，当前统计不完整。"
-
-msgid "Stale only"
-msgstr "仅 stale"
-
-msgid "The OxiDNS core API is unavailable; classification could not be verified."
-msgstr "OxiDNS 内核 API 不可用，无法核验域名分类。"
-
-msgid "curl is not installed on this device."
-msgstr "本机未安装 curl。"
-
-msgid "not cached"
-msgstr "未缓存"
-
-msgid "stale only"
-msgstr "仅 stale"
-
-msgid "All four checks passed; warm pool published and first warm pass started"
-msgstr "四项检查全部通过；已发布预热池并自动启动第一轮预热"
-
-msgid "Checking"
-msgstr "检查中"
-
-msgid "Health checks all passed; the first warm pass has started."
-msgstr "健康检查全部通过，已自动开始第一轮预热。"
-
-msgid "Local resolver not answering yet; retrying every 5s, warming starts once all checks pass"
-msgstr "本地解析尚未响应，每 5 秒重试；全部检查通过后自动开始预热"
-
-msgid "Neither external probe passed; retrying until TCP or UDP answers"
-msgstr "外部 TCP/UDP 探测均未通过，持续重试直到至少一项响应"
-
-msgid "Upstream probe failed; retrying until foreign domains resolve through forward_abroad"
-msgstr "上游业务探针未通过；持续重试直到国外域名能经 forward_abroad 正常解析"
-
-msgid "One or more checks failed; all four must pass to start warming"
-msgstr "部分检查未通过；四项全部通过后才开始预热"
-
-msgid "Some checks passed; retrying every 5s until all four pass, then the first warm pass starts automatically"
-msgstr "部分检查已通过，每 5 秒重试直到四项全过，随后自动启动第一轮预热"
-
-msgid "This pool is discovered automatically from query history every 5 minutes; only foreign domains are warmed. After a restart the keeper polls local/TCP/UDP/upstream every 5s until all four pass, publishes prewarm_pool and starts the first warm pass automatically; this page polls the result until ready. Run now prewarms the fixed list only and does not update this pool. Cold-domain cleanup runs once a day automatically and needs no manual action."
-msgstr "此域名池每 5 分钟从查询历史自动发现高频国外域名并预热。重启后 keeper 每 5 秒轮询 local/TCP/UDP 及国外域名上游探针，四项全部通过后发布 prewarm_pool 并自动启动第一轮预热；本页会持续轮询直到就绪。「立即预热」仅预热固定列表，不更新此池。冷域名清理每天自动执行一次，无需手动操作。"
-
-msgid "Single-flight lock"
-msgstr "单飞锁"
-
-msgid "Waiting for another prewarm pass"
-msgstr "等待其他预热任务"
-
-msgid "Waiting for another prewarm pass to finish"
-msgstr "等待其他预热任务完成"
-
-msgid "Install the OxiDNS core before restarting the service."
-msgstr "请先安装 OxiDNS 内核，再重启服务。"
-
-msgid "The OxiDNS init script is not available."
-msgstr "OxiDNS 启动脚本不可用。"
-
-msgid "Failed to restart the OxiDNS service."
-msgstr "重启 OxiDNS 服务失败。"
-
-msgid "Settings saved. Restart OxiDNS to apply the changed config path, working directory or log setting."
-msgstr "设置已保存。请重启 OxiDNS，使更改后的配置路径、工作目录或日志设置生效。"
-
-msgid "Restart to apply"
-msgstr "重启以生效"
-
-msgid "Restarting OxiDNS..."
-msgstr "正在重启 OxiDNS..."
-
-msgid "OxiDNS restarted; the new settings are now active."
-msgstr "OxiDNS 已重启，新设置现已生效。"
-
-msgid "Core uploads are disabled; enable them in Settings and grant the upload ACL groups."
-msgstr "内核上传已禁用；请在设置中启用并授予上传 ACL 组权限。"
-
-msgid "The uploaded core does not match this device architecture or pinned checksum."
-msgstr "上传的内核与本机架构或固定校验和不匹配。"
-
-msgid "The uploaded core is not a valid OxiDNS ELF binary."
-msgstr "上传的文件不是有效的 OxiDNS ELF 二进制。"
-
-msgid "The uploaded core path is not allowed."
-msgstr "上传内核的路径不被允许。"
-
-msgid "The uploaded archive contains unsafe paths or file types."
-msgstr "上传的压缩包含有不安全的路径或文件类型。"
-
-msgid "Managing WebUI credentials requires the luci-app-oxidns-credentials ACL group."
-msgstr "管理 WebUI 凭据需要 luci-app-oxidns-credentials ACL 组权限。"

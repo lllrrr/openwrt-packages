@@ -651,16 +651,23 @@ pub(super) fn read_global_ipv6_prefer_netlink(dev_filter: Option<&str>) -> Vec<(
     }
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct LanInfo {
     pub(crate) primary_dev: String,
     pub(crate) primary_ip: String,
     pub(crate) primary_prefix: String,
     pub(crate) devs: Vec<String>,
     pub(crate) subnets: Vec<String>,
+    pub ipv6_prefixes: Vec<(std::net::Ipv6Addr, u8)>,
 }
 
 impl LanInfo {
-    pub(super) fn new(primary_dev: String, primary_ip: String, devs: Vec<String>, subnets: Vec<String>) -> Self {
+    pub(crate) fn new(
+        primary_dev: String,
+        primary_ip: String,
+        devs: Vec<String>,
+        subnets: Vec<String>,
+    ) -> Self {
         let primary_prefix = primary_ip
             .rsplit_once('.')
             .map(|(p, _)| format!("{p}."))
@@ -671,6 +678,18 @@ impl LanInfo {
             primary_prefix,
             devs,
             subnets,
+            ipv6_prefixes: Vec::new(),
+        }
+    }
+
+    /// Strip optional `[...]` brackets, `:port`, `/cidr`, and `%zone`, then canonicalize valid
+    /// IPv4/IPv6 addresses (RFC 5952 for IPv6) so conntrack, honk, and neighbor maps match.
+    pub(crate) fn normalize_ip(raw: &str) -> String {
+        let cleaned = crate::state::clean_geo_ip(raw);
+        if let Ok(addr) = cleaned.parse::<std::net::IpAddr>() {
+            addr.to_string()
+        } else {
+            cleaned
         }
     }
 
@@ -686,8 +705,51 @@ impl LanInfo {
                 return true;
             }
         }
+        // Dual-stack IPv6 check: strip optional `[...]` brackets and `%zone`.
+        let mut s = ip.trim();
+        if let Some(rest) = s.strip_prefix('[') {
+            if let Some((inner, _)) = rest.split_once(']') {
+                s = inner;
+            }
+        }
+        if let Some((base, _)) = s.split_once('%') {
+            s = base;
+        }
+        if let Ok(v6) = s.parse::<std::net::Ipv6Addr>() {
+            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+                return false;
+            }
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return self.is_lan_client(&v4.to_string());
+            }
+            let seg0 = v6.segments()[0];
+            // Link-local unicast fe80::/10
+            if (0xfe80..=0xfebf).contains(&seg0) {
+                return true;
+            }
+            for &(net, plen) in &self.ipv6_prefixes {
+                if ipv6_in_cidr(v6, net, plen) {
+                    return true;
+                }
+            }
+            // Fallback when no LAN IPv6 prefixes are discovered (e.g. macOS/tests): accept ULA fc00::/7.
+            if self.ipv6_prefixes.is_empty() && (0xfc00..=0xfdff).contains(&seg0) {
+                return true;
+            }
+        }
         false
     }
+}
+
+pub fn ipv6_in_cidr(ip: std::net::Ipv6Addr, net: std::net::Ipv6Addr, prefix_len: u8) -> bool {
+    if prefix_len == 0 {
+        return true;
+    }
+    if prefix_len >= 128 {
+        return ip == net;
+    }
+    let mask = !0u128 << (128 - u32::from(prefix_len));
+    (u128::from(ip) & mask) == (u128::from(net) & mask)
 }
 
 pub(super) fn ipv4_in_cidr(ip: &str, cidr: &str) -> bool {
@@ -1415,7 +1477,7 @@ async fn run_tc_show(kind: &str, iface: &str) -> String {
     }
 }
 
-pub(super) async fn parse_tc_dir_ex(
+pub(crate) async fn parse_tc_dir_ex(
     iface: &str,
     dir: &str,
 ) -> (bool, Option<CakeQdiscInfo>, Vec<Value>) {
