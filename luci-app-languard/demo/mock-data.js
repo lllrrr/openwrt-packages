@@ -1697,7 +1697,7 @@
 		};
 	}
 
-	/* ---- L2 Module: zora.ap.ssh v0.2.3 (Multi-AP + 802.11k/v Roaming) ---- */
+	/* ---- L2 Module: zora.ap.ssh v0.2.6 (Multi-AP + 802.11k/v Roaming) ---- */
 	var AP_SSH_STATE = {
 		enabled: true,
 		state: 'running',
@@ -1953,7 +1953,7 @@
 		return { success: true, ok: true, data: { ok: true } };
 	}
 
-	/* ---- L2 Module: zora.game.boost v0.1.5 (UDP Game Radar + EF DSCP + SDUI v1) ---- */
+	/* ---- L2 Module: zora.game.boost v0.1.8 (UDP Game Radar + EF DSCP + SDUI v1) ---- */
 	var GAME_BOOST_STATE = {
 		enabled: true,
 		state: 'running',
@@ -2224,7 +2224,7 @@
 			modules: [
 				{
 					id: 'zora.autodirect', name: 'AutoDirect', display_name: 'AutoDirect',
-					kind: 'l1', scope: 'local', source: 'builtin', version: '4.6.0',
+					kind: 'l1', scope: 'local', source: 'builtin', version: '4.6.1',
 					enabled: true, state: 'running', verified: true,
 					description: 'Built-in L1 passive direct-routing engine (Demo)',
 					read_actions: ['autodirect_status', 'autodirect_view'],
@@ -2233,9 +2233,9 @@
 				},
 				{
 					id: 'zora.ap.ssh', name: 'AP SSH', display_name: 'AP SSH',
-					kind: 'l2', scope: 'remote', source: 'installed', version: '0.2.3',
+					kind: 'l2', scope: 'remote', source: 'installed', version: '0.2.6',
 					enabled: AP_SSH_STATE.enabled, state: AP_SSH_STATE.enabled ? 'running' : 'stopped',
-					verified: true, signed: true, has_prev: true, prev_version: '0.2.2',
+					verified: true, signed: true, has_prev: true, prev_version: '0.2.5',
 					ui_module: 'zora.modules.ap_ssh', ui_entry: 'ui/index.html',
 					description: 'AP health, radio, MLO, client telemetry and multi-AP roaming steering over SSH',
 					read_actions: ['ap_list', 'ap_health', 'ap_radios', 'ap_stations', 'roaming_status', 'roaming_config_get', 'roaming_events', 'roaming_probe'],
@@ -2244,9 +2244,9 @@
 				},
 				{
 					id: 'zora.game.boost', name: 'Game Boost', display_name: 'Game Boost',
-					kind: 'l2', scope: 'local', source: 'installed', version: '0.1.5',
+					kind: 'l2', scope: 'local', source: 'installed', version: '0.1.8',
 					enabled: GAME_BOOST_STATE.enabled, state: GAME_BOOST_STATE.enabled ? 'running' : 'stopped',
-					verified: true, signed: true, has_prev: true, prev_version: '0.1.4',
+					verified: true, signed: true, has_prev: true, prev_version: '0.1.7',
 					ui_module: 'zora.modules.game_boost', ui_entry: 'ui/index.html',
 					description: 'Detect direct UDP game match flows and tag DSCP EF (46) for downstream QoSmate or SQM CAKE (diffserv) QoS queues',
 					read_actions: ['status', 'live', 'config_get', 'learned_list', 'sessions_list', 'ui_schema'],
@@ -2263,36 +2263,36 @@
 		var modules = [
 			{
 				id: 'zora.ap.ssh', name: 'AP SSH', display_name: 'AP SSH',
-				kind: 'l2', scope: 'remote', version: '0.2.3', installed_version: '0.2.3',
+				kind: 'l2', scope: 'remote', version: '0.2.6', installed_version: '0.2.6',
 				update_available: false, verified: true, signed: true,
 				arch: 'x86_64', arch_supported: true, compatible: true,
 				min_zorad_version: '4.4.0', size_bytes: 946176,
 				source_id: 'official', source_name: '官方源', source_official: true,
 				description: 'AP health, radio, MLO, client telemetry and multi-AP roaming steering over SSH',
-				changelog: 'v0.2.3: Multi-AP 802.11k/v roaming telemetry, sticky client steering, per-AP RSSI overrides & MAC whitelist.',
+				changelog: 'v0.2.6: Anchored polling patches, multi-AP 802.11k/v roaming telemetry, sticky client steering, per-AP RSSI overrides & MAC whitelist.',
 				versions: [
-					{ version: '0.2.3', size_bytes: 946176, verified: true, arch_supported: true, compatible: true, changelog: 'Multi-AP 802.11k/v roaming & Flow SNR highlight' },
-					{ version: '0.2.2', size_bytes: 921600, verified: true, arch_supported: true, compatible: true, changelog: 'QCA & nl80211 driver enhancements' }
+					{ version: '0.2.6', size_bytes: 946176, verified: true, arch_supported: true, compatible: true, changelog: 'Anchored polling patches & roaming UI polish' },
+					{ version: '0.2.5', size_bytes: 933888, verified: true, arch_supported: true, compatible: true, changelog: 'Multi-AP 802.11k/v roaming & Flow SNR highlight' }
 				]
 			},
 			{
 				id: 'zora.game.boost', name: 'Game Boost', display_name: 'Game Boost',
-				kind: 'l2', scope: 'local', version: '0.1.5', installed_version: '0.1.5',
+				kind: 'l2', scope: 'local', version: '0.1.8', installed_version: '0.1.8',
 				update_available: false, verified: true, signed: true,
 				arch: 'x86_64', arch_supported: true, compatible: true,
 				min_zorad_version: '4.4.0', size_bytes: 868352,
 				source_id: 'official', source_name: '官方源', source_official: true,
 				description: 'Detect direct UDP game match flows and tag DSCP EF (46) for downstream QoSmate or SQM CAKE (diffserv) QoS queues',
-				changelog: 'v0.1.5: AppID game icons, GeoIP badges, honest QoS consumer detection & clean SDUI v1 overview card.',
+				changelog: 'v0.1.8: Anchored polling patches, AppID game icons, GeoIP badges, honest QoS consumer detection & clean SDUI v1 overview card.',
 				versions: [
-					{ version: '0.1.5', size_bytes: 868352, verified: true, arch_supported: true, compatible: true, changelog: 'AppID game badges & QoS consumer probe' },
-					{ version: '0.1.4', size_bytes: 851968, verified: true, arch_supported: true, compatible: true, changelog: 'LAN device IP picker & live match monitor' }
+					{ version: '0.1.8', size_bytes: 868352, verified: true, arch_supported: true, compatible: true, changelog: 'Anchored polling patches & UI control alignment' },
+					{ version: '0.1.7', size_bytes: 859136, verified: true, arch_supported: true, compatible: true, changelog: 'AppID game badges & QoS consumer probe' }
 				]
 			}
 		];
 		return {
 			success: true, ok: true, verified: true,
-			catalog_url: catalogUrl, arch: 'x86_64', zorad_version: '4.6.0',
+			catalog_url: catalogUrl, arch: 'x86_64', zorad_version: '4.6.1',
 			generated_at: NOW(),
 			sources: sources,
 			source_results: [{ source_id: 'official', ok: true, count: modules.length, verified: true }],
@@ -2517,7 +2517,7 @@
 			case 'featuresget': return { success: true, features: Object.assign({}, FEATURES) };
 			case 'selfcheck': return { success: true, ok: true, running: true, checks: [{ id: 'nftset', ok: true, detail: 'synced' }, { id: 'demo', ok: true, msg: 'Demo mode active' }] };
 			case 'doctor': return buildDoctor();
-			case 'updatecheck': return { success: true, current: '4.6.0', latest: '4.6.0', has_update: false };
+			case 'updatecheck': return { success: true, current: '4.6.1', latest: '4.6.1', has_update: false };
 			case 'updatestatus': return { success: true, state: 'idle' };
 			case 'wgget': return { success: true, running: true, enabled: true, listen_port: 51820, address: '10.66.0.1/24', peers: [{ name: 'Demo-Laptop', pubkey: 'DEMO_PUBKEY_PLACEHOLDER', allowed_ips: '10.66.0.2/32', online: true }, { name: 'Demo-Phone', pubkey: 'DEMO_PUBKEY_PLACEHOLDER_2', allowed_ips: '10.66.0.3/32', online: false }] };
 			case 'tunnelsget': return { success: true, running: true, tunnels: [{ id: 'wg-home', name: 'wg-home', kind: 'wireguard', online: true, peers: 2 }] };

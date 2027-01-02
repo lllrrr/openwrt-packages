@@ -407,8 +407,8 @@ function renderLiveInnerHtml(live, cfg) {
 			'<div class="zora-compact-main" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;">' +
 				'<span class="badge-pill ' + st.cls + '"' + (st.raw ? (' title="' + esc(st.raw) + '"') : '') + '>' + esc(st.text) + '</span>' +
 				'<span class="badge-pill ' + qm.cls + '" title="' + esc(L('下游 QoS 消费队列实时探测', 'Live downstream QoS consumer probe')) + '">' + esc(L('QoS: ', 'QoS: ') + qm.text) + '</span>' +
-				'<span class="micro-pill mono">WAN ' + esc(wan) + '</span>' +
-				'<span class="micro-pill mono tabular" title="' + esc(L('累计 EF 命中包数与流量', 'Cumulative EF tagged packets & bytes')) + '">EF ' + esc(fmtCount(efPkts)) + ' pkts · ' + esc(fmtBytes(efBytes)) + '</span>' +
+				'<span class="z-tag is-mono">WAN ' + esc(wan) + '</span>' +
+				'<span class="z-tag is-mono" title="' + esc(L('累计 EF 命中包数与流量', 'Cumulative EF tagged packets & bytes')) + '">EF ' + esc(fmtCount(efPkts)) + ' pkts · ' + esc(fmtBytes(efBytes)) + '</span>' +
 			'</div>' +
 			'<span class="zora-muted-note mono" style="font-size:var(--fs-xs);white-space:nowrap;">' + esc(L('3s 实时轮询', '3s live poll')) + '</span>' +
 		'</div>';
@@ -487,7 +487,7 @@ function renderLearnedInnerHtml(items) {
 					'<strong class="mono tabular" style="font-size:var(--fs-sm);overflow-wrap:anywhere;">' + esc(subnet + ports) + '</strong>' +
 					renderTagBadgesHtml(it.label, it.app_name, '') +
 					renderGeoBadgeHtml(it.geo_cc, it.geo) +
-					'<span class="micro-pill mono tabular">' + esc(L(hits + ' 次命中', hits + ' hits')) + '</span>' +
+					'<span class="z-tag is-mono">' + esc(L(hits + ' 次命中', hits + ' hits')) + '</span>' +
 					'<span class="zora-muted-note mono tabular" style="font-size:var(--fs-xs);">' + esc('TX/RX ' + txAvg + '/' + rxAvg + ' B') + '</span>' +
 					(excluded ? ('<span class="badge-pill is-xs is-warn">' + esc(L('已排除', 'Excluded')) + '</span>') : '') +
 				'</div>' +
@@ -498,7 +498,7 @@ function renderLearnedInnerHtml(items) {
 			'</div>' +
 			'<div class="zora-inline-form">' +
 				'<input type="text" class="zora-input" data-gb-label-input="' + esc(id) + '" value="' + esc(label) + '" placeholder="' + esc(placeholder) + '" style="min-width:120px;flex:1 1 140px;">' +
-				'<button type="button" class="micro-pill" data-gb-label-save="' + esc(id) + '" style="cursor:pointer;">' + esc(L('保存标签', 'Save Label')) + '</button>' +
+				'<button type="button" class="btn-ghost" data-gb-label-save="' + esc(id) + '">' + esc(L('保存标签', 'Save Label')) + '</button>' +
 			'</div>' +
 		'</div>';
 	}).join('');
@@ -521,7 +521,7 @@ function renderSessionsInnerHtml(items) {
 			'<div class="zora-compact-main" style="display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 100%;width:100%;">' +
 				'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;max-width:100%;">' +
 					'<span class="mono tabular" style="font-size:var(--fs-sm);font-weight:600;">' + esc(when) + '</span>' +
-					'<span class="micro-pill mono tabular">' + esc(dur) + '</span>' +
+					'<span class="z-tag is-mono">' + esc(dur) + '</span>' +
 					renderTagBadgesHtml(s.label, s.app_name, s.dst_subnet) +
 					renderGeoBadgeHtml(s.geo_cc, s.geo) +
 					(s.ef_tagged ? '<span class="badge-pill is-xs is-ok mono">EF</span>' : '') +
@@ -895,7 +895,7 @@ return baseclass.extend({
 						'<div class="zora-ag-editor">' +
 							'<div style="display:flex;gap:6px;align-items:center;min-width:0;">' +
 								'<input type="text" class="zora-input" id="zora-gb-dev-filter" autocomplete="off" style="flex:1 1 auto;min-width:0;" placeholder="' + esc(L('搜索设备名或 IP，亦可输入 IPv4 回车添加…', 'Search device name or IP, or type IPv4 and press Enter…')) + '" aria-label="' + esc(L('搜索局域网设备或输入 IPv4', 'Search LAN devices or enter IPv4')) + '">' +
-								'<button type="button" class="btn-ghost is-sm" id="zora-gb-dev-add" style="flex-shrink:0;">' + esc(L('添加', 'Add')) + '</button>' +
+								'<button type="button" class="btn-ghost" id="zora-gb-dev-add" style="flex-shrink:0;">' + esc(L('添加', 'Add')) + '</button>' +
 							'</div>' +
 							'<div class="zora-ag-pool" id="zora-gb-dev-pool" style="max-height:156px;">' + renderPickerPoolHtml(picker) + '</div>' +
 						'</div>' +

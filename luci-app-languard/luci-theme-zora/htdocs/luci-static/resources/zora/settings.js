@@ -100,7 +100,7 @@ var settingsProto = {
 
 	create: function(opts) {
 		var self = Object.create(this);
-		self.opts = opts || {}; self.section = normalizeSection(opts && opts.section); self.currentVersion = '4.6.0';
+		self.opts = opts || {}; self.section = normalizeSection(opts && opts.section); self.currentVersion = '4.6.1';
 		self.cache = { devices: [], apps: [], wgConfigs: {} };
 		self._ipCatSeq = 0; self._updPollTimer = null; self._geoipPollTimer = null; self._logsPollTimer = null; self._logsSearchTimer = null; self._logsReqSeq = 0;
 		self._logsSubtab = 'events';
@@ -272,7 +272,7 @@ var settingsProto = {
 				backBtn,
 				E('div', { 'class': 'zora-settings-heading' }, [
 					E('h1', { 'class': 'zora-settings-title' }, L('Zora 设置', 'Zora Settings')),
-					E('p', { 'class': 'zora-settings-sub', id: 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '4.6.0') + ' · OpenWrt')
+					E('p', { 'class': 'zora-settings-sub', id: 'zora-settings-sub' }, 'Zora v' + (this.currentVersion || '4.6.1') + ' · OpenWrt')
 				])
 			]),
 			this.pillsEl = E('nav', { 'class': 'zora-settings-pills', 'aria-label': L('设置分组', 'Settings sections') }, getSections().map(function(sec) {

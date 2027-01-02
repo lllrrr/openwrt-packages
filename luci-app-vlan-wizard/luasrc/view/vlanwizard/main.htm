@@ -80,7 +80,7 @@ local m = msgs[code]
 <div class="vw-card">
 	<h2><span class="vw-step">1</span>一键配置宽带 / IPTV 单线复用</h2>
 	<p class="vw-sub">按你的拓扑选「IPTV 盒子接专用网口」：WAN 口上建两个带标签 VLAN，宽带走 PPPoE，IPTV 桥接到 eth3 给电信盒子。填好 VLAN ID 即可。</p>
-	<form method="post" action="">
+	<form method="post" action="<%=url('admin/network/vlanwizard/action')%>">
 		<input type="hidden" name="action" value="preset" />
 		<div class="vw-row">
 			<div class="vw-field">
@@ -218,7 +218,7 @@ local m = msgs[code]
 			<td><%= v.multicast and "已开启" or "默认" %></td>
 			<td>
 			<% if v.kind == "8021q" then %>
-			<form method="post" action="" style="display:inline;" onsubmit="return confirm('确认删除此 VLAN 及其关联接口吗？删除前会自动备份。');">
+			<form method="post" action="<%=url('admin/network/vlanwizard/action')%>" style="display:inline;" onsubmit="return confirm('确认删除此 VLAN 及其关联接口吗？删除前会自动备份。');">
 				<input type="hidden" name="action" value="delete" />
 				<input type="hidden" name="dev" value="<%= esc(v.dev) %>" />
 				<button class="vw-btn vw-danger" type="submit">删除</button>
@@ -236,7 +236,7 @@ local m = msgs[code]
 <div class="vw-card">
 	<h2><span class="vw-step">3</span>添加单条 VLAN（通用）</h2>
 	<p class="vw-sub">需要给其他网口加 VLAN、或建访客 / IoT 隔离网段时用这里，不影响现有宽带和 IPTV。</p>
-	<form method="post" action="">
+	<form method="post" action="<%=url('admin/network/vlanwizard/action')%>">
 		<input type="hidden" name="action" value="single" />
 		<div class="vw-row">
 			<div class="vw-field">
@@ -281,15 +281,15 @@ local m = msgs[code]
 <div class="vw-card" style="border-left: 4px solid #2e7d32;">
 	<h2><span class="vw-step">4</span>应用变更 / 备份与回滚</h2>
 	<p class="vw-sub">每次保存只是写配置文件，点下面按钮才会真正生效；改错了随时恢复备份。</p>
-	<form method="post" action="" style="display:inline;">
+	<form method="post" action="<%=url('admin/network/vlanwizard/action')%>" style="display:inline;">
 		<input type="hidden" name="action" value="apply" />
 		<button class="vw-btn vw-ok" type="submit">应用网络配置（推荐，软重载）</button>
 	</form>
-	<form method="post" action="" style="display:inline;">
+	<form method="post" action="<%=url('admin/network/vlanwizard/action')%>" style="display:inline;">
 		<input type="hidden" name="action" value="restart" />
 		<button class="vw-btn vw-ghost" type="submit" onclick="return confirm('完全重启网络会短暂断网并重新拨号，确定继续？');">完全重启网络（重新拨号）</button>
 	</form>
-	<form method="post" action="" style="display:inline;">
+	<form method="post" action="<%=url('admin/network/vlanwizard/action')%>" style="display:inline;">
 		<input type="hidden" name="action" value="backup" />
 		<button class="vw-btn vw-ghost" type="submit">立即备份网络配置</button>
 	</form>
@@ -305,7 +305,7 @@ local m = msgs[code]
 		<tr>
 			<td><code><%= esc(b) %></code></td>
 			<td>
-			<form method="post" action="" style="display:inline;" onsubmit="return confirm('恢复这份备份会覆盖当前 /etc/config/network，确定继续？');">
+			<form method="post" action="<%=url('admin/network/vlanwizard/action')%>" style="display:inline;" onsubmit="return confirm('恢复这份备份会覆盖当前 /etc/config/network，确定继续？');">
 				<input type="hidden" name="action" value="restore" />
 				<input type="hidden" name="file" value="<%= esc(b) %>" />
 				<button class="vw-btn vw-ghost" type="submit">恢复此备份</button>
@@ -318,5 +318,5 @@ local m = msgs[code]
 	<% end %>
 </div>
 
-<div class="vw-foot">iStoreOS VLAN 配置向导 v1.0 · 系统版本 <%= esc(release) %><% if new_style then %> · CIDR 模式<% end %></div>
+<div class="vw-foot">iStoreOS VLAN 配置向导 v1.2 · 系统版本 <%= esc(release) %><% if new_style then %> · CIDR 模式<% end %></div>
 </div>

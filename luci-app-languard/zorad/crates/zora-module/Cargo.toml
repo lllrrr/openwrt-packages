@@ -1,6 +1,6 @@
 [package]
 name = "zora-module"
-version = "4.6.0"
+version = "4.6.1"
 edition = "2021"
 license = "MIT"
 description = "Zora v4 standalone module SDK: manifest validation, broker ACL, UDS L2 protocol, path confinement, atomic installer, supervisor and signature verification"

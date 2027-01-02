@@ -22,7 +22,7 @@
 		}
 	} catch (e) {}
 
-	let zora_ver = '4.6.0';
+	let zora_ver = '4.6.1';
 	try {
 		const rv = fs.readfile('/etc/zora/version');
 		if (rv && trim(rv)) zora_ver = trim(rv);

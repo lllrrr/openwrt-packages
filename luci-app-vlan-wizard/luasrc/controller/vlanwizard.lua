@@ -24,6 +24,14 @@ local function valid_vid(v)
 	return n and n == math.floor(n) and n >= 1 and n <= 4094
 end
 
+-- UCI 的列表选项经 rpc 取回时可能是 table，也可能只有一个值(字符串)；
+-- 统一成数组，避免 ipairs 拿到字符串时什么都不遍历。
+local function as_list(v)
+	if type(v) == "table" then return v end
+	if v == nil or v == "" then return {} end
+	return { v }
+end
+
 local function get_release()
 	local f = io.open("/etc/openwrt_release", "r")
 	if not f then return "" end
@@ -83,7 +91,7 @@ local function get_port_usage(uci)
 	end)
 	uci:foreach("network", "device", function(s)
 		if s.name and s.type == "bridge" then
-			for _, p in ipairs(s.ports or {}) do
+			for _, p in ipairs(as_list(s.ports)) do
 				usage[p] = (usage[p] and (usage[p] .. ", ") or "") .. s.name
 			end
 		end
@@ -104,7 +112,7 @@ local function scan_vlans(uci)
 			-- 如果该 VLAN 设备被某个网桥当作端口，把网桥名也标出来（例如 br-iptv）
 			uci:foreach("network", "device", function(b)
 				if b.type == "bridge" and b.name then
-					for _, p in ipairs(b.ports or {}) do
+					for _, p in ipairs(as_list(b.ports)) do
 						if p == s.name then
 							ifaces[#ifaces + 1] = b.name .. "（网桥）"
 						end
@@ -165,8 +173,8 @@ local function ensure_interface(uci, name)
 		if s[".name"] == name then sid = name end
 	end)
 	if sid then return sid end
-	local newsid = uci:add("network", "interface")
-	uci:rename("network", newsid, name)
+	-- 直接建一个指定名字的 section（没有 cursor:rename，也不要用 add+rename）
+	uci:section("network", "interface", name)
 	return name
 end
 
@@ -190,21 +198,28 @@ end
 
 local function attach_to_wan_zone(netname)
 	local uci = require("luci.model.uci").cursor()
-	local found = false
+	local found, dirty = false, false
 	uci:foreach("firewall", "zone", function(s)
 		if s.name == "wan" then
 			found = true
+			local nets = as_list(s.network)
 			local exists = false
-			for _, n in ipairs(s.network or {}) do
+			for _, n in ipairs(nets) do
 				if n == netname then exists = true end
 			end
 			if not exists then
-				uci:add_list("firewall", s[".name"], "network", netname)
+				-- 列表选项整表写回（cursor 没有 add_list）
+				local newnets = {}
+				for _, n in ipairs(nets) do newnets[#newnets + 1] = n end
+				newnets[#newnets + 1] = netname
+				uci:set_list("firewall", s[".name"], "network", newnets)
+				dirty = true
 			end
 			uci:set("firewall", s[".name"], "forward", "ACCEPT")
-			uci:commit("firewall")
+			dirty = true
 		end
 	end)
+	if dirty then uci:commit("firewall") end
 	return found
 end
 
@@ -250,7 +265,7 @@ local function apply_bridge_preset()
 	uci:foreach("network", "device", function(s)
 		if s.name == "br-lan" then
 			lan_sid = s[".name"]
-			for _, p in ipairs(s.ports or {}) do lan_ports[#lan_ports + 1] = p end
+			for _, p in ipairs(as_list(s.ports)) do lan_ports[#lan_ports + 1] = p end
 		end
 	end)
 	if lan_sid then
@@ -290,11 +305,11 @@ local function apply_bridge_preset()
 		if s.name == "br-iptv" then br_sid = s[".name"] end
 	end)
 	if not br_sid then br_sid = uci:add("network", "device") end
+	uci:delete("network", br_sid, "ifname")
 	uci:set("network", br_sid, "name", "br-iptv")
 	uci:set("network", br_sid, "type", "bridge")
-	uci:delete("network", br_sid, "ports")
-	uci:add_list("network", br_sid, "ports", iptv_dev)
-	uci:add_list("network", br_sid, "ports", iptv_port)
+	-- 列表选项用 set_list 整表写入（cursor 没有 add_list）
+	uci:set_list("network", br_sid, "ports", { iptv_dev, iptv_port })
 
 	local iptv_sid = ensure_interface(uci, "iptv")
 	uci:delete("network", iptv_sid, "ifname")
@@ -306,24 +321,27 @@ local function apply_bridge_preset()
 
 	-- 3) 把 IPTV 专用口从 br-lan 移出，避免与 br-iptv 抢占同一物理口
 	if lan_sid and #lan_ports > 0 then
-		uci:delete("network", lan_sid, "ports")
+		local keep = {}
 		for _, p in ipairs(lan_ports) do
-			if p ~= iptv_port then
-				uci:add_list("network", lan_sid, "ports", p)
-			end
+			if p ~= iptv_port then keep[#keep + 1] = p end
 		end
+		uci:set_list("network", lan_sid, "ports", keep)
 	end
 
 	-- 4) 桥接直通不经路由，不需要防火墙区域引用 iptv
 	local fw = require("luci.model.uci").cursor()
+	local fw_dirty = false
 	fw:foreach("firewall", "zone", function(z)
-		for _, n in ipairs(z.network or {}) do
-			if n == "iptv" then
-				fw:delete_list("firewall", z[".name"], "network", "iptv")
-			end
+		local changed, keep = false, {}
+		for _, n in ipairs(as_list(z.network)) do
+			if n == "iptv" then changed = true else keep[#keep + 1] = n end
+		end
+		if changed then
+			fw:set_list("firewall", z[".name"], "network", keep)
+			fw_dirty = true
 		end
 	end)
-	fw:commit("firewall")
+	if fw_dirty then fw:commit("firewall") end
 
 	uci:commit("network")
 	return "ok_saved_bridge"
@@ -493,16 +511,22 @@ local function delete_vlan()
 
 	-- clean firewall references
 	local fw = require("luci.model.uci").cursor()
+	local fw_dirty = false
 	fw:foreach("firewall", "zone", function(z)
-		for _, n in ipairs(z.network or {}) do
+		local changed, keep = false, {}
+		for _, n in ipairs(as_list(z.network)) do
+			local hit = false
 			for _, i in ipairs(del_ifaces) do
-				if n == i then
-					fw:delete_list("firewall", z[".name"], "network", i)
-				end
+				if n == i then hit = true end
 			end
+			if hit then changed = true else keep[#keep + 1] = n end
+		end
+		if changed then
+			fw:set_list("firewall", z[".name"], "network", keep)
+			fw_dirty = true
 		end
 	end)
-	fw:commit("firewall")
+	if fw_dirty then fw:commit("firewall") end
 
 	-- clean dhcp references
 	local dh = require("luci.model.uci").cursor()
@@ -528,38 +552,17 @@ local function restore_backup()
 end
 
 function index()
-	entry({"admin", "network", "vlanwizard"}, call("main"), "VLAN 向导", 15)
+	-- 主入口用 LuCI 原生 JS 视图：由主题外壳包住，左侧主菜单和页头才会正常显示
+	entry({"admin", "network", "vlanwizard"}, view("vlanwizard/main"), _("VLAN 向导"), 15)
+	-- 两个内部入口（不显示在菜单里）：JS 视图取页面片段、表单提交
+	entry({"admin", "network", "vlanwizard", "fragment"}, call("fragment")).leaf = true
+	entry({"admin", "network", "vlanwizard", "action"}, call("action")).leaf = true
 end
 
-function main()
+-- 页面内容片段（纯 HTML），由 JS 视图取回后嵌入主题版面
+function fragment()
 	local uci = require("luci.model.uci").cursor()
 	local code = trim(luci.http.formvalue("code"))
-	local action = trim(luci.http.formvalue("action"))
-	local result = nil
-
-	if action == "preset" then
-		result = apply_preset()
-	elseif action == "single" then
-		result = apply_single()
-	elseif action == "delete" then
-		result = delete_vlan()
-	elseif action == "backup" then
-		do_backup()
-		result = "ok_backup"
-	elseif action == "restore" then
-		result = restore_backup()
-	elseif action == "apply" then
-		luci.sys.call("(service network reload) >/dev/null 2>&1 &")
-		result = "ok_apply"
-	elseif action == "restart" then
-		luci.sys.call("(/etc/init.d/network restart) >/dev/null 2>&1 &")
-		result = "ok_apply"
-	end
-
-	if result then
-		luci.http.redirect(luci.dispatcher.build_url("admin/network/vlanwizard") .. "?code=" .. result)
-		return
-	end
 
 	local data = {}
 	data.code = code
@@ -591,4 +594,32 @@ function main()
 	end
 
 	luci.template.render("vlanwizard/main", data)
+end
+
+-- 表单提交入口：处理完一律跳回主页面并带上结果码
+function action()
+	local act = trim(luci.http.formvalue("action"))
+	local result = nil
+
+	if act == "preset" then
+		result = apply_preset()
+	elseif act == "single" then
+		result = apply_single()
+	elseif act == "delete" then
+		result = delete_vlan()
+	elseif act == "backup" then
+		do_backup()
+		result = "ok_backup"
+	elseif act == "restore" then
+		result = restore_backup()
+	elseif act == "apply" then
+		luci.sys.call("(service network reload) >/dev/null 2>&1 &")
+		result = "ok_apply"
+	elseif act == "restart" then
+		luci.sys.call("(/etc/init.d/network restart) >/dev/null 2>&1 &")
+		result = "ok_apply"
+	end
+
+	luci.http.redirect(luci.dispatcher.build_url("admin/network/vlanwizard")
+		.. "?code=" .. (result or "ok_saved"))
 end

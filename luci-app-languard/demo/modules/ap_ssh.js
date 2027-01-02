@@ -25,30 +25,40 @@ function L(zh, en) { return zi18n.isEn() ? en : zh; }
 function asArray(v) { return Array.isArray(v) ? v : []; }
 function emptyBox(msg) { return '<div class="zora-empty">' + msg + '</div>'; }
 function connectingBox(msg) { return '<div class="zora-empty"><div class="spinning">' + esc(msg) + '</div></div>'; }
-function patchApHtml(box, nextHtml) {
-	if (!box || (box._apLastHtml === nextHtml && box.childNodes && box.childNodes.length > 0)) return false;
-	if (typeof window !== 'undefined' && window.ZoraShell && typeof window.ZoraShell.patchHtmlAnchored === 'function') {
-		window.ZoraShell.patchHtmlAnchored(box, nextHtml);
-		box._apLastHtml = nextHtml;
-		return true;
-	}
-	// iOS Safari lacks CSS overflow-anchor; lock height across innerHTML swap and compensate above-viewport height deltas.
-	var canAnchor = typeof window !== 'undefined' && typeof box.getBoundingClientRect === 'function';
-	var prevScrollY = canAnchor ? (window.scrollY || window.pageYOffset || 0) : 0;
-	var prevH = canAnchor ? (box.offsetHeight || 0) : 0;
-	var rectBottom = (canAnchor && prevH > 0) ? box.getBoundingClientRect().bottom : 0;
-	var isAbove = canAnchor && prevScrollY > 0 && prevH > 0 && rectBottom <= 0;
-	var prevMinH = (prevH > 0 && box.style) ? box.style.minHeight : '';
-	if (prevH > 0 && box.style) box.style.minHeight = prevH + 'px';
+function replaceBoxHtmlAnchored(box, nextHtml, opts) {
+	if (!box) return false;
+	var skipSame = !opts || opts.skipSame !== false;
+	var hasChildren = box.childNodes ? box.childNodes.length > 0 : Boolean(box.innerHTML);
+	if (skipSame && box._apLastHtml === nextHtml && hasChildren) return false;
+
+	var hasWin = typeof window !== 'undefined' && typeof window.scrollTo === 'function';
+	var prevScrollY = hasWin ? (window.scrollY != null ? window.scrollY : (window.pageYOffset || 0)) : 0;
+	var prevH = box.offsetHeight || 0;
+	var rect = (typeof box.getBoundingClientRect === 'function') ? box.getBoundingClientRect() : null;
+	var isAbove = !!(hasWin && rect && typeof rect.bottom === 'number' && rect.bottom <= 0);
+	var prevMinH = box.style ? box.style.minHeight : '';
+
+	if (box.style && prevH > 0) box.style.minHeight = prevH + 'px';
 	box.innerHTML = nextHtml;
 	box._apLastHtml = nextHtml;
-	if (prevH > 0 && box.style) box.style.minHeight = prevMinH;
-	if (canAnchor) {
+	if (box.style) box.style.minHeight = prevMinH || '';
+
+	if (hasWin) {
 		var newH = box.offsetHeight || 0;
-		if (isAbove && newH > 0 && newH !== prevH) {
-			if (typeof window.scrollBy === 'function') window.scrollBy(0, newH - prevH);
-		} else if (prevScrollY > 0 && (window.scrollY || window.pageYOffset || 0) < prevScrollY - 2 && newH >= prevH - 4) {
-			if (typeof window.scrollTo === 'function') window.scrollTo(window.scrollX || 0, prevScrollY);
+		var curY = window.scrollY != null ? window.scrollY : (window.pageYOffset || 0);
+		if (isAbove && prevH > 0 && newH !== prevH) {
+			// Compensate height delta above the viewport without double-scrolling if Safari already clamped at bottom.
+			var targetY = Math.max(0, prevScrollY + (newH - prevH));
+			var diff = targetY - curY;
+			if (Math.abs(diff) > 1) {
+				if (typeof window.scrollBy === 'function') {
+					try { window.scrollBy(0, diff); } catch (e) {}
+				} else {
+					try { window.scrollTo(window.scrollX || 0, targetY); } catch (e) {}
+				}
+			}
+		} else if (prevScrollY > 0 && Math.abs(curY - prevScrollY) > 1) {
+			try { window.scrollTo(window.scrollX || 0, prevScrollY); } catch (e) {}
 		}
 	}
 	return true;
@@ -577,9 +587,15 @@ return baseclass.extend({
 		var apsArr = (list && Array.isArray(list.aps)) ? list.aps : [];
 		var healthArr = (health && Array.isArray(health.aps)) ? health.aps : [];
 		var staArr = (stations && Array.isArray(stations.stations)) ? stations.stations : [];
+		var prev = host.data && host.data.aps;
+		var isConnecting = apsArr.length > 0 && healthArr.length === 0;
+		if (isConnecting && prev && prev.available && !prev.connecting && Array.isArray(prev.health) && prev.health.length > 0) {
+			// Preserve already-rendered AP cards on transient background refresh misses.
+			return;
+		}
 		host.data.aps = {
 			available: true,
-			connecting: apsArr.length > 0 && healthArr.length === 0,
+			connecting: isConnecting,
 			fixtureMode: !!(list && list.fixture_mode),
 			aps: apsArr,
 			health: healthArr,
@@ -1321,24 +1337,24 @@ return baseclass.extend({
 				b.classList.toggle('is-active', b.getAttribute('data-aps-mode') === viewMode);
 			});
 		}
+		var hasRenderedCards = !!(box.querySelector && box.querySelector('.zora-ap-card, .zora-ap-stack, .zora-ap-flow-wrap'));
 		if (!d) {
-			if (box._apHasRenderedAps && box.childNodes && box.childNodes.length > 0) return;
+			if (hasRenderedCards) return;
 			setStatusBadge(pill, 'is-muted', en ? 'Connecting…' : '连接中…', 'mono tabular');
-			patchApHtml(box, connectingBox(en ? 'Connecting to APs…' : '正在连接 AP…'));
+			replaceBoxHtmlAnchored(box, connectingBox(en ? 'Connecting to APs…' : '正在连接 AP…'));
 			return;
 		}
 		if (!d.available) {
-			box._apHasRenderedAps = false;
 			setStatusBadge(pill, 'is-muted', en ? 'Offline' : '未启用');
-			if (patchApHtml(box, host.renderInactiveCard(WIDGET_ID, en ? 'AP SSH Module Inactive' : 'AP 模块未运行', en ? 'Enable zora.ap.ssh in Settings → Modules' : '请在「设置 → 模块」中启用 zora.ap.ssh'))) {
+			if (replaceBoxHtmlAnchored(box, host.renderInactiveCard(WIDGET_ID, en ? 'AP SSH Module Inactive' : 'AP 模块未运行', en ? 'Enable zora.ap.ssh in Settings → Modules' : '请在「设置 → 模块」中启用 zora.ap.ssh'))) {
 				host.bindHideButtons(box);
 			}
 			return;
 		}
 		if (d.connecting) {
-			if (box._apHasRenderedAps && box.childNodes && box.childNodes.length > 0) return;
+			if (hasRenderedCards) return;
 			setStatusBadge(pill, 'is-warn', en ? 'Connecting…' : '连接中…', 'mono tabular');
-			patchApHtml(box, connectingBox(en ? 'Connecting to APs via SSH…' : '正在通过 SSH 连接 AP…'));
+			replaceBoxHtmlAnchored(box, connectingBox(en ? 'Connecting to APs via SSH…' : '正在通过 SSH 连接 AP…'));
 			return;
 		}
 		var aps = asArray(d.aps), health = asArray(d.health), radios = asArray(d.radios), stations = asArray(d.stations);
@@ -1365,8 +1381,7 @@ return baseclass.extend({
 			setStatusBadge(pill, pillCls, bits.join(' · '), 'mono tabular');
 		}
 		if (!aps.length) {
-			box._apHasRenderedAps = false;
-			patchApHtml(box, emptyBox(en ? 'No AP configured yet. Click gear to add one.' : '暂未配置 AP，请点击右上角齿轮添加。'));
+			replaceBoxHtmlAnchored(box, emptyBox(en ? 'No AP configured yet. Click gear to add one.' : '暂未配置 AP，请点击右上角齿轮添加。'));
 			return;
 		}
 		if (!box._zoraApsBound) {
@@ -1457,16 +1472,18 @@ return baseclass.extend({
 			});
 		}
 		if (viewMode === 'roaming') {
-			box._apHasRenderedAps = true;
-			patchApHtml(box, this._renderRoamingMode(host, ov, d, en));
+			replaceBoxHtmlAnchored(box, this._renderRoamingMode(host, ov, d, en));
 			return;
 		}
 		if (viewMode === 'flow') {
-			box._apHasRenderedAps = true;
-			var flowChanged = patchApHtml(box, this._renderFlowSvg(host, ov, aps, health, radios, stations, en, d.fixtureMode));
+			var flowHtml = this._renderFlowSvg(host, ov, aps, health, radios, stations, en, d.fixtureMode);
 			var fitNow = !!host._apsFlowForceFit;
 			host._apsFlowForceFit = false;
-			if (flowChanged || fitNow) this._mountFlowViewport(host, box, fitNow);
+			if (replaceBoxHtmlAnchored(box, flowHtml)) {
+				this._mountFlowViewport(host, box, fitNow);
+			} else if (fitNow) {
+				this._mountFlowViewport(host, box, true);
+			}
 			return;
 		}
 		if (typeof box.querySelectorAll === 'function') {
@@ -1618,9 +1635,9 @@ return baseclass.extend({
 			'</div>';
 		}).join('');
 
-		box._apHasRenderedAps = true;
 		var nextHtml = '<div class="zora-ap-stack">' + apHtml + '</div>';
-		if (patchApHtml(box, nextHtml) && typeof box.querySelectorAll === 'function') {
+		if (!replaceBoxHtmlAnchored(box, nextHtml)) return;
+		if (typeof box.querySelectorAll === 'function') {
 			box.querySelectorAll('details[data-ap-fold]').forEach(function(det) {
 				det.addEventListener('toggle', function() {
 					var aid = det.getAttribute('data-ap-fold');

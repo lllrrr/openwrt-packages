@@ -101,7 +101,7 @@ function secCard(title, desc, bodyHtml, opts) {
 	var titleH = '<h2 class="card-title">' + esc(title) + '</h2>';
 	var descH = desc ? ('<p class="' + (o.descCls || 'zora-card-desc') + '"' + (o.descId ? ' id="' + esc(o.descId) + '"' : '') + '>' + esc(desc) + '</p>') : '';
 	var leftH = o.badges
-		? ('<div style="min-width:0;flex:1;"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' + titleH + o.badges + '</div>' + descH + '</div>')
+		? ('<div style="min-width:0;"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' + titleH + o.badges + '</div>' + descH + '</div>')
 		: ('<div>' + titleH + descH + '</div>');
 	var a = { 'class': 'bento-card zora-set-card' };
 	if (o.id) a.id = o.id;

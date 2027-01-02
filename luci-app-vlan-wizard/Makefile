@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-vlan-wizard
-PKG_VERSION:=1.1
+PKG_VERSION:=1.2
 PKG_RELEASE:=1
 PKG_MAINTAINER:=WorkBuddy
 LUCI_TITLE:=VLAN 配置向导（宽带/IPTV 单线复用）
