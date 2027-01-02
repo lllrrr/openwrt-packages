@@ -313,7 +313,7 @@ return baseclass.extend({
 					E('div', { 'class': 'zora-overlay-sub' }, Ltxt('切换卡片显示或隐藏，所有卡片均支持 4/6/8/12 列与 1/2/3 行自适应', 'Toggle widget visibility; cards adapt across 4/6/8/12 cols and 1/2/3 rows'))
 				]),
 				E('div', { 'style': 'display:flex;align-items:center;gap:6px;flex-shrink:0;' }, [
-					E('button', { 'type': 'button', 'class': 'btn-ghost is-xs', 'id': 'zora-wdg-reprobe', 'data-zora-reprobe': '1', 'title': Ltxt('重新检测 QoSmate / 代理内核等插件状态', 'Re-detect installed plugins (QoSmate / Proxy)') }, Ltxt('重新检测', 'Re-detect')),
+					E('button', { 'type': 'button', 'class': 'btn-ghost is-sm', 'id': 'zora-wdg-reprobe', 'data-zora-reprobe': '1', 'title': Ltxt('重新检测 QoSmate / 代理内核等插件状态', 'Re-detect installed plugins (QoSmate / Proxy)') }, Ltxt('重新检测', 'Re-detect')),
 					E('button', { 'type': 'button', 'class': 'btn-ghost is-sm', 'id': 'zora-wdg-close', 'click': function() { self.closeWidgetDrawer(true); } }, T('common.close'))
 				])
 			]),

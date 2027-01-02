@@ -6,6 +6,15 @@
 
 var esc = zrpc.esc, safeCall = zrpc.safeCall, fmtBytes = zrpc.fmtBytes, stripEmoji = zrpc.stripEmoji, toast = zrpc.toast;
 
+function patchHtmlAnchored(box, html, scrollSelectors) {
+	if (!box) return;
+	if (typeof window !== 'undefined' && window.ZoraShell && typeof window.ZoraShell.patchHtmlAnchored === 'function') {
+		window.ZoraShell.patchHtmlAnchored(box, html, scrollSelectors);
+		return;
+	}
+	box.innerHTML = (typeof html === 'function') ? html() : String(html || '');
+}
+
 function mkIcon(sz, sw, body) {
 	return '<svg width="' + sz + '" height="' + sz + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + sw + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>';
 }
@@ -758,7 +767,7 @@ return baseclass.extend({
 			var loadSig = 'loading:' + lang + ':' + this.mode + ':' + this.zoom;
 			this._lastStructSig = ''; this._lastLedgerSig = '';
 			if (this._lastRenderSig === loadSig && body.childNodes.length > 0) return;
-			this.syncHeader(null); body.innerHTML = '<div class="zora-empty-state">' + esc(zi18n.t('common.loading')) + '</div>';
+			this.syncHeader(null); patchHtmlAnchored(body, '<div class="zora-empty-state">' + esc(zi18n.t('common.loading')) + '</div>');
 			this._lastRenderSig = loadSig; return;
 		}
 
@@ -1032,9 +1041,9 @@ return baseclass.extend({
 			pillHtml('button', 'is-direct', ' type="button" data-pm-open-kind="direct" data-pm-open-key=""', en ? 'Direct' : '直连', '', 'tabular', directValTxt, ' tabular', directSubTxt) +
 			pillHtml('button', 'is-attack', ' type="button" data-pm-open-kind="ingress" data-pm-open-key="attack"', en ? 'Blocked' : '拦截', '', 'tabular', atkValTxt, '', atkSubTxt) + '</div>';
 
-		body.innerHTML = '<div class="zora-pm-wrap"><div class="zora-pm-stage' + (this.boxZoomMode ? ' is-boxzoom' : (this.vp.w < 799 ? ' is-pannable' : '')) + '" id="zora-pm-stage">' +
+		patchHtmlAnchored(body, '<div class="zora-pm-wrap"><div class="zora-pm-stage' + (this.boxZoomMode ? ' is-boxzoom' : (this.vp.w < 799 ? ' is-pannable' : '')) + '" id="zora-pm-stage">' +
 			svgHtml + '<div class="zora-pm-box" id="zora-pm-box" hidden></div>' + controlsHtml + '<div class="zora-pm-tooltip" id="zora-pm-tooltip" hidden></div></div>' +
-			stripHtml + '</div>';
+			stripHtml + '</div>');
 
 		if (prevBodyScrollTop > 0) body.scrollTop = prevBodyScrollTop;
 		this._pinMeta = pinMeta; this._lastStructSig = structSig; this._lastRenderSig = renderSig;
@@ -1230,15 +1239,15 @@ return baseclass.extend({
 		if (!d) {
 			var emptySig = (model && model.engine === 'none') ? ('inactive-none:' + lang) : ('loading:' + lang);
 			if (this._lastLedgerSig === emptySig && body.childNodes.length > 0) return;
-			body.innerHTML = (model && model.engine === 'none')
+			patchHtmlAnchored(body, (model && model.engine === 'none')
 				? inactiveCard(en ? 'No Honk / Mihomo / OpenClash / sing-box engine detected' : '未检测到 Honk / Mihomo / OpenClash / sing-box 代理内核，无法采集代理节点与出口组消耗')
-				: '<div class="zora-empty-state">' + esc(zi18n.t('common.loading')) + '</div>';
+				: '<div class="zora-empty-state">' + esc(zi18n.t('common.loading')) + '</div>');
 			this._lastLedgerSig = emptySig; return;
 		}
 		if (d.available === false) {
 			var offSig = 'inactive:' + lang + ':' + (d.reason || '');
 			if (this._lastLedgerSig === offSig && body.childNodes.length > 0) return;
-			body.innerHTML = inactiveCard(esc(d.reason || (en ? 'No proxy engine detected' : '未检测到代理内核')));
+			patchHtmlAnchored(body, inactiveCard(esc(d.reason || (en ? 'No proxy engine detected' : '未检测到代理内核'))));
 			this._lastLedgerSig = offSig; return;
 		}
 		// Do not clobber an open node/group switcher dropdown during periodic polling
@@ -1288,7 +1297,7 @@ return baseclass.extend({
 		var filterBar = '<div class="zora-pm-ledger-bar"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;">' +
 			mkSeg('zora-pm-ledger-tabs', 'data-pm-ltab', tabSpecs, this.ledgerTab) + mkSeg('zora-pm-ledger-range', 'data-pm-lrange', rangeSpecs, this.ledgerRange) +
 			'</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">' +
-			'<button type="button" class="btn-ghost is-xs is-danger-txt" id="zora-pm-ledger-prune"' + (staleCount > 0 ? '' : ' hidden') + ' style="display:' + (staleCount > 0 ? 'inline-flex' : 'none') + ';" title="' + esc(en ? 'Remove stale nodes/groups no longer in active proxy config' : '清理当前代理配置中已不存在的失效节点与策略组记录') + '">' + esc(pruneTxt) + '</button>' +
+			'<button type="button" class="btn-ghost is-sm is-danger-txt" id="zora-pm-ledger-prune"' + (staleCount > 0 ? '' : ' hidden') + ' style="display:' + (staleCount > 0 ? 'inline-flex' : 'none') + ';" title="' + esc(en ? 'Remove stale nodes/groups no longer in active proxy config' : '清理当前代理配置中已不存在的失效节点与策略组记录') + '">' + esc(pruneTxt) + '</button>' +
 			'<span class="zora-muted-note" id="zora-pm-ledger-note">' + noteTxt + '</span></div></div>';
 
 		var summaryHtml = '<div class="zora-pl-summary tabular">' +
@@ -1353,10 +1362,10 @@ return baseclass.extend({
 			var existingPrune = existingWrap.querySelector('#zora-pm-ledger-prune');
 			if (existingPrune) { existingPrune.hidden = !(staleCount > 0); existingPrune.style.display = staleCount > 0 ? 'inline-flex' : 'none'; setTxt(existingPrune, pruneTxt); existingPrune.disabled = !!this._ledgerPruning; }
 			setTxt(existingWrap.querySelector('#zora-pm-ledger-note'), noteTxt);
-			contentEl.style.opacity = this._ledgerLoading ? '0.65' : ''; contentEl.innerHTML = summaryHtml + listHtml;
+			contentEl.style.opacity = this._ledgerLoading ? '0.65' : ''; patchHtmlAnchored(contentEl, summaryHtml + listHtml);
 			if (!sameView) { existingWrap.scrollTop = 0; body.scrollTop = 0; }
 		} else {
-			body.innerHTML = '<div class="zora-pm-ledger-wrap">' + filterBar + '<div class="zora-pm-ledger-content" style="display:flex;flex-direction:column;gap:8px;min-width:0;transition:opacity 120ms ease;' + (this._ledgerLoading ? 'opacity:0.65;' : '') + '">' + summaryHtml + listHtml + '</div></div>';
+			patchHtmlAnchored(body, '<div class="zora-pm-ledger-wrap">' + filterBar + '<div class="zora-pm-ledger-content" style="display:flex;flex-direction:column;gap:8px;min-width:0;transition:opacity 120ms ease;' + (this._ledgerLoading ? 'opacity:0.65;' : '') + '">' + summaryHtml + listHtml + '</div></div>', sameView ? ['.zora-pm-ledger-wrap'] : null);
 			var newWrap = body.querySelector('.zora-pm-ledger-wrap'); contentEl = body.querySelector('.zora-pm-ledger-content');
 			if (prevWrapScrollTop > 0 && newWrap) newWrap.scrollTop = prevWrapScrollTop;
 			if (prevBodyScrollTop > 0) body.scrollTop = prevBodyScrollTop;

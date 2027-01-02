@@ -78,15 +78,14 @@
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   }
 
+  /* Physical-port card attribution: the snapshot publishes per-port MACs
+     (ports[].macs) from the bridge FDB map; client objects themselves carry
+     no ethX / port / link-speed fields. */
   function linkedClients(s, p) {
-    const port = String(p.name || '');
-    if (!port) return [];
-    return (s.clients || [])
-      .filter(c => c.online &&
-        (String(c.port || '') === port || String(c.iface || '').indexOf(port) >= 0));
-  }
-  function linkedLabel(c) {
-    return F.Profiles ? F.Profiles.displayName(c) : (c.name || c.mac);
+    const macs = Array.isArray(p.macs) ? p.macs : [];
+    if (!macs.length) return [];
+    const set = new Set(macs.map(m => String(m || '').toLowerCase()));
+    return (s.clients || []).filter(c => c.online && set.has(String(c.mac || '').toLowerCase()));
   }
 
   /* Single-instantiation footer bar: live ticks only mutate text nodes. */

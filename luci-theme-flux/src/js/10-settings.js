@@ -40,14 +40,14 @@
       light: ['#1e40af', '#38bdf8'], dark: ['#1e40af', '#38bdf8'] },
     { id: 'volt-lime', name: '荧光青柠', en: 'VOLT LIME',
       light: ['#65a30d', '#0d9488'], dark: ['#65a30d', '#0d9488'] },
-    { id: 'slate',   name: '深青 + 深紫', en: 'DEEP TEAL + DEEP VIOLET',
-      light: ['#0f766e', '#6d28d9'], dark: ['#0f766e', '#6d28d9'] },
-    { id: 'magenta', name: '玫瑰 + 靛蓝紫', en: 'ROSE + INDIGO VIOLET',
-      light: ['#b4552d', '#5a5fc0'], dark: ['#b4552d', '#5a5fc0'] },
+    { id: 'slate',   name: '灰紫 + 玫紫', en: 'MUTED VIOLET + PLUM ROSE',
+      light: ['#665191', '#a05195'], dark: ['#665191', '#a05195'] },
+    { id: 'magenta', name: '亮蓝 + 薰衣草紫', en: 'BRIGHT BLUE + LAVENDER',
+      light: ['#2463eb', '#7c6bd9'], dark: ['#2463eb', '#7c6bd9'] },
     { id: 'cobalt',  name: '覆盆子 + 深青', en: 'RASPBERRY + DEEP TEAL',
       light: ['#be4b73', '#0e7490'], dark: ['#be4b73', '#0e7490'] },
-    { id: 'thermal', name: '焦橙 + 深青', en: 'BURNT ORANGE + DEEP TEAL',
-      light: ['#c2410c', '#0f766e'], dark: ['#c2410c', '#0f766e'] }
+    { id: 'thermal', name: '玫粉 + 珊瑚红', en: 'ROSE + CORAL',
+      light: ['#d45087', '#f95d6a'], dark: ['#d45087', '#f95d6a'] }
   ];
   var PALETTE_IDS = PALETTES.map(function (p) { return p.id; });
   var ALL_PALETTE_IDS = PALETTE_IDS.concat([CUSTOM_ID]);
@@ -56,10 +56,10 @@
      [retired pair(s)..., current pair] — both modes share the same pair. */
   var LEGACY_PALETTE_PAIRS = {
     cyber: [['#10b981', '#06b6d4'], ['#1e40af', '#38bdf8']],
-    slate: [['#64748b', '#94a3b8'], ['#0f766e', '#6d28d9']],
-    thermal: [['#dc2626', '#d97706'], ['#c2410c', '#0f766e']],
+    slate: [['#64748b', '#94a3b8'], ['#0f766e', '#6d28d9'], ['#665191', '#a05195']],
+    thermal: [['#dc2626', '#d97706'], ['#c2410c', '#0f766e'], ['#d45087', '#f95d6a']],
     cobalt: [['#2563eb', '#0284c7'], ['#a9828e', '#1e3a5f'], ['#be4b73', '#0e7490']],
-    magenta: [['#db2777', '#7c3aed'], ['#bc5a7d', '#5a5fc0'], ['#d63d74', '#5a5fc0'], ['#b4552d', '#5a5fc0']]
+    magenta: [['#db2777', '#7c3aed'], ['#bc5a7d', '#5a5fc0'], ['#d63d74', '#5a5fc0'], ['#b4552d', '#5a5fc0'], ['#2f4b7c', '#665191'], ['#2463eb', '#7c6bd9']]
   };
   /* Set when a legacy pair is migrated on load; syncFromUci then writes the
      fresh pair back to /etc/config/flux so every browser converges. */

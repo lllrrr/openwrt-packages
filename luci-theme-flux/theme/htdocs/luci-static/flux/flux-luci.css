@@ -2778,8 +2778,8 @@ body.flux-luci .fl-panel-title > span:not([class]) { min-width: 0; overflow: hid
     align-items: center !important; column-gap: 8px !important; row-gap: 5px !important; padding: 9px 8px !important;
   }
   body.flux-luci .fl-client-row > .fl-dev-cell { grid-area: dev !important; }
-  /* MAC + uptime are desktop-only and collapse on phone cards; the fused
-     access badge (Wi-Fi/有线 + micro pill) carries all link context. */
+  /* MAC + uptime are desktop-only and collapse on phone cards; the
+     access badge (Wi-Fi / 有线) carries the link. */
   body.flux-luci .fl-client-row > .fl-mac-cell,
   body.flux-luci .fl-client-row > .fl-uptime-cell { display: none !important; }
   body.flux-luci .fl-client-row > .fl-access-cell { grid-area: access !important; justify-self: end !important; }
@@ -3086,6 +3086,14 @@ body.flux-luci .fl-load-row .fl-load-val[data-alert="true"]::after {
 /* access column: icon + text + micro pill -> neutral, no theme accent */
 body.flux-luci .fl-client-row.is-offline .fl-access-ico { color: var(--offline-ink) !important; }
 body.flux-luci .fl-client-row.is-offline .fl-access-tag { color: var(--offline-ink) !important; }
+body.flux-luci .fl-client-row.is-offline .fl-access-wifi,
+body.flux-luci .fl-client-row.is-offline .fl-access-wifi.is-5g,
+body.flux-luci .fl-client-row.is-offline .fl-access-wifi.is-6g,
+body.flux-luci .fl-client-row.is-offline .fl-access-wifi.is-2g4 {
+  background: color-mix(in srgb, var(--offline-ink) 12%, transparent) !important;
+  color: var(--offline-ink) !important;
+}
+body.flux-luci .fl-client-row.is-offline .fl-access-wifi .fl-access-ico { color: var(--offline-ink) !important; }
 body.flux-luci .fl-client-row.is-offline .fl-access-pill {
   background: color-mix(in srgb, var(--offline-ink) 12%, transparent) !important;
   color: var(--offline-ink) !important;

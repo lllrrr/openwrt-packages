@@ -25,6 +25,34 @@ function L(zh, en) { return zi18n.isEn() ? en : zh; }
 function asArray(v) { return Array.isArray(v) ? v : []; }
 function emptyBox(msg) { return '<div class="zora-empty">' + msg + '</div>'; }
 function connectingBox(msg) { return '<div class="zora-empty"><div class="spinning">' + esc(msg) + '</div></div>'; }
+function patchApHtml(box, nextHtml) {
+	if (!box || (box._apLastHtml === nextHtml && box.childNodes && box.childNodes.length > 0)) return false;
+	if (typeof window !== 'undefined' && window.ZoraShell && typeof window.ZoraShell.patchHtmlAnchored === 'function') {
+		window.ZoraShell.patchHtmlAnchored(box, nextHtml);
+		box._apLastHtml = nextHtml;
+		return true;
+	}
+	// iOS Safari lacks CSS overflow-anchor; lock height across innerHTML swap and compensate above-viewport height deltas.
+	var canAnchor = typeof window !== 'undefined' && typeof box.getBoundingClientRect === 'function';
+	var prevScrollY = canAnchor ? (window.scrollY || window.pageYOffset || 0) : 0;
+	var prevH = canAnchor ? (box.offsetHeight || 0) : 0;
+	var rectBottom = (canAnchor && prevH > 0) ? box.getBoundingClientRect().bottom : 0;
+	var isAbove = canAnchor && prevScrollY > 0 && prevH > 0 && rectBottom <= 0;
+	var prevMinH = (prevH > 0 && box.style) ? box.style.minHeight : '';
+	if (prevH > 0 && box.style) box.style.minHeight = prevH + 'px';
+	box.innerHTML = nextHtml;
+	box._apLastHtml = nextHtml;
+	if (prevH > 0 && box.style) box.style.minHeight = prevMinH;
+	if (canAnchor) {
+		var newH = box.offsetHeight || 0;
+		if (isAbove && newH > 0 && newH !== prevH) {
+			if (typeof window.scrollBy === 'function') window.scrollBy(0, newH - prevH);
+		} else if (prevScrollY > 0 && (window.scrollY || window.pageYOffset || 0) < prevScrollY - 2 && newH >= prevH - 4) {
+			if (typeof window.scrollTo === 'function') window.scrollTo(window.scrollX || 0, prevScrollY);
+		}
+	}
+	return true;
+}
 function setStatusBadge(el, toneCls, text, extraCls) {
 	if (!el) return;
 	var cls = 'z-status' + (toneCls ? (' ' + toneCls) : '') + (extraCls ? (' ' + extraCls) : '');
@@ -1294,19 +1322,23 @@ return baseclass.extend({
 			});
 		}
 		if (!d) {
+			if (box._apHasRenderedAps && box.childNodes && box.childNodes.length > 0) return;
 			setStatusBadge(pill, 'is-muted', en ? 'Connecting…' : '连接中…', 'mono tabular');
-			box.innerHTML = connectingBox(en ? 'Connecting to APs…' : '正在连接 AP…');
+			patchApHtml(box, connectingBox(en ? 'Connecting to APs…' : '正在连接 AP…'));
 			return;
 		}
 		if (!d.available) {
+			box._apHasRenderedAps = false;
 			setStatusBadge(pill, 'is-muted', en ? 'Offline' : '未启用');
-			box.innerHTML = host.renderInactiveCard(WIDGET_ID, en ? 'AP SSH Module Inactive' : 'AP 模块未运行', en ? 'Enable zora.ap.ssh in Settings → Modules' : '请在「设置 → 模块」中启用 zora.ap.ssh');
-			host.bindHideButtons(box);
+			if (patchApHtml(box, host.renderInactiveCard(WIDGET_ID, en ? 'AP SSH Module Inactive' : 'AP 模块未运行', en ? 'Enable zora.ap.ssh in Settings → Modules' : '请在「设置 → 模块」中启用 zora.ap.ssh'))) {
+				host.bindHideButtons(box);
+			}
 			return;
 		}
 		if (d.connecting) {
+			if (box._apHasRenderedAps && box.childNodes && box.childNodes.length > 0) return;
 			setStatusBadge(pill, 'is-warn', en ? 'Connecting…' : '连接中…', 'mono tabular');
-			box.innerHTML = connectingBox(en ? 'Connecting to APs via SSH…' : '正在通过 SSH 连接 AP…');
+			patchApHtml(box, connectingBox(en ? 'Connecting to APs via SSH…' : '正在通过 SSH 连接 AP…'));
 			return;
 		}
 		var aps = asArray(d.aps), health = asArray(d.health), radios = asArray(d.radios), stations = asArray(d.stations);
@@ -1333,7 +1365,8 @@ return baseclass.extend({
 			setStatusBadge(pill, pillCls, bits.join(' · '), 'mono tabular');
 		}
 		if (!aps.length) {
-			box.innerHTML = emptyBox(en ? 'No AP configured yet. Click gear to add one.' : '暂未配置 AP，请点击右上角齿轮添加。');
+			box._apHasRenderedAps = false;
+			patchApHtml(box, emptyBox(en ? 'No AP configured yet. Click gear to add one.' : '暂未配置 AP，请点击右上角齿轮添加。'));
 			return;
 		}
 		if (!box._zoraApsBound) {
@@ -1424,14 +1457,16 @@ return baseclass.extend({
 			});
 		}
 		if (viewMode === 'roaming') {
-			box.innerHTML = this._renderRoamingMode(host, ov, d, en);
+			box._apHasRenderedAps = true;
+			patchApHtml(box, this._renderRoamingMode(host, ov, d, en));
 			return;
 		}
 		if (viewMode === 'flow') {
-			box.innerHTML = this._renderFlowSvg(host, ov, aps, health, radios, stations, en, d.fixtureMode);
+			box._apHasRenderedAps = true;
+			var flowChanged = patchApHtml(box, this._renderFlowSvg(host, ov, aps, health, radios, stations, en, d.fixtureMode));
 			var fitNow = !!host._apsFlowForceFit;
 			host._apsFlowForceFit = false;
-			this._mountFlowViewport(host, box, fitNow);
+			if (flowChanged || fitNow) this._mountFlowViewport(host, box, fitNow);
 			return;
 		}
 		if (typeof box.querySelectorAll === 'function') {
@@ -1583,8 +1618,9 @@ return baseclass.extend({
 			'</div>';
 		}).join('');
 
-		box.innerHTML = '<div class="zora-ap-stack">' + apHtml + '</div>';
-		if (typeof box.querySelectorAll === 'function') {
+		box._apHasRenderedAps = true;
+		var nextHtml = '<div class="zora-ap-stack">' + apHtml + '</div>';
+		if (patchApHtml(box, nextHtml) && typeof box.querySelectorAll === 'function') {
 			box.querySelectorAll('details[data-ap-fold]').forEach(function(det) {
 				det.addEventListener('toggle', function() {
 					var aid = det.getAttribute('data-ap-fold');
@@ -1936,7 +1972,7 @@ return baseclass.extend({
 					'<div class="zora-ag-editor">' +
 						'<div style="display:flex;gap:6px;align-items:center;min-width:0;">' +
 							'<input type="text" class="zora-input" id="zora-rm-wl-filter" autocomplete="off" style="flex:1 1 auto;min-width:0;" placeholder="' + esc(L('搜索设备名 / IP / MAC，亦可输入 aa:bb:cc:dd:ee:ff 回车添加…', 'Search name / IP / MAC, or type aa:bb:cc:dd:ee:ff and press Enter…')) + '" aria-label="' + esc(L('搜索局域网设备或输入 MAC', 'Search LAN devices or enter MAC')) + '">' +
-							'<button type="button" class="btn-ghost is-sm" id="zora-rm-wl-add" style="flex-shrink:0;">' + esc(L('添加', 'Add')) + '</button>' +
+							'<button type="button" class="btn-ghost" id="zora-rm-wl-add" style="flex-shrink:0;">' + esc(L('添加', 'Add')) + '</button>' +
 						'</div>' +
 						'<div class="zora-ag-pool" id="zora-rm-wl-pool" style="max-height:156px;">' + renderWlPoolHtml(wlPicker) + '</div>' +
 					'</div>' +

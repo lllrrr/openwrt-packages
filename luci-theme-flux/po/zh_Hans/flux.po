@@ -18,6 +18,18 @@ msgstr ""
 msgid "%d 台有线 · %d 台无线"
 msgstr "%d 台有线 · %d 台无线"
 
+msgid "有线"
+msgstr "有线"
+
+msgid "有线接入 · %s"
+msgstr "有线接入 · %s"
+
+msgid "物理端口: %s"
+msgstr "物理端口: %s"
+
+msgid "经外部 AP 接入 · 信号不可测"
+msgstr "经外部 AP 接入 · 信号不可测"
+
 msgid "%d 台设备在线"
 msgstr "%d 台设备在线"
 
@@ -669,12 +681,6 @@ msgstr "更换"
 msgid "更换图标"
 msgstr "更换图标"
 
-msgid "有线"
-msgstr "有线"
-
-msgid "有线接入 · %s"
-msgstr "有线接入 · %s"
-
 msgid "服务器"
 msgstr "服务器"
 
@@ -750,8 +756,8 @@ msgstr "模拟模式：重启指令已忽略"
 msgid "正文 / 数值"
 msgstr "正文 / 数值"
 
-msgid "永久 (Infinite)"
-msgstr "永久 (Infinite)"
+msgid "永久"
+msgstr "永久"
 
 msgid "洗碗机"
 msgstr "洗碗机"
@@ -771,8 +777,8 @@ msgstr "流量账本积累中：已记录 %d/7 天，满 7 天后显示完整周
 msgid "覆盆子 + 深青"
 msgstr "覆盆子 + 深青"
 
-msgid "焦橙 + 深青"
-msgstr "焦橙 + 深青"
+msgid "玫粉 + 珊瑚红"
+msgstr "玫粉 + 珊瑚红"
 
 msgid "清空搜索"
 msgstr "清空搜索"
@@ -789,8 +795,8 @@ msgstr "源地址"
 msgid "演示模式：退出已忽略"
 msgstr "演示模式：退出已忽略"
 
-msgid "玫瑰 + 靛蓝紫"
-msgstr "玫瑰 + 靛蓝紫"
+msgid "亮蓝 + 薰衣草紫"
+msgstr "亮蓝 + 薰衣草紫"
 
 msgid "灯具"
 msgstr "灯具"
@@ -809,9 +815,6 @@ msgstr "点击更换设备图标"
 
 msgid "点击：仅看在线 / 全部接口"
 msgstr "点击：仅看在线 / 全部接口"
-
-msgid "物理端口: %s"
-msgstr "物理端口: %s"
 
 msgid "物理端口与系统负载"
 msgstr "物理端口与系统负载"
@@ -1092,8 +1095,8 @@ msgstr "重启系统"
 msgid "重启系统？"
 msgstr "重启系统？"
 
-msgid "深青 + 深紫"
-msgstr "深青 + 深紫"
+msgid "灰紫 + 玫紫"
+msgstr "灰紫 + 玫紫"
 
 msgid "锥形"
 msgstr "锥形"
@@ -1765,17 +1768,14 @@ msgstr "在线终端今日合计：下行 %s + 上行 %s（与状态带同源）
 msgid "在线终端今日合计（与状态带同源）"
 msgstr "在线终端今日合计（与状态带同源）"
 
-msgid "经外部 AP 接入 · 物理网口 %s"
-msgstr "经外部 AP 接入 · 物理网口 %s"
-
 msgid "经外部 AP 接入"
 msgstr "经外部 AP 接入"
 
-msgid "来源接口 %s"
-msgstr "来源接口 %s"
+msgid "未检测到本机无线接口，经由外部 AP/交换机接入的终端无法区分有线或 Wi-Fi"
+msgstr "未检测到本机无线接口，经由外部 AP/交换机接入的终端无法区分有线或 Wi-Fi"
 
-msgid "有线 · %s Mbps"
-msgstr "有线 · %s Mbps"
+msgid "经由外接网络接入 · 介质未区分"
+msgstr "经由外接网络接入 · 介质未区分"
 
 msgid "信道 %s"
 msgstr "信道 %s"
@@ -1908,3 +1908,48 @@ msgstr "覆盖"
 
 msgid "分区 %s 已用 %s%，空间偏紧"
 msgstr "分区 %s 已用 %s%，空间偏紧"
+
+msgid "接入方式（标注覆盖）"
+msgstr "接入方式（标注覆盖）"
+
+msgid "自动识别（%s）"
+msgstr "自动识别（%s）"
+
+msgid "强制 %s"
+msgstr "强制 %s"
+
+msgid "手动覆盖"
+msgstr "手动覆盖"
+
+msgid "手动标注覆盖"
+msgstr "手动标注覆盖"
+
+msgid "手动标注覆盖（自动识别：%s）"
+msgstr "手动标注覆盖（自动识别：%s）"
+
+msgid "外部 AP / Mesh 桥接设备无法自动识别时，可在此手动标注覆盖。"
+msgstr "外部 AP / Mesh 桥接设备无法自动识别时，可在此手动标注覆盖。"
+
+msgid "虚拟或缺少有效 MAC 的设备不支持手动标注接入方式"
+msgstr "虚拟或缺少有效 MAC 的设备不支持手动标注接入方式"
+
+msgid "保存并应用"
+msgstr "保存并应用"
+
+msgid "接入方式已保存并生效"
+msgstr "接入方式已保存并生效"
+
+msgid "接入方式已恢复自动识别"
+msgstr "接入方式已恢复自动识别"
+
+msgid "当前自动识别：%s"
+msgstr "当前自动识别：%s"
+
+msgid "手动覆盖（自动识别：%s）"
+msgstr "手动覆盖（自动识别：%s）"
+
+msgid "自动（%s）"
+msgstr "自动（%s）"
+
+msgid "外部 AP / Mesh 设备可手动覆盖"
+msgstr "外部 AP / Mesh 设备可手动覆盖"

@@ -287,7 +287,23 @@
           return j && j.ok ? j : { ok: false, localOnly: true };
         } catch (e) { return { ok: false, localOnly: true }; }
       },
-      /* Full {mac:{name,icon}} custom-identity map from /etc/config/flux.
+      /* Persist/clear a manual access-medium override ('wired'|'wifi'|'auto')
+         in /etc/config/flux via the existing flux-client CGI bridge.  No extra
+         polling: save patches the in-memory F.MediumOverride map directly. */
+      async setMediumOverride(mac, medium) {
+        if (!mac || !medium) return { ok: false };
+        try {
+          const res = await fetch('/cgi-bin/flux-client?t=' + Date.now(), {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'medium', mac, medium })
+          });
+          const j = res.ok ? await res.json() : null;
+          return j && j.ok ? j
+            : { ok: false, localOnly: true, error: (j && j.error) || 'HTTP ' + res.status };
+        } catch (e) { return { ok: false, localOnly: true, error: String(e && e.message || e) }; }
+      },
+      /* Full {mac:{name,icon,medium}} custom-identity map from /etc/config/flux.
          Called once at dashboard init so a fresh browser recovers the router-
          side aliases/icons; failure degrades to the localStorage cache. */
       async getClientProfiles() {

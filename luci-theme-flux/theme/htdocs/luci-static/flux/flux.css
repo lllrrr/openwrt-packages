@@ -2090,22 +2090,41 @@ html[data-mode="dark"] .fl-mac-copy:hover { background: rgba(255, 255, 255, .07)
 }
 .fl-access-ico { width: 13px; height: 13px; flex: none; color: var(--theme-primary); }
 .fl-access-tag { color: var(--muted); font-size: 12px; white-space: nowrap; }
-/* Micro capsule fused into the access column: physical port / wired speed /
-   local Wi-Fi RSSI.  Dual-mode tints stay low-saturation so they never read
-   as error badges. */
+/* Minimal inline mark for a manually overridden access medium — a 5px dot
+   using the live theme primary, no extra text width so columns stay aligned. */
+.fl-access-manual-dot {
+  width: 5px; height: 5px; flex: none; border-radius: 50%;
+  background: var(--theme-primary); opacity: .85;
+}
+.fl-client-row.is-offline .fl-access-manual-dot { background: var(--offline-ink); }
+/* v3.9.141 — wireless assoc badge: band + live RSSI, tabular-nums.
+   v1.2.5 layout restored with CURRENT theme variables (no hardcoded hex):
+   primary for 5G/6G, secondary for 2.4G, both light/dark reactive. */
+.fl-access-wifi {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap;
+  background: color-mix(in srgb, var(--theme-primary) 12%, transparent);
+  color: var(--theme-primary);
+}
+.fl-access-wifi .fl-access-ico { width: 12px; height: 12px; color: var(--theme-primary); }
+.fl-access-wifi .fl-access-band { letter-spacing: .01em; }
+.fl-access-wifi .fl-access-rssi { font-size: 10.5px; font-variant-numeric: tabular-nums; opacity: .9; }
+.fl-access-wifi.is-2g4 {
+  background: color-mix(in srgb, var(--theme-secondary) 14%, transparent);
+  color: var(--theme-secondary);
+}
+.fl-access-wifi.is-2g4 .fl-access-ico { color: var(--theme-secondary); }
+/* Micro capsule fused into the access column: local Wi-Fi RSSI only (LAN
+   clients carry no port/speed pill).  Dual-mode tints stay low-saturation so
+   they never read as error badges. */
 .fl-access-pill {
   display: inline-flex; align-items: center; flex: none;
   font-size: 11px; line-height: 1.2; padding: 1px 6px;
   border-radius: 999px; font-variant-numeric: tabular-nums; font-weight: 500;
   white-space: nowrap;
 }
-.fl-access-pill.is-port { background: #f1f5f9; color: #64748b; }
-html[data-mode="dark"] .fl-access-pill.is-port {
-  background: rgba(148, 163, 184, .14); color: #94a3b8;
-}
-.fl-access-pill.is-speed,
 .fl-access-pill.is-strong { background: #ecfdf5; color: #047857; }
-html[data-mode="dark"] .fl-access-pill.is-speed,
 html[data-mode="dark"] .fl-access-pill.is-strong {
   background: rgba(16, 185, 129, .16); color: #6ee7b7;
 }
@@ -2144,6 +2163,14 @@ html[data-mode="dark"] .fl-access-pill.is-weak {
 /* 1) access column — icon + text + micro pill -> neutral, no theme accent. */
 .fl-client-row.is-offline .fl-access-ico { color: var(--offline-ink); }
 .fl-client-row.is-offline .fl-access-tag { color: var(--offline-ink); }
+.fl-client-row.is-offline .fl-access-wifi,
+.fl-client-row.is-offline .fl-access-wifi.is-5g,
+.fl-client-row.is-offline .fl-access-wifi.is-6g,
+.fl-client-row.is-offline .fl-access-wifi.is-2g4 {
+  background: color-mix(in srgb, var(--offline-ink) 12%, transparent);
+  color: var(--offline-ink);
+}
+.fl-client-row.is-offline .fl-access-wifi .fl-access-ico { color: var(--offline-ink); }
 .fl-client-row.is-offline .fl-access-pill {
   background: color-mix(in srgb, var(--offline-ink) 12%, transparent);
   color: var(--offline-ink);
@@ -3787,7 +3814,13 @@ html[data-mode="dark"] .fl-area-svg .fl-line.tx {
 .fl-sec-head strong, .fl-sec-title { font-size: 12.5px; font-weight: 650; }
 .fl-sec-title { margin-bottom: 10px; }
 
-.fl-id-sec { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+/* With the standalone override card removed, the identity divider sits
+   directly below the IPv4 / MAC row and hands off to the DHCP card with a
+   single 14px gap (no double 18px padding + 18px margin left behind). */
+.fl-id-sec {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding-bottom: 0; margin-bottom: 14px;
+}
 /* v3.9.176 — stack the 48px avatar and its Change capsule on ONE vertical
    axis so they cannot drift sideways or overlap.  quickPicker stays absolute
    (out of flow), so it is unaffected by this flex context. */
@@ -3918,15 +3951,17 @@ html[data-mode="dark"] .fl-name-row .fl-id-name { color: #F1F5F9; }
 /* Subtitle: system hostname · MAC, 12px / #64748B. */
 .fl-id-sub { font-size: 12px; line-height: 1.35; color: #64748B; word-break: break-all; }
 html[data-mode="dark"] .fl-id-sub { color: #94A3B8; }
-/* Status pills below the MAC line — generous padding, pill radius, system sans. */
+/* Status pills below the MAC line — uniform 28px height, 8px gap so the
+   online dot, the read-only lease label and the solid access trigger share
+   one horizontal rhythm and an exact vertical centreline. */
 .fl-id-tags {
-  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }
 .fl-id-tags .fl-id-badge {
   display: inline-flex; align-items: center; gap: 5px;
-  padding: 3px 10px; border-radius: 999px; box-sizing: border-box;
+  height: 28px; padding: 0 11px; border-radius: 999px; box-sizing: border-box;
   font-family: var(--font-system);
-  font-size: 11px; line-height: 1.2; font-weight: 500;
+  font-size: 11px; line-height: 1; font-weight: 500;
   letter-spacing: 0; white-space: nowrap;
 }
 .fl-id-tags .fl-id-badge-dot {
@@ -3941,14 +3976,16 @@ html[data-mode="dark"] .fl-id-sub { color: #94A3B8; }
 .fl-id-tags .fl-badge-online {
   color: #059669; background: #ECFDF5; border: 1px solid #D1FAE5;
 }
+/* Read-only access fallback (no valid MAC / Docker / virtual): a plain
+   neutral pill — never solid theme fill, no chevron, not clickable. */
 .fl-id-tags .fl-badge-access {
-  color: #475569; background: #F1F5F9; border: 1px solid #E2E8F0;
+  color: var(--faint); background: var(--surface-2); border: 1px solid var(--grid-line);
 }
 html[data-mode="dark"] .fl-id-tags .fl-badge-online {
   color: #34D399; background: rgba(5, 150, 105, .16); border-color: rgba(52, 211, 153, .28);
 }
 html[data-mode="dark"] .fl-id-tags .fl-badge-access {
-  color: #CBD5E1; background: rgba(148, 163, 184, .14); border-color: rgba(148, 163, 184, .24);
+  color: var(--muted); background: var(--surface-2); border-color: var(--grid-line);
 }
 /* Read-only IPv4 / MAC label row: hairline #E2E8F0 border, 12px. */
 .fl-copy-row { display: flex; gap: 8px; width: 100%; flex-wrap: wrap; margin-top: 4px; }
@@ -3965,16 +4002,15 @@ html[data-mode="dark"] .fl-id-tags .fl-badge-access {
 html[data-mode="dark"] .fl-id-tags .fl-badge-online.is-offline {
   color: #94A3B8; background: rgba(148,163,184,.14); border-color: rgba(148,163,184,.24);
 }
-/* Lease badge: static lease is highlighted in the theme colour, dynamic is neutral. */
+/* Lease badge — pure read-only state label (静态租约 / 动态分配 alike).
+   Deliberately demoted to low-contrast neutral grey in BOTH modes (repo
+   neutral-surface + secondary-text variables) so the solid theme-colour
+   access button beside it owns the visual focus. */
 .fl-id-tags .fl-badge-lease {
-  color: #475569; background: #F1F5F9; border: 1px solid #E2E8F0;
+  color: var(--faint); background: var(--surface-2); border: 1px solid var(--grid-line);
 }
-.fl-id-tags .fl-badge-lease.is-static {
-  color: var(--theme-primary); background: var(--primary-soft);
-  border-color: color-mix(in srgb, var(--theme-primary) 35%, transparent);
-}
-html[data-mode="dark"] .fl-id-tags .fl-badge-lease:not(.is-static) {
-  color: #CBD5E1; background: rgba(148,163,184,.14); border-color: rgba(148,163,184,.24);
+html[data-mode="dark"] .fl-id-tags .fl-badge-lease {
+  color: var(--muted);
 }
 
 /* ---- embedded DHCP static-lease card ---------------------------------- */
@@ -4038,7 +4074,14 @@ html[data-mode="dark"] .fl-dhcp-state.is-dirty { color: #FBBF24; }
 html[data-mode="dark"] .fl-dhcp-state.is-err { color: #F87171; }
 .fl-dhcp-form { max-height: 0; opacity: 0; overflow: hidden; transition: max-height .22s, opacity .18s; }
 .fl-dhcp-form.is-open { max-height: 340px; opacity: 1; margin-top: 12px; }
-.fl-dhcp-grid { display: grid; grid-template-columns: 1.2fr 1.1fr 0.9fr; gap: 10px; }
+/* Desktop: hostname gets the widest share, IP has room for a full 15-char
+   IPv4 address, and the lease-time select stays wide enough for its short
+   labels without clipping beside the native arrow. */
+.fl-dhcp-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(136px, 1.1fr) minmax(104px, 0.95fr);
+  gap: 10px;
+}
 .fl-dhcp-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .fl-dhcp-field > span { font-size: 10.5px; color: var(--faint); }
 .fl-dhcp-field input, .fl-dhcp-field select {
@@ -4046,6 +4089,10 @@ html[data-mode="dark"] .fl-dhcp-state.is-err { color: #F87171; }
   border: 1px solid var(--grid-line); border-radius: 7px;
   background: var(--surface-2); color: var(--text);
 }
+/* Chromium clamps native <select> horizontal padding to ~10px, so the
+   truncation is solved by compact labels + the wider third grid column;
+   ellipsis is a final guard for any future long translation. */
+.fl-dhcp-field select { text-overflow: ellipsis; }
 .fl-dhcp-field input.fl-dhcp-ip { font-family: var(--font-mono); }
 .fl-dhcp-field input:focus, .fl-dhcp-field select:focus { outline: none; border-color: var(--theme-primary); }
 .fl-dhcp-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
@@ -4056,6 +4103,77 @@ html[data-mode="dark"] .fl-dhcp-status.is-ok { color: #34D399; }
 html[data-mode="dark"] .fl-dhcp-status.is-err { color: #F87171; }
 .fl-dhcp-save { padding: 7px 16px !important; font-size: 11.5px !important; flex: none; }
 .fl-dhcp-save:disabled { opacity: .6; cursor: wait; }
+
+/* ---- access-medium solid trigger (Plan B) ------------------------------
+   The editable access pill is the ONLY interactive control in the tag row,
+   so it carries the solid theme fill (always live --theme-primary /
+   --accent-fg, never hardcoded); lease badges recede to neutral grey.
+   Manual-override state keeps the same solid fill and is marked by the
+   soft foreground dot + title, never a different colour.  All accents
+   follow live theme variables; manual state uses primary, never warning. */
+.fl-id-tags button.fl-access-trigger {
+  font: inherit; font-weight: 600; cursor: pointer;
+  color: var(--accent-fg);
+  background: var(--theme-primary);
+  border: 1px solid color-mix(in srgb, var(--theme-primary) 68%, #0b1220);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--theme-primary) 30%, transparent),
+              0 1px 1px rgba(0, 0, 0, .06);
+  transition: background-color .16s, border-color .16s, color .16s, box-shadow .16s;
+}
+.fl-id-tags button.fl-access-trigger:hover {
+  background: color-mix(in srgb, var(--theme-primary) 86%, #0b1220);
+}
+html[data-mode="dark"] .fl-id-tags button.fl-access-trigger:hover {
+  background: color-mix(in srgb, var(--theme-primary) 84%, #ffffff);
+}
+.fl-id-tags button.fl-access-trigger.is-open {
+  background: color-mix(in srgb, var(--theme-primary) 84%, #0b1220);
+}
+html[data-mode="dark"] .fl-id-tags button.fl-access-trigger.is-open {
+  background: color-mix(in srgb, var(--theme-primary) 82%, #ffffff);
+}
+.fl-id-tags button.fl-access-trigger.is-saving { cursor: wait; opacity: .7; }
+.fl-access-media-ico { display: inline-flex; align-items: center; flex: none; }
+.fl-access-media-ico svg { width: 13px; height: 13px; display: block; }
+.fl-access-menu-txt { font-weight: 600; }
+/* Soft manual-override dot — foreground ink of the solid fill, not primary. */
+.fl-access-menu-dot {
+  width: 5px; height: 5px; flex: none; border-radius: 50%;
+  background: var(--accent-fg); opacity: .95;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-fg) 24%, transparent);
+}
+.fl-access-menu-caret {
+  display: inline-flex; align-items: center; flex: none;
+  transition: transform .16s;
+}
+.fl-access-menu-caret svg { width: 12px; height: 12px; display: block; }
+.fl-access-trigger.is-open .fl-access-menu-caret { transform: rotate(180deg); }
+.fl-access-menu {
+  position: fixed; z-index: 1300; box-sizing: border-box;
+  padding: 5px; background: var(--surface);
+  border: 1px solid var(--grid-line-strong); border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(8, 12, 22, .18);
+  font-family: var(--font-system);
+}
+.fl-access-menu-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 32px; padding: 6px 10px;
+  border: 0; border-radius: 7px;
+  background: transparent; color: var(--text-primary);
+  font: inherit; font-size: 11.5px; text-align: left; cursor: pointer;
+  white-space: nowrap;
+}
+.fl-access-menu-item:hover { background: var(--surface-2); }
+.fl-access-menu-item.is-active {
+  background: var(--primary-soft); color: var(--theme-primary); font-weight: 600;
+}
+.fl-access-menu-check { flex: none; font-size: 11px; opacity: 0; }
+.fl-access-menu-item.is-active .fl-access-menu-check { opacity: 1; }
+.fl-access-menu-hint {
+  margin-top: 4px; padding: 7px 10px 4px;
+  border-top: 1px solid var(--grid-line);
+  font-size: 10px; line-height: 1.35; color: var(--faint);
+}
 
 /* ---- network & connection status cards -------------------------------- */
 .fl-netstat-card { min-height: 76px; }
@@ -4077,7 +4195,7 @@ html[data-mode="dark"] .fl-dhcp-status.is-err { color: #F87171; }
 /* ---- client identity editor (icon / alias / hostname) ------------------ */
 .fl-profile-editor {
   width: 100%; overflow: hidden; max-height: 0; opacity: 0;
-  margin: 0 0 18px; padding: 0 12px;
+  margin: 0; padding: 0 12px;
   background: #F8FAFC; border: 0 solid #CBD5E1; border-radius: 10px;
   transition: max-height .26s ease, opacity .2s ease, margin .26s ease,
               padding .26s ease, border-width .26s ease;
@@ -6397,6 +6515,8 @@ html.flux-ms-modal-open body { overflow: hidden !important; }
     padding: 9px 8px !important;
   }
   .fl-client-row > .fl-dev-cell { grid-area: dev !important; }
+  /* MAC + uptime are desktop-only and collapse on phone cards; the access
+     badge (Wi-Fi / 有线) carries the link. */
   .fl-client-row > .fl-mac-cell,
   .fl-client-row > .fl-uptime-cell { display: none !important; }
   .fl-client-row > .fl-access-cell { grid-area: access !important; justify-self: end !important; }
@@ -6781,4 +6901,169 @@ html[data-mode="dark"] {
     max-width: 1680px;
     margin: 0;
   }
+}
+
+
+/* ---- 10b-analysis.css ---- */
+/* ============================================================
+   luci-theme-flux — Traffic Analysis tabs (lower-left panel only)
+   ============================================================ */
+
+.fl-analysis .fl-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 10px;
+}
+.fl-analysis-tabs {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px; border-radius: 10px; background: var(--surface-2);
+  flex-shrink: 0;
+}
+.fl-analysis-tab {
+  border: 0; background: transparent; color: var(--text-muted);
+  font: inherit; font-size: 12px; font-weight: 650; line-height: 1;
+  padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-proto) var(--ease-out),
+              color var(--dur-proto) var(--ease-out);
+}
+.fl-analysis-tab:hover { color: var(--ink); }
+.fl-analysis-tab.is-active {
+  background: var(--accent); color: var(--accent-fg);
+  box-shadow: var(--accent-shadow);
+}
+
+.fl-analysis-body { position: relative; }
+.fl-analysis-pane { display: none; position: relative; }
+.fl-analysis-pane.is-active { display: block; }
+.fl-analysis-svg { width: 100%; height: 176px; display: block; overflow: visible; }
+
+/* Five stacked layers strictly from primary / accent + neutral gray.
+   All values resolve through the palette variables so preset switching
+   recolours every layer, top edge and legend swatch in lockstep. */
+.fl-analysis {
+  --fl-stack-1: var(--rate-rx);
+  --fl-stack-2: var(--rate-tx);
+  --fl-stack-3: color-mix(in srgb, var(--rate-rx) 55%, transparent);
+  --fl-stack-4: color-mix(in srgb, var(--rate-tx) 55%, transparent);
+  --fl-stack-5: color-mix(in srgb, var(--text-secondary) 35%, transparent);
+  --fl-stack-1-edge: color-mix(in srgb, var(--rate-rx) 72%, #000 28%);
+  --fl-stack-2-edge: color-mix(in srgb, var(--rate-tx) 72%, #000 28%);
+  --fl-stack-3-edge: color-mix(in srgb, var(--rate-rx) 78%, #000 22%);
+  --fl-stack-4-edge: color-mix(in srgb, var(--rate-tx) 78%, #000 22%);
+  --fl-stack-5-edge: color-mix(in srgb, var(--text-secondary) 68%, #000 32%);
+  --fl-stack-seam: var(--panel-bg);
+}
+.fl-stack-area, .fl-stack-edge, .fl-stack-seam, .fl-stack-cross {
+  vector-effect: non-scaling-stroke; pointer-events: none;
+}
+.fl-stack-edge { stroke-linecap: round; stroke-linejoin: round; }
+.fl-stack-cross { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; opacity: .65; }
+.fl-an-dot, .fl-an-peak-dot, .fl-an-peak-label { pointer-events: none; }
+.fl-an-peak-label {
+  font-size: 12px; font-weight: 750; font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke; stroke: var(--panel-bg); stroke-width: 2.5px;
+  stroke-linejoin: round;
+}
+.fl-stack-area, .fl-stack-edge, .fl-an-legend-item {
+  transition: opacity var(--dur-proto) var(--ease-out);
+}
+.fl-analysis-pane.is-stack-hover .is-dim { opacity: .3 !important; }
+.fl-analysis-pane.is-stack-hover .is-hot { opacity: 1; }
+.fl-stack-tip {
+  position: absolute; z-index: 8; pointer-events: none;
+  padding: 6px 9px; border-radius: 7px;
+  background: var(--bg-elevated); border: 1px solid var(--panel-seam);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
+  color: var(--ink); font-size: 11px; line-height: 1.45; white-space: nowrap;
+}
+.fl-stack-tip strong { display: block; font-size: 11.5px; font-weight: 700; }
+.fl-stack-tip span { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.fl-stack-tip[hidden] { display: none !important; }
+
+/* One-row five-column device legend: swatch + name on line 1, two muted
+   sub-lines ("Today X" / "Now Y") below.  Never wraps on desktop >=1280px. */
+.fl-an-legend {
+  display: grid; grid-template-columns: repeat(5, 1fr);
+  align-items: start; gap: 7px 12px; margin-top: 8px;
+}
+.fl-an-legend-item {
+  display: flex; flex-direction: column; gap: 2px;
+  min-width: 0; overflow: hidden; cursor: default;
+}
+.fl-an-legend-item[hidden] { display: none !important; }
+.fl-an-legend-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fl-an-swatch { width: 12px; height: 8px; border-radius: 2px; flex: 0 0 auto; }
+.fl-an-legend-name {
+  font-size: 11px; font-weight: 650; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.fl-an-legend-sub {
+  font-size: 10px; line-height: 1.35; color: var(--text-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.fl-an-note {
+  margin-top: 6px; font-size: 10.5px; line-height: 1.4;
+  color: var(--text-muted); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Protocol distribution: full-width horizontal stacked bar + detail rows.
+   Same 176px pane height as the chart so tab switching never jumps. */
+.fl-proto-layout {
+  display: flex; flex-direction: column; justify-content: center;
+  gap: 12px; height: 176px; padding: 4px 2px 0;
+}
+.fl-proto-head { display: flex; justify-content: flex-end; align-items: center; }
+.fl-proto-total {
+  font-size: 11px; font-weight: 650; color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fl-proto-bar {
+  display: flex; width: 100%; height: 30px;
+  border-radius: 8px; overflow: hidden; background: var(--surface-2);
+}
+.fl-proto-seg {
+  display: flex; align-items: center; justify-content: center;
+  width: 0; min-width: 0; overflow: hidden;
+  transition: width var(--dur-proto) var(--ease-out);
+}
+.fl-proto-seg-pct {
+  font-size: 11px; font-weight: 700; color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.fl-proto-list { display: flex; flex-direction: column; gap: 8px; }
+.fl-proto-row {
+  display: grid; grid-template-columns: 12px 68px 1fr auto;
+  align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink);
+}
+.fl-proto-dot { width: 9px; height: 9px; border-radius: 3px; flex: 0 0 auto; }
+.fl-proto-name { color: var(--text-muted); }
+.fl-proto-pct { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
+.fl-proto-count { text-align: right; min-width: 44px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+.fl-an-hour-legend { margin-top: 6px; font-size: 10.5px; gap: 12px; }
+
+html[data-mode="dark"] .fl-analysis-tab.is-active { color: var(--accent-fg); }
+
+@media (max-width: 1279px) {
+  .fl-an-legend { grid-template-columns: repeat(3, 1fr); }
+}
+
+@media (max-width: 768px) {
+  .fl-analysis .fl-panel-head { align-items: stretch; gap: 8px; }
+  .fl-analysis-tabs { display: flex; width: 100%; }
+  .fl-analysis-tab { flex: 1 1 0; text-align: center; padding: 7px 6px; font-size: 11px; }
+  .fl-an-legend { grid-template-columns: repeat(2, 1fr); gap: 6px 10px; }
+  .fl-proto-layout { gap: 10px; padding: 0; }
+  .fl-proto-bar { height: 26px; }
+  .fl-proto-row { grid-template-columns: 10px 48px 1fr auto; gap: 6px; font-size: 11px; }
+  .fl-an-note { white-space: normal; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fl-analysis-tab, .fl-proto-seg,
+  .fl-stack-area, .fl-stack-edge, .fl-an-legend-item { transition: none !important; }
 }

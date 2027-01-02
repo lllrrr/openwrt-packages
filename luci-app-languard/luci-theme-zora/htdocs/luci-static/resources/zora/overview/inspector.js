@@ -320,8 +320,8 @@ return baseclass.extend({
 							'</div>' +
 							'<div class="zora-inline-form">' +
 								'<select class="zora-select" id="zora-insp-merge-target" aria-label="' + esc(Ltxt('目标设备', 'Target device')) + '">' + mergeOpts.join('') + '</select>' +
-								'<button type="button" class="btn-tactile is-sm" id="zora-insp-merge-btn">' + Ltxt('合并设备', 'Merge') + '</button>' +
-								(mergeKey ? '<button type="button" class="btn-ghost is-sm is-danger-txt" id="zora-insp-merge-undo-btn">' + Ltxt('撤销合并', 'Undo Merge') + '</button>' : '') +
+								'<button type="button" class="btn-tactile" id="zora-insp-merge-btn">' + Ltxt('合并设备', 'Merge') + '</button>' +
+								(mergeKey ? '<button type="button" class="btn-ghost is-danger-txt" id="zora-insp-merge-undo-btn">' + Ltxt('撤销合并', 'Undo Merge') + '</button>' : '') +
 							'</div>' +
 						'</div>' +
 					'</details>';
@@ -335,7 +335,7 @@ return baseclass.extend({
 				) : '<div class="zora-drawer-stat-bar" id="zora-insp-limit-box"><div class="switch-info"><span class="switch-title">' + Ltxt('IP 限速与连接数管控', 'IP Rate & Conntrack Limits') + '</span><span class="switch-desc">' + Ltxt('该设备当前未分配 IP，仅支持改名与 MAC 断网控制', 'No IP assigned; only rename and MAC block available') + '</span></div></div>') +
 				(devMacLower && (cachedGroups === null || cachedGroups.length > 0) ? ('<div class="zora-drawer-sec is-divided" id="zora-insp-groups-box"' + (cachedGroups && cachedGroups.length > 0 ? '' : ' hidden') + '></div>') : '') +
 				(dev.mac ? ('<div class="zora-drawer-toggle-row"><div class="switch-info"><span class="switch-title">' + Ltxt('阻断外网访问', 'Block WAN Access') + '</span><span class="switch-desc">' + Ltxt('按 MAC 实时阻断或恢复访问', 'Block or allow outbound access by MAC') + '</span></div><button type="button" class="zora-switch is-danger" id="zora-insp-block-sw" role="switch" aria-checked="' + blocked + '"></button></div>') : '') +
-				'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:12px;border-top:1px solid var(--hairline);">' + '<div style="display:flex;gap:8px;flex-wrap:wrap;">' + ((!isTunnelPeer && (dev.ip || dev.mac || deviceId)) ? '<button type="button" class="btn-ghost is-sm is-danger-txt" id="zora-insp-forget-btn"' + (devIsOnline ? ' disabled aria-disabled="true"' : '') + ' title="' + esc(forgetTip) + '">' + Ltxt('移除设备', 'Remove Device') + '</button>' : '') + ((dev.ip && dev.rule) ? '<button type="button" class="btn-ghost is-danger-txt" id="zora-insp-del-btn">' + Ltxt('清除限速规则', 'Clear Limit') + '</button>' : '') + '</div>' + '<button type="button" class="btn-tactile is-primary" id="zora-insp-apply-btn">' + Ltxt('保存并下发内核', 'Apply Policy') + '</button></div>' +
+				'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:12px;border-top:1px solid var(--hairline);">' + '<div style="display:flex;gap:8px;flex-wrap:wrap;">' + ((!isTunnelPeer && (dev.ip || dev.mac || deviceId)) ? '<button type="button" class="btn-ghost is-danger-txt" id="zora-insp-forget-btn"' + (devIsOnline ? ' disabled aria-disabled="true"' : '') + ' title="' + esc(forgetTip) + '">' + Ltxt('移除设备', 'Remove Device') + '</button>' : '') + ((dev.ip && dev.rule) ? '<button type="button" class="btn-ghost is-danger-txt" id="zora-insp-del-btn">' + Ltxt('清除限速规则', 'Clear Limit') + '</button>' : '') + '</div>' + '<button type="button" class="btn-tactile is-primary" id="zora-insp-apply-btn">' + Ltxt('保存并下发内核', 'Apply Policy') + '</button></div>' +
 			'</div><div id="zora-insp-pane-apps" class="zora-insp-pane' + (activeTab === 'apps' ? '' : ' is-hidden') + '"></div>';
 
 		var paneOverview = dom.byId('zora-insp-pane-overview'), paneApps = dom.byId('zora-insp-pane-apps');

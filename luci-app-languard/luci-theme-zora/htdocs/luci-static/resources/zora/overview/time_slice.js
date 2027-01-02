@@ -229,8 +229,8 @@ return baseclass.extend({
 			'</div>';
 		var cfgTip = Tf('ts.open_sampling_cfg', null, '调整单分钟采样上限', 'Configure per-minute flow cap');
 		var header = '<div class="zora-ts-head"><div class="zora-ts-head-info"><div class="zora-ts-kicker">' + esc(Ltxt('时刻透视', 'Time Slice')) + '</div><div class="zora-ts-title-row"><div class="zora-ts-title mono tabular">' + esc(fmtSliceTs(ts)) + '</div>' + badgeHtml + '</div><div class="zora-ts-sub">' + esc(subParts.join(' · ')) + '</div>' + retLineHtml + '</div><div class="zora-ts-actions">' +
-			hBtn('btn-ghost is-xs', esc(Ltxt('连接日志', 'Flow Logs')), { 'data-ts-open-logs': 'flows' }) +
-			hBtn('btn-ghost is-xs', esc(Ltxt('DNS 日志', 'DNS Logs')), { 'data-ts-open-logs': 'dns' }) +
+			hBtn('btn-ghost is-sm', esc(Ltxt('连接日志', 'Flow Logs')), { 'data-ts-open-logs': 'flows' }) +
+			hBtn('btn-ghost is-sm', esc(Ltxt('DNS 日志', 'DNS Logs')), { 'data-ts-open-logs': 'dns' }) +
 			'<button type="button" class="zora-ts-cfg-btn" id="zora-ts-open-cfg" title="' + esc(cfgTip) + '" aria-label="' + esc(cfgTip) + '">' + SVG_SETTINGS_SM + '</button>' +
 			hBtn('btn-ghost is-sm', esc(T('common.close')), { id: 'zora-ts-close' }) +
 			'</div></div><div class="zora-ts-topbar">' + viewSegHtml + stepGrpHtml + '</div><div id="zora-ts-body" class="zora-ts-body"></div>';

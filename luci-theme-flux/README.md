@@ -20,7 +20,7 @@
 
 ---
 
-**Version:** `1.3.1` · **License:** [MIT](LICENSE) · **Compatibility:** Verified on OpenWrt / ImmortalWrt **24.10** and OpenWrt **25.12**; compatible with **23.05** / **snapshot**.
+**Version:** `1.3.2` · **License:** [MIT](LICENSE) · **Compatibility:** Verified on OpenWrt / ImmortalWrt **24.10** and OpenWrt **25.12**; compatible with **23.05** / **snapshot**.
 
 ## ✨ Key Features
 
@@ -89,13 +89,13 @@ Upload the package to `/tmp/` on the router. Both language catalogs are built in
 **OpenWrt 25.12+ (`apk`)**
 
 ```sh
-apk add --allow-untrusted /tmp/luci-theme-flux-1.3.1-r1.apk
+apk add --allow-untrusted /tmp/luci-theme-flux-1.3.2-r1.apk
 ```
 
 **OpenWrt / ImmortalWrt 23.05 / 24.10 (`opkg`)**
 
 ```sh
-opkg install /tmp/luci-theme-flux_1.3.1-r1_all.ipk
+opkg install /tmp/luci-theme-flux_1.3.2-r1_all.ipk
 ```
 
 ## ⚙️ Configuration

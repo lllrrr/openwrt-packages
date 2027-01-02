@@ -1040,22 +1040,41 @@ html[data-mode="dark"] .fl-mac-copy:hover { background: rgba(255, 255, 255, .07)
 }
 .fl-access-ico { width: 13px; height: 13px; flex: none; color: var(--theme-primary); }
 .fl-access-tag { color: var(--muted); font-size: 12px; white-space: nowrap; }
-/* Micro capsule fused into the access column: physical port / wired speed /
-   local Wi-Fi RSSI.  Dual-mode tints stay low-saturation so they never read
-   as error badges. */
+/* Minimal inline mark for a manually overridden access medium — a 5px dot
+   using the live theme primary, no extra text width so columns stay aligned. */
+.fl-access-manual-dot {
+  width: 5px; height: 5px; flex: none; border-radius: 50%;
+  background: var(--theme-primary); opacity: .85;
+}
+.fl-client-row.is-offline .fl-access-manual-dot { background: var(--offline-ink); }
+/* v3.9.141 — wireless assoc badge: band + live RSSI, tabular-nums.
+   v1.2.5 layout restored with CURRENT theme variables (no hardcoded hex):
+   primary for 5G/6G, secondary for 2.4G, both light/dark reactive. */
+.fl-access-wifi {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap;
+  background: color-mix(in srgb, var(--theme-primary) 12%, transparent);
+  color: var(--theme-primary);
+}
+.fl-access-wifi .fl-access-ico { width: 12px; height: 12px; color: var(--theme-primary); }
+.fl-access-wifi .fl-access-band { letter-spacing: .01em; }
+.fl-access-wifi .fl-access-rssi { font-size: 10.5px; font-variant-numeric: tabular-nums; opacity: .9; }
+.fl-access-wifi.is-2g4 {
+  background: color-mix(in srgb, var(--theme-secondary) 14%, transparent);
+  color: var(--theme-secondary);
+}
+.fl-access-wifi.is-2g4 .fl-access-ico { color: var(--theme-secondary); }
+/* Micro capsule fused into the access column: local Wi-Fi RSSI only (LAN
+   clients carry no port/speed pill).  Dual-mode tints stay low-saturation so
+   they never read as error badges. */
 .fl-access-pill {
   display: inline-flex; align-items: center; flex: none;
   font-size: 11px; line-height: 1.2; padding: 1px 6px;
   border-radius: 999px; font-variant-numeric: tabular-nums; font-weight: 500;
   white-space: nowrap;
 }
-.fl-access-pill.is-port { background: #f1f5f9; color: #64748b; }
-html[data-mode="dark"] .fl-access-pill.is-port {
-  background: rgba(148, 163, 184, .14); color: #94a3b8;
-}
-.fl-access-pill.is-speed,
 .fl-access-pill.is-strong { background: #ecfdf5; color: #047857; }
-html[data-mode="dark"] .fl-access-pill.is-speed,
 html[data-mode="dark"] .fl-access-pill.is-strong {
   background: rgba(16, 185, 129, .16); color: #6ee7b7;
 }
@@ -1094,6 +1113,14 @@ html[data-mode="dark"] .fl-access-pill.is-weak {
 /* 1) access column — icon + text + micro pill -> neutral, no theme accent. */
 .fl-client-row.is-offline .fl-access-ico { color: var(--offline-ink); }
 .fl-client-row.is-offline .fl-access-tag { color: var(--offline-ink); }
+.fl-client-row.is-offline .fl-access-wifi,
+.fl-client-row.is-offline .fl-access-wifi.is-5g,
+.fl-client-row.is-offline .fl-access-wifi.is-6g,
+.fl-client-row.is-offline .fl-access-wifi.is-2g4 {
+  background: color-mix(in srgb, var(--offline-ink) 12%, transparent);
+  color: var(--offline-ink);
+}
+.fl-client-row.is-offline .fl-access-wifi .fl-access-ico { color: var(--offline-ink); }
 .fl-client-row.is-offline .fl-access-pill {
   background: color-mix(in srgb, var(--offline-ink) 12%, transparent);
   color: var(--offline-ink);

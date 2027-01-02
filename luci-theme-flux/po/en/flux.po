@@ -135,8 +135,8 @@ msgstr "Load: %s%"
 msgid "已忽略的提醒"
 msgstr "Ignored alerts"
 
-msgid "玫瑰 + 靛蓝紫"
-msgstr "Rose + Indigo Violet"
+msgid "亮蓝 + 薰衣草紫"
+msgstr "Bright Blue + Lavender"
 
 msgid "关闭后点击「保存配置」将删除静态租约"
 msgstr "Turn off and click 'Save Configuration' to remove the static lease"
@@ -155,9 +155,6 @@ msgstr "Privacy mode: on · click to disable (hover to temporarily reveal sensit
 
 msgid "%d 台"
 msgstr "%d devices"
-
-msgid "有线"
-msgstr "Wired"
 
 msgid "退出"
 msgstr "Logout"
@@ -477,9 +474,6 @@ msgstr "Today"
 msgid "笔记本"
 msgstr "Laptop"
 
-msgid "物理端口: %s"
-msgstr "Physical port: %s"
-
 msgid "物理网口"
 msgstr "Physical Ports"
 
@@ -525,8 +519,8 @@ msgstr "Online for %dh %dm"
 msgid "%d° 注意"
 msgstr "%d° Warn"
 
-msgid "永久 (Infinite)"
-msgstr "Permanent (Infinite)"
+msgid "永久"
+msgstr "Infinite"
 
 msgid "在线"
 msgstr "Online"
@@ -543,17 +537,11 @@ msgstr "Today"
 msgid "温度正常"
 msgstr "Normal"
 
-msgid "有线 · %s Mbps"
-msgstr "Wired · %s Mbps"
-
 msgid "暂无接口数据"
 msgstr "No interface data"
 
 msgid "关闭"
 msgstr "Off"
-
-msgid "来源接口 %s"
-msgstr "source interface %s"
 
 msgid "同色系自动配色"
 msgstr "Auto palette from same hue"
@@ -858,8 +846,8 @@ msgstr "HEX value"
 msgid "FLUX OS 遥测 · TLS 加密通道"
 msgstr "FLUX OS TELEMETRY · ENCRYPTED TLS"
 
-msgid "深青 + 深紫"
-msgstr "Deep Teal + Deep Violet"
+msgid "灰紫 + 玫紫"
+msgstr "Muted Violet + Plum Rose"
 
 msgid "仪表盘与卡片布局"
 msgstr "Dashboard & Card Layout"
@@ -979,7 +967,7 @@ msgid "辅色"
 msgstr "Secondary color"
 
 msgid "12 小时"
-msgstr "12 hours"
+msgstr "12h"
 
 msgid "CPU 温度 %s°C 偏高，注意散热"
 msgstr "CPU temperature %s°C is high; check cooling"
@@ -1018,7 +1006,7 @@ msgid "查看 Release"
 msgstr "View release"
 
 msgid "24 小时"
-msgstr "24 hours"
+msgstr "24h"
 
 msgid "实时预览"
 msgstr "Live Preview"
@@ -1130,9 +1118,6 @@ msgstr "(static lease must take effect in DHCP/DNS)"
 
 msgid "其他穿戴"
 msgstr "Other Wearables"
-
-msgid "有线接入 · %s"
-msgstr "Wired · %s"
 
 msgid "温度"
 msgstr "Temperature"
@@ -1350,6 +1335,12 @@ msgstr "Live telemetry, %s refresh"
 msgid "经外部 AP 接入"
 msgstr "Via external AP"
 
+msgid "未检测到本机无线接口，经由外部 AP/交换机接入的终端无法区分有线或 Wi-Fi"
+msgstr "No local wireless interface detected; clients behind an external AP/switch cannot be distinguished as wired or Wi-Fi"
+
+msgid "经由外接网络接入 · 介质未区分"
+msgstr "External AP / LAN · medium unknown"
+
 msgid "终端接入与流量"
 msgstr "Active devices & traffic"
 
@@ -1395,8 +1386,8 @@ msgstr "Watch"
 msgid "负载偏高"
 msgstr "High load"
 
-msgid "焦橙 + 深青"
-msgstr "Burnt Orange + Deep Teal"
+msgid "玫粉 + 珊瑚红"
+msgstr "Rose + Coral"
 
 msgid "客户端"
 msgstr "Clients"
@@ -1473,9 +1464,6 @@ msgstr "Disk"
 msgid "刚刚"
 msgstr "Just now"
 
-msgid "经外部 AP 接入 · 物理网口 %s"
-msgstr "Via external AP · physical port %s"
-
 msgid "真机模式：为安全起见，请从「系统」页面重启路由器"
 msgstr "Live mode: for safety, reboot from the System page"
 
@@ -1544,6 +1532,18 @@ msgstr "Online clients today (same source as status strip)"
 
 msgid "%d 台有线 · %d 台无线"
 msgstr "%d wired · %d wireless"
+
+msgid "有线"
+msgstr "Wired"
+
+msgid "有线接入 · %s"
+msgstr "Wired · %s"
+
+msgid "物理端口: %s"
+msgstr "Physical port: %s"
+
+msgid "经外部 AP 接入 · 信号不可测"
+msgstr "Via external AP · signal unavailable"
 
 msgid "CPU 负载: %s · %d 核"
 msgstr "CPU load: %s · %d cores"
@@ -1859,3 +1859,48 @@ msgstr "Overlay"
 
 msgid "分区 %s 已用 %s%，空间偏紧"
 msgstr "Partition %s is %s% full — running low"
+
+msgid "接入方式（标注覆盖）"
+msgstr "Access Medium (Manual Override)"
+
+msgid "自动识别（%s）"
+msgstr "Auto-detect (%s)"
+
+msgid "强制 %s"
+msgstr "Force %s"
+
+msgid "手动覆盖"
+msgstr "Manual override"
+
+msgid "手动标注覆盖"
+msgstr "Manual override"
+
+msgid "手动标注覆盖（自动识别：%s）"
+msgstr "Manual override (auto-detected: %s)"
+
+msgid "外部 AP / Mesh 桥接设备无法自动识别时，可在此手动标注覆盖。"
+msgstr "Use this when an external AP / Mesh bridged device cannot be auto-detected."
+
+msgid "虚拟或缺少有效 MAC 的设备不支持手动标注接入方式"
+msgstr "Manual medium override is unavailable for virtual or MAC-less devices"
+
+msgid "保存并应用"
+msgstr "Save & Apply"
+
+msgid "接入方式已保存并生效"
+msgstr "Access medium saved and applied"
+
+msgid "接入方式已恢复自动识别"
+msgstr "Access medium reset to auto-detect"
+
+msgid "当前自动识别：%s"
+msgstr "Auto-detected: %s"
+
+msgid "手动覆盖（自动识别：%s）"
+msgstr "Manual override (auto-detected: %s)"
+
+msgid "自动（%s）"
+msgstr "Auto (%s)"
+
+msgid "外部 AP / Mesh 设备可手动覆盖"
+msgstr "Manual override for external AP / Mesh clients"

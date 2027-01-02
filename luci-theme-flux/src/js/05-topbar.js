@@ -201,6 +201,13 @@
   }
   function clientCounts(s) {
     const list = (s.clients || []).filter(x => x.online);
+    /* Manual override wins over the 1.2.5 heuristic everywhere, so the
+       "设备在线" counts + two-tone bar always match the client list. */
+    if (F.MediumOverride && typeof F.MediumOverride.effective === 'function') {
+      const eff = F.MediumOverride.effective;
+      const wifi = list.filter(c => eff(c) === 'wifi').length;
+      return { total: list.length, lan: list.length - wifi, wifi: wifi };
+    }
     const w = F.wireless(s);
     if (w) {
       /* Wireless truth = assoclist. A client is wireless iff its MAC appears

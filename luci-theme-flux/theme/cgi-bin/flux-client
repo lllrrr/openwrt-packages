@@ -11,16 +11,21 @@
 #   conntrack{ip}        -> real TCP/UDP sessions from /proc/net/nf_conntrack
 #   alias    {mac,name}  -> persist Flux custom alias into /etc/config/flux
 #   icon     {mac,icon}  -> persist Flux custom device icon into /etc/config/flux
-#   get      {}          -> {"ok":true,"clients":{mac:{name,icon}}} full map
-#   remove   {mac[,field]} -> delete alias/icon (or the whole client section)
-#   batch    {items:[{mac,name?,icon?}]} -> bulk upsert (used by local->UCI
-#                            one-time migration; per-item field validation)
+#   medium   {mac,medium}-> persist manual access-medium override ('wired' |
+#                           'wifi'); 'auto' deletes option medium (no 'auto'
+#                           junk entries are ever stored)
+#   get      {}          -> {"ok":true,"clients":{mac:{name,icon,medium}}} full map
+#   remove   {mac[,field]} -> delete alias/icon/medium (or whole client section)
+#   batch    {items:[{mac,name?,icon?,medium?}]} -> bulk upsert (used by
+#                            local->UCI one-time migration; per-item validation)
 #
-# Client custom identity (alias + icon) lives in /etc/config/flux as
-# `config client_alias` sections carrying mac / name / icon, keyed by the
-# lowercase MAC so a DHCP IP change never loses the binding.  /etc/config/flux
-# is a package conffile AND listed in /etc/sysupgrade.conf, so these survive
-# both package upgrades and firmware sysupgrades.
+# Client custom identity (alias + icon) and the manual access-medium override
+# live in /etc/config/flux as `config client_alias` sections carrying
+# mac / name / icon / medium, keyed by the lowercase MAC so a DHCP IP change
+# never loses the binding.  /etc/config/flux is a package conffile AND listed
+# in /etc/sysupgrade.conf, so these survive both package upgrades and firmware
+# sysupgrades.  ACL: theme/root/usr/share/rpcd/acl.d/luci-theme-flux.json
+# already grants read/write on the `flux` UCI package.
 #
 # Every write is UCI, whitelist-validated, and gated by the sysauth cookie.
 # Errors are returned as JSON with HTTP 200 so the browser degrades cleanly
@@ -62,6 +67,15 @@ valid_icon() {
 		*) return 1 ;;
 	esac
 }
+# Manual access-medium override is a closed enum.  'auto' is a UI state only:
+# it maps to DELETING option medium so no 'auto' entries accumulate in UCI.
+valid_medium() {
+	case "$1" in
+		wired|wifi) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 # Echo the section id of the client_alias whose `mac` matches (case-insens.).
 find_client_sec() {
 	uci -q show flux 2>/dev/null |
@@ -223,7 +237,43 @@ alias)
 	exit 0
 	;;
 
-# ---- get: full {mac:{name,icon}} map from /etc/config/flux ---------------
+# ---- medium: persist/clear manual access-medium override -----------------
+medium)
+	valid_mac "$MAC" || fail 'invalid mac'
+	MED=$(printf '%s' "$BODY" | jq -r '.medium // empty' | tr 'A-F' 'a-f' | tr -d '\r\n')
+	SEC=$(find_client_sec "$MAC")
+	case "$MED" in
+		auto|'')
+			if [ -z "$SEC" ]; then
+				printf '{"ok":true,"medium":"auto","removed":false}\n'; exit 0
+			fi
+			uci -q delete "flux.$SEC.medium" >/dev/null 2>&1
+			# Drop the section when no name/icon/medium remains (a lone `mac`
+			# option still shows up in `uci show`, so check the value options).
+			_has=0
+			for _opt in name icon medium; do
+				[ -n "$(uci -q get "flux.$SEC.$_opt" 2>/dev/null)" ] && _has=1
+			done
+			[ "$_has" -eq 0 ] && uci -q delete "flux.$SEC" >/dev/null 2>&1
+			uci -q commit flux || fail 'commit flux failed'
+			printf '{"ok":true,"medium":"auto","removed":true,"section":"%s"}\n' "$SEC"
+			exit 0
+			;;
+		wired|wifi) ;;
+		*) fail 'invalid medium' ;;
+	esac
+	if [ -z "$SEC" ]; then
+		SEC=$(uci -q add flux client_alias 2>/dev/null) || fail 'cannot add medium section'
+		case "$SEC" in ''|*[!A-Za-z0-9_]*) fail 'invalid section id' ;; esac
+		uci -q set "flux.$SEC.mac=$MAC" || fail 'cannot set medium mac'
+	fi
+	uci -q set "flux.$SEC.medium=$MED" || fail 'cannot set medium'
+	uci -q commit flux || fail 'commit flux failed'
+	jq -n -c --arg s "$SEC" --arg m "$MED" '{ok:true,saved:true,section:$s,medium:$m}'
+	exit 0
+	;;
+
+# ---- get: full {mac:{name,icon,medium}} map from /etc/config/flux --------
 # Used at dashboard init so a fresh browser recovers server-side identities.
 get)
 	# Emit JSON straight from uci show via awk (stripped jq has no regex); MAC
@@ -244,6 +294,12 @@ get)
 			sec=$0; sub(/^flux\./,"",sec); sub(/\.icon=.*/,"",sec)
 			v=$0; sub(/^[^=]*=/,"",v); gsub(/[\047\"]/,"",v); icons[sec]=v; next
 		}
+		/^flux\.[^.]+\.medium=/ {
+			sec=$0; sub(/^flux\./,"",sec); sub(/\.medium=.*/,"",sec)
+			v=$0; sub(/^[^=]*=/,"",v); gsub(/[\047\"]/,"",v); v=tolower(v)
+			if (v=="wired" || v=="wifi") mediums[sec]=v
+			next
+		}
 		END {
 			printf "{\"ok\":true,\"clients\":{"
 			f=1
@@ -251,6 +307,7 @@ get)
 				m=order[i]; sec=secs[m]; parts=""
 				if (sec in names) parts="\"name\":\"" names[sec] "\""
 				if (sec in icons) parts=parts (parts?",":"") "\"icon\":\"" icons[sec] "\""
+				if (sec in mediums) parts=parts (parts?",":"") "\"medium\":\"" mediums[sec] "\""
 				if (parts=="") continue
 				if (!f) printf ","; f=0
 				printf "\"%s\":{%s}", m, parts
@@ -270,13 +327,19 @@ remove)
 		printf '{"ok":true,"removed":false}\n'; exit 0
 	fi
 	case "$FIELD" in
-		name)  uci -q delete "flux.$SEC.name" >/dev/null 2>&1 ;;
-		icon)  uci -q delete "flux.$SEC.icon" >/dev/null 2>&1 ;;
-		*)     uci -q delete "flux.$SEC" >/dev/null 2>&1 ;;
+		name)   uci -q delete "flux.$SEC.name" >/dev/null 2>&1 ;;
+		icon)   uci -q delete "flux.$SEC.icon" >/dev/null 2>&1 ;;
+		medium) uci -q delete "flux.$SEC.medium" >/dev/null 2>&1 ;;
+		*)      uci -q delete "flux.$SEC" >/dev/null 2>&1 ;;
 	esac
-	# Drop an empty leftover section (no mac/name/icon remains).
-	if [ -n "$SEC" ] && [ -z "$(uci -q show "flux.$SEC" 2>/dev/null)" ]; then
-		uci -q delete "flux.$SEC" >/dev/null 2>&1
+	# Drop the section when no name/icon/medium remains (a lone `mac` option
+	# still shows up in `uci show`, so check the value options).
+	if [ -n "$SEC" ]; then
+		_has=0
+		for _opt in name icon medium; do
+			[ -n "$(uci -q get "flux.$SEC.$_opt" 2>/dev/null)" ] && _has=1
+		done
+		[ "$_has" -eq 0 ] && uci -q delete "flux.$SEC" >/dev/null 2>&1
 	fi
 	uci -q commit flux || fail 'commit flux failed'
 	printf '{"ok":true,"removed":true,"section":"%s"}\n' "$SEC"
@@ -294,8 +357,9 @@ batch)
 		valid_mac "$m" || continue
 		n=$(printf '%s' "$item" | jq -r '.name // empty')
 		i=$(printf '%s' "$item" | jq -r '.icon // empty')
+		md=$(printf '%s' "$item" | jq -r '.medium // empty' | tr 'A-F' 'a-f')
 		n=$(clean_name "$n")
-		[ -n "$n" ] || valid_icon "$i" || continue
+		[ -n "$n" ] || valid_icon "$i" || valid_medium "$md" || continue
 		SEC=$(find_client_sec "$m")
 		if [ -z "$SEC" ]; then
 			SEC=$(uci -q add flux client_alias 2>/dev/null) || continue
@@ -304,6 +368,7 @@ batch)
 		fi
 		[ -n "$n" ] && uci -q set "flux.$SEC.name=$n"
 		[ -n "$i" ] && valid_icon "$i" && uci -q set "flux.$SEC.icon=$i"
+		[ -n "$md" ] && valid_medium "$md" && uci -q set "flux.$SEC.medium=$md"
 		SAVED=$((SAVED+1))
 	done
 	uci -q commit flux || fail 'commit flux failed'

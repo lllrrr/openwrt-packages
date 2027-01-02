@@ -1,124 +1,65 @@
-# luci-theme-flux — OpenWrt / ImmortalWrt / LEDE package Makefile
-#
-# This file makes the repository itself buildable: drop the cloned repo into
-# an OpenWrt source tree as `feeds/luci/themes/luci-theme-flux` (or
-# `package/luci-theme-flux`), run `./scripts/feeds install luci-theme-flux`,
-# then select it in `make menuconfig` under LuCI -> Themes.
-#
-# Design notes
-#   - Pure static theme: no compiler, no Node, no po2lmo required.  The two
-#     bundled bundles (flux.js / flux.css) and the compiled .lmo catalogs are
-#     committed under theme/ and installed verbatim.
-#   - We deliberately build on rules.mk + package.mk instead of luci.mk.
-#     luci.mk expects an OpenWrt-style `src/` C-source directory (which this
-#     repo does not have) and recompiles PO catalogs with the host po2lmo;
-#     depending on it made the package fail on some forks.  package.mk is
-#     present in every supported SDK and gives a stable BuildPackage contract.
-#   - PKGARCH:=all: the package is architecture-independent, so one build
-#     installs on every target.
-#   - conffiles / postinst / prerm mirror the CI-built dist package exactly.
-
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-theme-flux
-PKG_VERSION:=1.3.1
+PKG_VERSION:=1.3.2
 PKG_RELEASE:=1
-PKG_LICENSE:=MIT
-PKG_LICENSE_FILE:=LICENSE
+LUCI_TITLE:=Modern geek telemetry dashboard theme
+LUCI_DEPENDS:=+luci-base
+# Architecture-independent package. PKGARCH is the OpenWrt-standard variable;
+# LUCI_PKGARCH is what luci.mk reads and maps onto PKGARCH at BuildPackage
+# time. Keep both explicit and identical so every SDK/fork emits an "all" package.
 PKGARCH:=all
+LUCI_PKGARCH:=all
 
-include $(INCLUDE_DIR)/package.mk
+# luci.mk minifies every shipped .css with csstidy --template=highest at
+# package time.  That pass collapses consecutive @font-face blocks and keeps
+# only the last one, silently dropping four of our five offline brand faces
+# (only Silkscreen, the final block, survived).  Result: Silkscreen/dot-matrix
+# "worked" while Oxanium / Chakra Petch / Orbitron fell back to the system
+# font, and the hostname/brand name looked broken on the dashboard.  Disable
+# CSS minification so all @font-face declarations survive intact.  Both
+# openwrt-24.10 and master luci.mk honour LUCI_MINIFY_CSS?=1.
+LUCI_MINIFY_CSS:=0
 
-define Package/luci-theme-flux
-  SECTION:=luci
-  CATEGORY:=LuCI
-  SUBMENU:=3. Applications
-  TITLE:=Modern geek telemetry dashboard theme
-  DEPENDS:=+luci-base
-  PKGARCH:=all
-endef
+# i18n: compile po/<lang>/flux.po -> flux.<lang>.lmo and install into
+# /usr/lib/lua/luci/i18n/ (handled by luci.mk's po2lmo rules when PO is set).
+# Catalogs shipped prebuilt in root/usr/lib/lua/luci/i18n/ are installed too.
+PO = flux
 
-define Package/luci-theme-flux/description
- A modern, responsive, telemetry-style LuCI dashboard theme with native
- CGI/ubus bridges, live WAN/LAN/radio/client telemetry, a persistent settings
- drawer, English and Simplified Chinese catalogs, and both ucode (24.10+) and
- classic Lua (23.05) view templates.
-endef
-
+# Static resources / fonts: luci.mk's default Package/$(PKG_NAME)/install
+# copies PKG_BUILD_DIR/htdocs/* recursively into $(1)$(HTDOCS) with `cp -pR`,
+# so htdocs/luci-static/flux/fonts/* lands in $(1)/www/luci-static/flux/fonts/
+# with its directory structure and 0644 permissions intact. Do NOT redefine
+# Package/luci-theme-flux/install here: luci.mk evaluates BuildPackage at
+# include time, and an override would replace its UCI-defaults, luasrc/ucode,
+# template and root-file installation. build.js verifies that every font in
+# theme/htdocs/luci-static/flux/fonts/ is staged into dist before packaging.
 define Package/luci-theme-flux/conffiles
 /etc/config/flux
 endef
 
-# No source compilation: stage the committed static tree into PKG_BUILD_DIR.
-define Build/Prepare
-	mkdir -p $(PKG_BUILD_DIR)
-	$(CP) ./theme/. $(PKG_BUILD_DIR)/
-	$(CP) ./scripts/dispatcher.uc.patched $(PKG_BUILD_DIR)/dispatcher.uc.patched
-endef
-
-define Build/Configure
-endef
-
-define Build/Compile
-endef
-
-define Package/luci-theme-flux/install
-	$(INSTALL_DIR) $(1)/www/luci-static/flux
-	$(CP) $(PKG_BUILD_DIR)/htdocs/luci-static/flux/. $(1)/www/luci-static/flux/
-
-	$(INSTALL_DIR) $(1)/www/luci-static/resources/view/flux
-	$(CP) $(PKG_BUILD_DIR)/htdocs/luci-static/resources/view/flux/dashboard.js $(1)/www/luci-static/resources/view/flux/
-
-	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/view/themes/flux
-	$(CP) $(PKG_BUILD_DIR)/luasrc/view/themes/flux/*.htm $(1)/usr/lib/lua/luci/view/themes/flux/
-
-	$(INSTALL_DIR) $(1)/usr/share/ucode/luci/template/themes/flux
-	$(CP) $(PKG_BUILD_DIR)/template/themes/flux/*.ut $(1)/usr/share/ucode/luci/template/themes/flux/
-
-	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
-	$(CP) $(PKG_BUILD_DIR)/root/usr/share/luci/menu.d/luci-theme-flux.json $(1)/usr/share/luci/menu.d/
-
-	$(INSTALL_DIR) $(1)/www/cgi-bin
-	$(CP) $(PKG_BUILD_DIR)/cgi-bin/flux-api $(1)/www/cgi-bin/
-	$(CP) $(PKG_BUILD_DIR)/cgi-bin/flux-client $(1)/www/cgi-bin/
-	$(CP) $(PKG_BUILD_DIR)/cgi-bin/flux-settings $(1)/www/cgi-bin/
-	$(CP) $(PKG_BUILD_DIR)/cgi-bin/flux-snapshot-native.sh $(1)/www/cgi-bin/
-	$(CP) $(PKG_BUILD_DIR)/cgi-bin/flux-wireless $(1)/www/cgi-bin/
-	$(CP) $(PKG_BUILD_DIR)/cgi-bin/flux-upgrade $(1)/www/cgi-bin/
-	chmod 0755 $(1)/www/cgi-bin/flux-*
-
-	$(INSTALL_DIR) $(1)/etc/config
-	$(CP) $(PKG_BUILD_DIR)/root/etc/config/flux $(1)/etc/config/
-
-	$(INSTALL_DIR) $(1)/etc/uci-defaults
-	$(CP) $(PKG_BUILD_DIR)/root/etc/uci-defaults/30-luci-theme-flux $(1)/etc/uci-defaults/
-
-	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n
-	$(CP) $(PKG_BUILD_DIR)/root/usr/lib/lua/luci/i18n/flux.en.lmo $(1)/usr/lib/lua/luci/i18n/
-	$(CP) $(PKG_BUILD_DIR)/root/usr/lib/lua/luci/i18n/flux.zh_Hans.lmo $(1)/usr/lib/lua/luci/i18n/
-
-	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
-	$(CP) $(PKG_BUILD_DIR)/root/usr/share/rpcd/acl.d/luci-theme-flux.json $(1)/usr/share/rpcd/acl.d/
-
-	$(INSTALL_DIR) $(1)/usr/share/flux
-	$(CP) $(PKG_BUILD_DIR)/root/usr/share/flux/version $(1)/usr/share/flux/
-	$(CP) $(PKG_BUILD_DIR)/root/usr/share/flux/gen-icons $(1)/usr/share/flux/
-	$(CP) $(PKG_BUILD_DIR)/dispatcher.uc.patched $(1)/usr/share/flux/
-endef
-
-# After install, purge LuCI's compiled view/module caches so a fresh install
-# cannot white-screen on stale templates from a previously selected theme.
-# IPKG_INSTROOT is non-empty only during offline image assembly; on a live
-# opkg/apk install it is empty, so the cleanup and the one-time dispatcher
-# migration run on the device.
+# After install, purge LuCI's compiled view/module caches.  Without this a
+# freshly installed .ipk/.apk can white-screen or fail to find the theme because
+# stale cached templates from the previous theme are still served.
+# IPKG_INSTROOT is non-empty only while assembling an offline image, where the
+# caches do not exist; on a live install it is empty and the cleanup runs.
 define Package/luci-theme-flux/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
+# Ensure the telemetry CGI bridges are executable.  The bridges ship under
+# root/www/cgi-bin/ (so luci.mk's cp -pR root/* installs them), but a few
+# fork luci.mk variants drop mode bits; chmod defensively on every install.
 chmod 755 /www/cgi-bin/flux-* 2>/dev/null
+# Regenerate static favicon / touch icons from the saved UCI accent colours
+# so WebKit / iOS Chrome & Safari match the desktop SVG favicon.
 [ -x /usr/share/flux/gen-icons ] && /usr/share/flux/gen-icons >/dev/null 2>&1 || true
-if [ -f /usr/share/flux/dispatcher.uc.patched ] && \
-   [ -f /usr/share/ucode/luci/dispatcher.uc ] && \
-   ! grep -q FLUX_COOKIE_MIGRATE_V1 /usr/share/ucode/luci/dispatcher.uc 2>/dev/null; then
+# Apply the bundled cookie-path dispatcher patch (idempotent).  Stock LuCI
+# issues the sysauth cookie with path=/cgi-bin/luci, so the browser never
+# sends it to the sibling /cgi-bin/flux-api bridge -> every telemetry poll
+# returns 401 and the dashboard loops on the login redirect (page keeps
+# refreshing forever).  Replace the live dispatcher once, keeping a stock
+# backup, only when our migration marker is absent.
+if [ -f /usr/share/flux/dispatcher.uc.patched ] &&    [ -f /usr/share/ucode/luci/dispatcher.uc ] &&    ! grep -q FLUX_COOKIE_MIGRATE_V1 /usr/share/ucode/luci/dispatcher.uc 2>/dev/null; then
 	cp -f /usr/share/ucode/luci/dispatcher.uc /usr/share/ucode/luci/dispatcher.uc.flux-stock-bak 2>/dev/null
 	cp -f /usr/share/flux/dispatcher.uc.patched /usr/share/ucode/luci/dispatcher.uc 2>/dev/null
 fi
@@ -127,6 +68,10 @@ rm -rf /tmp/luci-modulecache/ 2>/dev/null
 exit 0
 endef
 
+# Safe uninstall: if the active theme still points at flux, fall back to a
+# theme that will actually exist after removal (bootstrap) so LuCI keeps its
+# styling instead of white-screening.  Same IPKG_INSTROOT guard as postinst;
+# apk on 25.12 runs prerm with the same script contract as opkg.
 define Package/luci-theme-flux/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
@@ -134,6 +79,7 @@ if [ "$$(uci -q get luci.main.mediaurlbase 2>/dev/null)" = "/luci-static/flux" ]
 	uci -q set luci.main.mediaurlbase=/luci-static/bootstrap
 	uci -q commit luci
 fi
+# Restore the stock dispatcher if we had replaced it with the cookie-path patch.
 if [ -f /usr/share/ucode/luci/dispatcher.uc.flux-stock-bak ]; then
 	mv -f /usr/share/ucode/luci/dispatcher.uc.flux-stock-bak /usr/share/ucode/luci/dispatcher.uc 2>/dev/null
 fi
@@ -142,4 +88,6 @@ rm -rf /tmp/luci-modulecache/ 2>/dev/null
 exit 0
 endef
 
-$(eval $(call BuildPackage,luci-theme-flux))
+include $(TOPDIR)/feeds/luci/luci.mk
+
+# call BuildPackage - OpenWrt buildroot signature

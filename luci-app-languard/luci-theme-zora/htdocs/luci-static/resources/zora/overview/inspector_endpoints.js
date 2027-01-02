@@ -205,7 +205,7 @@ return baseclass.extend({
 
 			actBarEl.innerHTML = hRow('zora-ep-toolbar', [
 				hRow('zora-ep-toolbar-left', [
-					hBtn('btn-ghost is-xs' + (isBlk ? ' is-danger-txt' : ''), esc(btnLbl), { disabled: !canAct, title: !canAct ? T('da.no_ip_block') : btnLbl, id: 'zora-devapp-blk-btn' }),
+					hBtn('btn-ghost is-sm' + (isBlk ? ' is-danger-txt' : ''), esc(btnLbl), { disabled: !canAct, title: !canAct ? T('da.no_ip_block') : btnLbl, id: 'zora-devapp-blk-btn' }),
 					hBtn(schedBtnCls, SVG_CLOCK, { disabled: !canAct, title: schedBtnTitle, 'aria-label': T('da.sched_title'), 'aria-expanded': String(isEditorOpen), id: 'zora-devapp-sched-btn' }),
 					statusHtml
 				]),

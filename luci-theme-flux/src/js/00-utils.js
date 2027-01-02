@@ -24,10 +24,12 @@ const FLUX_I18N_EN = {
   '%d 小时前': '%dh ago',
   '%d 天前': '%dd ago',
   '异常时在顶栏铃铛显示角标与浏览器标题提示': 'Show a bell badge in the top bar and browser title on issues',
-  '经外部 AP 接入 · 物理网口 %s': 'Via external AP · physical port %s',
-  '经外部 AP 接入': 'Via external AP',
-  '来源接口 %s': 'source interface %s',
-  '有线 · %s Mbps': 'Wired · %s Mbps',
+  '有线': 'Wired',
+  '无线': 'Wireless',
+  '%d 台有线 · %d 台无线': '%d wired · %d wireless',
+  '有线接入 · %s': 'Wired · %s',
+  '物理端口: %s': 'Physical port: %s',
+  '经外部 AP 接入 · 信号不可测': 'Via external AP · signal unavailable',
   '信道 %s': 'channel %s',
   '协商 %s Mbps': 'negotiated %s Mbps',
   '暂无需要关注的事项': 'All caught up',
@@ -69,7 +71,23 @@ const FLUX_I18N_EN = {
   'Docker 数据盘': 'Docker data root',
   '已过滤 %d 个系统/容器虚拟挂载': 'Filtered %d system/container virtual mounts',
   '分区 %s 已用 %s%，空间即将耗尽': 'Partition %s is %s% full — almost out of space',
-  '分区 %s 已用 %s%，空间偏紧': 'Partition %s is %s% full — running low'
+  '分区 %s 已用 %s%，空间偏紧': 'Partition %s is %s% full — running low',
+  '手动覆盖': 'Manual override',
+  '手动标注覆盖': 'Manual override',
+  '手动标注覆盖（自动识别：%s）': 'Manual override (auto-detected: %s)',
+  '手动覆盖（自动识别：%s）': 'Manual override (auto-detected: %s)',
+  '当前自动识别：%s': 'Auto-detected: %s',
+  '自动（%s）': 'Auto (%s)',
+  '外部 AP / Mesh 设备可手动覆盖': 'Manual override for external AP / Mesh clients',
+  '保存中…': 'Saving…',
+  '接入方式已保存并生效': 'Access medium saved and applied',
+  '接入方式已恢复自动识别': 'Access medium reset to auto-detect',
+  '未知错误': 'Unknown error',
+  /* DHCP static-lease dropdown — compact labels, values stay UCI-native. */
+  '永久': 'Infinite',
+  '12 小时': '12h',
+  '24 小时': '24h',
+  '7 天': '7d'
 };
 window.Flux._ = function (s) {
   const t = (typeof window._ === 'function') ? window._(s) : s;
@@ -211,6 +229,9 @@ window.Flux.accentContrast = function (hex) {
     printer: '<path d="M6 9V3h12v6M6 18H4v-7h16v7h-2"/><rect x="8" y="14" width="8" height="7" rx="1"/>',
     down: '<path d="M12 4v12M7 12l5 5 5-5M5 20h14"/>',
     up: '<path d="M12 20V8M7 12l5-5 5 5M5 4h14"/>',
+    /* chevron-down — stroked dropdown caret for the access-medium trigger
+       (replaces the tiny text triangle ▾; 12px, vertically centred). */
+    'chevron-down': '<path d="M6 9l6 6 6-6"/>',
     cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
     memory: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 11v2M11 11v2M15 11v2M19 11v2"/>',
     disk: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3.4"/><circle cx="12" cy="12" r="0.6" fill="currentColor"/>',

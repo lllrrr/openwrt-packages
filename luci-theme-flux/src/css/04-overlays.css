@@ -112,7 +112,13 @@
 .fl-sec-head strong, .fl-sec-title { font-size: 12.5px; font-weight: 650; }
 .fl-sec-title { margin-bottom: 10px; }
 
-.fl-id-sec { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+/* With the standalone override card removed, the identity divider sits
+   directly below the IPv4 / MAC row and hands off to the DHCP card with a
+   single 14px gap (no double 18px padding + 18px margin left behind). */
+.fl-id-sec {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding-bottom: 0; margin-bottom: 14px;
+}
 /* v3.9.176 — stack the 48px avatar and its Change capsule on ONE vertical
    axis so they cannot drift sideways or overlap.  quickPicker stays absolute
    (out of flow), so it is unaffected by this flex context. */
@@ -243,15 +249,17 @@ html[data-mode="dark"] .fl-name-row .fl-id-name { color: #F1F5F9; }
 /* Subtitle: system hostname · MAC, 12px / #64748B. */
 .fl-id-sub { font-size: 12px; line-height: 1.35; color: #64748B; word-break: break-all; }
 html[data-mode="dark"] .fl-id-sub { color: #94A3B8; }
-/* Status pills below the MAC line — generous padding, pill radius, system sans. */
+/* Status pills below the MAC line — uniform 28px height, 8px gap so the
+   online dot, the read-only lease label and the solid access trigger share
+   one horizontal rhythm and an exact vertical centreline. */
 .fl-id-tags {
-  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }
 .fl-id-tags .fl-id-badge {
   display: inline-flex; align-items: center; gap: 5px;
-  padding: 3px 10px; border-radius: 999px; box-sizing: border-box;
+  height: 28px; padding: 0 11px; border-radius: 999px; box-sizing: border-box;
   font-family: var(--font-system);
-  font-size: 11px; line-height: 1.2; font-weight: 500;
+  font-size: 11px; line-height: 1; font-weight: 500;
   letter-spacing: 0; white-space: nowrap;
 }
 .fl-id-tags .fl-id-badge-dot {
@@ -266,14 +274,16 @@ html[data-mode="dark"] .fl-id-sub { color: #94A3B8; }
 .fl-id-tags .fl-badge-online {
   color: #059669; background: #ECFDF5; border: 1px solid #D1FAE5;
 }
+/* Read-only access fallback (no valid MAC / Docker / virtual): a plain
+   neutral pill — never solid theme fill, no chevron, not clickable. */
 .fl-id-tags .fl-badge-access {
-  color: #475569; background: #F1F5F9; border: 1px solid #E2E8F0;
+  color: var(--faint); background: var(--surface-2); border: 1px solid var(--grid-line);
 }
 html[data-mode="dark"] .fl-id-tags .fl-badge-online {
   color: #34D399; background: rgba(5, 150, 105, .16); border-color: rgba(52, 211, 153, .28);
 }
 html[data-mode="dark"] .fl-id-tags .fl-badge-access {
-  color: #CBD5E1; background: rgba(148, 163, 184, .14); border-color: rgba(148, 163, 184, .24);
+  color: var(--muted); background: var(--surface-2); border-color: var(--grid-line);
 }
 /* Read-only IPv4 / MAC label row: hairline #E2E8F0 border, 12px. */
 .fl-copy-row { display: flex; gap: 8px; width: 100%; flex-wrap: wrap; margin-top: 4px; }
@@ -290,16 +300,15 @@ html[data-mode="dark"] .fl-id-tags .fl-badge-access {
 html[data-mode="dark"] .fl-id-tags .fl-badge-online.is-offline {
   color: #94A3B8; background: rgba(148,163,184,.14); border-color: rgba(148,163,184,.24);
 }
-/* Lease badge: static lease is highlighted in the theme colour, dynamic is neutral. */
+/* Lease badge — pure read-only state label (静态租约 / 动态分配 alike).
+   Deliberately demoted to low-contrast neutral grey in BOTH modes (repo
+   neutral-surface + secondary-text variables) so the solid theme-colour
+   access button beside it owns the visual focus. */
 .fl-id-tags .fl-badge-lease {
-  color: #475569; background: #F1F5F9; border: 1px solid #E2E8F0;
+  color: var(--faint); background: var(--surface-2); border: 1px solid var(--grid-line);
 }
-.fl-id-tags .fl-badge-lease.is-static {
-  color: var(--theme-primary); background: var(--primary-soft);
-  border-color: color-mix(in srgb, var(--theme-primary) 35%, transparent);
-}
-html[data-mode="dark"] .fl-id-tags .fl-badge-lease:not(.is-static) {
-  color: #CBD5E1; background: rgba(148,163,184,.14); border-color: rgba(148,163,184,.24);
+html[data-mode="dark"] .fl-id-tags .fl-badge-lease {
+  color: var(--muted);
 }
 
 /* ---- embedded DHCP static-lease card ---------------------------------- */
@@ -363,7 +372,14 @@ html[data-mode="dark"] .fl-dhcp-state.is-dirty { color: #FBBF24; }
 html[data-mode="dark"] .fl-dhcp-state.is-err { color: #F87171; }
 .fl-dhcp-form { max-height: 0; opacity: 0; overflow: hidden; transition: max-height .22s, opacity .18s; }
 .fl-dhcp-form.is-open { max-height: 340px; opacity: 1; margin-top: 12px; }
-.fl-dhcp-grid { display: grid; grid-template-columns: 1.2fr 1.1fr 0.9fr; gap: 10px; }
+/* Desktop: hostname gets the widest share, IP has room for a full 15-char
+   IPv4 address, and the lease-time select stays wide enough for its short
+   labels without clipping beside the native arrow. */
+.fl-dhcp-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(136px, 1.1fr) minmax(104px, 0.95fr);
+  gap: 10px;
+}
 .fl-dhcp-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .fl-dhcp-field > span { font-size: 10.5px; color: var(--faint); }
 .fl-dhcp-field input, .fl-dhcp-field select {
@@ -371,6 +387,10 @@ html[data-mode="dark"] .fl-dhcp-state.is-err { color: #F87171; }
   border: 1px solid var(--grid-line); border-radius: 7px;
   background: var(--surface-2); color: var(--text);
 }
+/* Chromium clamps native <select> horizontal padding to ~10px, so the
+   truncation is solved by compact labels + the wider third grid column;
+   ellipsis is a final guard for any future long translation. */
+.fl-dhcp-field select { text-overflow: ellipsis; }
 .fl-dhcp-field input.fl-dhcp-ip { font-family: var(--font-mono); }
 .fl-dhcp-field input:focus, .fl-dhcp-field select:focus { outline: none; border-color: var(--theme-primary); }
 .fl-dhcp-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
@@ -381,6 +401,77 @@ html[data-mode="dark"] .fl-dhcp-status.is-ok { color: #34D399; }
 html[data-mode="dark"] .fl-dhcp-status.is-err { color: #F87171; }
 .fl-dhcp-save { padding: 7px 16px !important; font-size: 11.5px !important; flex: none; }
 .fl-dhcp-save:disabled { opacity: .6; cursor: wait; }
+
+/* ---- access-medium solid trigger (Plan B) ------------------------------
+   The editable access pill is the ONLY interactive control in the tag row,
+   so it carries the solid theme fill (always live --theme-primary /
+   --accent-fg, never hardcoded); lease badges recede to neutral grey.
+   Manual-override state keeps the same solid fill and is marked by the
+   soft foreground dot + title, never a different colour.  All accents
+   follow live theme variables; manual state uses primary, never warning. */
+.fl-id-tags button.fl-access-trigger {
+  font: inherit; font-weight: 600; cursor: pointer;
+  color: var(--accent-fg);
+  background: var(--theme-primary);
+  border: 1px solid color-mix(in srgb, var(--theme-primary) 68%, #0b1220);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--theme-primary) 30%, transparent),
+              0 1px 1px rgba(0, 0, 0, .06);
+  transition: background-color .16s, border-color .16s, color .16s, box-shadow .16s;
+}
+.fl-id-tags button.fl-access-trigger:hover {
+  background: color-mix(in srgb, var(--theme-primary) 86%, #0b1220);
+}
+html[data-mode="dark"] .fl-id-tags button.fl-access-trigger:hover {
+  background: color-mix(in srgb, var(--theme-primary) 84%, #ffffff);
+}
+.fl-id-tags button.fl-access-trigger.is-open {
+  background: color-mix(in srgb, var(--theme-primary) 84%, #0b1220);
+}
+html[data-mode="dark"] .fl-id-tags button.fl-access-trigger.is-open {
+  background: color-mix(in srgb, var(--theme-primary) 82%, #ffffff);
+}
+.fl-id-tags button.fl-access-trigger.is-saving { cursor: wait; opacity: .7; }
+.fl-access-media-ico { display: inline-flex; align-items: center; flex: none; }
+.fl-access-media-ico svg { width: 13px; height: 13px; display: block; }
+.fl-access-menu-txt { font-weight: 600; }
+/* Soft manual-override dot — foreground ink of the solid fill, not primary. */
+.fl-access-menu-dot {
+  width: 5px; height: 5px; flex: none; border-radius: 50%;
+  background: var(--accent-fg); opacity: .95;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-fg) 24%, transparent);
+}
+.fl-access-menu-caret {
+  display: inline-flex; align-items: center; flex: none;
+  transition: transform .16s;
+}
+.fl-access-menu-caret svg { width: 12px; height: 12px; display: block; }
+.fl-access-trigger.is-open .fl-access-menu-caret { transform: rotate(180deg); }
+.fl-access-menu {
+  position: fixed; z-index: 1300; box-sizing: border-box;
+  padding: 5px; background: var(--surface);
+  border: 1px solid var(--grid-line-strong); border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(8, 12, 22, .18);
+  font-family: var(--font-system);
+}
+.fl-access-menu-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 32px; padding: 6px 10px;
+  border: 0; border-radius: 7px;
+  background: transparent; color: var(--text-primary);
+  font: inherit; font-size: 11.5px; text-align: left; cursor: pointer;
+  white-space: nowrap;
+}
+.fl-access-menu-item:hover { background: var(--surface-2); }
+.fl-access-menu-item.is-active {
+  background: var(--primary-soft); color: var(--theme-primary); font-weight: 600;
+}
+.fl-access-menu-check { flex: none; font-size: 11px; opacity: 0; }
+.fl-access-menu-item.is-active .fl-access-menu-check { opacity: 1; }
+.fl-access-menu-hint {
+  margin-top: 4px; padding: 7px 10px 4px;
+  border-top: 1px solid var(--grid-line);
+  font-size: 10px; line-height: 1.35; color: var(--faint);
+}
 
 /* ---- network & connection status cards -------------------------------- */
 .fl-netstat-card { min-height: 76px; }
@@ -402,7 +493,7 @@ html[data-mode="dark"] .fl-dhcp-status.is-err { color: #F87171; }
 /* ---- client identity editor (icon / alias / hostname) ------------------ */
 .fl-profile-editor {
   width: 100%; overflow: hidden; max-height: 0; opacity: 0;
-  margin: 0 0 18px; padding: 0 12px;
+  margin: 0; padding: 0 12px;
   background: #F8FAFC; border: 0 solid #CBD5E1; border-radius: 10px;
   transition: max-height .26s ease, opacity .2s ease, margin .26s ease,
               padding .26s ease, border-width .26s ease;

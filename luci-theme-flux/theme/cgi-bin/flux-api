@@ -225,7 +225,8 @@ printf '%s' "$SNAP" | jq -c --argjson now "$NOW" --argjson wireless "$_WIRELESS"
             name: (.name // ""),
             role: (if (.role // "") == "wan" then "WAN" else ("LAN" + ((.name // "") | ltrimstr("eth"))) end),
             speed: (if .up then ((.speed // 0 | tostring) + "M") else "Disconnected" end),
-            up: (.up // false)
+            up: (.up // false),
+            macs: (.macs // [])
           }
         ]
       ),

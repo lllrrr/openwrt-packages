@@ -500,6 +500,11 @@ function isIpOrCidr(s) {
 
 function safeHtmlPatch(box, sigKey, nextSig, htmlBuilder, scrollSelectors) {
 	if (!box || (box[sigKey] === nextSig && box.childNodes.length > 0)) return false;
+	if (typeof window !== 'undefined' && window.ZoraShell && typeof window.ZoraShell.patchHtmlAnchored === 'function') {
+		window.ZoraShell.patchHtmlAnchored(box, htmlBuilder, scrollSelectors);
+		box[sigKey] = nextSig;
+		return true;
+	}
 	var savedTop = box.scrollTop || 0, savedNested = [];
 	if (Array.isArray(scrollSelectors)) {
 		for (var i = 0; i < scrollSelectors.length; i++) {
@@ -507,12 +512,30 @@ function safeHtmlPatch(box, sigKey, nextSig, htmlBuilder, scrollSelectors) {
 			if (el) savedNested.push([scrollSelectors[i], el.scrollTop || 0, el.scrollLeft || 0]);
 		}
 	}
-	box.innerHTML = typeof htmlBuilder === 'function' ? htmlBuilder() : String(htmlBuilder || '');
+	var nextHtml = typeof htmlBuilder === 'function' ? htmlBuilder() : String(htmlBuilder || '');
+	// iOS Safari lacks CSS overflow-anchor; lock height across innerHTML swap and compensate above-viewport height deltas.
+	var canAnchor = typeof window !== 'undefined' && typeof box.getBoundingClientRect === 'function';
+	var prevScrollY = canAnchor ? (window.scrollY || window.pageYOffset || 0) : 0;
+	var prevH = canAnchor ? (box.offsetHeight || 0) : 0;
+	var rectBottom = (canAnchor && prevH > 0) ? box.getBoundingClientRect().bottom : 0;
+	var isAbove = canAnchor && prevScrollY > 0 && prevH > 0 && rectBottom <= 0;
+	var prevMinH = (prevH > 0 && box.style) ? box.style.minHeight : '';
+	if (prevH > 0 && box.style) box.style.minHeight = prevH + 'px';
+	box.innerHTML = nextHtml;
 	box[sigKey] = nextSig;
 	if (savedTop > 0) box.scrollTop = savedTop;
 	for (var j = 0; j < savedNested.length; j++) {
 		var target = box.querySelector(savedNested[j][0]);
 		if (target) { if (savedNested[j][1] > 0) target.scrollTop = savedNested[j][1]; if (savedNested[j][2] > 0) target.scrollLeft = savedNested[j][2]; }
+	}
+	if (prevH > 0 && box.style) box.style.minHeight = prevMinH;
+	if (canAnchor) {
+		var newH = box.offsetHeight || 0;
+		if (isAbove && newH > 0 && newH !== prevH) {
+			if (typeof window.scrollBy === 'function') window.scrollBy(0, newH - prevH);
+		} else if (prevScrollY > 0 && (window.scrollY || window.pageYOffset || 0) < prevScrollY - 2 && newH >= prevH - 4) {
+			if (typeof window.scrollTo === 'function') window.scrollTo(window.scrollX || 0, prevScrollY);
+		}
 	}
 	return true;
 }

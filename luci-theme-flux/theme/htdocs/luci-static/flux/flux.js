@@ -25,10 +25,12 @@ const FLUX_I18N_EN = {
   '%d 小时前': '%dh ago',
   '%d 天前': '%dd ago',
   '异常时在顶栏铃铛显示角标与浏览器标题提示': 'Show a bell badge in the top bar and browser title on issues',
-  '经外部 AP 接入 · 物理网口 %s': 'Via external AP · physical port %s',
-  '经外部 AP 接入': 'Via external AP',
-  '来源接口 %s': 'source interface %s',
-  '有线 · %s Mbps': 'Wired · %s Mbps',
+  '有线': 'Wired',
+  '无线': 'Wireless',
+  '%d 台有线 · %d 台无线': '%d wired · %d wireless',
+  '有线接入 · %s': 'Wired · %s',
+  '物理端口: %s': 'Physical port: %s',
+  '经外部 AP 接入 · 信号不可测': 'Via external AP · signal unavailable',
   '信道 %s': 'channel %s',
   '协商 %s Mbps': 'negotiated %s Mbps',
   '暂无需要关注的事项': 'All caught up',
@@ -70,7 +72,23 @@ const FLUX_I18N_EN = {
   'Docker 数据盘': 'Docker data root',
   '已过滤 %d 个系统/容器虚拟挂载': 'Filtered %d system/container virtual mounts',
   '分区 %s 已用 %s%，空间即将耗尽': 'Partition %s is %s% full — almost out of space',
-  '分区 %s 已用 %s%，空间偏紧': 'Partition %s is %s% full — running low'
+  '分区 %s 已用 %s%，空间偏紧': 'Partition %s is %s% full — running low',
+  '手动覆盖': 'Manual override',
+  '手动标注覆盖': 'Manual override',
+  '手动标注覆盖（自动识别：%s）': 'Manual override (auto-detected: %s)',
+  '手动覆盖（自动识别：%s）': 'Manual override (auto-detected: %s)',
+  '当前自动识别：%s': 'Auto-detected: %s',
+  '自动（%s）': 'Auto (%s)',
+  '外部 AP / Mesh 设备可手动覆盖': 'Manual override for external AP / Mesh clients',
+  '保存中…': 'Saving…',
+  '接入方式已保存并生效': 'Access medium saved and applied',
+  '接入方式已恢复自动识别': 'Access medium reset to auto-detect',
+  '未知错误': 'Unknown error',
+  /* DHCP static-lease dropdown — compact labels, values stay UCI-native. */
+  '永久': 'Infinite',
+  '12 小时': '12h',
+  '24 小时': '24h',
+  '7 天': '7d'
 };
 window.Flux._ = function (s) {
   const t = (typeof window._ === 'function') ? window._(s) : s;
@@ -212,6 +230,9 @@ window.Flux.accentContrast = function (hex) {
     printer: '<path d="M6 9V3h12v6M6 18H4v-7h16v7h-2"/><rect x="8" y="14" width="8" height="7" rx="1"/>',
     down: '<path d="M12 4v12M7 12l5 5 5-5M5 20h14"/>',
     up: '<path d="M12 20V8M7 12l5-5 5 5M5 4h14"/>',
+    /* chevron-down — stroked dropdown caret for the access-medium trigger
+       (replaces the tiny text triangle ▾; 12px, vertically centred). */
+    'chevron-down': '<path d="M6 9l6 6 6-6"/>',
     cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
     memory: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 11v2M11 11v2M15 11v2M19 11v2"/>',
     disk: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3.4"/><circle cx="12" cy="12" r="0.6" fill="currentColor"/>',
@@ -1334,8 +1355,6 @@ window.Flux.accentContrast = function (hex) {
       iface: d.wireless ? 'wlan1' : 'br-lan',
       conns: d.online ? [509, 12, 34, 7, 2, 1][i] || 1 : 0,
       lease: i === 2 ? 'static' : 'dhcp',
-      port: d.wireless ? '' : ('eth' + (2 + (i % 4))),
-      portSpeed: d.wireless ? 0 : 1000,
       signal: d.wireless ? -52 : 0,
       linkRate: d.wireless ? 1201 : 0,
       since: Math.floor(Date.now() / 1000) - (i + 1) * 3600 * 28 - i * 720,
@@ -1384,12 +1403,12 @@ window.Flux.accentContrast = function (hex) {
       { name: 'WG0 / VPN', proto: 'Wireguard', dev: 'wg0', addr: '192.0.2.2/24', state: 'standby' }
     ],
     ports: [
-      { name: 'eth0', role: 'WAN', speed: '1000M', up: true },
-      { name: 'eth1', role: 'LAN1', speed: '1000M', up: true },
-      { name: 'eth2', role: 'LAN2', speed: '2500M', up: true },
-      { name: 'eth3', role: 'LAN3', speed: '1000M', up: true },
-      { name: 'eth4', role: 'LAN4', speed: 'Disconnected', up: false },
-      { name: 'eth5', role: 'LAN5', speed: 'Disconnected', up: false }
+      { name: 'eth0', role: 'WAN', speed: '1000M', up: true, macs: [] },
+      { name: 'eth1', role: 'LAN1', speed: '1000M', up: true, macs: ['02:00:00:00:3a:71'] },
+      { name: 'eth2', role: 'LAN2', speed: '2500M', up: true, macs: ['02:00:00:00:28:c6', '02:00:00:00:11:02'] },
+      { name: 'eth3', role: 'LAN3', speed: '1000M', up: true, macs: ['02:00:00:00:0a:de'] },
+      { name: 'eth4', role: 'LAN4', speed: 'Disconnected', up: false, macs: [] },
+      { name: 'eth5', role: 'LAN5', speed: 'Disconnected', up: false, macs: [] }
     ],
     hw: { cpu: 4.2, memUsed: 766, memTotal: 4896, memCached: 690, diskUsed: 1.2, diskTotal: 4.8,
           temp: 33.6, tempHistory: wave(30, 32.5, 3.2, 1.1) },
@@ -1544,6 +1563,7 @@ window.Flux.accentContrast = function (hex) {
     async getClientProfiles() { return { ok: true, clients: {}, localOnly: true }; },
     async saveClientProfiles(items) { return { ok: true, saved: (items || []).length, localOnly: true }; },
     async deleteClientProfile(mac, field) { return { ok: true, removed: true, localOnly: true }; },
+    async setMediumOverride(mac, medium) { return { ok: true, localOnly: true, medium }; },
     async reboot() { F.toast(F._('模拟模式：重启指令已忽略')); }
   };
 })(window.Flux);
@@ -1839,7 +1859,23 @@ window.Flux.accentContrast = function (hex) {
           return j && j.ok ? j : { ok: false, localOnly: true };
         } catch (e) { return { ok: false, localOnly: true }; }
       },
-      /* Full {mac:{name,icon}} custom-identity map from /etc/config/flux.
+      /* Persist/clear a manual access-medium override ('wired'|'wifi'|'auto')
+         in /etc/config/flux via the existing flux-client CGI bridge.  No extra
+         polling: save patches the in-memory F.MediumOverride map directly. */
+      async setMediumOverride(mac, medium) {
+        if (!mac || !medium) return { ok: false };
+        try {
+          const res = await fetch('/cgi-bin/flux-client?t=' + Date.now(), {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'medium', mac, medium })
+          });
+          const j = res.ok ? await res.json() : null;
+          return j && j.ok ? j
+            : { ok: false, localOnly: true, error: (j && j.error) || 'HTTP ' + res.status };
+        } catch (e) { return { ok: false, localOnly: true, error: String(e && e.message || e) }; }
+      },
+      /* Full {mac:{name,icon,medium}} custom-identity map from /etc/config/flux.
          Called once at dashboard init so a fresh browser recovers the router-
          side aliases/icons; failure degrades to the localStorage cache. */
       async getClientProfiles() {
@@ -1955,6 +1991,7 @@ window.Flux.accentContrast = function (hex) {
       async setAlias() { return { ok: false }; }, async setIcon() { return { ok: false }; },
       async getClientProfiles() { return { ok: false, clients: {} }; },
       async saveClientProfiles() { return { ok: false }; }, async deleteClientProfile() { return { ok: false }; },
+      async setMediumOverride() { return { ok: false }; },
       async reboot() {}
     };
   }
@@ -2934,6 +2971,13 @@ window.Flux.accentContrast = function (hex) {
   }
   function clientCounts(s) {
     const list = (s.clients || []).filter(x => x.online);
+    /* Manual override wins over the 1.2.5 heuristic everywhere, so the
+       "设备在线" counts + two-tone bar always match the client list. */
+    if (F.MediumOverride && typeof F.MediumOverride.effective === 'function') {
+      const eff = F.MediumOverride.effective;
+      const wifi = list.filter(c => eff(c) === 'wifi').length;
+      return { total: list.length, lan: list.length - wifi, wifi: wifi };
+    }
     const w = F.wireless(s);
     if (w) {
       /* Wireless truth = assoclist. A client is wireless iff its MAC appears
@@ -6474,6 +6518,11 @@ window.Flux.accentContrast = function (hex) {
         const res = await ad.getClientProfiles();
         if (res && res.ok && res.clients) remote = res.clients;
       } catch (e) { /* offline / mock: keep the local cache */ }
+      /* Same single request also carries the UCI access-medium overrides.
+         UCI is authoritative; no localStorage copy of the override is kept. */
+      if (F.MediumOverride && typeof F.MediumOverride.applyMap === 'function') {
+        F.MediumOverride.applyMap(remote);
+      }
       const local = readAll();
       let changed = false;
       Object.keys(remote).forEach(function (rawMac) {
@@ -6553,6 +6602,7 @@ window.Flux.accentContrast = function (hex) {
   'use strict';
 
   let tbody, tabs, panel, flowHead, range7Btn, acctWarn, selectedId = null, drawerTrend = 'live';
+  let mediumMenu = null;
   let footerEl = null, footCount = null, footRate = null;
   const REPO_URL = 'https://github.com/waynesg/luci-theme-flux';
   /* Default 10-device page.  listExpanded is panel-lifetime state: routine
@@ -6716,17 +6766,15 @@ window.Flux.accentContrast = function (hex) {
   }
   let activeTab = 'online', clientRange = 'today';
 
-  /* Backend verdict is authoritative: on routers with external AP(s) the
-     bridge flattens wired and wireless clients onto the same ethX uplink, so
-     the snapshot resolves access from hostapd assoclist > UCI override >
-     locally-administered MAC > portable-name hint.  A name keyword must never
-     override an explicit wired verdict (e.g. a wired iPhone or Mac mini). */
+  /* wlan* interfaces are wireless.  The live bridge often flattens every
+     client to br-lan, so well-known portable names (iPhone / Watch / phone)
+     take priority over that generic bridge interface and still read Wi-Fi. */
   function isWirelessClient(c) {
     const iface = String(c.iface || '').toLowerCase();
     if (/^wlan/.test(iface)) return true;
-    if (typeof c.wireless === 'boolean') return c.wireless;
     if (/iphone|phone|watch|手环|手机|android|galaxy/i.test(String(c.name || ''))) return true;
-    return false;
+    if (/^(br-lan|br[0-9]|eth[0-9]|lan[0-9])/.test(iface)) return false;
+    return c.wireless === true;
   }
   F.isWirelessClient = isWirelessClient;
 
@@ -6812,8 +6860,8 @@ window.Flux.accentContrast = function (hex) {
 
     const table = F.el('div', 'fl-table');
     const th = F.el('div', 'fl-tr fl-th');
-    /* 7 columns: device · MAC (desktop/laptop) · access (fused Wi-Fi/wired
-       + micro pill) · download · upload · today total · uptime (last).
+    /* 7 columns: device · MAC (desktop/laptop) · access (Wi-Fi / 有线, plus
+       Wi-Fi RSSI pill) · download · upload · today total · uptime (last).
        Uptime hides on narrow laptops (<1280px); MAC + uptime hide on phone
        cards (<=768px), so header and rows always share the same tracks. */
     const heads = [
@@ -6952,73 +7000,30 @@ window.Flux.accentContrast = function (hex) {
        here; the footer shows only the rendered device count and refresh rate. */
   }
 
-  /* v3.9.141 — compact wireless access badge.  Only used when hasWireless is
-     true AND the client MAC is found in the live assoc table; wired-only and
-     unmatched clients keep the exact legacy capsule. RSSI is tabular-nums. */
-  /* Short negotiated-rate label for the wired micro pill. */
-  function speedShort(mb) {
-    if (mb >= 10000) return '10G';
-    if (mb >= 5000) return '5G';
-    if (mb >= 2500) return '2.5G';
-    if (mb >= 1000) return '1G';
-    if (mb >= 100) return '100M';
-    return mb > 0 ? mb + 'M' : '';
+  /* v3.9.141 — compact wireless access badge (v1.2.5 logic).  Only used when
+     w is present AND the client MAC is found in the live assoc table; wired
+     and unmatched clients keep the exact legacy capsule. RSSI is tabular-nums.
+     Colours come from current theme variables, never v1.2.5 hardcoded hex. */
+  function wirelessAccessBadge(c, w) {
+    const a = F.wirelessAssoc(w, c.mac);
+    if (!a) return null;
+    const band = F.bandShort ? F.bandShort(a.band) : String(a.band || '');
+    const is24 = /2\.4/.test(String(a.band || ''));
+    const is6 = /6/.test(String(a.band || ''));
+    const rssi = Number(a.rssi);
+    const rssiText = isFinite(rssi) && rssi !== 0 ? (rssi + ' dBm') : '—';
+    const wrap = F.el('span', 'fl-access-wifi' + (is24 ? ' is-2g4' : (is6 ? ' is-6g' : ' is-5g')));
+    wrap.appendChild(F.icon('wifi', 'fl-access-ico'));
+    wrap.appendChild(F.el('span', 'fl-access-band', band));
+    wrap.appendChild(F.el('span', 'fl-access-rssi mono', rssiText));
+    return wrap;
   }
-  function portSourceSuffix(port, raw) {
-    return raw && raw !== port ? ' · ' + F.fmt(F._('来源接口 %s'), raw) : '';
-  }
-  /* One-line fused "接入方式" cell: icon + Wi-Fi/有线 + at most one micro
-     pill (physical port / negotiated speed / local RSSI).  Never renders a
-     placeholder or guessed port when FDB resolution was inconclusive. */
-  function accessCell(c, w) {
-    const cell = F.el('div', 'fl-td fl-access-cell');
-    const wireless = isWirelessClient(c);
-    const port = String(c.port || '').trim().toLowerCase();
-    const raw = String(c.portRaw || '').trim().toLowerCase();
-    const a = (w && wireless) ? F.wirelessAssoc(w, c.mac) : null;
-    const sigRaw = Number(c.signal) || (a ? Number(a.rssi) : 0) || 0;
-    const hasSig = sigRaw < -20 && sigRaw >= -120;
-
-    cell.appendChild(F.icon(wireless ? 'wifi' : 'network', 'fl-access-ico'));
-    cell.appendChild(F.el('span', 'fl-access-tag', wireless ? 'Wi-Fi' : F._('有线')));
-
-    if (!wireless) {
-      const spd = Number(c.portSpeed) || 0;
-      const label = speedShort(spd);
-      if (label) {
-        cell.appendChild(F.el('span', 'fl-access-pill is-speed', label));
-        cell.title = F.fmt(F._('有线 · %s Mbps'), spd)
-          + (port ? ' · ' + port : '') + portSourceSuffix(port, raw);
-      } else if (port) {
-        cell.appendChild(F.el('span', 'fl-access-pill is-port', port));
-        cell.title = F._('有线') + ' · ' + port + portSourceSuffix(port, raw);
-      } else {
-        cell.title = F._('有线');
-      }
-    } else if (hasSig) {
-      const sig = Math.round(sigRaw);
-      const tone = sig >= -60 ? 'is-strong' : (sig >= -75 ? 'is-mid' : 'is-weak');
-      cell.appendChild(F.el('span', 'fl-access-pill ' + tone, sig + ' dBm'));
-      const band = String(c.band || (a && a.band) || '').trim();
-      const radio = (a && a.iface) || '';
-      const radioRec = radio && w && w.radios
-        ? (w.radios.filter(r => r.iface === radio)[0] || null) : null;
-      const channel = radioRec ? radioRec.channel : '';
-      const rate = Math.max(Number(c.linkRate) || 0,
-        a ? (Number(a.txRate) || Number(a.rxRate) || 0) : 0);
-      cell.title = 'Wi-Fi'
-        + (band ? ' · ' + band : '')
-        + (channel ? ' · ' + F.fmt(F._('信道 %s'), channel) : '')
-        + ' · ' + sig + ' dBm'
-        + (rate ? ' · ' + F.fmt(F._('协商 %s Mbps'), rate) : '');
-    } else if (port) {
-      cell.appendChild(F.el('span', 'fl-access-pill is-port', port));
-      cell.title = F.fmt(F._('经外部 AP 接入 · 物理网口 %s'), port)
-        + portSourceSuffix(port, raw);
-    } else {
-      cell.title = F._('经外部 AP 接入');
-    }
-    return cell;
+  function assocTitle(c, w) {
+    const a = F.wirelessAssoc(w, c.mac);
+    if (!a) return accessText(c);
+    const rate = Math.max(Number(a.txRate) || 0, Number(a.rxRate) || 0);
+    const ssid = a.ssid || (F.Profiles ? F.Profiles.displayName(c) : (c.name || c.mac));
+    return ssid + ' · ' + (rate ? rate + ' Mbps' : F._('无线接入'));
   }
 
   function switchTab(v) {
@@ -7271,8 +7276,8 @@ window.Flux.accentContrast = function (hex) {
        every row rebuild its DOM and both SVGs on every 1s tick. */
     const sigOf = c => JSON.stringify([
       c.id, c.name, c.mac, c.ip, c.online, c.band, c.signal, c.rssi,
-      c.linkRate, c.portSpeed, c.port,
       clientRange, searchQuery && searching,
+      F.MediumOverride ? [F.MediumOverride.override(c), F.MediumOverride.effective(c)] : null,
       selectedId === c.id, w ? [w.name, w.ssid] : null,
       F.Profiles && F.Profiles.primaryName ? F.Profiles.primaryName(c) : null,
       F.Profiles && F.Profiles.subtitle ? F.Profiles.subtitle(c) : null
@@ -7413,7 +7418,13 @@ window.Flux.accentContrast = function (hex) {
         + (c.online ? '' : ' is-offline'));
       row.onclick = () => openDrawer(c.id);
 
-      const wireless = isWirelessClient(c);
+      /* 1.2.5 automatic heuristic + optional UCI manual override.  Every
+         access badge, tooltip and topbar count reads the SAME effectiveMedium. */
+      const mo = F.MediumOverride;
+      const ov = mo ? mo.override(c) : null;
+      const autoMedium = mo ? mo.auto(c) : (isWirelessClient(c) ? 'wifi' : 'wired');
+      const medium = ov || autoMedium;
+      const wireless = medium === 'wifi';
       const dev = F.el('div', 'fl-td fl-dev-cell');
       const iconBox = F.el('span', 'fl-dev-icon'); iconBox.appendChild(F.getClientIconSvg(c));
       const primary = F.Profiles ? F.Profiles.primaryName(c) : (c.name || c.mac);
@@ -7471,7 +7482,38 @@ window.Flux.accentContrast = function (hex) {
         macCell.appendChild(F.el('span', 'fl-mac-none', '—'));
       }
 
-      const access = accessCell(c, w);
+      const bandText = String(c.band || '').trim();
+      /* Suppress assoc band/RSSI detail on overridden rows so no stale 1.2.5
+         port/speed/band label can contradict the manual choice. */
+      const wifiBadge = (w && wireless && !ov) ? wirelessAccessBadge(c, w) : null;
+      const access = F.el('div', 'fl-td fl-access-cell');
+      if (wifiBadge) {
+        /* Wireless + assoc match → signal/band/RSSI capsule with hover detail. */
+        access.appendChild(wifiBadge);
+        access.title = assocTitle(c, w);
+      } else {
+        /* Wired-only, or wireless without assoc truth → compact capsule.
+           With a band hint from the snapshot, say Wi-Fi 5G / Wi-Fi 2.4G so
+           the access column stays informative without the assoc table. */
+        let wifiTag = 'Wi-Fi';
+        if (wireless && !ov && bandText) {
+          const bs = F.bandShort ? F.bandShort(bandText) : '';
+          if (bs) wifiTag = 'Wi-Fi ' + bs;
+        }
+        F.add(access, [
+          F.icon(wireless ? 'wifi' : 'network', 'fl-access-ico'),
+          F.el('span', 'fl-access-tag', wireless ? wifiTag : F._('有线'))
+        ]);
+        access.title = accessText(c);
+      }
+      /* Manual override wins the hover tooltip: never show a contradictory
+         "有线接入 · ethX (1G)" for a device forced to Wi-Fi. */
+      if (ov) {
+        access.classList.add('has-manual-medium');
+        access.appendChild(F.el('i', 'fl-access-manual-dot'));
+        access.title = F.fmt(F._('手动标注覆盖（自动识别：%s）'),
+          mo ? mo.label(autoMedium) : (autoMedium === 'wifi' ? 'Wi-Fi' : F._('有线')));
+      }
 
       /* Final column — compact online duration, right-aligned tabular mono;
          '--' for offline devices or snapshots without a first-seen epoch. */
@@ -7682,6 +7724,173 @@ window.Flux.accentContrast = function (hex) {
     return editor;
   }
 
+  /* ---- access-medium dropdown in the top status-pill row ---------------
+     The old standalone override card is gone.  The `Wi-Fi ▾` / `有线 ▾` pill
+     next to `● 在线` is the sole trigger: its portal menu is appended to
+     document.body with position:fixed so `.fl-drawer-scroll` overflow can
+     never clip it.  Click-to-save reuses F.MediumOverride.save (UCI-backed,
+     real normalised MAC), and `auto` deletes the UCI key. */
+  function closeMediumMenu() {
+    if (!mediumMenu) return;
+    const m = mediumMenu;
+    mediumMenu = null;
+    if (m.trigger) { m.trigger.setAttribute('aria-expanded', 'false'); m.trigger.classList.remove('is-open'); }
+    if (m.el && m.el.parentNode) m.el.remove();
+  }
+  document.addEventListener('click', e => {
+    if (!mediumMenu) return;
+    const t = e.target;
+    if (mediumMenu.el.contains(t) || mediumMenu.trigger.contains(t)) return;
+    closeMediumMenu();
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (!mediumMenu || (e.key !== 'Escape' && e.key !== 'Esc')) return;
+    e.preventDefault(); e.stopPropagation();
+    const tr = mediumMenu.trigger;
+    closeMediumMenu();
+    if (tr && tr.focus) tr.focus();
+  }, true);
+  document.addEventListener('scroll', () => { if (mediumMenu) closeMediumMenu(); }, true);
+  window.addEventListener('resize', () => { if (mediumMenu) mediumMenu.reposition(); });
+
+  function buildAccessTrigger(c) {
+    const mo = F.MediumOverride;
+    const virtual = !!(F.Profiles && F.Profiles.isDockerClient && F.Profiles.isDockerClient(c));
+    const validMac = !!(mo && mo.normMac(c.mac)) && !virtual;
+    const ov = mo ? mo.override(c) : null;
+    const autoM = mo ? mo.auto(c) : (isWirelessClient(c) ? 'wifi' : 'wired');
+    const autoLabel = mo ? mo.label(autoM) : (autoM === 'wifi' ? 'Wi-Fi' : F._('有线'));
+    const effLabel = mo ? mo.label(mo.effective(c)) : autoLabel;
+    const badgeText = ov ? effLabel
+      : (autoM === 'wifi' && String(c.band || '').trim() ? String(c.band).trim() + ' Wi-Fi' : effLabel);
+    const hoverTitle = ov
+      ? F.fmt(F._('手动覆盖（自动识别：%s）'), autoLabel)
+      : F.fmt(F._('当前自动识别：%s'), autoLabel);
+
+    if (!validMac) {
+      const staticBadge = F.el('span', 'fl-id-badge fl-badge-access', badgeText);
+      staticBadge.title = hoverTitle;
+      return staticBadge;
+    }
+
+    /* NB: the editable trigger must NOT carry `fl-badge-access` — that class
+       is reserved for the read-only neutral fallback pill and its dark-mode
+       rule (html[data-mode] + two classes) would out-rank the solid fill. */
+    const btn = F.el('button', 'fl-id-badge fl-access-trigger'
+      + (ov ? ' is-manual' : ''));
+    btn.type = 'button';
+    btn.dataset.role = 'access-trigger';
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.title = hoverTitle;
+    /* Plan B solid trigger: medium glyph (Wi-Fi waves / ethernet jack) +
+       bold label + a stroked 12px chevron SVG.  The glyph re-syncs with the
+       effective medium so switching Wi-Fi ⇄ wired updates it instantly. */
+    const mediaIco = F.el('span', 'fl-access-media-ico');
+    const setMediaIcon = m => {
+      mediaIco.innerHTML = '';
+      mediaIco.appendChild(F.icon(m === 'wifi' ? 'wifi' : 'ethernet'));
+    };
+    setMediaIcon(mo ? mo.effective(c) : autoM);
+    const dot = F.el('i', 'fl-access-menu-dot');
+    dot.style.display = ov ? '' : 'none';
+    const txt = F.el('span', 'fl-access-menu-txt', badgeText);
+    const caret = F.el('i', 'fl-access-menu-caret');
+    caret.appendChild(F.icon('chevron-down'));
+    F.add(btn, [mediaIco, dot, txt, caret]);
+
+    let busy = false;
+    const syncTrigger = () => {
+      const nowOv = mo.override(c);
+      const nowAuto = mo.auto(c);
+      const nowAutoLabel = mo.label(nowAuto);
+      const nowEff = mo.label(mo.effective(c));
+      txt.textContent = nowOv ? nowEff
+        : (nowAuto === 'wifi' && String(c.band || '').trim() ? String(c.band).trim() + ' Wi-Fi' : nowEff);
+      setMediaIcon(mo.effective(c));
+      btn.classList.toggle('is-manual', !!nowOv);
+      dot.style.display = nowOv ? '' : 'none';
+      btn.title = nowOv
+        ? F.fmt(F._('手动覆盖（自动识别：%s）'), nowAutoLabel)
+        : F.fmt(F._('当前自动识别：%s'), nowAutoLabel);
+      const card = document.querySelector('.fl-drawer .fl-netstat-sec .fl-duo > .fl-netstat-card');
+      if (card) {
+        const main = card.querySelector('.fl-netstat-main');
+        if (main) main.textContent = accessText(c);
+        const sub = card.querySelector('.fl-netstat-sub');
+        if (sub) sub.textContent = linkText(c);
+      }
+    };
+
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      if (mediumMenu && mediumMenu.trigger === btn) { closeMediumMenu(); return; }
+      closeMediumMenu();
+      const selected = mo.override(c) || 'auto';
+      const menu = F.el('div', 'fl-access-menu');
+      menu.setAttribute('role', 'menu');
+      const items = [
+        ['auto', F.fmt(F._('自动（%s）'), autoLabel)],
+        ['wired', F._('有线')],
+        ['wifi', 'Wi-Fi']
+      ];
+      items.forEach(([val, text]) => {
+        const opt = F.el('button', 'fl-access-menu-item' + (val === selected ? ' is-active' : ''));
+        opt.type = 'button'; opt.dataset.medium = val;
+        opt.setAttribute('role', 'menuitemradio');
+        opt.setAttribute('aria-checked', val === selected ? 'true' : 'false');
+        opt.appendChild(F.el('span', 'fl-access-menu-label', text));
+        opt.appendChild(F.el('span', 'fl-access-menu-check', val === selected ? '✓' : ''));
+        opt.onclick = async () => {
+          if (busy) return;
+          closeMediumMenu();
+          if (val === selected) return;
+          busy = true; btn.classList.add('is-saving');
+          try {
+            const res = await mo.save(c, val);
+            if (res && res.ok) {
+              syncTrigger();
+              F.toast && F.toast(val === 'auto'
+                ? F._('接入方式已恢复自动识别') : F._('接入方式已保存并生效'));
+            } else {
+              syncTrigger();
+              F.toast && F.toast(F._('保存失败：') + ((res && res.error) || F._('未知错误')));
+            }
+          } catch (err) {
+            syncTrigger();
+            F.toast && F.toast(F._('保存失败：') + String(err && (err.message || err)));
+          } finally {
+            busy = false; btn.classList.remove('is-saving');
+          }
+        };
+        menu.appendChild(opt);
+      });
+      menu.appendChild(F.el('div', 'fl-access-menu-hint', F._('外部 AP / Mesh 设备可手动覆盖')));
+      menu.style.visibility = 'hidden';
+      document.body.appendChild(menu);
+      const reposition = () => {
+        const r = btn.getBoundingClientRect();
+        const w = Math.max(206, Math.min(256, r.width + 46));
+        const h = menu.offsetHeight || 150;
+        const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+        let top = r.bottom + 6;
+        if (top + h > window.innerHeight - 8) {
+          const above = r.top - h - 6;
+          top = above >= 8 ? above : Math.max(8, window.innerHeight - h - 8);
+        }
+        menu.style.width = w + 'px';
+        menu.style.left = left + 'px';
+        menu.style.top = top + 'px';
+      };
+      reposition();
+      menu.style.visibility = '';
+      mediumMenu = { el: menu, trigger: btn, reposition: reposition };
+      btn.setAttribute('aria-expanded', 'true');
+      btn.classList.add('is-open');
+    };
+    return btn;
+  }
+
   /* ---- drawer helpers ------------------------------------------------- */
   function uptimeText(since, online) {
     if (!since || since <= 0) return online ? F._('已在线 刚刚') : F._('离线');
@@ -7698,6 +7907,11 @@ window.Flux.accentContrast = function (hex) {
     return F.fmt(F._('已在线 %d 分'), Math.max(1, m));
   }
   function accessText(c) {
+    const mo = F.MediumOverride;
+    const ov = mo && mo.override(c);
+    /* A manual override is authoritative: never echo the 1.2.5 ethX / speed
+       detail that may contradict the user's explicit choice. */
+    if (ov) return (mo.label(ov) + ' · ' + F._('手动标注覆盖'));
     if (isWirelessClient(c)) {
       // Real band from the router's assoclist (flux-api `band`) when present.
       // Never fabricate 2.4GHz from a fallback `wlan0` device name — on boxes
@@ -7713,16 +7927,20 @@ window.Flux.accentContrast = function (hex) {
     return F.fmt(F._('有线接入 · %s'), (c.iface || c.device || 'br-lan'));
   }
   function linkText(c) {
-    const port = String(c.port || '').trim().toLowerCase();
-    if (isWirelessClient(c)) {
+    const mo = F.MediumOverride;
+    const ov = mo && mo.override(c);
+    /* Forced Wi-Fi on a bridged device has no trustworthy physical link. */
+    if (ov === 'wifi') return '';
+    if (!ov && isWirelessClient(c)) {
       const sig = Number(c.signal || 0), rate = Number(c.linkRate || 0);
-      if (!sig && !rate) {
-        return port ? F.fmt(F._('经外部 AP 接入 · 物理网口 %s'), port)
-          : F._('经外部 AP 接入');
-      }
+      if (!sig && !rate) return F._('经外部 AP 接入 · 信号不可测');
       return F.fmt(F._('信号 %s dBm'), sig) + (rate ? ' · ' + F.fmt(F._('协商 %s Mbps'), rate) : '');
     }
+    const port = c.port || '';
     const spd = Number(c.portSpeed || 0);
+    /* Forced wired on a formerly Wi-Fi device with no real FDB/speed evidence:
+       show no fake port or rate at all. */
+    if (ov === 'wired' && !port && !(spd > 0)) return '';
     return F.fmt(F._('物理端口: %s'), (port || '—') + (spd > 0 ? ' (' + spd + 'M)' : ''));
   }
   function toggle(el, on) {
@@ -7855,12 +8073,13 @@ window.Flux.accentContrast = function (hex) {
     onlineBadge.appendChild(F.el('i', 'fl-id-badge-dot'));
     onlineBadge.appendChild(F.el('span', 'fl-id-badge-text', c.online ? F._('在线') : F._('离线')));
     if (!c.online) onlineBadge.classList.add('is-offline');
-    const wirelessNow = isWirelessClient(c);
-    const accessBadge = F.el('span', 'fl-id-badge fl-badge-access',
-      wirelessNow ? (String(c.band || '').trim() ? String(c.band).trim() + ' Wi-Fi' : 'Wi-Fi') : F._('有线'));
+    const accessBadge = buildAccessTrigger(c);
     F.add(nameRow, [nameEl, edit]);
     F.add(idMeta, [nameRow, subEl,
-      F.add(F.el('div', 'fl-id-tags'), [onlineBadge, accessBadge, staticBadge])]);
+      /* Tag order: ● 在线 → read-only lease label → solid access trigger.
+         The row is a plain inline-flex (gap 8px), no margin-left:auto — the
+         access button always sits right after the lease badge. */
+      F.add(F.el('div', 'fl-id-tags'), [onlineBadge, staticBadge, accessBadge])]);
     syncHeader();
     F.add(idSec, [iconWrap, idMeta]);
     const copyRow = F.el('div', 'fl-copy-row');
@@ -7909,7 +8128,8 @@ window.Flux.accentContrast = function (hex) {
     const ipInput = F.el('input', 'fl-dhcp-ip'); ipInput.type = 'text'; ipInput.value = c.ip || '';
     ipInput.placeholder = F._('绑定 IP 地址');
     const leaseSel = F.el('select');
-    [['infinite', F._('永久 (Infinite)')], ['12h', F._('12 小时')], ['24h', F._('24 小时')], ['7d', F._('7 天')]].forEach(([v, t]) => {
+    /* Short, uniform lease labels (option values stay untouched for UCI). */
+    [['infinite', F._('永久')], ['12h', F._('12 小时')], ['24h', F._('24 小时')], ['7d', F._('7 天')]].forEach(([v, t]) => {
       const o = F.el('option', '', t); o.value = v; leaseSel.appendChild(o);
     });
     // Compact single-row 3-column form. Tags are no longer shown in the UI;
@@ -8079,14 +8299,15 @@ window.Flux.accentContrast = function (hex) {
       scroll.appendChild(note);
     }
 
-    // ---- segment 4: network & connection status (two equal cards) ------
+    // ---- segment 4: network & connection status (medium card is OFF by default) ----
     const connSec = F.el('section', 'fl-drawer-sec fl-netstat-sec');
     const conn2 = F.el('div', 'fl-duo');
     const leftCard = F.add(F.el('div', 'fl-info-box fl-netstat-card'), [
       F.el('span', 'fl-info-box-k', F._('接入方式与接口')),
-      F.el('strong', 'fl-netstat-main', accessText(c)),
-      F.el('small', 'mono fl-netstat-sub', linkText(c))
+      F.el('strong', 'fl-netstat-main', accessText(c))
     ]);
+    const linkStr = linkText(c);
+    if (linkStr) leftCard.appendChild(F.el('small', 'mono fl-netstat-sub', linkStr));
     const rightCard = F.add(F.el('div', 'fl-info-box fl-netstat-card'), [
       F.el('span', 'fl-info-box-k', F._('在线时长与连接')),
       F.el('strong', 'fl-netstat-main mono', uptimeText(c.since, c.online))
@@ -8151,6 +8372,7 @@ window.Flux.accentContrast = function (hex) {
   }
 
   function closeDrawer() {
+    closeMediumMenu();
     if (!panel) return;
     const p = panel; panel = null; selectedId = null;
     p.classList.remove('is-open');
@@ -8173,6 +8395,111 @@ window.Flux.accentContrast = function (hex) {
   F.fitClients = fitClientRows;   // exposed for console/QA verification
 })(window.Flux);
 
+
+
+/* ---- 07a-medium.js ---- */
+/* luci-theme-flux — manual access-medium override (UCI-backed)
+ * ------------------------------------------------------------
+ * The 1.2.5 automatic access-medium heuristic stays untouched as
+ * `F.isWirelessClient(c)`.  This module layers an optional per-MAC override
+ * on top of it, persisted in /etc/config/flux `config client_alias` sections
+ * (option medium = wired|wifi) via the existing /cgi-bin/flux-client bridge.
+ *
+ *   autoMedium     = F.isWirelessClient(c) ? 'wifi' : 'wired'
+ *   override       = map[normMac(c.mac)] || null      (only 'wired'|'wifi')
+ *   effectiveMedium= override ?? autoMedium
+ *
+ * The map is loaded ONCE from the existing `flux-client` `get` response at
+ * dashboard init (the same request that recovers aliases/icons), so there is
+ * zero extra polling and no high-cost brctl / fdb / docker command.  After a
+ * successful save the in-memory map is patched locally and a single
+ * `flux:mediumchange` event re-renders the client list and top KPI cards. */
+(function (F) {
+  'use strict';
+
+  const VALID = { wired: true, wifi: true };
+  const EVENT = 'flux:mediumchange';
+  let map = Object.create(null);
+
+  /* Canonical key: lowercase, trimmed, colon-separated aa:bb:cc:dd:ee:ff.
+     Accepts uppercase, dash-separated or bare 12-hex input; rejects anything
+     else so Docker containers / MAC-less virtual entries can never be keyed. */
+  function normMac(raw) {
+    const hex = String(raw == null ? '' : raw)
+      .trim().toLowerCase().replace(/[^0-9a-f]/g, '');
+    if (hex.length !== 12) return '';
+    return hex.match(/../g).join(':');
+  }
+
+  function override(c) {
+    const m = normMac(c && (c.mac || c.id));
+    return (m && VALID[map[m]]) ? map[m] : null;
+  }
+
+  function auto(c) {
+    return (typeof F.isWirelessClient === 'function' && F.isWirelessClient(c))
+      ? 'wifi' : 'wired';
+  }
+
+  function effective(c) {
+    return override(c) || auto(c);
+  }
+
+  function label(medium) {
+    return medium === 'wifi' ? 'Wi-Fi' : F._('有线');
+  }
+
+  /* Bulk-load from the `flux-client` `get` map ({mac:{name,icon,medium}}).
+     Invalid values are ignored; 'auto' is never stored in UCI or in memory. */
+  function applyMap(raw) {
+    const next = Object.create(null);
+    Object.keys(raw || {}).forEach(function (k) {
+      const m = normMac(k);
+      const rec = raw[k];
+      const v = rec && typeof rec === 'object' ? rec.medium : null;
+      if (m && VALID[v]) next[m] = v;
+    });
+    map = next;
+    document.dispatchEvent(new CustomEvent(EVENT));
+  }
+
+  /* Persist 'wired' | 'wifi' or clear with 'auto'.  Always submits the real
+     normalised MAC, never the privacy-redacted display string. */
+  async function save(c, medium) {
+    const m = normMac(c && c.mac);
+    if (!m) return { ok: false, error: 'invalid mac' };
+    const want = (medium === 'auto') ? 'auto' : medium;
+    if (want !== 'auto' && !VALID[want]) return { ok: false, error: 'invalid medium' };
+    const ad = F.data && F.data();
+    if (!ad || typeof ad.setMediumOverride !== 'function') {
+      return { ok: false, error: 'bridge unavailable' };
+    }
+    const res = await ad.setMediumOverride(m, want);
+    if (res && res.ok) {
+      if (want === 'auto') delete map[m];
+      else map[m] = want;
+      document.dispatchEvent(new CustomEvent(EVENT));
+    }
+    return res;
+  }
+
+  F.MediumOverride = {
+    normMac: normMac,
+    override: override,
+    auto: auto,
+    effective: effective,
+    label: label,
+    applyMap: applyMap,
+    save: save
+  };
+
+  /* One central listener keeps the client table, the topbar "设备在线" card
+     and the aggregate "clients" card in lockstep with the effective medium. */
+  document.addEventListener(EVENT, function () {
+    if (F.renderClients) F.renderClients();
+    if (F.renderTop) F.renderTop();
+  });
+})(window.Flux);
 
 
 /* ---- 08-hardware.js ---- */
@@ -8256,15 +8583,14 @@ window.Flux.accentContrast = function (hex) {
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   }
 
+  /* Physical-port card attribution: the snapshot publishes per-port MACs
+     (ports[].macs) from the bridge FDB map; client objects themselves carry
+     no ethX / port / link-speed fields. */
   function linkedClients(s, p) {
-    const port = String(p.name || '');
-    if (!port) return [];
-    return (s.clients || [])
-      .filter(c => c.online &&
-        (String(c.port || '') === port || String(c.iface || '').indexOf(port) >= 0));
-  }
-  function linkedLabel(c) {
-    return F.Profiles ? F.Profiles.displayName(c) : (c.name || c.mac);
+    const macs = Array.isArray(p.macs) ? p.macs : [];
+    if (!macs.length) return [];
+    const set = new Set(macs.map(m => String(m || '').toLowerCase()));
+    return (s.clients || []).filter(c => c.online && set.has(String(c.mac || '').toLowerCase()));
   }
 
   /* Single-instantiation footer bar: live ticks only mutate text nodes. */
@@ -10068,14 +10394,14 @@ window.Flux.accentContrast = function (hex) {
       light: ['#1e40af', '#38bdf8'], dark: ['#1e40af', '#38bdf8'] },
     { id: 'volt-lime', name: '荧光青柠', en: 'VOLT LIME',
       light: ['#65a30d', '#0d9488'], dark: ['#65a30d', '#0d9488'] },
-    { id: 'slate',   name: '深青 + 深紫', en: 'DEEP TEAL + DEEP VIOLET',
-      light: ['#0f766e', '#6d28d9'], dark: ['#0f766e', '#6d28d9'] },
-    { id: 'magenta', name: '玫瑰 + 靛蓝紫', en: 'ROSE + INDIGO VIOLET',
-      light: ['#b4552d', '#5a5fc0'], dark: ['#b4552d', '#5a5fc0'] },
+    { id: 'slate',   name: '灰紫 + 玫紫', en: 'MUTED VIOLET + PLUM ROSE',
+      light: ['#665191', '#a05195'], dark: ['#665191', '#a05195'] },
+    { id: 'magenta', name: '亮蓝 + 薰衣草紫', en: 'BRIGHT BLUE + LAVENDER',
+      light: ['#2463eb', '#7c6bd9'], dark: ['#2463eb', '#7c6bd9'] },
     { id: 'cobalt',  name: '覆盆子 + 深青', en: 'RASPBERRY + DEEP TEAL',
       light: ['#be4b73', '#0e7490'], dark: ['#be4b73', '#0e7490'] },
-    { id: 'thermal', name: '焦橙 + 深青', en: 'BURNT ORANGE + DEEP TEAL',
-      light: ['#c2410c', '#0f766e'], dark: ['#c2410c', '#0f766e'] }
+    { id: 'thermal', name: '玫粉 + 珊瑚红', en: 'ROSE + CORAL',
+      light: ['#d45087', '#f95d6a'], dark: ['#d45087', '#f95d6a'] }
   ];
   var PALETTE_IDS = PALETTES.map(function (p) { return p.id; });
   var ALL_PALETTE_IDS = PALETTE_IDS.concat([CUSTOM_ID]);
@@ -10084,10 +10410,10 @@ window.Flux.accentContrast = function (hex) {
      [retired pair(s)..., current pair] — both modes share the same pair. */
   var LEGACY_PALETTE_PAIRS = {
     cyber: [['#10b981', '#06b6d4'], ['#1e40af', '#38bdf8']],
-    slate: [['#64748b', '#94a3b8'], ['#0f766e', '#6d28d9']],
-    thermal: [['#dc2626', '#d97706'], ['#c2410c', '#0f766e']],
+    slate: [['#64748b', '#94a3b8'], ['#0f766e', '#6d28d9'], ['#665191', '#a05195']],
+    thermal: [['#dc2626', '#d97706'], ['#c2410c', '#0f766e'], ['#d45087', '#f95d6a']],
     cobalt: [['#2563eb', '#0284c7'], ['#a9828e', '#1e3a5f'], ['#be4b73', '#0e7490']],
-    magenta: [['#db2777', '#7c3aed'], ['#bc5a7d', '#5a5fc0'], ['#d63d74', '#5a5fc0'], ['#b4552d', '#5a5fc0']]
+    magenta: [['#db2777', '#7c3aed'], ['#bc5a7d', '#5a5fc0'], ['#d63d74', '#5a5fc0'], ['#b4552d', '#5a5fc0'], ['#2f4b7c', '#665191'], ['#2463eb', '#7c6bd9']]
   };
   /* Set when a legacy pair is migrated on load; syncFromUci then writes the
      fresh pair back to /etc/config/flux so every browser converges. */

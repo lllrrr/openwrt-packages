@@ -26,18 +26,18 @@ fi
 case "$has" in ''|*[!0-9]*) has=0 ;; esac
 
 if [ "$has" -gt 0 ]; then
-	# radio id / ifname / configured ssid / up -> TSV
+	# radio id / ifname / configured ssid / up / config mode -> TSV
 	rows=$(printf '%s' "$status" | jq -r '
 		to_entries[] |
 		(.key) as $id |
 		(.value.up // false) as $up |
 		((.value.interfaces // [])[0] // {}) as $if0 |
-		[$id, ($if0.ifname // ""), ($if0.config.ssid // ""), (if $up then 1 else 0 end)] | @tsv
+		[$id, ($if0.ifname // ""), ($if0.config.ssid // ""), (if $up then 1 else 0 end), ($if0.config.mode // "")] | @tsv
 	' 2>/dev/null)
-	[ -z "$rows" ] && rows='radio0		1'
+	[ -z "$rows" ] && rows='radio0			1'
 	rowf="/tmp/flux-wl-rows.$$"
 	printf '%s\n' "$rows" > "$rowf"
-	while IFS="$(printf '\t')" read -r id ifname ssid up; do
+	while IFS="$(printf '\t')" read -r id ifname ssid up mode; do
 		[ -n "$id" ] || continue
 		if [ -z "$ifname" ]; then
 			idx=${id#radio}; case "$idx" in ''|*[!0-9]*) idx=0 ;; esac
@@ -77,34 +77,41 @@ if [ "$has" -gt 0 ]; then
 		[ -z "$txp" ] && txp=''
 		[ -z "$noise" ] && noise=''
 
-		# Association table for this radio.
-		alist=/tmp/flux-wl-assoc.$$
-		iwinfo "$ifname" assoclist 2>/dev/null | awk '
-			$1 ~ /^([0-9A-Fa-f][0-9A-Fa-f]:){5}[0-9A-Fa-f][0-9A-Fa-f]$/ {
-				mac=tolower($1); sig=0; rx=0; tx=0
-				for(i=2;i<=NF;i++){
-					if($i=="signal:" && (i+1)<=NF) sig=($(i+1))+0
-					if($i=="rx:" && (i+1)<=NF) rx=($(i+1))+0
-					if($i=="tx:" && (i+1)<=NF) tx=($(i+1))+0
-				}
-				printf "%s\t%d\t%d\t%d\n", mac, sig, int(rx/1000), int(tx/1000)
-			}' > "$alist"
-		clients=$(wc -l < "$alist" 2>/dev/null)
-		case "$clients" in ''|*[!0-9]*) clients=0 ;; esac
-		aobj='{}'
-		if [ -s "$alist" ]; then
-			while IFS="$(printf '\t')" read -r mac rssi txrate rxrate; do
-				[ -n "$mac" ] || continue
-				[ -n "$rssi" ] || rssi=0; [ -n "$txrate" ] || txrate=0; [ -n "$rxrate" ] || rxrate=0
-				aobj=$(jq -n --arg mac "$mac" --arg ssid "$ssid" --arg band "$band" --arg iface "$ifname" \
-					--argjson rssi "$rssi" --argjson txRate "$txrate" --argjson rxRate "$rxrate" \
-					'{($mac):{ssid:$ssid,band:$band,iface:$iface,rssi:$rssi,txRate:$txRate,rxRate:$rxRate}}' 2>/dev/null)
-				[ -z "$aobj" ] && aobj='{}'
-				assoc=$(printf '%s' "$assoc" | jq -c --argjson a "$aobj" '. + $a' 2>/dev/null)
-				[ -z "$assoc" ] && assoc='{}'
-			done < "$alist"
+		# Association table: only AP-mode interfaces authenticate stations.
+		# MACs are standardised to lowercase for case-insensitive lookup.
+		ap=0
+		case "$mode" in ap|AP|master|Master) ap=1 ;; esac
+		[ "$ap" -eq 0 ] && printf '%s\n' "$info" | grep -qiE 'Mode: *(AP|Master)|hostapd' && ap=1
+		clients=0
+		if [ "$ap" -eq 1 ]; then
+			alist=/tmp/flux-wl-assoc.$$
+			iwinfo "$ifname" assoclist 2>/dev/null | awk '
+				$1 ~ /^([0-9A-Fa-f][0-9A-Fa-f]:){5}[0-9A-Fa-f][0-9A-Fa-f]$/ {
+					mac=tolower($1); sig=0; rx=0; tx=0
+					for(i=2;i<=NF;i++){
+						if($i=="signal:" && (i+1)<=NF) sig=($(i+1))+0
+						if($i=="rx:" && (i+1)<=NF) rx=($(i+1))+0
+						if($i=="tx:" && (i+1)<=NF) tx=($(i+1))+0
+					}
+					printf "%s\t%d\t%d\t%d\n", mac, sig, int(rx/1000), int(tx/1000)
+				}' > "$alist"
+			clients=$(wc -l < "$alist" 2>/dev/null)
+			case "$clients" in ''|*[!0-9]*) clients=0 ;; esac
+			aobj='{}'
+			if [ -s "$alist" ]; then
+				while IFS="$(printf '\t')" read -r mac rssi txrate rxrate; do
+					[ -n "$mac" ] || continue
+					[ -n "$rssi" ] || rssi=0; [ -n "$txrate" ] || txrate=0; [ -n "$rxrate" ] || rxrate=0
+					aobj=$(jq -n --arg mac "$mac" --arg ssid "$ssid" --arg band "$band" --arg iface "$ifname" \
+						--argjson rssi "$rssi" --argjson txRate "$txrate" --argjson rxRate "$rxrate" \
+						'{($mac):{ssid:$ssid,band:$band,iface:$iface,rssi:$rssi,txRate:$txRate,rxRate:$rxRate}}' 2>/dev/null)
+					[ -z "$aobj" ] && aobj='{}'
+					assoc=$(printf '%s' "$assoc" | jq -c --argjson a "$aobj" '. + $a' 2>/dev/null)
+					[ -z "$assoc" ] && assoc='{}'
+				done < "$alist"
+			fi
+			rm -f "$alist" 2>/dev/null
 		fi
-		rm -f "$alist" 2>/dev/null
 
 		robj=$(jq -n --arg id "$id" --arg iface "$ifname" --arg ssid "$ssid" \
 			--arg band "$band" --arg proto "$proto" --arg channel "$chan" --arg width "$width" \

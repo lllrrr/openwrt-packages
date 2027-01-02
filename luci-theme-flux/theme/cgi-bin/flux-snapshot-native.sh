@@ -521,6 +521,7 @@ IPMAP=/tmp/flux-acct-ipmap
 # brctl showmacs gives a MAC -> bridge port-number map; /sys/class/net/br-lan/
 # brif lists the member interfaces in port order, so port N maps to the Nth
 # interface.  Fall back to a speed of 0 when speed sysfs is unavailable.
+# The same map also feeds the physical-port card's per-port MAC attribution.
 PORTF=/tmp/flux-client-ports
 : > "$PORTF"
 if command -v brctl >/dev/null 2>&1 && [ -d "/sys/class/net/$LANDEV/brif" ]; then
@@ -552,6 +553,11 @@ while IFS="$(printf '\t')" read -r pmac pif; do
 	case "$pspd" in ''|*[!0-9]*) pspd=0 ;; esac
 	printf '%s\t%s\t%s\n' "$pmac" "$pif" "$pspd" >> "$PORTSPD"
 done < "$PORTF"
+# port -> lowercase MACs for the physical-port card's traffic attribution.
+PORTMACSF=/tmp/flux-port-macs
+: > "$PORTMACSF"
+[ -s "$PORTF" ] && awk 'NR==FNR { live[toupper($1)]=1; next }
+	(toupper($1) in live) { printf "%s\t%s\n", $2, tolower($1) }' "${MACF}.u" "$PORTF" > "$PORTMACSF"
 
 # ---- per-IP live conntrack session count ---------------------------------
 # Count distinct flows whose src or dst equals each LAN client IP.  This is
@@ -799,7 +805,7 @@ OFFLINE_JSON=$(cat "$OFFF" 2>/dev/null | tr -d '\n')
 if [ -n "$OFFLINE_JSON" ]; then OFFLINE_JSON="[$OFFLINE_JSON]"; else OFFLINE_JSON='[]'; fi
 # Commit the refreshed first-seen tracker.
 mv -f "$FIRSTF" "${FIRSTF}.old" 2>/dev/null; mv -f "$TMPFIRST" "$FIRSTF" 2>/dev/null; rm -f "${FIRSTF}.old" 2>/dev/null
-rm -f "$MACF" "${MACF}.u" "$NEIGH_IPF" "$WIFIF" "$WIDETAIL" "$ICONF" "$OFFF"
+rm -f "$MACF" "${MACF}.u" "$NEIGH_IPF" "$WIFIF" "$WIDETAIL" "$ICONF" "$ALIASF" "$OFFF"
 
 # Active IPv6 neighbors also get an IP->MAC mapping so their conntrack flows
 # can be attributed (IPv4 leases were written by the client awk above).
@@ -842,7 +848,9 @@ CT_NEW=/tmp/flux-ct-new.$$
 CT_TODAY=$(date +%Y%m%d)
 CT_OLDDAY=""
 [ -f "$CT_MARK" ] && read CT_OLDDAY < "$CT_MARK" 2>/dev/null
+CT_DAY_CHANGED=0
 if [ "$CT_OLDDAY" != "$CT_TODAY" ]; then
+	CT_DAY_CHANGED=1
 	printf '%s\n' "$CT_TODAY" > "$CT_MARK"
 	: > "$CT_DAYF"
 fi
@@ -895,14 +903,18 @@ if [ -f "$CT_EPOCH" ]; then
 fi
 printf '%s\n' "$now" > "$CT_EPOCH"
 
-if [ -s "$CT_STATE" ]; then
+if [ "$CT_DAY_CHANGED" -eq 1 ] || [ ! -s "$CT_STATE" ]; then
+	# Midnight / cold start: seed the baseline with current cumulative bytes
+	# so pre-existing flows never dump their whole history onto today.
+	cp "$CT_CUR" "$CT_NEW"
+elif [ -s "$CT_STATE" ]; then
 	# Compare with an explicit file-count guard: busybox awk's NR==FNR
 	# misclassifies every line when the first file is empty.
 	awk -F '\t' -v out="$CT_NEW" -v dif="$CT_DELTA" '
 		FILENAME==ARGV[1] { old[$1]=$2+0; next }
 		{
 			key=$1; b=$2+0; ip=$3; dir=$4;
-			d = (key in old) ? b - old[key] : b;
+			d = (key in old) ? b - old[key] : 0;
 			if (d < 0) d = 0;
 			print key "\t" b "\t" ip "\t" dir > out;
 			if (d > 0) {
@@ -914,8 +926,6 @@ if [ -s "$CT_STATE" ]; then
 			for (ip in tx) printf "tx\t%s\t%d\n", ip, tx[ip] >> dif;
 		}
 	' "$CT_STATE" "$CT_CUR"
-else
-	cp "$CT_CUR" "$CT_NEW"
 fi
 mv -f "$CT_NEW" "$CT_STATE" 2>/dev/null
 
@@ -958,6 +968,16 @@ ACCT_RATES=$(awk -F '\t' -v ipmap="$IPMAP" -v dt="$CT_DT" '
 LEDGER=/etc/flux/daily-stats.json
 CT_DAY_ISO=$(date +%Y-%m-%d)
 mkdir -p /etc/flux 2>/dev/null
+# When flux-acct-daemon is running it owns the ledger (1s sampling).  The
+# snapshot must only READ it here; otherwise two independent conntrack state
+# files would both credit overlapping deltas and double-count traffic.
+ACCT_DAEMON_ALIVE=0
+if [ -f /tmp/flux-acct.pid ]; then
+	read _acct_pid < /tmp/flux-acct.pid 2>/dev/null
+	case "$_acct_pid" in ''|*[!0-9]*) _acct_pid=0 ;; esac
+	[ "$_acct_pid" -gt 0 ] && kill -0 "$_acct_pid" 2>/dev/null && ACCT_DAEMON_ALIVE=1
+fi
+if [ "$ACCT_DAEMON_ALIVE" -eq 0 ]; then
 if [ ! -f "$LEDGER" ]; then
 	# First run: seed today from deltas collected by earlier builds so a
 	# router upgrading in-place doesn't lose the traffic it already saw.
@@ -1003,7 +1023,10 @@ if [ -f "$LEDGER" ] && jq -e . "$LEDGER" >/dev/null 2>&1; then
 			select((.key | strptime("%Y-%m-%d") | mktime) >=
 			       (($day | strptime("%Y-%m-%d") | mktime) - 6 * 86400)))
 	' "$LEDGER" > "$LEDGER_TMP" 2>/dev/null && mv -f "$LEDGER_TMP" "$LEDGER"
+fi
+fi
 
+if [ -f "$LEDGER" ] && jq -e . "$LEDGER" >/dev/null 2>&1; then
 	ACCT_TODAY=$(jq -c --arg day "$CT_DAY_ISO" '
 		[ (.days[$day] // {}) | to_entries[] |
 		  {key:.key, value:{rx:.value[0],tx:.value[1]}} ] | from_entries
@@ -1099,11 +1122,25 @@ for d in /sys/class/net/*; do
 	fi
 	role=lan
 	case "$p" in wan|wan[0-9]*|eth0|end0) role=wan ;; esac
+	# Client MACs on this physical port (for the physical-port card's per-port
+	# traffic attribution).
+	_macs='['
+	_mfirst=1
+	if [ -s "$PORTMACSF" ]; then
+		while IFS="$(printf '\t')" read -r pm pmac; do
+			[ "$pm" = "$p" ] || continue
+			[ $_mfirst -eq 0 ] && _macs="$_macs,"
+			_macs="$_macs\"$pmac\""
+			_mfirst=0
+		done < "$PORTMACSF"
+	fi
+	_macs="$_macs]"
 	[ $_first -eq 0 ] && PORTS_JSON="$PORTS_JSON,"
-	PORTS_JSON="$PORTS_JSON{\"name\":\"$p\",\"role\":\"$role\",\"media\":\"rj45\",\"up\":$up,\"speed\":$spd,\"duplex\":\"full\"}"
+	PORTS_JSON="$PORTS_JSON{\"name\":\"$p\",\"role\":\"$role\",\"media\":\"rj45\",\"up\":$up,\"speed\":$spd,\"duplex\":\"full\",\"macs\":$_macs}"
 	_first=0
 done
 PORTS_JSON="$PORTS_JSON]"
+rm -f "$PORTF" "$PORTMACSF"
 
 # ---- interfaces -----------------------------------------------------------
 # v3.9.171 — capture each interface's real address.  IPv4 first; if a logical

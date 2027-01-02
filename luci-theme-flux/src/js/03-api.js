@@ -64,6 +64,7 @@
       async setAlias() { return { ok: false }; }, async setIcon() { return { ok: false }; },
       async getClientProfiles() { return { ok: false, clients: {} }; },
       async saveClientProfiles() { return { ok: false }; }, async deleteClientProfile() { return { ok: false }; },
+      async setMediumOverride() { return { ok: false }; },
       async reboot() {}
     };
   }

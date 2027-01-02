@@ -120,6 +120,13 @@ Users should recognize whether an element is **status**, **static metadata**, **
   - **Header / Toolbar (`28×28px`)**: `.zora-icon-pill` (`14px` centered inline SVG).
   - **Table / List Row (`24×24px`)**: `.btn-ghost.is-xs.is-bare.is-ico` (`13–14px` centered inline SVG).
 
+### Same-Row Control Height Parity
+
+- Every horizontal control row must use a single height tier across all siblings on both desktop and mobile/coarse breakpoints (`<= 760px` / `pointer: coarse`):
+  - **Form & filter rows (`--ctrl-h-md`: `34px` desktop / `40px` mobile & coarse)**: `.zora-input`, `.zora-select`, `.zora-cselect-trigger.is-form`, `.zora-stepper`, `.seg-control:not(.zora-mini-seg)`, default `.btn-tactile` / `.btn-ghost`, and `.zora-file-chip`.
+  - **Card toolbars & drawer headers (`--ctrl-h-sm`: `28px` desktop / `32px` mobile drawer headers)**: `.is-sm` buttons, `.zora-mini-seg`, `.zora-icon-pill`, and header back/close/utility triggers.
+  - **Compact inline row actions (`--ctrl-h-xs`: `24px`)**: `.is-xs` buttons, `.zora-cselect-trigger.is-pill.is-xs`, and row icon triggers.
+
 ---
 
 ## 5. Form Controls, Containers, Banners, Empty States & Overlays

@@ -321,7 +321,7 @@ return baseclass.extend({
 						'</div>' +
 					'</div>' +
 					'<details class="zora-ep-ref" id="zora-g-pol-adv">' +
-						'<summary class="zora-ep-ref-sum">' + esc(L('高级阻断选项（放行目标 / 基础协议 / 本机端口）', 'Advanced Block Options (allowlist / DHCP / DNS / local ports)')) + '</summary>' +
+						'<summary class="zora-ep-ref-sum"><span>' + esc(L('高级阻断选项（放行目标 / 基础协议 / 本机端口）', 'Advanced Block Options (allowlist / DHCP / DNS / local ports)')) + '</span><span class="zora-ep-ref-chev" aria-hidden="true">▸</span></summary>' +
 						'<div class="zora-ep-ref-body" style="display:flex;flex-direction:column;gap:8px;padding-top:8px;">' +
 							'<input type="text" class="zora-input mono" id="zora-g-pol-dests" placeholder="' + esc(zi18n.t('gc.allow_dests_ph')) + '">' +
 							'<div class="zora-chip-toggles">' +

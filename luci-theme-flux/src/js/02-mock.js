@@ -21,8 +21,6 @@
       iface: d.wireless ? 'wlan1' : 'br-lan',
       conns: d.online ? [509, 12, 34, 7, 2, 1][i] || 1 : 0,
       lease: i === 2 ? 'static' : 'dhcp',
-      port: d.wireless ? '' : ('eth' + (2 + (i % 4))),
-      portSpeed: d.wireless ? 0 : 1000,
       signal: d.wireless ? -52 : 0,
       linkRate: d.wireless ? 1201 : 0,
       since: Math.floor(Date.now() / 1000) - (i + 1) * 3600 * 28 - i * 720,
@@ -71,12 +69,12 @@
       { name: 'WG0 / VPN', proto: 'Wireguard', dev: 'wg0', addr: '192.0.2.2/24', state: 'standby' }
     ],
     ports: [
-      { name: 'eth0', role: 'WAN', speed: '1000M', up: true },
-      { name: 'eth1', role: 'LAN1', speed: '1000M', up: true },
-      { name: 'eth2', role: 'LAN2', speed: '2500M', up: true },
-      { name: 'eth3', role: 'LAN3', speed: '1000M', up: true },
-      { name: 'eth4', role: 'LAN4', speed: 'Disconnected', up: false },
-      { name: 'eth5', role: 'LAN5', speed: 'Disconnected', up: false }
+      { name: 'eth0', role: 'WAN', speed: '1000M', up: true, macs: [] },
+      { name: 'eth1', role: 'LAN1', speed: '1000M', up: true, macs: ['02:00:00:00:3a:71'] },
+      { name: 'eth2', role: 'LAN2', speed: '2500M', up: true, macs: ['02:00:00:00:28:c6', '02:00:00:00:11:02'] },
+      { name: 'eth3', role: 'LAN3', speed: '1000M', up: true, macs: ['02:00:00:00:0a:de'] },
+      { name: 'eth4', role: 'LAN4', speed: 'Disconnected', up: false, macs: [] },
+      { name: 'eth5', role: 'LAN5', speed: 'Disconnected', up: false, macs: [] }
     ],
     hw: { cpu: 4.2, memUsed: 766, memTotal: 4896, memCached: 690, diskUsed: 1.2, diskTotal: 4.8,
           temp: 33.6, tempHistory: wave(30, 32.5, 3.2, 1.1) },
@@ -231,6 +229,7 @@
     async getClientProfiles() { return { ok: true, clients: {}, localOnly: true }; },
     async saveClientProfiles(items) { return { ok: true, saved: (items || []).length, localOnly: true }; },
     async deleteClientProfile(mac, field) { return { ok: true, removed: true, localOnly: true }; },
+    async setMediumOverride(mac, medium) { return { ok: true, localOnly: true, medium }; },
     async reboot() { F.toast(F._('模拟模式：重启指令已忽略')); }
   };
 })(window.Flux);

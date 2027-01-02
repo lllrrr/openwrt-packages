@@ -298,6 +298,11 @@
         const res = await ad.getClientProfiles();
         if (res && res.ok && res.clients) remote = res.clients;
       } catch (e) { /* offline / mock: keep the local cache */ }
+      /* Same single request also carries the UCI access-medium overrides.
+         UCI is authoritative; no localStorage copy of the override is kept. */
+      if (F.MediumOverride && typeof F.MediumOverride.applyMap === 'function') {
+        F.MediumOverride.applyMap(remote);
+      }
       const local = readAll();
       let changed = false;
       Object.keys(remote).forEach(function (rawMac) {

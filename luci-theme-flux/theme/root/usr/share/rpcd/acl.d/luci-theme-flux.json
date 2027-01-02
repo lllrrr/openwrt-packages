@@ -1,6 +1,6 @@
 {
 	"luci-theme-flux": {
-		"description": "Flux theme: read-only telemetry (interfaces, network devices, system, luci-rpc) and the theme settings bridge",
+		"description": "Flux theme: read-only telemetry (interfaces, network devices, system, luci-rpc), the theme settings bridge, and UCI read/write on flux for client alias/icon/manual access-medium overrides",
 		"read": {
 			"ubus": {
 				"session": [ "get" ],

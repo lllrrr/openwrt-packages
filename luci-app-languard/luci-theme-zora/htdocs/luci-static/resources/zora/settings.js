@@ -113,6 +113,9 @@ var settingsProto = {
 		self.caps = {};
 		self._renderSeq = 0;
 		self._destroyed = false;
+		self._shellMounted = false;
+		self._lastSectionRenderTs = 0;
+		self._mountedLang = '';
 		self.wallpaperMeta = null; self._wpFetched = false; self.rootEl = null; self.bodyEl = null; self.pillsEl = null;
 		self._onOpenLogs = function(ev) {
 			var d = (ev && ev.detail) || {};
@@ -125,8 +128,11 @@ var settingsProto = {
 			if (d.focus) window.__zoraPendingSettingsFocus = String(d.focus);
 			if (self.hostEl && !self.hostEl.hidden) {
 				if (self.section !== sec) self.switchSection(sec, false);
-				else { self._consumePendingAnchor(); self._consumePendingFocus(); }
-			} else {
+				else {
+					if (sec === 'modules' && typeof window !== 'undefined' && window.__zoraPendingModuleConfig) self.renderSection('modules', true);
+					self._consumePendingAnchor(); self._consumePendingFocus();
+				}
+			} else if (!(self.ov || (self.opts && self.opts.ov))) {
 				window.dispatchEvent(new CustomEvent('zora:navigate', { detail: { sub: 'settings:' + sec } }));
 				if (self.opts && typeof self.opts.onSectionChange === 'function') self.opts.onSectionChange(sec);
 			}
@@ -159,8 +165,9 @@ var settingsProto = {
 
 	mount: function(hostEl, initialSection) {
 		var self = this;
+		var targetSec = normalizeSection(initialSection || this.section);
+		var alreadyMounted = !!(this._shellMounted && this.hostEl === hostEl && this.rootEl && this.rootEl.parentNode === hostEl && this.bodyEl && this._mountedLang === zi18n.getLang());
 		this.hostEl = hostEl;
-		this.section = normalizeSection(initialSection || this.section);
 		if (!this._boundGlobalSync) {
 			this._boundGlobalSync = true;
 			if (this._evAbort) { try { this._evAbort.abort(); } catch (e) {} }
@@ -190,7 +197,7 @@ var settingsProto = {
 				if (d && d.id) window._zoraSettingsAnchor = d;
 				if (self.hostEl && !self.hostEl.hidden) self._consumePendingAnchor();
 			}, evSig);
-			window.addEventListener('zora:lang-changed', function() { if (self._destroyed) return; if (self.hostEl && !self.hostEl.hidden) { self.buildShell(); self.switchSection(self.section, true); } }, evSig);
+			window.addEventListener('zora:lang-changed', function() { if (self._destroyed) return; if (self.hostEl && !self.hostEl.hidden) { self.buildShell(); self._shellMounted = true; self.switchSection(self.section, true); } }, evSig);
 			window.addEventListener('zora:subview-changed', function(ev) {
 				if (self._destroyed) return;
 				if ((ev && ev.detail ? ev.detail : {}).sub !== 'settings') {
@@ -209,13 +216,38 @@ var settingsProto = {
 				}
 			});
 		}
+		if (alreadyMounted) {
+			this.syncPills();
+			this.updateDirtyBar();
+			if (targetSec && targetSec !== this.section) {
+				this.switchSection(targetSec, true);
+			} else if (this.bodyEl.childNodes && this.bodyEl.childNodes.length > 0) {
+				// Keep existing DOM, form state, filters, and scroll intact when returning to the same tab.
+				if (this.section === 'modules' && typeof window !== 'undefined' && window.__zoraPendingModuleConfig) {
+					this.renderSection('modules', true);
+				} else if (this.section === 'logs' && _settingsTabModules.logs && typeof this.syncLogsPollTimer === 'function') {
+					this.syncLogsPollTimer();
+				} else if (!this.hasDirtyChanges() && (Date.now() - (this._lastSectionRenderTs || 0)) > 60000) {
+					this.renderSection(this.section, true);
+				}
+				this._consumePendingAnchor();
+				this._consumePendingFocus();
+			} else {
+				this.section = targetSec;
+				this.switchSection(this.section, true);
+			}
+			return this.rootEl;
+		}
+		this.section = targetSec;
 		this.buildShell();
+		this._shellMounted = true;
 		this.switchSection(this.section, true);
 		return this.rootEl;
 	},
 
 	buildShell: function() {
 		var self = this;
+		this._mountedLang = zi18n.getLang();
 		this.hostEl.innerHTML = '';
 		var backBtn = E('button', {
 			type: 'button', 'class': 'btn-tactile', id: 'zora-settings-back',
@@ -348,6 +380,7 @@ var settingsProto = {
 
 	destroy: function() {
 		this._destroyed = true;
+		this._shellMounted = false;
 		this._renderSeq++;
 		if (this._evAbort) { try { this._evAbort.abort(); } catch (e) {} this._evAbort = null; }
 		this._boundGlobalSync = false;
@@ -435,6 +468,20 @@ var settingsProto = {
 		}
 	},
 
+	syncPills: function() {
+		if (!this.pillsEl) return;
+		var sec = this.section, activeBtn = null;
+		this.pillsEl.querySelectorAll('[data-sec-id]').forEach(function(btn) {
+			var on = btn.getAttribute('data-sec-id') === sec;
+			btn.classList.toggle('is-active', on);
+			if (on) activeBtn = btn;
+		});
+		if (activeBtn && activeBtn.scrollIntoView) {
+			activeBtn.scrollIntoView({ block: 'nearest', inline: 'center' });
+			if (window.requestAnimationFrame) window.requestAnimationFrame(function() { if (activeBtn.scrollIntoView) activeBtn.scrollIntoView({ block: 'nearest', inline: 'center' }); });
+		}
+	},
+
 	renderSection: function(sec, silent) {
 		var self = this;
 		if (this._destroyed) return Promise.resolve();
@@ -446,6 +493,7 @@ var settingsProto = {
 		if (loaded && typeof loaded[name] === 'function') {
 			if (this._destroyed || reqId !== this._renderSeq) return Promise.resolve();
 			try {
+				this._lastSectionRenderTs = Date.now();
 				var r = loaded[name].call(this, silent);
 				if (this._destroyed || reqId !== this._renderSeq) return Promise.resolve();
 				return Promise.resolve(r);
@@ -460,6 +508,7 @@ var settingsProto = {
 			if (self._destroyed || reqId !== self._renderSeq || self.section !== reqSec) return;
 			var fn = (mod && typeof mod[name] === 'function') ? mod[name] : self[name];
 			if (typeof fn !== 'function') throw new Error('Settings renderer missing: ' + sec + '.' + name);
+			self._lastSectionRenderTs = Date.now();
 			return fn.call(self, silent);
 		}).catch(function(err) {
 			if (self._destroyed || reqId !== self._renderSeq || self.section !== reqSec) return;
@@ -512,18 +561,7 @@ var settingsProto = {
 		if (sec !== 'logs') this.stopLogsPoll();
 		if (sec !== 'modules') this.stopModulesViewer();
 		this.section = sec;
-		if (this.pillsEl) {
-			var activeBtn = null;
-			this.pillsEl.querySelectorAll('[data-sec-id]').forEach(function(btn) {
-				var on = btn.getAttribute('data-sec-id') === sec;
-				btn.classList.toggle('is-active', on);
-				if (on) activeBtn = btn;
-			});
-			if (activeBtn && activeBtn.scrollIntoView) {
-				activeBtn.scrollIntoView({ block: 'nearest', inline: 'center' });
-				if (window.requestAnimationFrame) window.requestAnimationFrame(function() { if (activeBtn.scrollIntoView) activeBtn.scrollIntoView({ block: 'nearest', inline: 'center' }); });
-			}
-		}
+		this.syncPills();
 		if (!silent && this.opts.onSectionChange) this.opts.onSectionChange(sec);
 		var renderPromise = this.renderSection(sec, silent);
 		if (!silent && changed) window.scrollTo(0, 0);

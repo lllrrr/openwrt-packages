@@ -1106,6 +1106,43 @@ return baseclass.extend({
 	syncScrollFades: function(root) { _zoraSyncScrollFades(root); },
 	enhanceSelects: function(root) { _zoraEnhanceSelects(root); },
 	renderMarkdown: renderMarkdown,
+	patchHtmlAnchored: function(box, htmlOrBuilder, scrollSelectors) {
+		if (!box) return;
+		var savedTop = box.scrollTop || 0, savedNested = [];
+		if (Array.isArray(scrollSelectors) && typeof box.querySelector === 'function') {
+			for (var i = 0; i < scrollSelectors.length; i++) {
+				var el = box.querySelector(scrollSelectors[i]);
+				if (el) savedNested.push([scrollSelectors[i], el.scrollTop || 0, el.scrollLeft || 0]);
+			}
+		}
+		var nextHtml = (typeof htmlOrBuilder === 'function') ? htmlOrBuilder() : String(htmlOrBuilder || '');
+		// iOS Safari lacks CSS overflow-anchor; lock height across innerHTML swap and compensate above-viewport height deltas.
+		var canAnchor = typeof window !== 'undefined' && typeof box.getBoundingClientRect === 'function';
+		var prevScrollY = canAnchor ? (window.scrollY || window.pageYOffset || 0) : 0;
+		var prevH = canAnchor ? (box.offsetHeight || 0) : 0;
+		var rectBottom = (canAnchor && prevH > 0) ? box.getBoundingClientRect().bottom : 0;
+		var isAbove = canAnchor && prevScrollY > 0 && prevH > 0 && rectBottom <= 0;
+		var prevMinH = (prevH > 0 && box.style) ? box.style.minHeight : '';
+		if (prevH > 0 && box.style) box.style.minHeight = prevH + 'px';
+		box.innerHTML = nextHtml;
+		if (savedTop > 0) box.scrollTop = savedTop;
+		for (var j = 0; j < savedNested.length; j++) {
+			var target = typeof box.querySelector === 'function' ? box.querySelector(savedNested[j][0]) : null;
+			if (target) {
+				if (savedNested[j][1] > 0) target.scrollTop = savedNested[j][1];
+				if (savedNested[j][2] > 0) target.scrollLeft = savedNested[j][2];
+			}
+		}
+		if (prevH > 0 && box.style) box.style.minHeight = prevMinH;
+		if (canAnchor) {
+			var newH = box.offsetHeight || 0;
+			if (isAbove && newH > 0 && newH !== prevH) {
+				if (typeof window.scrollBy === 'function') window.scrollBy(0, newH - prevH);
+			} else if (prevScrollY > 0 && (window.scrollY || window.pageYOffset || 0) < prevScrollY - 2 && newH >= prevH - 4) {
+				if (typeof window.scrollTo === 'function') window.scrollTo(window.scrollX || 0, prevScrollY);
+			}
+		}
+	},
 
 	currentPathKey: function() {
 		var p = Array.isArray(L.env.requestpath) ? L.env.requestpath.join('/') : '';
@@ -1304,6 +1341,9 @@ return baseclass.extend({
 		document.querySelectorAll('[data-zora-nav]').forEach(function(link) {
 			link.addEventListener('click', function(ev) { if (self.isZoraRoute()) { ev.preventDefault(); self.navigateZoraSubView(link.getAttribute('data-zora-nav')); } });
 		});
+		document.querySelectorAll('.zora-brand').forEach(function(brand) {
+			brand.addEventListener('click', function(ev) { if (self.isZoraRoute()) { ev.preventDefault(); self.navigateZoraSubView('dashboard'); } });
+		});
 		// Ensure an in-flight Zora -> LuCI language commit lands before navigating to a native LuCI page.
 		document.addEventListener('click', function(ev) {
 			if (!zrpc || typeof zrpc.hasPendingLuciLangSync !== 'function' || !zrpc.hasPendingLuciLangSync()) return;
@@ -1324,12 +1364,20 @@ return baseclass.extend({
 		window.addEventListener('hashchange', function() { self.syncActiveNav(); });
 		this.initUiUpdateWatcher();
 		window.addEventListener('popstate', function() { self.syncActiveNav(); });
-		window.addEventListener('zora:subview-changed', function(ev) { var d = (ev && ev.detail) || {}; self.syncActiveNav(d.sub, d.edit); });
+		window.addEventListener('zora:subview-changed', function(ev) {
+			var d = (ev && ev.detail) || {};
+			if (d.section && typeof d.section === 'string') self._lastSettingsSection = d.section;
+			self.syncActiveNav(d.sub, d.edit);
+		});
 		window.addEventListener('zora:bento-edit-state', function(ev) { var d = (ev && ev.detail) || {}; self.syncActiveNav(d.surface, d.editing); });
 	},
 
 	navigateZoraSubView: function(sub) {
-		var tab = (sub === 'overview' || !sub) ? 'dashboard' : sub, targetHash = (tab === 'dashboard') ? '' : ('#' + tab);
+		var tab = (sub === 'overview' || !sub) ? 'dashboard' : sub;
+		if (tab === 'settings' && this._lastSettingsSection && this._lastSettingsSection !== 'appearance') {
+			tab = 'settings:' + this._lastSettingsSection;
+		}
+		var targetHash = (tab === 'dashboard') ? '' : ('#' + tab);
 		var curIsSettings = this.currentZoraTab() === 'settings', nextIsSettings = (tab === 'settings' || tab.indexOf('settings:') === 0);
 		if (window.location.hash !== targetHash) {
 			try { history[curIsSettings !== nextIsSettings ? 'pushState' : 'replaceState'](null, '', L.url('admin/zora') + targetHash); }

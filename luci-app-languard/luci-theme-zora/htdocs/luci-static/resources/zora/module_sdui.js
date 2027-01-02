@@ -614,8 +614,30 @@ function renderCard(schema, bodyEl, pillEl, opts) {
 	var renderOpts = Object.assign({}, opts || {}, { foldState: bodyEl._sduiFoldOpen });
 	var nextHtml = renderBlocksHtml(card.blocks, renderOpts);
 	if (bodyEl._sduiLastHtml !== nextHtml || !bodyEl.firstElementChild) {
-		bodyEl.innerHTML = nextHtml;
-		bodyEl._sduiLastHtml = nextHtml;
+		if (typeof window !== 'undefined' && window.ZoraShell && typeof window.ZoraShell.patchHtmlAnchored === 'function') {
+			window.ZoraShell.patchHtmlAnchored(bodyEl, nextHtml);
+			bodyEl._sduiLastHtml = nextHtml;
+		} else {
+			// iOS Safari lacks CSS overflow-anchor; lock height across innerHTML swap and compensate above-viewport height deltas.
+			var canAnchor = typeof window !== 'undefined' && typeof bodyEl.getBoundingClientRect === 'function';
+			var prevScrollY = canAnchor ? (window.scrollY || window.pageYOffset || 0) : 0;
+			var prevH = canAnchor ? (bodyEl.offsetHeight || 0) : 0;
+			var rectBottom = (canAnchor && prevH > 0) ? bodyEl.getBoundingClientRect().bottom : 0;
+			var isAbove = canAnchor && prevScrollY > 0 && prevH > 0 && rectBottom <= 0;
+			var prevMinH = (prevH > 0 && bodyEl.style) ? bodyEl.style.minHeight : '';
+			if (prevH > 0 && bodyEl.style) bodyEl.style.minHeight = prevH + 'px';
+			bodyEl.innerHTML = nextHtml;
+			bodyEl._sduiLastHtml = nextHtml;
+			if (prevH > 0 && bodyEl.style) bodyEl.style.minHeight = prevMinH;
+			if (canAnchor) {
+				var newH = bodyEl.offsetHeight || 0;
+				if (isAbove && newH > 0 && newH !== prevH) {
+					if (typeof window.scrollBy === 'function') window.scrollBy(0, newH - prevH);
+				} else if (prevScrollY > 0 && (window.scrollY || window.pageYOffset || 0) < prevScrollY - 2 && newH >= prevH - 4) {
+					if (typeof window.scrollTo === 'function') window.scrollTo(window.scrollX || 0, prevScrollY);
+				}
+			}
+		}
 		if (typeof bodyEl.querySelectorAll === 'function') {
 			var folds = bodyEl.querySelectorAll('details[data-sdui-fold]');
 			for (var fj = 0; fj < folds.length; fj++) {
@@ -738,7 +760,7 @@ function renderFieldsHtml(fields, actRegistry, pickerMap, lanDevices) {
 					'<div class="zora-ag-editor">' +
 						'<div style="display:flex;gap:6px;align-items:center;min-width:0;">' +
 							'<input type="text" class="zora-input" data-sdui-picker-filter="' + esc(key) + '" autocomplete="off" style="flex:1 1 auto;min-width:0;" placeholder="' + esc(phVal) + '" aria-label="' + esc(ariaFilter) + '">' +
-							'<button type="button" class="btn-ghost is-sm" data-sdui-picker-add="' + esc(key) + '" style="flex-shrink:0;">' + esc(L('添加', 'Add')) + '</button>' +
+							'<button type="button" class="btn-ghost" data-sdui-picker-add="' + esc(key) + '" style="flex-shrink:0;">' + esc(L('添加', 'Add')) + '</button>' +
 						'</div>' +
 						'<div class="zora-ag-pool" data-sdui-picker-pool="' + esc(key) + '" style="max-height:148px;">' + renderPickerPoolHtml(pickerObj, lanDevices) + '</div>' +
 					'</div>' +

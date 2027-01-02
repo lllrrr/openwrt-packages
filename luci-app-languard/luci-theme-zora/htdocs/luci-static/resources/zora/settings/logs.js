@@ -537,7 +537,7 @@ return baseclass.extend({
 				'<div class="zora-log-pager">' +
 					'<div class="zora-log-pager-left">' +
 						'<span class="zora-log-pager-info tabular" id="zora-dnslog-pager-info"></span>' +
-						'<button type="button" class="btn-ghost is-xs zora-log-ret-link" data-log-goto-storage="1">' + esc(zi18n.t('logs.retention_link')) + '</button>' +
+						'<button type="button" class="btn-ghost is-sm zora-log-ret-link" data-log-goto-storage="1">' + esc(zi18n.t('logs.retention_link')) + '</button>' +
 					'</div>' +
 					'<div class="zora-log-pager-btns">' +
 						'<button type="button" class="btn-tactile is-sm" id="zora-dnslog-prev" disabled>' + esc(zi18n.t('logs.page_prev')) + '</button>' +
@@ -834,7 +834,7 @@ return baseclass.extend({
 				'<div class="zora-log-pager">' +
 					'<div class="zora-log-pager-left">' +
 						'<span class="zora-log-pager-info tabular" id="zora-flowlog-pager-info"></span>' +
-						'<button type="button" class="btn-ghost is-xs zora-log-ret-link" data-log-goto-storage="1">' + esc(zi18n.t('logs.retention_link')) + '</button>' +
+						'<button type="button" class="btn-ghost is-sm zora-log-ret-link" data-log-goto-storage="1">' + esc(zi18n.t('logs.retention_link')) + '</button>' +
 					'</div>' +
 					'<div class="zora-log-pager-btns">' +
 						'<button type="button" class="btn-tactile is-sm" id="zora-flowlog-prev" disabled>' + esc(zi18n.t('logs.page_prev')) + '</button>' +

@@ -790,7 +790,7 @@ return baseclass.extend({
 			return '<div class="zora-collapse zora-sig-inline-collapse' + (startClosed ? '' : ' is-open') + '" data-sig-collapse="1"><div class="zora-collapse-inner"><div class="zora-sig-detail">' +
 				renderSigRulesHtml(appObj, sigs, excluded) +
 				'<div class="zora-sig-detail-foot">' + actBtn(L('追加特征', 'Add Rule'), 'btn-tactile is-sm', { 'data-sig-quick-add': appObj.name }) +
-				(appObj.custom ? actBtn(L('删除自定义应用', 'Delete App'), 'btn-ghost is-xs is-danger-txt', { 'data-sig-del-whole': appObj.id, 'data-sig-del-name': appObj.name }) : '') + '</div></div></div></div>';
+				(appObj.custom ? actBtn(L('删除自定义应用', 'Delete App'), 'btn-ghost is-sm is-danger-txt', { 'data-sig-del-whole': appObj.id, 'data-sig-del-name': appObj.name }) : '') + '</div></div></div></div>';
 		};
 		var renderSigList, bindSigDetailActions;
 		var updateSigRuleRows = function(wrapEl, appObj) {
@@ -981,7 +981,7 @@ return baseclass.extend({
 					'</div>' +
 					'<div class="zora-sig-pane-acts">' +
 						actBtn(L('追加特征', 'Add Rule'), 'btn-tactile is-sm', { 'data-sig-quick-add': appObj.name }) +
-						(appObj.custom ? actBtn(L('删除自定义应用', 'Delete App'), 'btn-ghost is-xs is-danger-txt', { 'data-sig-del-whole': appObj.id, 'data-sig-del-name': appObj.name }) : '') +
+						(appObj.custom ? actBtn(L('删除自定义应用', 'Delete App'), 'btn-ghost is-sm is-danger-txt', { 'data-sig-del-whole': appObj.id, 'data-sig-del-name': appObj.name }) : '') +
 					'</div>' +
 				'</div>' +
 				'<div class="zora-sig-pane-body" data-sig-pane-body="1" style="display:flex;flex-direction:column;gap:10px;min-width:0;">' +

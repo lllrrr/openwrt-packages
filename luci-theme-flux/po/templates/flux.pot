@@ -17,6 +17,18 @@ msgstr ""
 msgid "%d 台有线 · %d 台无线"
 msgstr ""
 
+msgid "有线"
+msgstr ""
+
+msgid "有线接入 · %s"
+msgstr ""
+
+msgid "物理端口: %s"
+msgstr ""
+
+msgid "经外部 AP 接入 · 信号不可测"
+msgstr ""
+
 msgid "%d 台设备在线"
 msgstr ""
 
@@ -668,12 +680,6 @@ msgstr ""
 msgid "更换图标"
 msgstr ""
 
-msgid "有线"
-msgstr ""
-
-msgid "有线接入 · %s"
-msgstr ""
-
 msgid "服务器"
 msgstr ""
 
@@ -749,7 +755,7 @@ msgstr ""
 msgid "正文 / 数值"
 msgstr ""
 
-msgid "永久 (Infinite)"
+msgid "永久"
 msgstr ""
 
 msgid "洗碗机"
@@ -770,7 +776,7 @@ msgstr ""
 msgid "覆盆子 + 深青"
 msgstr ""
 
-msgid "焦橙 + 深青"
+msgid "玫粉 + 珊瑚红"
 msgstr ""
 
 msgid "清空搜索"
@@ -788,7 +794,7 @@ msgstr ""
 msgid "演示模式：退出已忽略"
 msgstr ""
 
-msgid "玫瑰 + 靛蓝紫"
+msgid "亮蓝 + 薰衣草紫"
 msgstr ""
 
 msgid "灯具"
@@ -807,9 +813,6 @@ msgid "点击更换设备图标"
 msgstr ""
 
 msgid "点击：仅看在线 / 全部接口"
-msgstr ""
-
-msgid "物理端口: %s"
 msgstr ""
 
 msgid "物理端口与系统负载"
@@ -1091,7 +1094,7 @@ msgstr ""
 msgid "重启系统？"
 msgstr ""
 
-msgid "深青 + 深紫"
+msgid "灰紫 + 玫紫"
 msgstr ""
 
 msgid "锥形"
@@ -1425,16 +1428,13 @@ msgstr ""
 msgid "在线终端今日合计（与状态带同源）"
 msgstr ""
 
-msgid "经外部 AP 接入 · 物理网口 %s"
-msgstr ""
-
 msgid "经外部 AP 接入"
 msgstr ""
 
-msgid "来源接口 %s"
+msgid "未检测到本机无线接口，经由外部 AP/交换机接入的终端无法区分有线或 Wi-Fi"
 msgstr ""
 
-msgid "有线 · %s Mbps"
+msgid "经由外接网络接入 · 介质未区分"
 msgstr ""
 
 msgid "信道 %s"
@@ -1570,4 +1570,49 @@ msgid "覆盖"
 msgstr ""
 
 msgid "分区 %s 已用 %s%，空间偏紧"
+msgstr ""
+
+msgid "接入方式（标注覆盖）"
+msgstr ""
+
+msgid "自动识别（%s）"
+msgstr ""
+
+msgid "强制 %s"
+msgstr ""
+
+msgid "手动覆盖"
+msgstr ""
+
+msgid "手动标注覆盖"
+msgstr ""
+
+msgid "手动标注覆盖（自动识别：%s）"
+msgstr ""
+
+msgid "外部 AP / Mesh 桥接设备无法自动识别时，可在此手动标注覆盖。"
+msgstr ""
+
+msgid "虚拟或缺少有效 MAC 的设备不支持手动标注接入方式"
+msgstr ""
+
+msgid "保存并应用"
+msgstr ""
+
+msgid "接入方式已保存并生效"
+msgstr ""
+
+msgid "接入方式已恢复自动识别"
+msgstr ""
+
+msgid "当前自动识别：%s"
+msgstr ""
+
+msgid "手动覆盖（自动识别：%s）"
+msgstr ""
+
+msgid "自动（%s）"
+msgstr ""
+
+msgid "外部 AP / Mesh 设备可手动覆盖"
 msgstr ""

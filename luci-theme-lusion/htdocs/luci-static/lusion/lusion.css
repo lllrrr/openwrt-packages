@@ -1387,7 +1387,8 @@ body.ls-menu-open .ls-mobile-panel { transform: none; opacity: 1; pointer-events
 	transition: background .15s ease, color .15s ease;
 }
 .ls-card-toggle:hover { background: var(--ls-hover); color: var(--ls-text); }
-.ls-card.collapsed .ls-card-body { display: none !important; }
+.ls-card.collapsed .ls-card-body,
+.ls-card.collapsed > .ls-clients-toolbar { display: none !important; }
 .ls-card.collapsed .ls-card-head { padding-bottom: 14px; }
 
 .ls-card-body { padding: 4px 16px 16px; min-width: 0; }

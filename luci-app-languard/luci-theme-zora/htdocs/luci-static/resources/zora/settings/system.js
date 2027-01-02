@@ -2315,7 +2315,7 @@ return baseclass.extend({
 					if (resBox && dlFile && window.__ZORA_STANDALONE && typeof window.__ZORA_STANDALONE.downloadBackup === 'function') {
 						resBox.hidden = false;
 						resBox.innerHTML = '<span class="zora-file-chip has-file mono">' + esc(dlFile + size) + '</span>' +
-							'<button type="button" class="btn-tactile is-primary is-xs" id="zora-db-backup-dl">' + esc(L('下载快照', 'Download')) + '</button>';
+							'<button type="button" class="btn-tactile is-primary" id="zora-db-backup-dl">' + esc(L('下载快照', 'Download')) + '</button>';
 						var dlBtn = resBox.querySelector('#zora-db-backup-dl');
 						if (dlBtn) {
 							dlBtn.addEventListener('click', function() {

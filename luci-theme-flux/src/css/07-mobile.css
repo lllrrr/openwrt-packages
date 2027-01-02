@@ -555,6 +555,8 @@
     padding: 9px 8px !important;
   }
   .fl-client-row > .fl-dev-cell { grid-area: dev !important; }
+  /* MAC + uptime are desktop-only and collapse on phone cards; the access
+     badge (Wi-Fi / 有线) carries the link. */
   .fl-client-row > .fl-mac-cell,
   .fl-client-row > .fl-uptime-cell { display: none !important; }
   .fl-client-row > .fl-access-cell { grid-area: access !important; justify-self: end !important; }

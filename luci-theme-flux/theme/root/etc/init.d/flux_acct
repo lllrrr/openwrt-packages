@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+# luci-theme-flux — continuous per-MAC daily traffic accounting service
+START=95
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/bin/flux-acct-daemon
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 0
+	procd_set_param stderr 0
+	procd_close_instance
+}

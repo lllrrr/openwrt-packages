@@ -12,6 +12,15 @@ var fmtClockHM = dom.fmtClockHM, fmtClockHMS = dom.fmtClockHMS;
 var fmtTime = zrpc.fmtTime, stripEmoji = zrpc.stripEmoji;
 var ingressTagTitle = F.ingressTagTitle, Ltxt = F.Ltxt;
 
+function patchHtmlAnchored(box, html, scrollSelectors) {
+	if (!box) return;
+	if (typeof window !== 'undefined' && window.ZoraShell && typeof window.ZoraShell.patchHtmlAnchored === 'function') {
+		window.ZoraShell.patchHtmlAnchored(box, html, scrollSelectors);
+		return;
+	}
+	box.innerHTML = (typeof html === 'function') ? html() : String(html || '');
+}
+
 var BUCKET_SECS = { '5m': 300, '1h': 3600 };
 var MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var KIND_CYCLE = ['all', 'online', 'offline'];
@@ -646,7 +655,7 @@ return baseclass.extend({
 			this._shellMounted = false; this._renderedLang = null; this._lastRenderSig = '';
 			if (box._dtLoadingLang === lang && box.childNodes.length > 0) return;
 			this._syncHeader(null);
-			box.innerHTML = '<div class="clients-empty">' + esc(zi18n.t('common.loading')) + '</div>';
+			patchHtmlAnchored(box, '<div class="clients-empty">' + esc(zi18n.t('common.loading')) + '</div>');
 			box._dtLoadingLang = lang;
 			return;
 		}
@@ -690,40 +699,43 @@ return baseclass.extend({
 			for (var ti = 0; ti < timeEvents.length; ti++) { if (timeEvents[ti].kind === 'offline') statLeaves++; else statJoins++; }
 		}
 		var statPrefix = tfActive ? timeFilterLabel(this.timeFilter, en, this.customStartKey, this.customEndKey) : '24h';
-		statsEl.innerHTML =
+		patchHtmlAnchored(statsEl,
 			'<span>' + (en ? (esc(statPrefix) + ' <strong>' + statTotal + '</strong> events') : (esc(statPrefix) + ' 变更 <strong>' + statTotal + '</strong> 次')) + '</span>' +
 			(!tfActive && snap.events.length > snap.events24 ? ('<span class="zora-ut-stat-sep">·</span><span>' + (en ? (snap.events.length + ' retained') : ('留存 ' + snap.events.length + ' 条')) + '</span>') : '') +
 			'<span class="zora-ut-stat-sep">·</span><span class="zora-ut-stat-up">↑ ' + statJoins + (en ? ' Joined' : ' 上线') + '</span>' +
 			'<span class="zora-ut-stat-dn">↓ ' + statLeaves + (en ? ' Left' : ' 离线') + '</span>' +
 			(snap.summary.steady > 0 ? ('<span class="zora-ut-stat-sep zora-ut-steady-sep">·</span><span class="zora-ut-steady">' +
 				(en ? ('<strong>' + snap.summary.steady + '</strong> Steady (quiet)') : ('常驻 <strong>' + snap.summary.steady + '</strong> 台（已静默）')) + '</span>') : '') +
-			(isFiltered && (this.kindFilter !== 'all' || !!this.searchQuery) ? ('<span class="zora-ut-stat-sep">·</span><span class="zora-ut-match">' + (en ? (filtered.length + ' matched') : ('匹配 ' + filtered.length + ' 条')) + '</span>') : '');
+			(isFiltered && (this.kindFilter !== 'all' || !!this.searchQuery) ? ('<span class="zora-ut-stat-sep">·</span><span class="zora-ut-match">' + (en ? (filtered.length + ' matched') : ('匹配 ' + filtered.length + ' 条')) + '</span>') : '')
+		);
 
 		this._eventRefs = [];
+		var scrollHtml = '';
 		if (snap.events.length === 0) {
-			scrollEl.innerHTML = '<div class="zora-ut-empty"><span class="zora-ut-empty-ico" aria-hidden="true">' +
+			scrollHtml = '<div class="zora-ut-empty"><span class="zora-ut-empty-ico" aria-hidden="true">' +
 				'<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg></span>' +
 				'<div class="zora-ut-empty-title">' + (en ? 'No Transitions in Past 24h' : '过去 24 小时无上下线变更') + '</div>' +
 				'<div class="zora-ut-empty-sub">' + (en ? (snap.summary.online + ' clients currently online with no state changes') : ('当前 ' + snap.summary.online + ' 台设备保持在线')) + '</div></div>';
 		} else if (filtered.length === 0) {
 			if (this.timeFilter === 'today' && this.kindFilter === 'all' && !this.searchQuery && snap.events.length > 0) {
-				scrollEl.innerHTML = dom.emptyState(
+				scrollHtml = dom.emptyState(
 					en ? 'No Transitions Today Yet' : '今天暂无上下线变更',
 					en ? (snap.summary.online + ' clients online · ' + snap.events.length + ' retained earlier events') : ('当前 ' + snap.summary.online + ' 台在线 · 留存 ' + snap.events.length + ' 条历史记录'),
 					'<button type="button" class="btn-ghost is-xs" data-ut-show-all="1">' + (en ? ('View All (' + snap.events.length + ')') : ('查看全部留存 (' + snap.events.length + ')')) + '</button>',
 					'zora-ut-empty is-filter'
 				);
 			} else {
-				scrollEl.innerHTML = dom.emptyState(en ? 'No Matching Events' : '无匹配记录',
+				scrollHtml = dom.emptyState(en ? 'No Matching Events' : '无匹配记录',
 					en ? 'No client state changes match the active filter' : '当前筛选条件下未命中任何记录',
 					'<button type="button" class="btn-ghost is-xs" data-ut-reset="1">' + (en ? 'Reset Filter' : '重置筛选') + '</button>', 'zora-ut-empty is-filter');
 			}
 		} else if (this.mode === 'exact') {
-			scrollEl.innerHTML = this._renderExactSections(filtered, snap);
+			scrollHtml = this._renderExactSections(filtered, snap);
 		} else {
-			scrollEl.innerHTML = this._renderBucketSections(filtered, snap, BUCKET_SECS[this.mode] || 300);
+			scrollHtml = this._renderBucketSections(filtered, snap, BUCKET_SECS[this.mode] || 300);
 		}
+		patchHtmlAnchored(scrollEl, scrollHtml);
 		this._lastRenderSig = sig; this._renderedKey = renderKey;
-		if (prevScrollTop > 0) scrollEl.scrollTop = prevScrollTop;
+		scrollEl.scrollTop = prevScrollTop;
 	}
 });
