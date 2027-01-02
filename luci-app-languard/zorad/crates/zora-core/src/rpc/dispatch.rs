@@ -99,11 +99,12 @@ impl ZoraDispatcher {
             "updatecheck" => Ok(self.rpc_updatecheck(&params).await),
             "updatestatus" => Ok(self.rpc_updatestatus()),
             "wallpaperget" => Ok(self.rpc_wallpaperget()),
-            // Module Broker & Ops Diagnostics (4)
+            // Module Broker & Ops Diagnostics (5)
             "module_list" => Ok(self.rpc_module_list()),
             "module_status" => self.rpc_module_status(&params).await,
             "module_read" => self.rpc_module_read(&params).await,
             "doctor" => Ok(self.rpc_doctor()),
+            "backuplist" => Ok(self.rpc_backuplist()),
             _ => Err(format!("unknown or disabled RPC method: {method}")),
         }
     }
@@ -130,8 +131,7 @@ impl ZoraDispatcher {
             "knownadd" => Ok(self.rpc_knownadd(&params)),
             "evlogclear" => Ok(self.rpc_evlogclear()),
             "evlogdebug" => Ok(self.rpc_evlogdebug(&params)),
-            "importconfig" => Ok(self.rpc_importconfig(&params)),
-            "importfile" => Ok(self.rpc_importfile(&params)),
+            "backupdelete" => Ok(self.rpc_backupdelete(&params)),
             "wallpaperupload" => Ok(self.rpc_wallpaperupload(&params)),
             // M3A Notify / Alerts / Auto-Ban / Trusted Proxies (sync)
             "notifyadd" => Ok(self.rpc_notifyadd(&params)),
@@ -183,6 +183,8 @@ impl ZoraDispatcher {
             "storagepolicyset" => Box::pin(async move { Ok(self.rpc_storagepolicyset(&params).await) }),
             "backupcreate" => Box::pin(async move { Ok(self.rpc_backupcreate(&params).await) }),
             "backuprestore" => Box::pin(async move { Ok(self.rpc_backuprestore(&params).await) }),
+            "importconfig" => Box::pin(async move { Ok(self.rpc_importconfig(&params).await) }),
+            "importfile" => Box::pin(async move { Ok(self.rpc_importfile(&params).await) }),
             "deviceforget" => Box::pin(async move { Ok(self.rpc_deviceforget(&params).await) }),
             "trafficreset" => Box::pin(async move { Ok(self.rpc_trafficreset().await) }),
             "wallpaperrefresh" => Box::pin(async move { Ok(self.rpc_wallpaperrefresh(&params).await) }),

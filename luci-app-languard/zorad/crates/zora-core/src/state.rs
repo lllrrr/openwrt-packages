@@ -2416,18 +2416,16 @@ struct RawStoragePolicy {
     history_db_path: String,
 }
 
-/// Read `<state_dir>/storage_policy.json` (if present), filling missing `timeslice_1m_*`
-/// fields using `default_timeslice_for_mem(mem_mb)` and clamping every field to safe bounds.
-pub fn read_storage_policy_for_mem(state_dir: &Path, mem_mb: u64) -> StoragePolicy {
+fn raw_storage_policy_to_policy(
+    raw: RawStoragePolicy,
+    state_dir: &Path,
+    mem_mb: u64,
+) -> StoragePolicy {
     let tier = classify_storage_tier(
         mem_mb,
         free_mb_for_path(&state_dir.join("history.db")),
     );
     let def = default_storage_policy_for_tier(tier, mem_mb);
-    let Some(raw) = read_json_typed::<RawStoragePolicy>(&state_dir.join("storage_policy.json"))
-    else {
-        return def;
-    };
     StoragePolicy {
         traffic_1m_days: raw.traffic_1m_days.unwrap_or(def.traffic_1m_days).clamp(1, 90),
         traffic_1h_days: raw.traffic_1h_days.unwrap_or(def.traffic_1h_days).clamp(7, 365),
@@ -2475,6 +2473,32 @@ pub fn read_storage_policy_for_mem(state_dir: &Path, mem_mb: u64) -> StoragePoli
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default(),
     }
+}
+
+/// Parse raw `storage_policy.json` bytes with identical clamping and path validation to
+/// [`read_storage_policy_for_mem`].
+pub fn parse_storage_policy_bytes(
+    bytes: &[u8],
+    state_dir: &Path,
+    mem_mb: u64,
+) -> Option<StoragePolicy> {
+    let raw: RawStoragePolicy = serde_json::from_slice(bytes).ok()?;
+    Some(raw_storage_policy_to_policy(raw, state_dir, mem_mb))
+}
+
+/// Read `<state_dir>/storage_policy.json` (if present), filling missing `timeslice_1m_*`
+/// fields using `default_timeslice_for_mem(mem_mb)` and clamping every field to safe bounds.
+pub fn read_storage_policy_for_mem(state_dir: &Path, mem_mb: u64) -> StoragePolicy {
+    let tier = classify_storage_tier(
+        mem_mb,
+        free_mb_for_path(&state_dir.join("history.db")),
+    );
+    let def = default_storage_policy_for_tier(tier, mem_mb);
+    let Some(raw) = read_json_typed::<RawStoragePolicy>(&state_dir.join("storage_policy.json"))
+    else {
+        return def;
+    };
+    raw_storage_policy_to_policy(raw, state_dir, mem_mb)
 }
 
 /// Read `<state_dir>/storage_policy.json` (if present), filling missing fields with v3 defaults

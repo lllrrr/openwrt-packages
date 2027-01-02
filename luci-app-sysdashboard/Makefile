@@ -17,7 +17,7 @@ LUCI_NAME:=luci-app-sysdashboard
 LUCI_BASENAME:=sysdashboard
 
 PKG_NAME:=luci-app-sysdashboard
-PKG_VERSION:=1.1.2
+PKG_VERSION:=2.1.0
 PKG_RELEASE:=1
 
 PKG_LICENSE:=GPL-3.0-only
@@ -40,6 +40,10 @@ define Package/luci-app-sysdashboard/postinst
 
 # Make sure the directory for the shortcut list exists.
 mkdir -p /etc/sysdashboard
+
+chmod 0755 /usr/libexec/sysdashboard-luci-update \
+	/usr/libexec/sysdashboard-luci-update-status \
+	/usr/share/rpcd/ucode/luci.sysdashboard_tools 2>/dev/null
 
 /etc/init.d/sysdashboard-traffic enable >/dev/null 2>&1
 /etc/init.d/sysdashboard-traffic restart >/dev/null 2>&1
@@ -76,6 +80,20 @@ case "$$1" in
 		exit 0
 		;;
 esac
+
+# Same-version reinstall (the "Install update" path when the release is already
+# installed) is a remove+install to opkg: it runs postrm as "remove" with no
+# PKG_UPGRADE. The self-update worker holds its own lock across the package
+# manager call, so an active lock means this is an update, not an uninstall.
+if command -v flock >/dev/null 2>&1 && [ -e /tmp/sysdashboard-luci-update.lock ]; then
+	if ! ( exec 9>/tmp/sysdashboard-luci-update.lock && flock -n 9 ) 2>/dev/null; then
+		exit 0
+	fi
+fi
+if [ -d /tmp/sysdashboard-luci-update.lock.d ]; then
+	_sd_pid=$$(cat /tmp/sysdashboard-luci-update.lock.d/pid 2>/dev/null)
+	[ -n "$$_sd_pid" ] && kill -0 "$$_sd_pid" 2>/dev/null && exit 0
+fi
 
 # The System Dashboard keeps no mandatory configuration file, but remove
 # everything the package may have written, including the package manager

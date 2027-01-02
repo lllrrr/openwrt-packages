@@ -182,7 +182,7 @@ msgid "Disconnected"
 msgstr ""
 
 msgctxt "sysdashboard"
-msgid "Disk usage"
+msgid "Disk information"
 msgstr ""
 
 msgctxt "sysdashboard"
@@ -255,6 +255,10 @@ msgstr ""
 
 msgctxt "sysdashboard"
 msgid "Mount information unavailable"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Mounted disk"
 msgstr ""
 
 msgctxt "sysdashboard"
@@ -382,10 +386,6 @@ msgid "Restarting"
 msgstr ""
 
 msgctxt "sysdashboard"
-msgid "Root filesystem /"
-msgstr ""
-
-msgctxt "sysdashboard"
 msgid "Running"
 msgstr ""
 
@@ -422,6 +422,18 @@ msgid "Stopped"
 msgstr ""
 
 msgctxt "sysdashboard"
+msgid "Switch to mounted disk"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Switch to system disk"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "System disk"
+msgstr ""
+
+msgctxt "sysdashboard"
 msgid "System status"
 msgstr ""
 
@@ -431,6 +443,10 @@ msgstr ""
 
 msgctxt "sysdashboard"
 msgid "Temperature"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Temporary space"
 msgstr ""
 
 msgctxt "sysdashboard"
@@ -563,4 +579,180 @@ msgstr ""
 
 msgctxt "sysdashboard"
 msgid "More addresses"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Network status"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "System information"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Hostname"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "System resources"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Platform"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "User %s · Sys %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Network overview"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Online users"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Today's traffic"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Wi-Fi %s · Wired %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Today (00:00–23:59): down %s, up %s, total %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "CPU"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Board"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Antenna"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No Wi-Fi chip temperature sensor"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Control"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Check update"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Install update"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Checking for update…"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Error: %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Update available: %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Installed version is newer than the latest release."
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Already up to date"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Updating…"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Update installed — reloading…"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Downgrade and reinstall?"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "The installed version is newer than the latest release. Downgrade and reinstall?"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Downgrade and reinstall"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Unable to reach GitHub"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Invalid release information"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "No matching package found in latest release"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Unsupported package manager"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Update already in progress"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Invalid version"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Invalid update action"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Unable to create temporary directory"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Download failed"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Checksum verification failed"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Package installation failed"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Update process ended unexpectedly"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Update timed out"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Update command failed"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Operation failed: %s"
+msgstr ""
+
+msgctxt "sysdashboard"
+msgid "Gateway"
 msgstr ""

@@ -288,7 +288,7 @@ if [ -d "$THEME" ]; then
 fi
 
 echo "==> fixing permissions"
-chmod 755 /usr/sbin/zorad /etc/init.d/zorad /www/cgi-bin/zora-upload 2>/dev/null || true
+chmod 755 /usr/sbin/zorad /etc/init.d/zorad /www/cgi-bin/zora-upload /www/cgi-bin/zora-download 2>/dev/null || true
 rm -f /usr/sbin/zora-autodirect /usr/sbin/zora-update 2>/dev/null || true
 chmod 644 /usr/share/rpcd/acl.d/zora-core.json /etc/zora/autodirect-priority.txt 2>/dev/null || true
 

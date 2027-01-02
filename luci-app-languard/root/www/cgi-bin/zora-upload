@@ -19,15 +19,19 @@ case "${REMOTE_ADDR:-}" in
 	*) reject "403 Forbidden" "lan only" ;;
 esac
 
-# Extract 32-hex session token from query string, X-Zora-Token header, or LuCI cookie
-tok=$(printf '%s' "${QUERY_STRING:-}" | tr '&' '\n' | sed -n 's/^token=\([0-9a-fA-F]\{32\}\)$/\1/p' | head -n1)
-if [ -z "$tok" ] && [ -n "${HTTP_X_ZORA_TOKEN:-}" ]; then
+# Extract 32-hex session token from X-Zora-Token header or LuCI cookie first;
+# fall back to QUERY_STRING token= only when neither header nor cookie is present.
+tok=""
+if [ -n "${HTTP_X_ZORA_TOKEN:-}" ]; then
 	tok=$(printf '%s' "$HTTP_X_ZORA_TOKEN" | sed -n 's/^\([0-9a-fA-F]\{32\}\)$/\1/p')
 fi
 if [ -z "$tok" ] && [ -n "${HTTP_COOKIE:-}" ]; then
 	tok=$(printf '%s' "$HTTP_COOKIE" | tr ';' '\n' | sed -n \
 		-e 's/^[[:space:]]*sysauth_http=\([0-9a-fA-F]\{32\}\)[[:space:]]*$/\1/p' \
 		-e 's/^[[:space:]]*sysauth_https=\([0-9a-fA-F]\{32\}\)[[:space:]]*$/\1/p' | head -n1)
+fi
+if [ -z "$tok" ] && [ -n "${QUERY_STRING:-}" ]; then
+	tok=$(printf '%s' "$QUERY_STRING" | tr '&' '\n' | sed -n 's/^token=\([0-9a-fA-F]\{32\}\)$/\1/p' | head -n1)
 fi
 [ -n "$tok" ] || reject "403 Forbidden" "unauthorized"
 
@@ -41,16 +45,29 @@ name=$(printf '%s' "${QUERY_STRING:-}" | tr '&' '\n' | sed -n 's/^name=\([A-Za-z
 [ -n "$name" ] || reject "400 Bad Request" "invalid name"
 
 dir=/etc/zora/uploads
+[ -L "$dir" ] && reject "403 Forbidden" "symlink rejected"
 mkdir -p "$dir"
+[ -L "$dir" ] && reject "403 Forbidden" "symlink rejected"
 out="$dir/$name"
+[ -L "$out" ] && reject "403 Forbidden" "symlink rejected"
 
 # Limit 16 MB per file and 32 MB total directory usage
 if [ -n "${CONTENT_LENGTH:-}" ] && [ "$CONTENT_LENGTH" -gt 16777216 ] 2>/dev/null; then
 	reject "413 Payload Too Large" "too large"
 fi
 
+lockdir="$dir/.upload.lock"
+locked=0
+tmp=""
+cleanup() {
+	[ -n "$tmp" ] && rm -f "$tmp" 2>/dev/null || true
+	if [ "$locked" = "1" ]; then
+		rm -rf "$lockdir" 2>/dev/null || true
+	fi
+}
+trap cleanup EXIT INT TERM
+
 tmp=$(mktemp "$dir/.tmp.XXXXXX") || reject "500 Internal Server Error" "mktemp failed"
-trap 'rm -f "$tmp"' EXIT INT TERM
 
 head -c 16777217 > "$tmp" 2>/dev/null
 sz=$(wc -c < "$tmp" 2>/dev/null | tr -d ' ')
@@ -59,8 +76,46 @@ if [ "$sz" -gt 16777216 ]; then
 	reject "413 Payload Too Large" "too large"
 fi
 
+# Serialize quota accounting + atomic replace across concurrent uploads (POSIX sh / BusyBox safe)
+_i=0
+while ! mkdir "$lockdir" 2>/dev/null; do
+	_i=$((_i + 1))
+	if [ "$_i" -gt 50 ]; then
+		reject "503 Service Unavailable" "upload busy"
+	fi
+	if [ -L "$lockdir" ]; then
+		rm -f "$lockdir" 2>/dev/null || true
+		continue
+	fi
+	_now=$(date +%s 2>/dev/null || echo 0)
+	_lts=""
+	if [ -r "$lockdir/ts" ]; then
+		_lts=$(tr -dc '0-9' < "$lockdir/ts" 2>/dev/null)
+	fi
+	if [ -z "$_lts" ]; then
+		_lts=$(stat -c %Y "$lockdir" 2>/dev/null || stat -f %m "$lockdir" 2>/dev/null || echo "")
+	fi
+	case "$_now:$_lts" in
+		*[!0-9:]*|:*|*:) ;;
+		*)
+			if [ $((_now - _lts)) -gt 30 ]; then
+				rm -rf "$lockdir" 2>/dev/null || true
+				continue
+			fi
+			;;
+	esac
+	sleep 0.1 2>/dev/null || sleep 1
+done
+locked=1
+date +%s > "$lockdir/ts" 2>/dev/null || true
+
+if [ -L "$dir" ] || [ -L "$out" ]; then
+	reject "403 Forbidden" "symlink rejected"
+fi
+
 used=0
 for f in "$dir"/*; do
+	[ -L "$f" ] && continue
 	[ -f "$f" ] || continue
 	[ "$f" = "$out" ] && continue
 	fsz=$(wc -c < "$f" 2>/dev/null | tr -d ' ')
@@ -73,6 +128,9 @@ fi
 
 chmod 644 "$tmp" 2>/dev/null || true
 mv "$tmp" "$out" 2>/dev/null || reject "500 Internal Server Error" "write failed"
+tmp=""
+rm -rf "$lockdir" 2>/dev/null || true
+locked=0
 trap - EXIT INT TERM
 
 printf 'Content-Type: application/json\r\n\r\n'

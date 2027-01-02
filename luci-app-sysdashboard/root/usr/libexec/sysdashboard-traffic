@@ -14,40 +14,54 @@ const CLIENT_PERIOD = 10000;
 const CLIENT_TTL = 360;
 const CLIENT_STATE = '/tmp/sysdashboard-traffic-clients.json';
 const CLIENT_SAVE = 30;
+const DAILY_STATE = '/tmp/sysdashboard-traffic-daily.json';
+const DAILY_SAVE = 30;
 let histories = {}, previous = {}, last_clock = null;
 let clients = {}, neighbors = {}, bridge_ports = {}, client_scan = null, client_loaded = false, client_saved = 0;
+let online = { total: 0, wireless: 0, wired: 0 };
+let daily = null, daily_loaded = false, daily_saved = 0;
 function monotime() { return +split(readfile('/proc/uptime') || '0', ' ')[0] * 1000; }
-let vitals = [], cpu_previous = null, sensor = null, sensor_scan = null;
+let vitals = [], cpu_previous = null, sensor_groups = null, sensor_scan = null;
 function numberfile(path) {
  let value = readfile(path);
  return value != null && match(trim(value), /^-?[0-9]+$/) ? +trim(value) : null;
 }
-function temperature(mono) {
- if (sensor_scan == null || mono - sensor_scan >= 30000) {
-  let candidates = [];
-  for (let path in (glob('/sys/class/thermal/thermal_zone*/temp') || [])) {
-   push(candidates, { id:path, label:trim(readfile(replace(path, /temp$/, 'type')) || '') });
-  }
-  for (let path in (glob('/sys/class/hwmon/hwmon*/temp*_input') || [])) {
-   let name = trim(readfile(replace(path, /temp[0-9]+_input$/, 'name')) || '');
-   let label = trim(readfile(replace(path, /_input$/, '_label')) || '');
-   push(candidates, { id:path, label:name+' '+label });
-  }
-  sensor = null;
-  for (let candidate in candidates) {
-   let value = numberfile(candidate.id);
-   if (value == null || value < -40000 || value > 150000) continue;
-   candidate.rank = match(candidate.label, /cpu|package|coretemp|k10temp|k8temp|tctl|tdie/i) ? 0 : match(candidate.label, /soc|tsens/i) ? 1 : 2;
-   if (!sensor || candidate.rank < sensor.rank || (candidate.rank == sensor.rank && candidate.id < sensor.id)) sensor = candidate;
-  }
-  sensor_scan = mono;
+function sensorClass(label) {
+ if (match(label, /cpu|cpuss|cluster|package|coretemp|k10temp|k8temp|tctl|tdie|soc|tsens/i)) return 'cpu';
+ if (match(label, /wcss|wifi|wlan|wireless|wiphy|wcn|qca|ath9k|ath10k|ath11k|ath12k|mt76|mt79|brcm/i)) return 'wifi';
+ return 'board';
+}
+function scanSensors(mono) {
+ let groups = { cpu:[], board:[], wifi:[] };
+ for (let path in (glob('/sys/class/thermal/thermal_zone*/temp') || [])) {
+  let label = trim(readfile(replace(path, /temp$/, 'type')) || '');
+  push(groups[sensorClass(label)], path);
  }
- let value = sensor ? numberfile(sensor.id) : null;
- return value != null && value >= -40000 && value <= 150000 ? value / 1000.0 : null;
+ for (let path in (glob('/sys/class/hwmon/hwmon*/temp*_input') || [])) {
+  let name = trim(readfile(replace(path, /temp[0-9]+_input$/, 'name')) || '');
+  let label = trim(readfile(replace(path, /_input$/, '_label')) || '');
+  push(groups[sensorClass(name+' '+label)], path);
+ }
+ sensor_groups = groups;
+ sensor_scan = mono;
+}
+function maxTemperature(paths) {
+ let best = null;
+ for (let id in paths) {
+  let value = numberfile(id);
+  if (value == null || value < -40000 || value > 150000) continue;
+  if (best == null || value > best) best = value;
+ }
+ return best != null ? best / 1000.0 : null;
+}
+function temperatures(mono) {
+ if (!sensor_groups || sensor_scan == null || mono - sensor_scan >= 30000) scanSensors(mono);
+ return { cpu:maxTemperature(sensor_groups.cpu), board:maxTemperature(sensor_groups.board), wifi:maxTemperature(sensor_groups.wifi) };
 }
 function collectVitals(mono, stamp) {
+ let temps = temperatures(mono);
  let sample = { t:stamp, mono, cpu:null, mem:null, connections:numberfile('/proc/sys/net/netfilter/nf_conntrack_count'),
-  connectionMax:numberfile('/proc/sys/net/netfilter/nf_conntrack_max'), temperature:temperature(mono), temperatureSource:sensor ? sensor.id : null };
+  connectionMax:numberfile('/proc/sys/net/netfilter/nf_conntrack_max'), temperature:temps.cpu, temperatures:temps };
  let line = match(readfile('/proc/stat') || '', /^cpu\s+([^\n]+)/);
  if (line) {
   let fields = split(trim(line[1]), /\s+/), total = 0;
@@ -77,8 +91,6 @@ function collectVitals(mono, stamp) {
  }
  let available = memory.MemAvailable ?? ((memory.MemFree || 0)+(memory.Buffers || 0)+(memory.Cached || 0));
  if (memory.MemTotal > 0) sample.mem = max(0, min(100, 100.0*(1-1.0*available/memory.MemTotal)));
- if (length(vitals) && vitals[-1].temperatureSource != sample.temperatureSource)
-  for (let old in vitals) old.temperature = null;
  push(vitals, sample);
  vitals = filter(vitals, s => mono-s.mono<=VITAL_WINDOW);
  while (length(vitals)>151) shift(vitals);
@@ -86,6 +98,89 @@ function collectVitals(mono, stamp) {
 // Bridge forwarding tables have no notion of when a client appeared, so track
 // the first time the daemon sees each MAC. The first-seen stamp is what the
 // System Dashboard shows as the wired client's connection time.
+function localDay(sec) {
+ let t = localtime(sec);
+ let date = sprintf('%04d-%02d-%02d', t.year, t.mon, t.mday);
+ if (daily && daily.date == date) return daily;
+ let start = timelocal({ year: t.year, mon: t.mon, mday: t.mday, hour: 0, min: 0, sec: 0, isdst: -1 });
+ let nt = localtime(start + 90000);
+ let end = timelocal({ year: nt.year, mon: nt.mon, mday: nt.mday, hour: 0, min: 0, sec: 0, isdst: -1 });
+ daily = { date, start, end, devices: {} };
+ daily_saved = 0;
+ return daily;
+}
+function restoreDaily(sec) {
+ daily_loaded = true;
+ let today = localDay(sec);
+ let raw = readfile(DAILY_STATE);
+ if (!raw) return;
+ let state;
+ try { state = json(raw); } catch (e) { return; }
+ if (!state || state.date != today.date || !state.devices || type(state.devices) != 'object') return;
+ for (let name in keys(state.devices)) {
+  let entry = state.devices[name];
+  if (!entry || type(entry) != 'object') continue;
+  let up = entry.up != null ? +entry.up : 0, down = entry.down != null ? +entry.down : 0;
+  if (up >= 0 && down >= 0) today.devices[name] = { up, down };
+ }
+}
+function saveDaily(sec) {
+ if (!daily || sec - daily_saved < DAILY_SAVE) return;
+ daily_saved = sec;
+ try {
+  writefile(DAILY_STATE, sprintf('%J\n', { stamp: sec, date: daily.date, start: daily.start, end: daily.end, devices: daily.devices }));
+ } catch (e) {}
+}
+function validMAC(mac) {
+ if (!mac || !match(mac, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/)) return false;
+ if (mac == '00:00:00:00:00:00') return false;
+ return hex(substr(mac, 0, 2)) % 2 == 0;
+}
+function iwinfoAP(iface) {
+ let handle = popen('/usr/bin/iwinfo ' + iface + ' info 2>/dev/null', 'r');
+ if (!handle) return false;
+ let output = '';
+ try { output = handle.read('all') || ''; } catch (e) {}
+ handle.close();
+ return !!match(output, /Mode:\s*(Master|AP)/i);
+}
+let wireless_ifaces = null, wireless_ifaces_checked = 0;
+function wirelessAPInterfaces(mono) {
+ if (wireless_ifaces != null && mono - wireless_ifaces_checked < 60000) return wireless_ifaces;
+ let found = {}, list = [];
+ for (let pattern in ['/sys/class/net/*/phy80211', '/sys/class/net/*/wireless']) {
+  for (let path in (glob(pattern) || [])) {
+   let iface = basename(dirname(path));
+   if (found[iface] || !match(iface, /^[A-Za-z0-9_.:-]{1,15}$/)) continue;
+   found[iface] = true;
+   if (iwinfoAP(iface)) push(list, iface);
+  }
+ }
+ wireless_ifaces = list;
+ wireless_ifaces_checked = mono;
+ return list;
+}
+function wirelessClients(mono) {
+ let macs = {};
+ for (let iface in wirelessAPInterfaces(mono)) {
+  let handle = popen('/usr/bin/iwinfo ' + iface + ' assoclist 2>/dev/null', 'r');
+  if (!handle) continue;
+  let output = '';
+  try { output = handle.read('all') || ''; } catch (e) {}
+  handle.close();
+  for (let line in split(output, '\n')) {
+   let item = match(line, /^\s*([0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5})(\s|$)/);
+   if (item) macs[lc(item[1])] = true;
+  }
+ }
+ return macs;
+}
+function isWirelessPort(port, cache) {
+ if (cache[port] != null) return cache[port];
+ let result = length(glob('/sys/class/net/' + port + '/phy80211') || []) > 0 || length(glob('/sys/class/net/' + port + '/wireless') || []) > 0;
+ cache[port] = result;
+ return result;
+}
 function loadClients(now) {
  client_loaded = true;
  let raw = readfile(CLIENT_STATE);
@@ -99,18 +194,28 @@ function loadClients(now) {
 function scanClients(mono) {
  if (client_scan != null && mono - client_scan < CLIENT_PERIOD) return;
  client_scan = mono;
- let now = time(), seen = {}, ports = {};
+ let now = time(), seen = {}, seen_wired = {}, ports = {}, bridges = {}, members = {}, local_macs = {}, wan_devices = {}, wireless_ports = {};
  if (!client_loaded) loadClients(now);
+ for (let path in (glob('/sys/class/net/*/address') || [])) {
+  let mac = lc(trim(readfile(path) || ''));
+  if (mac) local_macs[mac] = true;
+ }
+ for (let line in split(readfile('/proc/net/route') || '', '\n')) {
+  let fields = split(trim(line), /\s+/);
+  if (length(fields) >= 8 && fields[0] != 'Iface' && fields[1] == '00000000' && fields[7] == '00000000') wan_devices[fields[0]] = true;
+ }
  bridge_ports = {};
- for (let marker in glob('/sys/class/net/*/bridge')) {
+ for (let marker in (glob('/sys/class/net/*/bridge') || [])) {
   let bridge = basename(dirname(marker));
-  if (!match(bridge, /^[A-Za-z0-9_.:-]{1,15}$/)) continue;
-  for (let path in glob('/sys/class/net/' + bridge + '/brif/*/port_no')) {
+  if (!match(bridge, /^[A-Za-z0-9_.:-]{1,15}$/) || match(bridge, /^(docker|virbr|podman|lxc)/) || match(bridge, /^br-[0-9a-f]{12}$/)) continue;
+  bridges[bridge] = true;
+  for (let path in (glob('/sys/class/net/' + bridge + '/brif/*/port_no') || [])) {
    let port = basename(dirname(path));
    let value = match(trim(readfile(path) || ''), /^0x([0-9a-f]+)$/i);
    if (!value) continue;
    let number = hex(value[1]);
    ports[number] = port;
+   members[port] = true;
    bridge_ports[port] = { bridge: bridge, port: number };
   }
   let handle = popen('/usr/sbin/brctl showmacs ' + bridge + ' 2>/dev/null', 'r');
@@ -125,6 +230,7 @@ function scanClients(mono) {
    if (!port) continue;
    let mac = lc(item[2]);
    seen[mac] = true;
+   if (!isWirelessPort(port, wireless_ports)) seen_wired[mac] = true;
    let entry = clients[mac];
    if (!entry) entry = clients[mac] = { first: now };
    entry.last = now; entry.port = port; entry.bridge = bridge;
@@ -140,6 +246,29 @@ function scanClients(mono) {
   if (!entry) entry = neighbors[key] = { first: now, mac: mac, device: device };
   entry.last = now; entry.ip = item[1];
  }
+ let wireless = wirelessClients(mono), online_wireless = {}, online_wired = {};
+ for (let mac in keys(wireless)) {
+  mac = lc(mac);
+  if (validMAC(mac) && !local_macs[mac]) online_wireless[mac] = true;
+ }
+ for (let mac in keys(seen_wired)) {
+  mac = lc(mac);
+  if (online_wireless[mac] || online_wired[mac] || local_macs[mac] || !validMAC(mac)) continue;
+  online_wired[mac] = true;
+ }
+ // Bridged LAN clients are tracked by the bridge FDB above. For non-bridged
+ // LAN interfaces, ARP is the only local neighbour source available.
+ for (let key in keys(neighbors)) {
+  let entry = neighbors[key];
+  if (!entry || !entry.mac) continue;
+  let device = entry.device, mac = lc(entry.mac);
+  if (!device || device == 'lo' || wan_devices[device] || bridges[device] || members[device]) continue;
+  if (match(device, /^(docker|veth|virbr|podman|lxc|dummy)/)) continue;
+  if (online_wireless[mac] || online_wired[mac] || local_macs[mac] || !validMAC(mac)) continue;
+  online_wired[mac] = true;
+ }
+ let wireless_count = length(keys(online_wireless)), wired_count = length(keys(online_wired));
+ online = { total: wireless_count + wired_count, wireless: wireless_count, wired: wired_count };
  for (let mac in keys(clients))
   if (!seen[mac] && now - clients[mac].last > CLIENT_TTL) delete clients[mac];
  for (let key in keys(neighbors))
@@ -150,8 +279,10 @@ function scanClients(mono) {
  }
 }
 function collect() {
- let mono = monotime(), stamp = time() * 1000;
+ let mono = monotime(), sec = time(), stamp = sec * 1000;
  let raw = readfile('/proc/net/dev');
+ let today = localDay(sec);
+ if (!daily_loaded) restoreDaily(sec);
 
  // A wall-clock correction must not mix timestamps from two time bases.
  let clock_delta = (stamp - mono) - (last_clock ?? (stamp - mono));
@@ -162,7 +293,7 @@ function collect() {
  scanClients(mono);
  if (!length(vitals) || mono-vitals[-1].mono>=VITAL_PERIOD) collectVitals(mono, stamp);
  vitals = filter(vitals, s => mono-s.mono<=VITAL_WINDOW);
- if (raw == null) return;
+ if (raw == null) { saveDaily(sec); return; }
  let current = {};
  for (let line in split(raw, '\n')) {
   let parts = split(line, ':');
@@ -173,8 +304,17 @@ function collect() {
   let dt = old ? (mono - old.mono) / 1000 : 0;
   let sample = { t: stamp, mono, up: null, down: null, interval: dt };
   if (old && dt > 0 && dt <= 10) {
-   if (tx >= old.tx) sample.up = (tx - old.tx) / dt;
-   if (rx >= old.rx) sample.down = (rx - old.rx) / dt;
+   let entry = today.devices[name] || (today.devices[name] = { up: 0, down: 0 });
+   if (tx >= old.tx) {
+    let delta = tx - old.tx;
+    sample.up = delta / dt;
+    entry.up += delta;
+   }
+   if (rx >= old.rx) {
+    let delta = rx - old.rx;
+    sample.down = delta / dt;
+    entry.down += delta;
+   }
   }
   current[name] = { rx, tx, mono };
   // Samples are appended in time order, so bounding the array length trims the
@@ -188,6 +328,7 @@ function collect() {
  // Drop histories of devices that vanished and are now empty again.
  for (let name in keys(histories))
   if (!length(histories[name])) delete histories[name];
+ saveDaily(sec);
 }
 init();
 let bus = connect();
@@ -223,16 +364,19 @@ let object = bus.publish('sysdashboard', {
      last.t = sample.t;
     } else push(reduced, { slot, t:sample.t, up:sample.up, down:sample.down, interval:bucket/1000 });
    }
+   let today = localDay(time()), day_entry = today.devices[name] || { up: 0, down: 0 };
    request.reply({ device: name, now: time() * 1000, interval: PERIOD,
-    vitals: map(vitals, s => ({ t:s.t, cpu:s.cpu, cpuParts:s.cpuParts, mem:s.mem, connections:s.connections, connectionMax:s.connectionMax, temperature:s.temperature, temperatureSource:s.temperatureSource, memoryTotal:s.memoryTotal, memoryParts:s.memoryParts })),
-    samples: map(reduced, s => ({ t:s.t, up:s.up, down:s.down, interval:s.interval })) });
+    vitals: map(vitals, s => ({ t:s.t, cpu:s.cpu, cpuParts:s.cpuParts, mem:s.mem, connections:s.connections, connectionMax:s.connectionMax, temperature:s.temperature, temperatures:s.temperatures, memoryTotal:s.memoryTotal, memoryParts:s.memoryParts })),
+    samples: map(reduced, s => ({ t:s.t, up:s.up, down:s.down, interval:s.interval })),
+    daily: { date: today.date, start: today.start, end: today.end, up: day_entry.up || 0, down: day_entry.down || 0, total: (day_entry.up || 0) + (day_entry.down || 0) } });
   }
  },
  clients: {
   args: { bridge: '', ubus_rpc_session: '' },
   call: function(request) {
    request.reply({ now: time(), clients: clients, ports: bridge_ports,
-    neighbors: map(keys(neighbors), function(key) { return neighbors[key]; }) });
+    neighbors: map(keys(neighbors), function(key) { return neighbors[key]; }),
+    online: { total: online.total, wireless: online.wireless, wired: online.wired } });
   }
  }
 });

@@ -187,21 +187,17 @@ impl ParsedCidr {
     }
 }
 
-/// Load enabled trusted proxy CIDRs from `trusted_proxies.json`.
+/// Parse enabled trusted proxy CIDRs from an in-memory JSON value (`trusted_proxies.json` schema).
 /// Entries are treated as enabled for `true`, `1`, `"true"`/`"1"` (case-insensitive),
 /// and JSON objects unless `"enabled": false`.
-pub fn load_trusted_proxy_cidrs(path: &Path) -> Vec<ParsedCidr> {
-    let Ok(file) = File::open(path) else {
-        return Vec::new();
-    };
-    let reader = BufReader::new(file);
-    let Ok(Value::Object(map)) = serde_json::from_reader::<_, Value>(reader) else {
+pub fn parse_trusted_proxy_cidrs_from_value(val: &Value) -> Vec<ParsedCidr> {
+    let Some(map) = val.as_object() else {
         return Vec::new();
     };
     let mut out = Vec::with_capacity(map.len());
-    for (key, val) in map {
-        let enabled = match val {
-            Value::Bool(b) => b,
+    for (key, entry) in map {
+        let enabled = match entry {
+            Value::Bool(b) => *b,
             Value::Number(n) => n.as_u64() == Some(1),
             Value::String(s) => {
                 let t = s.trim();
@@ -211,12 +207,26 @@ pub fn load_trusted_proxy_cidrs(path: &Path) -> Vec<ParsedCidr> {
             _ => false,
         };
         if enabled {
-            if let Some(cidr) = ParsedCidr::parse(&key) {
+            if let Some(cidr) = ParsedCidr::parse(key) {
                 out.push(cidr);
             }
         }
     }
     out
+}
+
+/// Load enabled trusted proxy CIDRs from `trusted_proxies.json`.
+/// Entries are treated as enabled for `true`, `1`, `"true"`/`"1"` (case-insensitive),
+/// and JSON objects unless `"enabled": false`.
+pub fn load_trusted_proxy_cidrs(path: &Path) -> Vec<ParsedCidr> {
+    let Ok(file) = File::open(path) else {
+        return Vec::new();
+    };
+    let reader = BufReader::new(file);
+    let Ok(val) = serde_json::from_reader::<_, Value>(reader) else {
+        return Vec::new();
+    };
+    parse_trusted_proxy_cidrs_from_value(&val)
 }
 
 /// Return `true` if `target` (IP or CIDR) overlaps any trusted proxy entry in `proxies`.

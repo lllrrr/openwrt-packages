@@ -3,20 +3,29 @@
 Sidebar theme for LuCI on OpenWrt 25.12, dark or light, with live, animated pages. Every
 value shown is read from the router.
 
-![Overview page with live network map, ports, Wi-Fi signal and speed gauge](screenshots/aether-overview.gif)
+![Overview page with live network map, ports, Wi-Fi signal, speed gauge, temperatures and VPN](screenshots/aether-overview.gif)
 
 ![Switching from dark to light mode](screenshots/aether-light.gif)
 
-![Moving and hiding Overview tiles](screenshots/aether-layout.gif)
+![Moving, hiding and adding Overview tiles](screenshots/aether-layout.gif)
 
 <details open>
 <summary>Realtime graphs</summary>
 
 ![Bandwidth](screenshots/aether-bandwidth.gif)
 
-![Wireless, with the suggested channel](screenshots/aether-wireless.gif)
+![Wireless signal of each device](screenshots/aether-wireless.gif)
 
 ![Temperature](screenshots/aether-temperature.gif)
+
+</details>
+
+<details open>
+<summary>Channel Analysis and SQM QoS</summary>
+
+![Suggested channel above the channel scan](screenshots/aether-channel.gif)
+
+![Live cake queues on the SQM QoS page](screenshots/aether-sqm.gif)
 
 </details>
 
@@ -28,10 +37,19 @@ Recorded with demo data. The real pages run smoother than these GIFs.
   speed gauge, temperatures, and a live network map. Click anything on the map
   (the internet, the router, a port, a Wi-Fi radio or network, a device) to see
   its details. The map replaces the stock Wireless, Network and DHCP Leases
-  boxes. Temperatures are judged against each chip's own limits, so a port
-  chip that always runs at 60 °C shows as normal (green), not as a warning.
+  boxes. With two internet connections, the Overview follows the one in use.
+- **Temperatures**: each sensor on the Overview with a graph of the last 3
+  minutes to 3 hours. "Hide graphs" turns the graphs off. Readings are judged
+  against each chip's own limits, so a port chip that always runs at 60 °C
+  shows as normal (green), not as a warning.
+- **Fiber ports**: SFP ports are drawn as fiber, with the plug your module
+  uses. Reading the module needs the `ethtool` package; without it, ports named
+  sfp still get the fiber look.
 - **Your layout**: the Edit layout button in the top bar lets you move and hide
   the Overview tiles. Each browser keeps its own layout.
+- **Interfaces**: an extra Overview tile with live traffic for the interfaces
+  you pick, such as LTE, VPN, USB or a VLAN. It is off by default. Turn it on
+  with "+ Interfaces" in Edit layout.
 - **Status > Realtime Graphs**: load, bandwidth, wireless, connections and
   temperature as moving ribbon graphs.
 - **Status > Channel Analysis**: a suggested channel above the scan, with the
@@ -79,7 +97,9 @@ For Spanish, Polish or Chinese, also add the language package:
     apk add luci-i18n-aether-zh-cn     # Simplified Chinese
 
 A firmware upgrade removes added packages. The feed stays, so
-`apk update && apk add luci-theme-aether` puts the theme back.
+`apk update && apk add luci-theme-aether` puts the theme back. If an upgrade
+tool stops with "missing (luci-theme-aether)", take the theme out of its package
+list, upgrade, then run that command.
 
 To remove the feed, delete its line from
 `/etc/apk/repositories.d/customfeeds.list`, the key
@@ -123,12 +143,13 @@ and translate the `msgstr` lines. `build.sh` picks it up.
 
 ## Tested on
 
-GL.iNet Flint 2 (GL-MT6000), OpenWrt 25.12.6. A user also runs 0.5.0 on a Linksys
-WRT1900AC v2. The package is `noarch`.
+GL.iNet Flint 2 (GL-MT6000), OpenWrt 25.12.6. Users also run it on a Banana Pi
+BPi-R3 (0.6.9, with SFP fiber) and a Linksys WRT1900AC v2 (0.5.0). The package
+is `noarch`.
 
 ## Thanks
 
-graysky2 and ntbowen for their pull requests, and everyone on the
+Payti, graysky2, ntbowen and roblad for their pull requests, and everyone on the
 [OpenWrt forum thread](https://forum.openwrt.org/t/256435) for testing and ideas.
 
 ## License

@@ -404,7 +404,7 @@ impl LogsBridge {
         }
     }
 
-    fn blob_path(&self) -> PathBuf {
+    pub(crate) fn blob_path(&self) -> PathBuf {
         let p = self.path();
         p.parent()
             .unwrap_or_else(|| Path::new("."))
@@ -499,6 +499,22 @@ impl LogsBridge {
         db.backup_into(dest).map_err(|e| e.to_string())
     }
 
+    pub(crate) fn backup_blobs_into(&self, dest: &Path) -> Result<u64, String> {
+        let mut guard = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() && !self.read_only {
+            let blob_path = self.blob_path();
+            if blob_path.is_file() {
+                if let Ok(reopened) = BlobStore::open(&blob_path) {
+                    *guard = Some(reopened);
+                }
+            }
+        }
+        let Some(store) = guard.as_ref() else {
+            return Err("timeslice-blobs.db is not active".to_string());
+        };
+        store.backup_into(dest)
+    }
+
     /// Drop open `LogsDb` and `BlobStore` handles before an external atomic DB replacement.
     pub(crate) fn close_handles(&self) {
         self.pending_dns.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -508,6 +524,24 @@ impl LogsBridge {
         let mut blobs_guard = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
         drop(db_guard.take());
         drop(blobs_guard.take());
+    }
+
+    /// Update active tier/path (e.g. after a restore changed `storage_policy.json`) and reopen.
+    pub(crate) fn reopen_at(
+        &self,
+        tier: StorageTier,
+        history_dir: &Path,
+        tmp_dir: &Path,
+    ) -> Result<(), String> {
+        let logs_tier = storage_tier_to_logs_tier(tier);
+        let new_path = resolve_logs_db_path(tier, history_dir, tmp_dir);
+        self.tier_code
+            .store(logs_tier_code(logs_tier), Ordering::Release);
+        {
+            let mut w = self.path.write().unwrap_or_else(|e| e.into_inner());
+            *w = new_path;
+        }
+        self.reopen()
     }
 
     /// Reopen live `LogsDb` and `BlobStore` handles (e.g. after `.tar.gz` restore).
@@ -542,33 +576,35 @@ impl LogsBridge {
     }
 
     /// Atomically replace the live `logs.db` with a verified snapshot file and reopen cleanly.
+    /// Checks free space and stages `db.incoming` + `sync_all` FIRST before closing the live
+    /// handle or removing stale `-wal`/`-shm` sidecars (so ENOSPC never deletes live sidecars).
     pub(crate) fn replace_db_from_file(&self, src: &Path) -> Result<u64, String> {
         if self.read_only {
             return Err("logs.db restore blocked in --read-only mode".to_string());
         }
+        let path = self.path();
+        let tier = self.current_logs_tier();
+        let mut db_guard = self.db.lock().unwrap_or_else(|e| e.into_inner());
+
+        let (incoming, copied) = crate::ops::stage_sqlite_incoming(src, &path)?;
+
         self.pending_dns.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pending_flow.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pending_evlog.lock().unwrap_or_else(|e| e.into_inner()).clear();
 
-        let path = self.path();
-        let tier = self.current_logs_tier();
-        let mut db_guard = self.db.lock().unwrap_or_else(|e| e.into_inner());
         drop(db_guard.take());
-        crate::ops::remove_sqlite_sidecars(&path);
-        let copied = match crate::ops::copy_file_atomic(src, &path, 0o644) {
-            Ok(n) => n,
-            Err(e) => {
-                let mut cfg = LogsDbConfig::new(&path);
-                cfg.cache_size = default_cache_size_for_tier(tier);
-                if let Ok(prev) = LogsDb::open(cfg) {
-                    *db_guard = Some(prev);
-                }
-                return Err(e);
+        if let Err(e) = crate::ops::commit_staged_sqlite_incoming(&incoming, &path) {
+            let mut cfg = LogsDbConfig::new(&path);
+            cfg.cache_size = default_cache_size_for_tier(tier);
+            if let Ok(prev) = LogsDb::open(cfg) {
+                *db_guard = Some(prev);
             }
-        };
+            return Err(e);
+        }
         let mut cfg = LogsDbConfig::new(&path);
         cfg.cache_size = default_cache_size_for_tier(tier);
-        let reopened = LogsDb::open(cfg).map_err(|e| format!("reopen restored logs.db failed: {e}"))?;
+        let reopened =
+            LogsDb::open(cfg).map_err(|e| format!("reopen restored logs.db failed: {e}"))?;
         *db_guard = Some(reopened);
         Ok(copied)
     }

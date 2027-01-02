@@ -96,10 +96,10 @@ Users should recognize whether an element is **status**, **static metadata**, **
 
 - **Static App Tag (`.z-tag.is-app`)**: `6px` flat neutral tag (`padding: 0 7.5px 0 4px; gap: 5px; max-width: 152px`) + `13px` micro app icon for static read-only app references, placed at the trailing end of flow metadata rows to preserve left-edge protocol/IP alignment (clickable app drill-downs use `btn-ghost is-xs`).
 
-### Optical Vertical Centering (`text-box-trim`) Contract
+### Optical Vertical Centering (Script-Aware `text-box-trim`) Contract
 
-- Apply `text-box: trim-both cap alphabetic` to `.z-status`, `.z-status > span:not(.z-status-dot)`, `.z-tag` (and `.z-tag > span`), `.badge-pill` / `.status-pill` (`10px`, `padding: 0 8px`), and `.z-chip` (and `.z-chip > span`) so asymmetric top leading in `Segoe UI`, `SF Pro`, and `PingFang SC` is trimmed away and glyphs optically center identically to geometric dots (`.z-status-dot`).
-- **Zero descender clipping**: On `.z-status > span:not(.z-status-dot)` (which carries `overflow: hidden; text-overflow: ellipsis` for tight headers), pair `text-box: trim-both cap alphabetic` with symmetric `padding-block: 2.5px` so Latin descenders (`g, y, p, q, j`) never clip. On `20px` outer containers (`.z-status`, `.z-tag`, `.badge-pill`), ~5px of vertical clearance separates the trimmed `10px` cap-height from the container edges, so `overflow: hidden` on the outer box cannot clip descenders.
+- **CJK default**: Base `.z-status`, `.z-tag`, `.badge-pill` / `.status-pill`, and `.z-chip` stay on symmetric `line-height: 1` (zero `text-box` trim) with `1px` `padding-block` on overflowing label spans so Chinese ideographs (`守护中`, `在线`, `分流`) stay optically centered without upward cap-height drift.
+- **EN & Latin/Mono/DSCP**: Under `html[data-zora-lang="en"]` / `html[lang="en"]`, and on `.mono` / `.is-mono` / `[class*="is-dscp-"]` badges in any locale, apply `text-box: trim-both cap alphabetic` paired with symmetric `padding-block: 2px` on overflowing label spans (`.z-status > span:not(.z-status-dot)`, `.z-tag.is-app > span:not(.zora-ico-badge)`) so Latin pills sit centered with zero descender clipping (`g, j, p, q, y`).
 
 ### Action Button Roles (`.btn-tactile` / `.btn-ghost`)
 

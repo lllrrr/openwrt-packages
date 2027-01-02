@@ -1,0 +1,117 @@
+#!/usr/bin/ucode
+'use strict';
+
+import { popen } from 'fs';
+
+const luciUpdateScript = '/usr/libexec/sysdashboard-luci-update';
+const luciStatusScript = '/usr/libexec/sysdashboard-luci-update-status';
+
+function shellQuote(value) {
+	return "'" + replace(value, /'/g, "'\\''") + "'";
+}
+
+function parseKV(out, key) {
+	const kv = {};
+	let lines = split(out || '', '\n');
+	for (let raw in lines) {
+		let line = trim(raw);
+		if (line == (key || 'OK'))
+			kv._flag = true;
+		let m = match(line, /^([A-Za-z0-9_]+)=(.*)$/);
+		if (m)
+			kv[m[1]] = m[2];
+	}
+	return kv;
+}
+
+function runLuciScript(script, args) {
+	let cmd = script;
+	for (let a in (args || []))
+		cmd += ' ' + shellQuote(a);
+	const proc = popen(cmd, 'r');
+	if (!proc)
+		return { rc: 1, out: '' };
+	const out = proc.read('all') || '';
+	const rc = proc.close();
+	return { rc, out };
+}
+
+function luciVersion() {
+	const r = runLuciScript(luciUpdateScript, [ 'version' ]);
+	const kv = parseKV(r.out);
+	if (kv.ERROR || r.rc != 0)
+		return { ok: false, error: kv.ERROR || 'exec_failed', detail: kv.DETAIL || '' };
+	return { ok: true, version: kv.VERSION || '', pm: kv.PM || '' };
+}
+
+function luciCheck() {
+	const r = runLuciScript(luciUpdateScript, [ 'check' ]);
+	const kv = parseKV(r.out);
+	if (kv.ERROR || r.rc != 0)
+		return { ok: false, error: kv.ERROR || 'exec_failed', detail: kv.DETAIL || '' };
+	return {
+		ok: true,
+		version: kv.VERSION || '',
+		latest: kv.LATEST || '',
+		pm: kv.PM || '',
+		i18n: kv.I18N == '1'
+	};
+}
+
+function luciInstall(request) {
+	let action = request.args.action || 'install';
+	if (action != 'install' && action != 'reinstall')
+		return { ok: false, started: false, error: 'invalid_action' };
+	const current = trim(request.args.current || '');
+	if (!match(current, /^[vV]?[0-9]+\.[0-9]+\.[0-9]+(-r?[0-9]+)?$/))
+		return { ok: false, started: false, error: 'invalid_version' };
+	const allow = request.args.allow_downgrade ? '1' : '0';
+	const r = runLuciScript(luciUpdateScript, [ action == 'reinstall' ? 'reinstall-bg' : 'install-bg', current, allow ]);
+	const kv = parseKV(r.out);
+	if (kv.ERROR || r.rc != 0)
+		return { ok: false, started: false, error: kv.ERROR || 'exec_failed', detail: kv.DETAIL || '', latest: kv.LATEST || '' };
+	return { ok: true, started: true };
+}
+
+function luciStatus() {
+	const r = runLuciScript(luciStatusScript, []);
+	const kv = parseKV(r.out, 'PENDING');
+	if (kv._flag && !kv.STATE)
+		return { state: 'running', ok: false };
+	if (kv.STATE == 'running')
+		return { state: 'running', ok: false };
+	if (kv.ERROR) {
+		if (kv.ERROR == 'worker_lost')
+			return { state: 'idle', ok: false };
+		return {
+			state: 'error',
+			ok: false,
+			error: kv.ERROR,
+			detail: kv.DETAIL || '',
+			latest: kv.LATEST || ''
+		};
+	}
+	if (kv._flag || (!kv.ERROR && r.rc == 0 && kv.VERSION != null)) {
+		return {
+			state: 'finished',
+			ok: true,
+			version: kv.VERSION || '',
+			latest: kv.LATEST || '',
+			pm: kv.PM || '',
+			i18n: kv.I18N == '1'
+		};
+	}
+	return { state: 'error', ok: false, error: 'exec_failed' };
+}
+
+return {
+	'luci.sysdashboard_tools': {
+		getLuciVersion: { call: luciVersion },
+		checkLuciUpdate: { call: luciCheck },
+		startLuciUpdate: {
+			args: { action: 'install', current: '', allow_downgrade: false },
+			call: function(request) { return luciInstall(request); }
+		},
+		getLuciUpdateStatus: { call: luciStatus }
+	}
+};

@@ -1171,7 +1171,7 @@ fn cleanup_orphaned_sidecars(path: &Path) -> Result<(), LogsError> {
     Ok(())
 }
 
-fn remove_if_exists(path: &Path) -> Result<(), LogsError> {
+pub(crate) fn remove_if_exists(path: &Path) -> Result<(), LogsError> {
     match fs::symlink_metadata(path) {
         Ok(_) => fs::remove_file(path).map_err(LogsError::Io),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
@@ -1316,7 +1316,7 @@ pub(crate) fn checkpoint_truncate_connection(conn: &Connection) -> Result<(), Lo
     Ok(())
 }
 
-fn ensure_backup_dest_differs(source: &Path, dest: &Path) -> Result<(), LogsError> {
+pub(crate) fn ensure_backup_dest_differs(source: &Path, dest: &Path) -> Result<(), LogsError> {
     let same = if source == dest {
         true
     } else if let (Ok(sm), Ok(dm)) = (fs::metadata(source), fs::metadata(dest)) {
@@ -1352,7 +1352,7 @@ fn ensure_backup_dest_differs(source: &Path, dest: &Path) -> Result<(), LogsErro
     Ok(())
 }
 
-fn create_backup_temp_dir(
+pub(crate) fn create_backup_temp_dir(
     parent: &Path,
     dest_fname: &str,
 ) -> Result<(PathBuf, PathBuf), LogsError> {

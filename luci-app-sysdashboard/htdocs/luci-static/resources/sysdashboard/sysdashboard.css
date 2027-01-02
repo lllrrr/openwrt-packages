@@ -24,11 +24,12 @@
  --hd-heat-6: #cf2434;
  --hd-page-space: 16px;
  --hd-card-space: 12px;
- --hd-layout-gap: 12px;
+ --hd-layout-gap: 6px;
+ --hd-net-col: clamp(200px, 18vw, 270px);
  position: relative;
  display: flex;
  flex-direction: column;
- gap: var(--hd-layout-gap);
+ gap: var(--hd-layout-gap) !important;
  padding: var(--hd-page-space);
  border-radius: 16px;
  background: var(--hd-bg);
@@ -77,7 +78,7 @@
 /* Cards and grids */
 .hd .hd-grid { display: grid; gap: var(--hd-layout-gap); }
 .hd .hd-vitals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.hd .hd-middle { grid-template-columns: minmax(0, 1fr) clamp(280px, 23vw, 340px); }
+.hd .hd-middle { grid-template-columns: var(--hd-net-col) minmax(0, 1fr) var(--hd-net-col); }
 .hd .hd-side-cards { display: flex; flex-direction: column; gap: var(--hd-layout-gap); min-width: 0; min-height: 0; }
 .hd .hd-side-cards > .hd-card { flex: 1 1 0; min-height: 0; }
 .hd .hd-side-cards > .hd-card[hidden] { display: none; }
@@ -98,26 +99,46 @@
 .hd .hd-icon-temperature { --hd-icon-color: var(--hd-warn); }
 .hd .hd-icon-connections { --hd-icon-color: #8a63d2; }
 .hd .hd-icon-disk { --hd-icon-color: var(--hd-secondary); }
+.hd .hd-icon-storage { --hd-icon-color: var(--hd-secondary); }
+.hd .hd-icon-power { --hd-icon-color: var(--hd-error); }
 .hd .hd-tile-head { display: flex; gap: 10px; align-items: center; padding: var(--hd-card-space) var(--hd-card-space) 0; color: var(--hd-muted); font-size: 12px; }
 .hd .hd-tile-title { line-height: 20px; }
 .hd .hd-value { padding: 6px var(--hd-card-space) 0; font-size: 34px; line-height: 1.2; font-weight: 600; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
 .hd .hd-unit { font-size: 13px; color: var(--hd-muted); margin-left: 6px; letter-spacing: 0; }
-.hd .hd-tile-foot { display: flex; justify-content: space-between; gap: 8px; padding: 14px var(--hd-card-space) var(--hd-card-space); color: var(--hd-muted); font-size: 10px; }
-.hd .hd-metric-card { display: flex; flex-direction: column; }
-.hd .hd-metric-card > .hd-tile-foot { margin-top: auto; }
 .hd svg { display: block; width: 100%; height: 100%; overflow: hidden; }
+
+/* System resources card */
+.hd .hd-resource-card { display: flex; flex-direction: column; }
+.hd .hd-resource-card-head { flex-wrap: nowrap; padding: 8px 10px 0; }
+.hd .hd-resource-card-head .hd-card-title { gap: 6px; }
+.hd .hd-resource-card-head .hd-card-title .hd-icon { width: 21px; height: 21px; flex-basis: 21px; border-radius: 6px; }
+.hd .hd-resource-card-head h3 { font-size: 14px; font-weight: 500; line-height: 1.4; }
+.hd .hd-resource-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-width: 0; padding: 5px 9px 8px; }
+.hd .hd-resource-panel { display: flex; flex-direction: column; min-width: 0; }
+.hd .hd-resource-panel:first-child { padding-right: 9px; }
+.hd .hd-resource-panel + .hd-resource-panel { padding-left: 9px; border-left: 1px solid var(--hd-line); }
+.hd .hd-resource-head { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.hd .hd-resource-head .hd-icon { width: 20px; height: 20px; flex: 0 0 20px; border-radius: 6px; }
+.hd .hd-resource-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--hd-muted); font-size: 11.5px; font-weight: 500; line-height: 1.3; }
+.hd .hd-resource-gauge { position: relative; display: grid; place-items: center; width: 106px; height: 106px; margin: 2px auto 0; flex: 0 0 auto; }
+.hd .hd-resource-gauge svg { display: block; width: 100%; height: 100%; }
+.hd .hd-resource-progress { transition: stroke-dashoffset .45s ease, stroke .3s ease; }
+.hd .hd-resource-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 15%; text-align: center; line-height: 1.1; white-space: normal; }
+.hd .hd-resource-reading { display: flex; align-items: baseline; gap: 1px; line-height: 1; white-space: nowrap; }
+.hd .hd-resource-percent { font-size: 19px; font-weight: 650; letter-spacing: -.4px; font-variant-numeric: tabular-nums; }
+.hd .hd-resource-unit { color: var(--hd-muted); font-size: 10px; font-weight: 500; letter-spacing: 0; }
+.hd .hd-resource-sub { max-width: 100%; min-height: 0; color: var(--hd-muted); font-size: 9px; line-height: 1.2; text-align: center; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
 /* Status header (collapsible on phones) */
 .hd > .hd-status-card { padding: 0; overflow: hidden; }
 .hd .hd-status { display: block; }
 .hd .hd-status-summary { display: none; list-style: none; cursor: pointer; user-select: none; }
 .hd .hd-status-summary::-webkit-details-marker { display: none; }
-.hd .hd-status-glance { color: var(--hd-muted); font-size: 11px; font-weight: 400; }
 .hd .hd-status-chevron { display: inline-flex; color: var(--hd-muted); transition: transform .2s ease; }
 .hd .hd-strip {
- display: grid;
- grid-template-columns: minmax(110px, .8fr) minmax(110px, .8fr) minmax(110px, .8fr) minmax(150px, 1.3fr) minmax(0, 2.45fr) minmax(130px, .85fr);
+ display: flex;
  align-items: center;
+ justify-content: flex-end;
  gap: 18px;
  padding: 14px 18px;
 }
@@ -125,18 +146,48 @@
 .hd .hd-strip > div + div { padding-left: 20px; border-left: 1px solid var(--hd-line); }
 .hd .hd-strip .hd-label { font-size: 12px; }
 .hd .hd-strip .hd-status-icon { width: 19px; height: 19px; flex: 0 0 19px; color: var(--hd-blue); }
-.hd .hd-model { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; text-align: center; }
-.hd .hd-model .hd-stat { flex: none; max-width: 100%; margin-top: 0; font-size: 13px; font-weight: 550; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hd .hd-uptime { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; }
 .hd .hd-uptime .hd-stat { flex: none; font-size: 17px; margin-top: 0; }
-.hd .hd-kernel { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; text-align: center; }
-.hd .hd-kernel .hd-stat { flex: none; max-width: 100%; margin-top: 0; font-size: 15px; font-weight: 550; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hd .hd-control { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; text-align: center; }
-.hd .hd-control-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; width: 100%; }
-.hd .hd-control-btn { display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; min-height: 30px; padding: 5px 10px; border: 1px solid var(--hd-line); border-radius: 7px; background: var(--hd-control); color: var(--hd-text); box-shadow: none; font-size: 12px; font-weight: 500; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: border-color .15s ease, color .15s ease; }
-.hd .hd-control-btn:hover { border-color: var(--hd-blue); color: var(--hd-blue); }
-.hd .hd-control-danger:hover { border-color: var(--hd-error); color: var(--hd-error); }
+.hd .hd-system-card { display: flex; flex-direction: column; }
+.hd .hd-system-head { flex-wrap: nowrap; padding: 8px 10px 0; }
+.hd .hd-system-head .hd-card-title { gap: 6px; }
+.hd .hd-system-head .hd-card-title .hd-icon { width: 21px; height: 21px; flex-basis: 21px; border-radius: 6px; }
+.hd .hd-system-head h3 { font-size: 14px; font-weight: 500; line-height: 1.4; }
+.hd .hd-system-body { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 5px; min-width: 0; padding: 5px 8px 8px; }
+.hd .hd-system-item { display: flex; align-items: baseline; gap: 5px; min-width: 0; padding: 4px 0; }
+.hd .hd-system-item + .hd-system-item { border-top: 1px solid var(--hd-line); }
+.hd .hd-system-item .hd-label { flex: 0 0 auto; font-size: 10px; line-height: 1.25; white-space: nowrap; }
+.hd .hd-system-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 550; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.hd .hd-control { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; text-align: center; }
+.hd .hd-control-title { color: var(--hd-muted); font-size: 11px; font-weight: 500; line-height: 1.2; white-space: nowrap; }
+.hd .hd-control-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 8px; width: auto; }
+.hd .hd-control-power, .hd .hd-control-update { display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: 6px; min-width: 0; }
+.hd .hd-control-btn { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 1px solid var(--hd-line); border-radius: 8px; background: var(--hd-control); color: var(--hd-text); box-shadow: none; line-height: 1; cursor: pointer; transition: border-color .15s ease, color .15s ease, background-color .15s ease; }
+.hd .hd-control-btn svg { display: block; width: 17px; height: 17px; }
+.hd .hd-control-reboot { color: var(--hd-blue); }
+.hd .hd-control-danger { color: var(--hd-error); }
+.hd .hd-control-check { color: var(--hd-blue); }
+.hd .hd-control-install { color: var(--hd-success); }
+.hd .hd-control-btn:hover { border-color: currentColor; }
 .hd .hd-control-btn:focus-visible { outline: 1px solid var(--hd-blue); outline-offset: 2px; }
+.hd .hd-control-btn:disabled { opacity: .45; cursor: default; }
+.hd .hd-control-btn:disabled:hover { border-color: var(--hd-line); }
+.hd .hd-update-status { width: 100%; flex: 0 0 100%; min-width: 0; color: var(--hd-muted); font-size: 10px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
+.hd .hd-update-status:empty { display: none; }
+.hd .hd-power-card { display: none; flex-direction: column; min-width: 0; }
+.hd .hd-power-card .hd-tile-head { flex-wrap: nowrap; align-items: center; padding: 8px 9px 0; gap: 6px; font-size: 12px; }
+.hd .hd-power-card .hd-tile-head .hd-icon { width: 20px; height: 20px; flex-basis: 20px; border-radius: 6px; }
+.hd .hd-power-card .hd-tile-title { line-height: 20px; white-space: nowrap; }
+.hd .hd-power-body { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 0; padding: 4px 8px 8px; }
+.hd .hd-power-body .hd-control { width: 100%; flex-wrap: nowrap; flex-direction: column; align-items: stretch; gap: 4px; }
+.hd .hd-power-body .hd-control-actions { display: grid; grid-template-columns: repeat(2, 38px); align-items: start; justify-content: center; gap: 8px; width: 100%; }
+.hd .hd-power-body .hd-control-power,
+.hd .hd-power-body .hd-control-update { flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
+.hd .hd-power-body .hd-control-btn { width: 38px; height: 38px; border-radius: 10px; }
+.hd .hd-power-body .hd-control-btn svg { width: 21px; height: 21px; }
+.hd .hd-power-body .hd-update-status { width: 100%; flex: 0 0 auto; max-height: 2.4em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 9.5px; line-height: 1.2; }
+.hd .hd-power-body .hd-update-status:empty { display: none; }
+.hd .hd-power-card .hd-control-title { display: none; }
 .hd > .hd-page-version { display: flex; align-items: center; justify-content: center; min-height: 18px; flex-shrink: 0; }
 .hd .hd-connection-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .hd .hd-connection-row .hd-connection-status { flex-shrink: 0; font-size: 14px; margin: 0; white-space: nowrap; }
@@ -150,7 +201,18 @@
 .hd .hd-status-enabled { color: var(--hd-error); }
 .hd .hd-status-disconnected { color: var(--hd-error); }
 .hd .hd-status-unavailable { color: var(--hd-muted); }
-.hd .hd-network-addresses { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.3fr) minmax(0, 1.02fr) minmax(0, 1.08fr); gap: 12px; align-self: stretch; align-content: center; }
+/* Network status card */
+.hd .hd-net-card { display: flex; flex-direction: column; }
+.hd .hd-net-body { display: flex; flex: 1; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; padding: 9px var(--hd-card-space) var(--hd-card-space); }
+.hd .hd-net-card .hd-connection-row { flex-direction: column; align-items: stretch; gap: 7px; }
+.hd .hd-net-card .hd-connection-row .hd-connection-status { font-size: 15px; }
+.hd .hd-net-card .hd-connection-row select { flex: none; width: 100%; min-width: 0; height: 32px; padding: 1px 24px 1px 8px; font-size: 11px; }
+.hd .hd-net-card .hd-connection-totals { margin-top: 8px; gap: 3px 10px; }
+.hd .hd-net-card .hd-network-addresses { padding-top: 11px; border-top: 1px solid var(--hd-line); }
+.hd .hd-net-card .hd-status-icon { color: var(--hd-blue); }
+.hd .hd-net-card .hd-address { margin-top: 3px; line-height: 1.5; }
+.hd .hd-net-card .hd-address-list { max-height: 84px; }
+.hd .hd-network-addresses { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
 .hd .hd-network-addresses > div { min-width: 0; }
 .hd .hd-address-heading { display: flex; align-items: center; gap: 8px; }
 .hd .hd-address-heading .hd-label { white-space: nowrap; }
@@ -162,10 +224,10 @@
 .hd .hd-address-toggle:hover .hd-label { color: var(--hd-blue); }
 .hd .hd-address-toggle:focus-visible { outline: 1px solid var(--hd-blue); outline-offset: 2px; border-radius: 2px; }
 .hd .hd-address-toggle[aria-pressed="true"] .hd-label { color: var(--hd-muted); }
-.hd .hd-address { font-size: 12px; margin-top: 7px; line-height: 1.6; overflow-wrap: anywhere; }
+.hd .hd-address { font-size: 12px; margin-top: 4px; line-height: 1.5; overflow-wrap: anywhere; }
 .hd .hd-address-mask { color: var(--hd-muted); letter-spacing: 3px; }
-.hd .hd-network-addresses .hd-address { margin-top: 7px; }
-.hd .hd-address-list { max-height: 54px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; overscroll-behavior: contain; }
+.hd .hd-network-addresses .hd-address { margin-top: 4px; }
+.hd .hd-address-list { max-height: 84px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; overscroll-behavior: contain; }
 
 /* Traffic chart */
 .hd .hd-flow-card { display: flex; flex-direction: column; }
@@ -322,18 +384,65 @@
  .hd .hd-name-copy { display: none; }
 }
 
-/* Disks and meters */
-.hd .hd-disk-body { display: flex; align-items: center; gap: 14px; min-height: 100px; padding: var(--hd-card-space); }
-.hd .hd-disk-ring { --disk-fill: conic-gradient(var(--hd-line) 0 100%); position: relative; display: grid; place-items: center; width: 78px; height: 78px; flex: 0 0 78px; border-radius: 50%; }
-.hd .hd-disk-ring::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--disk-fill); mask: radial-gradient(farthest-side, transparent calc(100% - 11px), #000 0); }
-.hd .hd-disk-percent { position: relative; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.hd .hd-disk-details { flex: 1; min-width: 0; }
-.hd .hd-disk-details > .hd-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hd .hd-disk-used { font-size: 13px; font-weight: 550; margin-top: 6px; }
-.hd .hd-disk-details .hd-sub { font-size: 10px; margin-top: 3px; }
-.hd .hd-meter-row { padding: 7px var(--hd-card-space) 0; }
-.hd .hd-resource-meter { display: flex; gap: 3px; height: 16px; padding: 1px 3px; border-left: 1px solid var(--hd-muted); border-right: 1px solid var(--hd-muted); }
-.hd .hd-resource-meter > span { flex: 1; min-width: 0; border-radius: 1px; background: var(--hd-meter-empty); }
+/* Disk information and temperature cards */
+.hd .hd-icon-temp { --hd-icon-color: var(--hd-blue); }
+.hd .hd-disk-info-card { display: flex; flex-direction: column; min-width: 0; }
+.hd .hd-disk-info-panel[hidden] { display: none; }
+.hd .hd-disk-info-panel { grid-row: 1; }
+.hd .hd-disk-info-card .hd-disk-disk, .hd .hd-disk-info-card .hd-extra-disk { grid-column: 1; }
+.hd .hd-disk-info-card .hd-disk-tmp { grid-column: 2; }
+.hd .hd-disk-info-card .hd-resource-panel.hd-extra-disk { padding-right: 9px; padding-left: 0; border-left: 0; }
+.hd .hd-resource-title.hd-disk-toggle { width: auto; height: auto; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; appearance: none; -webkit-appearance: none; font-family: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.hd .hd-resource-title.hd-disk-toggle:hover:not(:disabled), .hd .hd-resource-title.hd-disk-toggle:focus-visible { color: var(--hd-blue); }
+.hd .hd-resource-title.hd-disk-toggle:focus-visible { outline: 1px solid var(--hd-blue); outline-offset: 2px; border-radius: 3px; }
+.hd .hd-resource-title.hd-disk-toggle:disabled { cursor: default; }
+.hd .hd-temperature-card { display: flex; flex-direction: column; min-width: 0; }
+.hd .hd-temperature-card[hidden] { display: none; }
+.hd .hd-temperature-card .hd-tile-head { flex-wrap: nowrap; align-items: center; }
+.hd .hd-temperature-card .hd-tile-head .hd-icon { width: 21px; height: 21px; flex-basis: 21px; border-radius: 6px; }
+.hd .hd-temperature-card .hd-tile-title { line-height: 21px; white-space: nowrap; }
+.hd .hd-temperature-body { display: flex; flex: 1; flex-direction: column; justify-content: center; min-width: 0; padding: 4px var(--hd-card-space) 7px; }
+.hd .hd-temperature-rows { display: flex; flex: 1; flex-direction: column; justify-content: center; min-width: 0; }
+.hd .hd-temperature-row { --hd-temp-color: var(--hd-blue); display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding: 4px 0; }
+.hd .hd-temperature-row + .hd-temperature-row { border-top: 1px solid var(--hd-line); }
+.hd .hd-temperature-cpu { --hd-temp-color: var(--hd-warn); }
+.hd .hd-temperature-board { --hd-temp-color: var(--hd-blue); }
+.hd .hd-temperature-wifi { --hd-temp-color: var(--hd-success); }
+.hd .hd-temperature-main { display: flex; align-items: baseline; justify-content: space-between; gap: 2px 6px; min-width: 0; }
+.hd .hd-temperature-label { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--hd-muted); font-size: 10px; font-weight: 500; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.hd .hd-temperature-label::before { content: ''; flex: 0 0 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--hd-temp-color); }
+.hd .hd-temperature-reading { display: inline-flex; align-items: baseline; justify-content: flex-end; flex: 0 0 auto; gap: 2px; min-width: 0; white-space: nowrap; }
+.hd .hd-temperature-value { color: var(--hd-text); font-size: 16px; font-weight: 650; line-height: 1.1; letter-spacing: -.2px; font-variant-numeric: tabular-nums; }
+.hd .hd-temperature-unit { color: var(--hd-muted); font-size: 9.5px; font-weight: 500; line-height: 1; }
+.hd .hd-temperature-row.is-missing .hd-temperature-value { color: var(--hd-muted); font-size: 13px; font-weight: 550; letter-spacing: 0; }
+.hd .hd-temperature-meter { display: flex; flex: 0 0 auto; gap: 2px; width: 100%; height: 8px; padding: 1px 2px; border-left: 1px solid var(--hd-muted); border-right: 1px solid var(--hd-muted); }
+.hd .hd-temperature-meter > span { flex: 1; min-width: 0; border-radius: 1px; background: var(--hd-meter-empty); }
+
+/* Network overview card */
+.hd .hd-icon-overview { --hd-icon-color: var(--hd-blue); }
+.hd .hd-overview-card { display: flex; flex-direction: column; min-width: 0; }
+.hd .hd-card-head.hd-overview-head { flex-wrap: nowrap; padding: 8px 10px 0; }
+.hd .hd-overview-head .hd-card-title { gap: 6px; }
+.hd .hd-overview-head .hd-card-title .hd-icon { width: 21px; height: 21px; flex-basis: 21px; border-radius: 6px; }
+.hd .hd-overview-head h3 { font-size: 14px; font-weight: 500; line-height: 1.4; }
+.hd .hd-overview-body { display: flex; flex: 1; flex-direction: column; justify-content: center; min-width: 0; padding: 4px 10px 7px; }
+.hd .hd-overview-row { --hd-ov-color: var(--hd-blue); display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; padding: 4px 0; }
+.hd .hd-overview-row + .hd-overview-row { border-top: 1px solid var(--hd-line); }
+.hd .hd-overview-connections { --hd-ov-color: #8a63d2; }
+.hd .hd-overview-online { --hd-ov-color: var(--hd-success); }
+.hd .hd-overview-today { --hd-ov-color: var(--hd-blue); }
+.hd .hd-overview-main { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 6px; min-width: 0; }
+.hd .hd-overview-label { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--hd-muted); font-size: 11px; font-weight: 500; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
+.hd .hd-overview-label::before { content: ''; flex: 0 0 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--hd-ov-color); }
+.hd .hd-overview-reading { display: inline-flex; align-items: baseline; justify-content: flex-end; flex: 0 0 auto; gap: 2px; white-space: nowrap; }
+.hd .hd-overview-value { color: var(--hd-text); font-size: 17px; font-weight: 650; line-height: 1.1; letter-spacing: -.3px; font-variant-numeric: tabular-nums; }
+.hd .hd-overview-unit { color: var(--hd-muted); font-size: 9.5px; font-weight: 500; line-height: 1; letter-spacing: 0; }
+.hd .hd-overview-detail { min-width: 0; overflow: hidden; color: var(--hd-muted); font-size: 9.5px; line-height: 1.3; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.hd .hd-overview-up { color: var(--hd-secondary); }
+.hd .hd-overview-down { color: var(--hd-blue); }
+.hd .hd-overview-sep { color: var(--hd-muted); }
+
+/* Meters */
 .hd .hd-memory-card .hd-value, .hd .hd-cpu-card .hd-value { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; }
 .hd .hd-cpu-card .hd-value > div:first-child { flex-shrink: 0; }
 .hd .hd-memory-capacity { margin-left: auto; color: var(--hd-muted); font-size: 11px; line-height: 1.5; font-weight: 400; letter-spacing: 0; white-space: nowrap; }
@@ -359,20 +468,11 @@
 /* Responsive: tablet */
 @media (max-width: 1100px) {
  .hd .hd-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+ .hd .hd-vitals > .hd-system-card, .hd .hd-vitals > .hd-resource-card, .hd .hd-vitals > .hd-disk-info-card { grid-column: 1 / -1; }
+ .hd .hd-vitals:not(:has(> .hd-temperature-card:not([hidden]))) > .hd-overview-card { grid-column: 1 / -1; }
  .hd .hd-middle { grid-template-columns: 1fr; }
  .hd .hd-side-cards > .hd-card { flex: 0 0 auto; }
- .hd .hd-strip { grid-template-columns: repeat(3, minmax(100px, .9fr)) minmax(0, 1.3fr); gap: 16px; }
- .hd .hd-network-addresses { grid-template-columns: minmax(0, .9fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }
- .hd .hd-address-list { max-height: 78px; }
- .hd .hd-strip > .hd-network-addresses { grid-column: 1 / -1; padding: var(--hd-card-space) 0 0; border-left: 0; border-top: 1px solid var(--hd-line); }
- .hd .hd-strip > .hd-control { grid-column: 1 / -1; padding: var(--hd-card-space) 0 0; border-left: 0; border-top: 1px solid var(--hd-line); }
  .hd .hd-control-actions { max-width: 420px; }
-}
-/* Narrow desktops: the five-column strip leaves the addresses too cramped, so give them their own row. */
-@media (min-width: 1101px) and (max-width: 1499px) {
- .hd .hd-strip { grid-template-columns: repeat(3, minmax(110px, 1fr)) minmax(140px, 1.4fr) minmax(150px, .95fr); gap: 14px; }
- .hd .hd-strip > .hd-control { grid-row: 1; grid-column: 5; }
- .hd .hd-strip > .hd-network-addresses { grid-row: 2; grid-column: 1 / -1; padding: var(--hd-card-space) 0 0; border-left: 0; border-top: 1px solid var(--hd-line); }
 }
 /* Wide strip: the address columns are narrow, so show one primary address per family on a single line and fold the rest into a +N chip. */
 @media (min-width: 1500px) {
@@ -382,45 +482,93 @@
  .hd .hd-address-more[hidden] { display: none; }
  .hd .hd-address-list > div { white-space: nowrap; overflow: hidden; }
  .hd .hd-address-list .hd-copy-address { display: inline-block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+ .hd .hd-net-card .hd-address-list > div { white-space: normal; overflow: visible; }
+ .hd .hd-net-card .hd-address-list .hd-copy-address { display: inline; white-space: normal; overflow: visible; }
 }
 @media (min-width: 701px) and (max-width: 1100px) {
- .hd .hd-vitals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
- .hd .hd-middle.hd-with-docker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
- .hd .hd-with-docker .hd-flow-card { grid-column: 1 / -1; }
+ .hd .hd-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+ .hd .hd-vitals > .hd-temperature-card { grid-column: span 1; }
+ .hd .hd-vitals > .hd-overview-card { grid-column: span 1; }
+ .hd .hd-vitals:not(:has(> .hd-temperature-card:not([hidden]))) > .hd-overview-card { grid-column: 1 / -1; }
+ .hd .hd-overview-body { flex-direction: row; align-items: stretch; gap: 0; padding: 8px 6px; }
+ .hd .hd-overview-row { flex: 1 1 0; gap: 4px; padding: 2px 10px; }
+ .hd .hd-overview-row + .hd-overview-row { border-top: 0; border-left: 1px solid var(--hd-line); }
+ .hd .hd-overview-main { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 1px; }
+ .hd .hd-overview-label { font-size: 11.5px; }
+ .hd .hd-overview-reading { justify-content: flex-start; }
+ .hd .hd-overview-value { font-size: 23px; }
+ .hd .hd-overview-unit { font-size: 11px; }
+ .hd .hd-overview-detail { font-size: 10px; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
+ .hd .hd-temperature-body { padding: 6px 6px 5px; }
+ .hd .hd-temperature-rows { flex-direction: row; align-items: stretch; }
+ .hd .hd-temperature-row { flex: 1 1 0; gap: 4px; padding: 0 8px; }
+ .hd .hd-temperature-row + .hd-temperature-row { border-top: 0; border-left: 1px solid var(--hd-line); }
+ .hd .hd-temperature-main { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 1px; }
+ .hd .hd-temperature-label { font-size: 10px; }
+ .hd .hd-temperature-label::before { display: none; }
+ .hd .hd-temperature-reading { justify-content: flex-start; }
+ .hd .hd-temperature-value { font-size: 18px; }
+ .hd .hd-temperature-unit { font-size: 9px; }
+ .hd .hd-temperature-row.is-missing .hd-temperature-value { font-size: 14px; }
+ .hd .hd-temperature-meter { gap: 1px; height: 7px; padding: 1px; }
+}
+@media (min-width: 701px) and (max-width: 860px) {
+ .hd .hd-overview-row { padding: 2px 7px; }
+ .hd .hd-overview-label { font-size: 10.5px; }
+ .hd .hd-overview-value { font-size: 21px; }
+ .hd .hd-overview-detail { font-size: 9.5px; }
+ .hd .hd-temperature-row { padding: 0 5px; }
+ .hd .hd-temperature-label { font-size: 9.5px; }
+ .hd .hd-temperature-value { font-size: 16px; }
+}
+@media (max-width: 360px) {
+ .hd .hd-overview-body { padding: 4px 6px 6px; }
+ .hd .hd-overview-label { gap: 3px; font-size: 9.5px; }
+ .hd .hd-overview-label::before { flex-basis: 4px; width: 4px; height: 4px; }
+ .hd .hd-overview-value { font-size: 15px; }
+ .hd .hd-temperature-body { padding: 3px 6px 5px; }
+ .hd .hd-temperature-label { gap: 3px; font-size: 9.5px; }
+ .hd .hd-temperature-value { font-size: 14px; }
+ .hd .hd-temperature-row.is-missing .hd-temperature-value { font-size: 12px; }
+ .hd .hd-temperature-meter { gap: 1px; height: 6px; padding: 1px; }
 }
 /* Small tablets: keep the three equal-width stats on one line. */
 @media (max-width: 900px) {
- .hd .hd-model .hd-stat { font-size: 11px; }
  .hd .hd-uptime .hd-stat { font-size: 13px; }
 }
-
 /* Responsive: phone */
 @media (max-width: 720px) {
  .hd .hd-status-summary { display: flex; align-items: center; gap: 10px; padding: 13px 16px; font-size: 13px; font-weight: 600; color: var(--hd-text); }
- .hd .hd-status-title { flex: 0 0 auto; }
- .hd .hd-status-glance { flex: 1; min-width: 0; margin-left: auto; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+ .hd .hd-status-summary .hd-status-icon { color: var(--hd-error); }
+ .hd .hd-status-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
  .hd .hd-status-chevron { flex: 0 0 auto; }
  .hd .hd-status[open] .hd-status-chevron { transform: rotate(180deg); }
  .hd .hd-status:not([open]) > .hd-strip { display: none; }
- .hd .hd-status[open] > .hd-strip { border-top: 1px solid var(--hd-line); }
+ .hd .hd-status[open] > .hd-strip { justify-content: center; border-top: 1px solid var(--hd-line); }
+ .hd .hd-strip .hd-control-title { display: none; }
 }
 @media (max-width: 600px) {
  .hd { --hd-page-space: 12px; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); border-radius: 10px; }
  .hd .hd-status-summary { padding: 12px max(14px, env(safe-area-inset-left)) 12px max(14px, env(safe-area-inset-right)); }
  .hd .hd-value { font-size: 27px; }
+ .hd .hd-card-head.hd-overview-head { padding: 8px 8px 0; }
+ .hd .hd-overview-head .hd-card-title { gap: 5px; }
+ .hd .hd-overview-head h3 { font-size: 13px; }
+ .hd .hd-overview-body { padding: 4px 8px 6px; }
+ .hd .hd-overview-label { font-size: 10.5px; gap: 4px; }
+ .hd .hd-overview-label::before { flex-basis: 4px; width: 4px; height: 4px; }
+ .hd .hd-overview-value { font-size: 16px; }
+ .hd .hd-overview-detail { font-size: 9px; }
+ .hd .hd-temperature-body { padding: 3px 8px 6px; }
+ .hd .hd-temperature-label { font-size: 10px; }
+ .hd .hd-temperature-value { font-size: 15px; }
+ .hd .hd-temperature-row.is-missing .hd-temperature-value { font-size: 12.5px; }
  .hd .hd-chart { height: 190px; }
- .hd .hd-strip { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 14px; }
- .hd .hd-strip > .hd-kernel { padding: var(--hd-card-space) 0 0; border-left: 0; border-top: 1px solid var(--hd-line); }
- .hd .hd-strip > .hd-uptime { padding: var(--hd-card-space) 0 0; border-left: 0; border-top: 1px solid var(--hd-line); }
- .hd .hd-strip > .hd-connection { padding: var(--hd-card-space) 0 0; border-left: 0; border-top: 1px solid var(--hd-line); }
- .hd .hd-strip > .hd-control { padding: var(--hd-card-space) 0 0; border-left: 0; border-top: 1px solid var(--hd-line); }
- .hd .hd-control-actions { max-width: none; }
- .hd .hd-strip > .hd-network-addresses { grid-template-columns: minmax(0, 1fr); gap: 12px; }
- .hd .hd-connection-row { flex-wrap: wrap; gap: 8px; }
- .hd .hd-connection-row .hd-connection-status { flex: 1 1 100%; }
- .hd .hd-connection-row select { flex: 1 1 100%; width: 100%; height: 36px; font-size: 12px; }
- .hd .hd-disk-body { flex-direction: column; align-items: flex-start; gap: 10px; }
- .hd .hd-disk-ring { align-self: center; }
+ .hd .hd-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+ .hd .hd-strip { flex-direction: column; align-items: stretch; gap: 14px; padding: 14px; }
+ .hd .hd-strip > .hd-control { padding: 0; border: 0; }
+ .hd .hd-control-actions { max-width: none; width: 100%; }
+ .hd .hd-net-card .hd-connection-row select { height: 34px; font-size: 12px; }
  .hd .hd-flow-summary { margin-left: 0; gap: 10px; }
  .hd .hd-legend { flex-wrap: wrap; }
  .hd .hd-axis { flex-wrap: wrap; }
@@ -472,10 +620,29 @@ body[data-page^="admin-sysdashboard"] #modal_overlay .hd-plugin-empty { padding:
  .hd > .hd-shortcuts-card { order: 3; }
  .hd > .hd-status-card { order: 4; }
  .hd > .hd-page-version { order: 5; justify-content: flex-end; padding-right: 4px; }
- .hd .hd-tile-head { padding: 8px 10px 0; gap: 7px; font-size: 12px; }
- .hd .hd-value { padding: 4px 10px 0; font-size: clamp(28px, 2.2vw, 36px); line-height: 1.1; }
- .hd .hd-tile-foot { padding: 4px 10px 10px; gap: 4px; }
- .hd .hd-vitals { grid-template-columns: repeat(var(--hd-card-count, 5), minmax(0, 1fr)); gap: 8px; }
+ .hd .hd-tile-head { padding: 8px 9px 0; gap: 6px; font-size: 12px; }
+ .hd .hd-temperature-card .hd-tile-head .hd-icon { width: 20px; height: 20px; flex-basis: 20px; }
+ .hd .hd-temperature-card .hd-tile-title { line-height: 20px; }
+ .hd .hd-temperature-body { padding: 2px 9px 5px; }
+ .hd .hd-temperature-row { flex: 1 1 0; padding: 3px 0; }
+ .hd .hd-temperature-label { font-size: 10.5px; }
+ .hd .hd-temperature-value { font-size: clamp(14px, 1.15vw, 17px); }
+ .hd .hd-value { padding: 4px 9px 0; font-size: clamp(26px, 2vw, 34px); line-height: 1.1; }
+  .hd .hd-vitals { display: flex; gap: var(--hd-layout-gap); }
+ .hd .hd-vitals > * { flex: 1 1 0; min-width: 0; max-width: 240px; }
+ .hd .hd-vitals > .hd-system-card { flex: 0 0 var(--hd-net-col); width: var(--hd-net-col); max-width: none; }
+ .hd .hd-vitals > .hd-resource-card { flex: 2.15 1 0; max-width: 390px; }
+ .hd .hd-vitals > .hd-disk-info-card { flex: 2.15 1 0; max-width: 390px; }
+ .hd .hd-vitals > .hd-temperature-card,
+ .hd .hd-vitals > .hd-overview-card { flex: 1.31 1 0; max-width: 250px; }
+ .hd .hd-card-head.hd-overview-head { padding: 5px 9px 0; }
+ .hd .hd-overview-head .hd-card-title .hd-icon { width: 20px; height: 20px; flex-basis: 20px; }
+ .hd .hd-overview-body { justify-content: flex-start; padding: 1px 9px 4px; }
+ .hd .hd-overview-row { flex: 1 1 0; padding: 2px 0; }
+ .hd .hd-overview-label { font-size: 10.5px; gap: 4px; }
+ .hd .hd-overview-label::before { flex-basis: 4px; width: 4px; height: 4px; }
+ .hd .hd-overview-value { font-size: clamp(15px, 1.3vw, 18px); }
+ .hd .hd-overview-detail { font-size: 9px; }
  .hd .hd-middle { margin-top: 0; }
  .hd .hd-card-head { padding: 10px 16px 0; gap: 8px; }
  .hd .hd-chart { margin: 10px 12px 0; }
@@ -485,13 +652,21 @@ body[data-page^="admin-sysdashboard"] #modal_overlay .hd-plugin-empty { padding:
  .hd .hd-strip .hd-stat { font-size: 13px; }
  .hd .hd-strip .hd-sub { margin-top: 3px; font-size: 10px; }
  .hd .hd-address { margin-top: 5px; font-size: 11px; line-height: 1.6; }
- .hd .hd-disk-body { min-height: 92px; padding: 10px; gap: 8px; }
- .hd .hd-disk-ring { width: 58px; height: 58px; flex-basis: 58px; }
- .hd .hd-disk-ring::before { mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 0); }
- .hd .hd-disk-percent { font-size: 12px; }
- .hd .hd-disk-details .hd-label, .hd .hd-disk-details .hd-sub { font-size: 10px; }
- .hd .hd-disk-used { font-size: 12px; margin-top: 4px; }
- .hd .hd-meter-row { padding: 5px 10px 0; }
+ .hd .hd-net-body { padding: 8px 16px 12px; gap: 10px; }
+ .hd .hd-net-card .hd-address { margin-top: 3px; line-height: 1.5; }
+ .hd .hd-net-card .hd-connection-row select { height: 30px; }
+ .hd .hd-system-head { padding: 5px 9px 0; }
+ .hd .hd-system-head .hd-card-title .hd-icon { width: 20px; height: 20px; flex-basis: 20px; }
+ .hd .hd-system-body { gap: 6px; padding: 3px 8px 5px; }
+ .hd .hd-system-item { gap: 4px; padding: 3px 0; }
+ .hd .hd-resource-card-head { padding: 5px 9px 0; }
+ .hd .hd-resource-card-head .hd-card-title .hd-icon { width: 20px; height: 20px; flex-basis: 20px; }
+ .hd .hd-resource-body { padding: 3px 8px 5px; }
+ .hd .hd-resource-panel:first-child { padding-right: 8px; }
+ .hd .hd-resource-panel + .hd-resource-panel { padding-left: 8px; }
+ .hd .hd-disk-info-card .hd-resource-panel.hd-extra-disk { padding-right: 8px; }
+ .hd .hd-resource-gauge { width: 104px; height: 104px; }
+ .hd .hd-resource-percent { font-size: 19px; }
  .hd .hd-port-icon { width: 20px; height: 20px; }
  .hd .hd-ports { padding: 0 16px 12px; }
  .hd .hd-port { padding: 10px 0; }
@@ -501,7 +676,8 @@ body[data-page^="admin-sysdashboard"] #modal_overlay .hd-plugin-empty { padding:
  .hd .hd-ports-card .hd-ports, .hd .hd-wireless-card .hd-wireless-list { max-height: none; }
  .hd .hd-wireless-card { contain: size; }
  .hd .hd-side-cards { contain: size; }
- .hd .hd-middle.hd-with-docker { grid-template-columns: minmax(0, 14fr) minmax(0, 3fr) minmax(0, 3fr); }
+ .hd.hd-has-docker { --hd-net-col: clamp(190px, 16vw, 250px); }
+ .hd .hd-middle.hd-with-docker { grid-template-columns: var(--hd-net-col) minmax(0, 1fr) repeat(2, var(--hd-net-col)); }
  .hd .hd-with-docker .hd-docker-card { contain: size; }
  .hd .hd-with-docker .hd-docker-list { max-height: none; }
  .hd .hd-with-docker .hd-port { gap: 8px; }
@@ -516,4 +692,108 @@ body[data-page^="admin-sysdashboard"] #modal_overlay .hd-plugin-empty { padding:
  .hd .hd-flow-card > .hd-card-head, .hd .hd-flow-card > .hd-axis { flex-shrink: 0; }
  .hd .hd-chart { height: auto; min-height: 116px; flex: 1 0 116px; }
  .hd .hd-plot { position: absolute; inset: 0 0 0 68px; height: auto; margin-left: 0; }
+}
+
+@media (min-width: 1101px) and (max-width: 1240px) {
+ .hd.hd-has-docker { --hd-net-col: clamp(180px, 15vw, 200px); }
+ .hd .hd-middle.hd-with-docker { grid-template-columns: var(--hd-net-col) minmax(0, 1fr) repeat(2, var(--hd-net-col)); }
+}
+@media (min-width: 1101px) and (max-width: 1300px) {
+ .hd .hd-system-body { padding: 2px 4px 4px; }
+ .hd .hd-system-item { gap: 3px; }
+ .hd .hd-system-item .hd-label { font-size: 9.5px; }
+ .hd .hd-system-value { font-size: 11px; }
+ .hd .hd-system-platform { font-size: 10px; }
+ .hd .hd-resource-body { padding: 2px 5px 4px; }
+ .hd .hd-resource-panel:first-child { padding-right: 5px; }
+ .hd .hd-resource-panel + .hd-resource-panel { padding-left: 5px; }
+ .hd .hd-disk-info-card .hd-resource-panel.hd-extra-disk { padding-right: 5px; }
+ .hd .hd-resource-head { gap: 4px; }
+ .hd .hd-resource-title { font-size: 10.5px; }
+ .hd .hd-resource-gauge { width: 92px; height: 92px; }
+ .hd .hd-resource-percent { font-size: 17px; }
+ .hd .hd-resource-unit { font-size: 9px; }
+ .hd .hd-resource-sub { font-size: 8.5px; }
+ .hd .hd-temperature-card .hd-tile-head { padding: 5px 7px 0; gap: 4px; }
+ .hd .hd-temperature-card .hd-tile-title { font-size: 11px; }
+ .hd .hd-temperature-body { padding: 2px 7px 4px; }
+ .hd .hd-temperature-label { gap: 3px; font-size: 10px; }
+ .hd .hd-temperature-label::before { display: none; }
+ .hd .hd-temperature-value { font-size: 14.5px; }
+ .hd .hd-temperature-row.is-missing .hd-temperature-value { font-size: 12px; }
+ .hd .hd-disk-info-card .hd-resource-card-head { padding: 5px 7px 0; }
+ .hd .hd-overview-head h3 { font-size: 13px; }
+ .hd .hd-overview-head .hd-card-title { gap: 4px; }
+ .hd .hd-overview-label::before { display: none; }
+ .hd .hd-overview-main { gap: 4px; }
+}
+@media (min-width: 1101px) and (max-width: 1400px) {
+ .hd .hd-disk-info-card .hd-resource-title { font-size: 10.5px; white-space: normal; line-height: 1.15; }
+}
+@media (min-width: 1301px) and (max-width: 1400px) {
+ .hd .hd-resource-gauge { width: 100px; height: 100px; }
+}
+@media (min-width: 1101px) and (max-width: 1240px) {
+ .hd .hd-system-head { padding: 5px 6px 0; }
+ .hd .hd-system-head .hd-card-title .hd-icon { display: none; }
+ .hd .hd-vitals > .hd-resource-card, .hd .hd-vitals > .hd-disk-info-card { flex: 1.75 1 0; }
+ .hd .hd-vitals > .hd-temperature-card,
+ .hd .hd-vitals > .hd-overview-card { flex: 1.375 1 0; }
+ .hd .hd-overview-head h3 { font-size: 13px; }
+ .hd .hd-overview-head .hd-card-title { gap: 4px; }
+ .hd .hd-overview-head .hd-card-title .hd-icon { display: none; }
+ .hd .hd-vitals .hd-resource-title { white-space: normal; line-height: 1.15; font-size: 10px; }
+ .hd .hd-resource-gauge { width: 88px; height: 88px; }
+}
+@media (min-width: 1101px) and (max-width: 1160px) {
+ .hd .hd-vitals > .hd-resource-card, .hd .hd-vitals > .hd-disk-info-card { flex: 1.81 1 0; }
+ .hd .hd-vitals > .hd-temperature-card,
+ .hd .hd-vitals > .hd-overview-card { flex: 1.325 1 0; }
+ .hd .hd-temperature-card .hd-tile-head { gap: 4px; }
+ .hd .hd-temperature-card .hd-tile-title { font-size: 11px; }
+ .hd .hd-temperature-main { gap: 2px 3px; }
+ .hd .hd-temperature-label { font-size: 9px; }
+ .hd .hd-temperature-value { font-size: 13.5px; }
+ .hd .hd-temperature-row.is-missing .hd-temperature-value { font-size: 11.5px; }
+ .hd .hd-resource-gauge { width: 80px; height: 80px; }
+ .hd .hd-resource-sub { font-size: 8px; }
+ .hd .hd-disk-info-card .hd-resource-title { font-size: 9.5px; }
+ .hd .hd-overview-label { font-size: 10px; }
+ .hd .hd-overview-main { gap: 3px; }
+}
+
+@media (min-width: 1101px) and (max-width: 1500px) {
+ .hd .hd-card-head.hd-overview-head { padding: 5px 7px 0; }
+ .hd .hd-overview-head .hd-card-title { gap: 4px; }
+ .hd .hd-overview-head .hd-card-title .hd-icon { display: none; }
+ .hd .hd-overview-head h3 { font-size: clamp(11.5px, 0.9vw, 13px); }
+}
+
+@media (min-width: 1280px) {
+ .hd .hd-vitals > .hd-temperature-card,
+ .hd .hd-vitals > .hd-overview-card { flex: 1.31 1 0; max-width: 360px; }
+ .hd .hd-vitals > .hd-power-card { display: flex; flex: 0 0 116px; width: 116px; max-width: none; margin-left: 0; }
+ .hd > .hd-status-card { display: none; }
+}
+
+@media (min-width: 1280px) and (max-width: 1400px) {
+ .hd .hd-temperature-label { gap: 3px; font-size: 10px; }
+ .hd .hd-temperature-label::before { display: none; }
+ .hd .hd-temperature-main { gap: 2px 4px; }
+ .hd .hd-temperature-value { font-size: 14.5px; }
+ .hd .hd-temperature-row.is-missing .hd-temperature-value { font-size: 12px; }
+}
+
+@media (min-width: 1720px) {
+ .hd .hd-vitals > .hd-resource-card,
+ .hd .hd-vitals > .hd-disk-info-card { flex: 1.95 1 0; }
+ .hd .hd-vitals > .hd-temperature-card,
+ .hd .hd-vitals > .hd-overview-card { flex: 1.45 1 0; }
+}
+
+@media (min-width: 2000px) {
+ .hd .hd-vitals > .hd-resource-card,
+ .hd .hd-vitals > .hd-disk-info-card { max-width: none; }
+ .hd .hd-vitals > .hd-temperature-card,
+ .hd .hd-vitals > .hd-overview-card { max-width: 360px; }
 }

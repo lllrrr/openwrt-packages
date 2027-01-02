@@ -1,0 +1,75 @@
+#!/bin/sh
+# Authenticated download endpoint for Zora SQLite backup snapshots.
+#
+# Streams regular files from /etc/zora/backups/ after verifying a LAN/loopback
+# peer, a valid root LuCI ubus session token, strict filename/extension allowlist,
+# and symlink rejection.
+
+reject() {
+	printf 'Status: %s\r\n' "$1"
+	printf 'Content-Type: application/json\r\n'
+	printf 'Cache-Control: no-store\r\n\r\n'
+	printf '{"error":"%s"}' "$2"
+	exit 0
+}
+
+case "${REMOTE_ADDR:-}" in
+	192.168.*|10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|127.0.0.1|::1|\
+	::ffff:192.168.*|::ffff:10.*|::ffff:172.1[6-9].*|::ffff:172.2[0-9].*|::ffff:172.3[01].*|::ffff:127.0.0.1|\
+	[fF][cCdD][0-9a-fA-F][0-9a-fA-F]:*|[fF][eE][89aAbB][0-9a-fA-F]:*) ;;
+	*) reject "403 Forbidden" "lan only" ;;
+esac
+
+# Extract 32-hex session token from X-Zora-Token header or LuCI cookie first;
+# fall back to QUERY_STRING token= only when neither header nor cookie is present.
+tok=""
+if [ -n "${HTTP_X_ZORA_TOKEN:-}" ]; then
+	tok=$(printf '%s' "$HTTP_X_ZORA_TOKEN" | sed -n 's/^\([0-9a-fA-F]\{32\}\)$/\1/p')
+fi
+if [ -z "$tok" ] && [ -n "${HTTP_COOKIE:-}" ]; then
+	tok=$(printf '%s' "$HTTP_COOKIE" | tr ';' '\n' | sed -n \
+		-e 's/^[[:space:]]*sysauth_http=\([0-9a-fA-F]\{32\}\)[[:space:]]*$/\1/p' \
+		-e 's/^[[:space:]]*sysauth_https=\([0-9a-fA-F]\{32\}\)[[:space:]]*$/\1/p' | head -n1)
+fi
+if [ -z "$tok" ] && [ -n "${QUERY_STRING:-}" ]; then
+	tok=$(printf '%s' "$QUERY_STRING" | tr '&' '\n' | sed -n 's/^token=\([0-9a-fA-F]\{32\}\)$/\1/p' | head -n1)
+fi
+[ -n "$tok" ] || reject "403 Forbidden" "unauthorized"
+
+sess=$(ubus -S call session get "{\"ubus_rpc_session\":\"$tok\"}" 2>/dev/null) || reject "403 Forbidden" "unauthorized"
+case "$sess" in
+	*'"username":"root"'*) ;;
+	*) reject "403 Forbidden" "unauthorized" ;;
+esac
+
+file=$(printf '%s' "${QUERY_STRING:-}" | tr '&' '\n' | sed -n 's/^file=\([A-Za-z0-9][A-Za-z0-9._-]\{0,63\}\)$/\1/p' | head -n1)
+case "$file" in
+	*.tar.gz|*.tgz|*.db) ;;
+	*) reject "400 Bad Request" "invalid file" ;;
+esac
+
+dir="/etc/zora/backups"
+target="$dir/$file"
+
+if [ -L "$dir" ] || [ -L "$target" ]; then
+	reject "403 Forbidden" "symlink rejected"
+fi
+if [ ! -f "$target" ]; then
+	reject "404 Not Found" "not found"
+fi
+if [ ! -r "$target" ]; then
+	reject "403 Forbidden" "unreadable"
+fi
+
+size=$(wc -c < "$target" 2>/dev/null | tr -d ' ')
+case "$size" in
+	''|*[!0-9]*) reject "500 Internal Server Error" "stat failed" ;;
+esac
+
+printf 'Status: 200 OK\r\n'
+printf 'Content-Type: application/octet-stream\r\n'
+printf 'Content-Disposition: attachment; filename="%s"\r\n' "$file"
+printf 'Content-Length: %s\r\n' "$size"
+printf 'X-Content-Type-Options: nosniff\r\n'
+printf 'Cache-Control: no-store\r\n\r\n'
+exec cat "$target"

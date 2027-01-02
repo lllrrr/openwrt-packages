@@ -3002,10 +3002,13 @@ check('P6.23 Dashboard header-left 3-tier primitives: live status, unified badge
 	// Mode/engine/status tier: unified DESIGN.md .z-status + .z-tag + .z-banner primitives.
 	assert.ok(overviewSrc.includes("'id': 'zora-wan-mode', 'class': 'z-status is-accent'") && overviewSrc.includes("setClassIf(wanModeEl, 'z-status ' + wmTone)") && !/zora-wan-mode[^\n]*zora-card-status/.test(overviewSrc), 'Clients #zora-wan-mode must use .z-status + .z-status-dot');
 	assert.ok(/--fs-pill:\s*10px/.test(css), ':root must define --fs-pill: 10px');
-	assert.ok(/\.z-status\s*\{[^}]*height:\s*20px[^}]*border-radius:\s*var\(--radius-pill\)[^}]*font-size:\s*var\(--fs-pill\)[^}]*line-height:\s*1;/.test(css) && !/text-box:\s*trim-both\s+cap\s+alphabetic/.test(css), 'canonical .z-status must be 20px pill with fs-pill, line-height: 1, and no cap-alphabetic CJK upward shift');
+	const zStatusBlock = (css.match(/^\.z-status\s*\{[^}]*\}/m) || [''])[0];
+	assert.ok(/height:\s*20px/.test(zStatusBlock) && /border-radius:\s*var\(--radius-pill\)/.test(zStatusBlock) && /font-size:\s*var\(--fs-pill\)/.test(zStatusBlock) && /line-height:\s*1;/.test(zStatusBlock) && !/text-box:\s*trim-both\s+cap\s+alphabetic/.test(zStatusBlock), 'canonical .z-status must be 20px pill with fs-pill, line-height: 1, and no unconditional cap-alphabetic CJK upward shift');
+	assert.ok(/html\[data-zora-lang="en"\][\s\S]{0,420}\.mono,\s*\.is-mono,\s*\[class\*="is-dscp-"\]\)\s*,[\s\S]{0,200}\{\s*text-box:\s*trim-both\s+cap\s+alphabetic;\s*\}/.test(css), 'script-aware EN + mono/DSCP pill rule must apply text-box: trim-both cap alphabetic');
+	assert.ok(/html\[data-zora-lang="en"\][\s\S]{0,160}\.z-status\s*>\s*span:not\(\.z-status-dot\)[\s\S]{0,240}\{\s*padding-block:\s*2px;\s*\}/.test(css), 'EN/mono .z-status label span must apply 2px symmetric padding-block descender guard when text-box-trim is active');
 	assert.ok(/\.z-status\s*>\s*span:not\(\.z-status-dot\)\s*\{[^}]*line-height:\s*1\.2[^}]*padding-block:\s*1px/.test(css), '.z-status label span must pair line-height: 1.2 with symmetric 1px padding-block descender guard');
 	assert.ok(/\.z-banner\.is-compact,\s*\.bento-card\s+\.z-banner/.test(css), 'compact .z-banner rule for Bento cards missing');
-	for (const id of ['zora-pm-engine-badge', 'zora-lf-mode', 'zora-ad-mode', 'zora-orb-upd-pill']) {
+	for (const id of ['zora-pm-engine-badge', 'zora-lf-mode', 'zora-ad-mode']) {
 		assert.ok((overviewSrc + widgetsSrc + proxySrc).includes(id), `mode/engine badge missing: ${id}`);
 	}
 	// Secondary meta tier: muted plain text + CSS-class AutoDirect help icon.
@@ -4792,6 +4795,56 @@ await checkAsync('P6.37d doctor tab-switch guard and missing restore RPC reset w
 	await ctrlE.refreshDoctorStatus(makeFakeElement('button'));
 	assert.equal(paintedE, 1, 'active system tab must paint doctor result');
 	assert.equal(ctrlE.sysData.doctor.tier, 'archive');
+
+	// Restore kind/uploadName inference: .tgz => all + .tar.gz; .db NEVER sends kind:'all'
+	const sbR = createLuciSandbox();
+	const kindSel = makeFakeElement('select');
+	kindSel.value = 'all';
+	sbR.ctx.document.getElementById = (id) => (id === 'zora-db-backup-kind' ? kindSel : null);
+	const confirms = [];
+	const toasts = [];
+	sbR.ctx.ZoraShell = {
+		confirm: (opts) => { confirms.push(typeof opts === 'string' ? opts : String((opts && opts.message) || '')); return Promise.resolve(true); },
+		showToast: (msg, tone) => { toasts.push({ msg, tone }); }
+	};
+	const zrpcR = sbR.load('zora.rpc');
+	const upLog = [];
+	const restoreLog = [];
+	zrpcR.uploadFile = (kind, name, file) => {
+		upLog.push({ kind, name, fileName: file.name });
+		return Promise.resolve({ ok: true, path: '/etc/zora/uploads/' + name });
+	};
+	zrpcR.callBackupRestore = (kind, source) => {
+		restoreLog.push({ kind, source });
+		return Promise.resolve({ ok: true, path: source, bytes: 4096, reconciled: { nft: true, dnsmasq: true } });
+	};
+	const sysR = sbR.load('zora.settings.system');
+	const ctrlR = Object.create(sysR);
+	ctrlR.section = 'system';
+	ctrlR._destroyed = false;
+	ctrlR.renderSystem = () => {};
+	for (const tc of [
+		{ sel: 'all', fname: 'snap-2026.tgz', expKind: 'all', expUp: 'zora-db-restore.tar.gz', expTarget: '.tar.gz' },
+		{ sel: 'all', fname: 'zora-logs-20260101.db', expKind: 'logs', expUp: 'zora-logs-restore.db', expTarget: 'logs.db' },
+		{ sel: 'all', fname: 'zora-history-20260101.db', expKind: 'history', expUp: 'zora-history-restore.db', expTarget: 'history.db' },
+		{ sel: 'all', fname: 'custom-backup.db', expKind: 'history', expUp: 'zora-history-restore.db', expTarget: 'history.db' },
+		{ sel: 'logs', fname: 'custom-backup.db', expKind: 'logs', expUp: 'zora-logs-restore.db', expTarget: 'logs.db' }
+	]) {
+		kindSel.value = tc.sel;
+		const fIn = makeFakeElement('input');
+		fIn.files = [{ name: tc.fname, size: 2048 }];
+		const fChip = makeFakeElement('span');
+		await ctrlR.handleDbRestoreFileChange(fIn, fChip);
+		await flushMicrotasks(5);
+		const lastUp = upLog[upLog.length - 1];
+		const lastRes = restoreLog[restoreLog.length - 1];
+		const lastConfirm = confirms[confirms.length - 1];
+		assert.equal(lastUp.name, tc.expUp, `uploadName mismatch for ${tc.fname}`);
+		assert.equal(lastRes.kind, tc.expKind, `restore kind mismatch for ${tc.fname} (select=${tc.sel})`);
+		assert.notEqual(tc.fname.endsWith('.db') && lastRes.kind === 'all', true, '.db restore must NEVER send kind:all');
+		assert.ok(lastConfirm.includes(tc.expTarget), `confirm message must name target ${tc.expTarget}`);
+	}
+	assert.ok(toasts.some((t) => /dnsmasq|reconciled|重同步/.test(t.msg)), 'restore toast must surface reconciled summary');
 });
 
 await checkAsync('P6.37e i18n static keys used by wired frontend exist in PAIRS', async () => {
@@ -4981,6 +5034,41 @@ await checkAsync('P6.38 Standalone Web Panel (:9530): zora-panel.html, standalon
 	const dlRes = await zrpcSa.downloadBackup('zora-backup-1.tar.gz');
 	assert.equal(dlRes.ok, true);
 	assert.deepEqual(dlCalls, ['zora-backup-1.tar.gz']);
+
+	// LuCI mode: callBackupList/callBackupDelete exported, uploadFile omits ?token=, downloadBackup uses /cgi-bin/zora-download
+	assert.ok(rpcSrc.includes("callBackupList: ['backuplist', '', 0]") && rpcSrc.includes("callBackupDelete: ['backupdelete', 'file', 1]"), 'rpc.js must declare callBackupList and callBackupDelete');
+	assert.equal(typeof zrpc.callBackupList, 'function', 'zrpc.callBackupList must be exported');
+	assert.equal(typeof zrpc.callBackupDelete, 'function', 'zrpc.callBackupDelete must be exported');
+	const sbLuci = createLuciSandbox();
+	sbLuci.ctx.L.env.sessionid = '0123456789abcdef0123456789abcdef';
+	const fetchCalls = [];
+	sbLuci.ctx.fetch = (url, init) => {
+		fetchCalls.push({ url, init });
+		if (String(url).startsWith('/cgi-bin/zora-upload')) {
+			return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, path: '/etc/zora/uploads/test.db', bytes: 4 }) });
+		}
+		return Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve({ size: 99 }) });
+	};
+	let clickedDownload = '';
+	sbLuci.ctx.URL = { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} };
+	sbLuci.ctx.document.createElement = (tag) => {
+		const el = makeFakeElement(tag);
+		el.click = () => { clickedDownload = el.download || ''; };
+		return el;
+	};
+	const zrpcLuci = sbLuci.load('zora.rpc');
+	await zrpcLuci.uploadFile('backup', 'test.db', 'DATA');
+	assert.equal(fetchCalls[0].url, '/cgi-bin/zora-upload?name=test.db', 'LuCI uploadFile must not leak token= in URL query string');
+	assert.equal(fetchCalls[0].init.headers['X-Zora-Token'], '0123456789abcdef0123456789abcdef', 'LuCI uploadFile must pass X-Zora-Token header');
+	assert.equal(fetchCalls[0].init.credentials, 'same-origin');
+	const dlLuci = await zrpcLuci.downloadBackup('zora-backup-1.tar.gz');
+	assert.equal(fetchCalls[1].url, '/cgi-bin/zora-download?file=zora-backup-1.tar.gz', 'LuCI downloadBackup must fetch /cgi-bin/zora-download');
+	assert.equal(fetchCalls[1].init.headers['X-Zora-Token'], '0123456789abcdef0123456789abcdef', 'LuCI downloadBackup must pass X-Zora-Token header');
+	assert.equal(fetchCalls[1].init.credentials, 'same-origin');
+	assert.equal(dlLuci.ok, true);
+	assert.equal(dlLuci.file, 'zora-backup-1.tar.gz');
+	assert.equal(dlLuci.bytes, 99);
+	assert.equal(clickedDownload, 'zora-backup-1.tar.gz');
 });
 
 await checkAsync('P6.39 Modules UI: top compact catalog strip, right config drawer, Version History modal, and multi-source manager', async () => {

@@ -15,15 +15,16 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use zora_logs_db::LogsDb;
+use zora_logs_db::{BlobStore, LogsDb};
 
 use crate::ctnetlink_bridge::{detect_router_flow_offload, flow_offload_json, DEFAULT_FIREWALL_UCI_PATH};
 use crate::history_db::{HistoryDb, HISTORY_DB_FILE};
 use crate::logs_bridge::resolve_logs_db_path;
 use crate::realip::{patch_dispatcher, DEFAULT_DISPATCHER_PATH};
 use crate::state::{
-    classify_storage_tier, free_mb_for_path, now_unix_secs, read_meminfo, read_storage_policy,
-    read_string_bounded, resolve_history_db_path, StorageTier,
+    classify_storage_tier, free_mb_for_path, now_unix_secs, parse_storage_policy_bytes,
+    read_meminfo, read_storage_policy, read_string_bounded, resolve_history_db_path, StoragePolicy,
+    StorageTier,
 };
 
 fn tier_for_path(path: &Path) -> StorageTier {
@@ -31,10 +32,40 @@ fn tier_for_path(path: &Path) -> StorageTier {
     classify_storage_tier(mem_mb, free_mb_for_path(path))
 }
 use crate::ustar::{read_tar_gz, validate_tar_path, write_tar_gz, TarEntry};
-use crate::write_util::{next_tmp_seq, write_bytes_atomic, write_json_atomic, write_text_atomic};
+use crate::write_util::{
+    is_trusted_proxy_target, load_trusted_proxy_cidrs, next_tmp_seq,
+    parse_trusted_proxy_cidrs_from_value, write_bytes_atomic, write_json_atomic, write_text_atomic,
+};
 
 pub const BACKUP_SCHEMA_VERSION: u32 = 1;
 const USTAR_BLOCK_SIZE: usize = 512;
+const BLOBS_DB_FILE: &str = "timeslice-blobs.db";
+const MAX_MODULE_DATA_WALK_DEPTH: usize = 16;
+
+/// Optional snapshots and extra config paths included in a `.tar.gz` backup archive.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct BackupExtras<'a> {
+    pub history_snapshot: Option<&'a Path>,
+    pub logs_snapshot: Option<&'a Path>,
+    pub blobs_snapshot: Option<&'a Path>,
+    pub wg_files: Vec<(&'static str, PathBuf)>,
+}
+
+/// Destination paths for external WireGuard files restored from `wg/*` archive entries.
+#[derive(Debug, Clone)]
+pub(crate) struct RestoreTargets {
+    pub wg_conf_path: PathBuf,
+    pub wg_sb_conf_path: PathBuf,
+}
+
+impl Default for RestoreTargets {
+    fn default() -> Self {
+        Self {
+            wg_conf_path: PathBuf::from("/etc/wg-home/wg0.conf"),
+            wg_sb_conf_path: PathBuf::from("/etc/wg-home/config.json"),
+        }
+    }
+}
 
 /// Compute lowercase hex SHA-256 of bytes.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -361,8 +392,106 @@ pub fn run_doctor(
     })
 }
 
+fn is_safe_flat_component(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn is_safe_module_data_rel_path(rel: &str) -> bool {
+    if rel.is_empty() || rel.starts_with('/') || rel.ends_with('/') || rel.contains('\\') {
+        return false;
+    }
+    let mut count = 0usize;
+    for comp in rel.split('/') {
+        if !is_safe_flat_component(comp) {
+            return false;
+        }
+        count += 1;
+    }
+    count > 0 && count <= MAX_MODULE_DATA_WALK_DEPTH
+}
+
+fn is_sensitive_module_data_path(rel: &str) -> bool {
+    let low = rel.to_ascii_lowercase();
+    let fname = low.rsplit('/').next().unwrap_or(&low);
+    fname == "config.json"
+        || fname.ends_with(".json")
+        || low.contains("key")
+        || low.contains("pem")
+        || low.contains("ssh")
+}
+
+/// Recursively collect regular files under `<base>` (strictly rejecting symlinks),
+/// returning `(relative_posix_path, full_src_path, mode)` sorted deterministically.
+fn collect_module_data_files(
+    base: &Path,
+    rel_prefix: &str,
+    depth: usize,
+    out: &mut Vec<(String, PathBuf, u32)>,
+) -> Result<(), String> {
+    if depth > MAX_MODULE_DATA_WALK_DEPTH {
+        return Ok(());
+    }
+    let Ok(rd) = fs::read_dir(base) else {
+        return Ok(());
+    };
+    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        let ft = meta.file_type();
+        if ft.is_symlink() {
+            continue;
+        }
+        let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !is_safe_flat_component(name) {
+            continue;
+        }
+        let rel = if rel_prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{rel_prefix}/{name}")
+        };
+        if ft.is_dir() {
+            collect_module_data_files(&p, &rel, depth + 1, out)?;
+        } else if ft.is_file() {
+            let mode = if is_sensitive_module_data_path(&rel) {
+                0o600
+            } else {
+                #[cfg(unix)]
+                {
+                    if (meta.permissions().mode() & 0o077) == 0 {
+                        0o600
+                    } else {
+                        0o644
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    0o644
+                }
+            };
+            out.push((rel, p, mode));
+        }
+    }
+    Ok(())
+}
+
 /// Consistent online backup of state JSONs + `history.db` (via `VACUUM INTO`) +
-/// `logs.db` (via `LogsDb::backup_into`) with SHA-256 `manifest.json`, streamed
+/// `logs.db` (via `LogsDb::backup_into`) + `timeslice-blobs.db` (via `BlobStore::backup_into`) +
+/// L2 module data/trust keys + WireGuard configs with SHA-256 `manifest.json`, streamed
 /// directly to a temporary `.tar.gz` file (constant RAM).
 /// Never uses raw `cp` on active WAL databases.
 pub fn run_backup(state_dir: &Path, tmp_dir: &Path, out_path: &Path) -> Result<Value, String> {
@@ -403,13 +532,43 @@ pub fn run_backup(state_dir: &Path, tmp_dir: &Path, out_path: &Path) -> Result<V
             None
         };
 
-        run_backup_with_snapshots(
-            state_dir,
-            tmp_dir,
-            out_path,
-            hist_snap.as_deref(),
-            logs_snap.as_deref(),
-        )
+        let blobs_path = logs_path
+            .parent()
+            .unwrap_or(hist_dir)
+            .join(BLOBS_DB_FILE);
+        let blobs_snap = if blobs_path.is_file() {
+            let snap = stage.join(BLOBS_DB_FILE);
+            let store = BlobStore::open(&blobs_path)
+                .map_err(|e| format!("open timeslice-blobs.db for backup failed: {e}"))?;
+            store
+                .backup_into(&snap)
+                .map_err(|e| format!("timeslice-blobs.db backup_into failed: {e}"))?;
+            Some(snap)
+        } else {
+            None
+        };
+
+        let mut wg_files: Vec<(&'static str, PathBuf)> = Vec::new();
+        for (name, p) in [
+            ("wg0.conf", PathBuf::from("/etc/wg-home/wg0.conf")),
+            ("config.json", PathBuf::from("/etc/wg-home/config.json")),
+        ] {
+            if fs::symlink_metadata(&p)
+                .map(|m| m.file_type().is_file())
+                .unwrap_or(false)
+                && File::open(&p).is_ok()
+            {
+                wg_files.push((name, p));
+            }
+        }
+
+        let extras = BackupExtras {
+            history_snapshot: hist_snap.as_deref(),
+            logs_snapshot: logs_snap.as_deref(),
+            blobs_snapshot: blobs_snap.as_deref(),
+            wg_files,
+        };
+        run_backup_with_snapshots(state_dir, tmp_dir, out_path, &extras)
     })();
 
     let _ = fs::remove_dir_all(&stage);
@@ -417,14 +576,13 @@ pub fn run_backup(state_dir: &Path, tmp_dir: &Path, out_path: &Path) -> Result<V
 }
 
 /// Stream a backup `.tar.gz` directly to a temp file beside `out_path` using pre-created
-/// consistent snapshots of `history.db` and `logs.db` (so RPC callers serialize under their
-/// live DB mutexes without opening competing handles).
+/// consistent snapshots of `history.db`, `logs.db`, `timeslice-blobs.db`, and optional WG files
+/// (so RPC callers serialize under their live DB mutexes without opening competing handles).
 pub(crate) fn run_backup_with_snapshots(
     state_dir: &Path,
     _tmp_dir: &Path,
     out_path: &Path,
-    history_snap: Option<&Path>,
-    logs_snap: Option<&Path>,
+    extras: &BackupExtras<'_>,
 ) -> Result<Value, String> {
     if !state_dir.is_dir() {
         return Err(format!("state_dir does not exist: {}", state_dir.display()));
@@ -441,7 +599,7 @@ pub(crate) fn run_backup_with_snapshots(
     let mut pending: Vec<PendingEntry> = Vec::new();
     let mut manifest_files: Vec<Value> = Vec::new();
 
-    if let Some(snap) = history_snap.filter(|p| p.is_file()) {
+    if let Some(snap) = extras.history_snapshot.filter(|p| p.is_file()) {
         let (digest, size) = sha256_file_streaming(snap)?;
         let rel = format!("db/{HISTORY_DB_FILE}");
         manifest_files.push(json!({
@@ -458,7 +616,7 @@ pub(crate) fn run_backup_with_snapshots(
         });
     }
 
-    if let Some(snap) = logs_snap.filter(|p| p.is_file()) {
+    if let Some(snap) = extras.logs_snapshot.filter(|p| p.is_file()) {
         let (digest, size) = sha256_file_streaming(snap)?;
         manifest_files.push(json!({
             "path": "db/logs.db",
@@ -468,6 +626,23 @@ pub(crate) fn run_backup_with_snapshots(
         }));
         pending.push(PendingEntry {
             archive_path: "db/logs.db".to_string(),
+            src_path: snap.to_path_buf(),
+            mode: 0o644,
+            size,
+        });
+    }
+
+    if let Some(snap) = extras.blobs_snapshot.filter(|p| p.is_file()) {
+        let (digest, size) = sha256_file_streaming(snap)?;
+        let rel = format!("db/{BLOBS_DB_FILE}");
+        manifest_files.push(json!({
+            "path": rel,
+            "sha256": digest,
+            "size": size,
+            "mode": 0o644u32,
+        }));
+        pending.push(PendingEntry {
+            archive_path: rel,
             src_path: snap.to_path_buf(),
             mode: 0o644,
             size,
@@ -492,13 +667,16 @@ pub(crate) fn run_backup_with_snapshots(
             continue;
         };
         let include = fname.ends_with(".json")
-            || matches!(fname, "version" | "autodirect-priority.txt" | "zorad.conf");
+            || matches!(
+                fname,
+                "version" | "autodirect-priority.txt" | "zorad.conf" | "module-pubkey.hex"
+            );
         if !include {
             continue;
         }
         let (digest, size) = sha256_file_streaming(&p)?;
         let rel = format!("state/{fname}");
-        let mode = if fname == "api_tokens.json" || fname == "notify.json" {
+        let mode = if matches!(fname, "api_tokens.json" | "notify.json" | "wg-peers.json") {
             0o600
         } else {
             0o644
@@ -517,7 +695,7 @@ pub(crate) fn run_backup_with_snapshots(
         });
     }
 
-    // Optional modules.d/*.json manifests
+    // Optional modules.d/*.json manifests (regular files only)
     let mdir = state_dir.join("modules.d");
     if mdir.is_dir() {
         let mut mfiles: Vec<PathBuf> = fs::read_dir(&mdir)
@@ -525,10 +703,19 @@ pub(crate) fn run_backup_with_snapshots(
             .unwrap_or_default();
         mfiles.sort();
         for p in mfiles {
+            let Ok(meta) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if !meta.file_type().is_file() {
+                continue;
+            }
             if p.extension().and_then(|s| s.to_str()) != Some("json") {
                 continue;
             }
             if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                if !is_safe_flat_component(fname) {
+                    continue;
+                }
                 let (digest, size) = sha256_file_streaming(&p)?;
                 let rel = format!("modules.d/{fname}");
                 manifest_files.push(json!({
@@ -545,6 +732,126 @@ pub(crate) fn run_backup_with_snapshots(
                 });
             }
         }
+    }
+
+    // Optional module-trusted-keys/*.hex (regular files only)
+    let kdir = state_dir.join("module-trusted-keys");
+    if fs::symlink_metadata(&kdir)
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false)
+    {
+        let mut kfiles: Vec<PathBuf> = fs::read_dir(&kdir)
+            .map(|rd| rd.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        kfiles.sort();
+        for p in kfiles {
+            let Ok(meta) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if !meta.file_type().is_file() {
+                continue;
+            }
+            if p.extension().and_then(|s| s.to_str()) != Some("hex") {
+                continue;
+            }
+            if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                if !is_safe_flat_component(fname) {
+                    continue;
+                }
+                let (digest, size) = sha256_file_streaming(&p)?;
+                let rel = format!("module_keys/{fname}");
+                manifest_files.push(json!({
+                    "path": rel,
+                    "sha256": digest,
+                    "size": size,
+                    "mode": 0o644u32,
+                }));
+                pending.push(PendingEntry {
+                    archive_path: rel,
+                    src_path: p,
+                    mode: 0o644,
+                    size,
+                });
+            }
+        }
+    }
+
+    // Optional L2 module persistent data under <state_dir>/modules/<mod_id>/data/
+    let mods_root = state_dir.join("modules");
+    if fs::symlink_metadata(&mods_root)
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false)
+    {
+        let mut mod_dirs: Vec<PathBuf> = fs::read_dir(&mods_root)
+            .map(|rd| rd.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        mod_dirs.sort();
+        for mpath in mod_dirs {
+            let Ok(meta) = fs::symlink_metadata(&mpath) else {
+                continue;
+            };
+            if !meta.file_type().is_dir() {
+                continue;
+            }
+            let Some(mod_id) = mpath.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !is_safe_flat_component(mod_id) {
+                continue;
+            }
+            let data_dir = mpath.join("data");
+            if !fs::symlink_metadata(&data_dir)
+                .map(|m| m.file_type().is_dir())
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let mut data_files: Vec<(String, PathBuf, u32)> = Vec::new();
+            collect_module_data_files(&data_dir, "", 0, &mut data_files)?;
+            for (rel_sub, src_path, mode) in data_files {
+                let (digest, size) = sha256_file_streaming(&src_path)?;
+                let rel = format!("modules_data/{mod_id}/{rel_sub}");
+                manifest_files.push(json!({
+                    "path": rel,
+                    "sha256": digest,
+                    "size": size,
+                    "mode": mode,
+                }));
+                pending.push(PendingEntry {
+                    archive_path: rel,
+                    src_path,
+                    mode,
+                    size,
+                });
+            }
+        }
+    }
+
+    // Optional WireGuard configs (mode 0o600, regular files only)
+    for (name, wg_path) in &extras.wg_files {
+        if !matches!(*name, "wg0.conf" | "config.json") {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(wg_path) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let (digest, size) = sha256_file_streaming(wg_path)?;
+        let rel = format!("wg/{name}");
+        manifest_files.push(json!({
+            "path": rel,
+            "sha256": digest,
+            "size": size,
+            "mode": 0o600u32,
+        }));
+        pending.push(PendingEntry {
+            archive_path: rel,
+            src_path: wg_path.clone(),
+            mode: 0o600,
+            size,
+        });
     }
 
     let manifest = json!({
@@ -651,24 +958,64 @@ impl Drop for VerifiedRestore {
 }
 
 impl VerifiedRestore {
-    /// Verify sufficient free space on `state_dir` (and external `history.db` / `logs.db` mounts)
-    /// before closing live DB handles or overwriting live files.
-    pub(crate) fn check_target_space(&self, state_dir: &Path, tmp_dir: &Path) -> Result<(), String> {
-        let pol = read_storage_policy(state_dir);
+    /// Resolve the effective [`StoragePolicy`] for restore ordering:
+    /// prefers `state/storage_policy.json` from the verified archive if present,
+    /// falling back to the live `<state_dir>/storage_policy.json`.
+    pub(crate) fn effective_storage_policy(&self, state_dir: &Path) -> StoragePolicy {
+        if let Some(raw) = self.entries_by_path.get("state/storage_policy.json") {
+            let mem_mb = read_meminfo().total_kb / 1024;
+            if let Some(pol) = parse_storage_policy_bytes(raw, state_dir, mem_mb) {
+                return pol;
+            }
+        }
+        read_storage_policy(state_dir)
+    }
+
+    /// Verify sufficient free space on `state_dir` (and external `history.db` / `logs.db` /
+    /// `timeslice-blobs.db` / WG mounts) before closing live DB handles or overwriting live files.
+    pub(crate) fn check_target_space(
+        &self,
+        state_dir: &Path,
+        tmp_dir: &Path,
+        targets: &RestoreTargets,
+    ) -> Result<(), String> {
+        let pol = self.effective_storage_policy(state_dir);
         let hist_target = resolve_history_db_path(state_dir, &pol);
         let tier = tier_for_path(&hist_target);
         let logs_target =
             resolve_logs_db_path(tier, hist_target.parent().unwrap_or(state_dir), tmp_dir);
+        let blobs_target = logs_target
+            .parent()
+            .unwrap_or(state_dir)
+            .join(BLOBS_DB_FILE);
+        let hist_rel = format!("db/{HISTORY_DB_FILE}");
+        let blobs_rel = format!("db/{BLOBS_DB_FILE}");
 
         let mut state_bytes = 0u64;
         let mut hist_bytes = 0u64;
         let mut logs_bytes = 0u64;
+        let mut blobs_bytes = 0u64;
+        let mut wg_conf_bytes = 0u64;
+        let mut wg_sb_bytes = 0u64;
+
         for (rel, _) in &self.verified_paths {
-            if rel.starts_with("state/") || rel.starts_with("modules.d/") {
+            if rel.starts_with("state/")
+                || rel.starts_with("modules.d/")
+                || rel.starts_with("module_keys/")
+                || rel.starts_with("modules_data/")
+            {
                 if let Some(data) = self.entries_by_path.get(rel) {
                     state_bytes = state_bytes.saturating_add(data.len() as u64);
                 }
-            } else if rel == &format!("db/{HISTORY_DB_FILE}") {
+            } else if rel == "wg/wg0.conf" {
+                if let Some(data) = self.entries_by_path.get(rel) {
+                    wg_conf_bytes = wg_conf_bytes.saturating_add(data.len() as u64);
+                }
+            } else if rel == "wg/config.json" {
+                if let Some(data) = self.entries_by_path.get(rel) {
+                    wg_sb_bytes = wg_sb_bytes.saturating_add(data.len() as u64);
+                }
+            } else if rel == &hist_rel {
                 if let Some((_, sz)) = self.staged_dbs.get(rel) {
                     hist_bytes = hist_bytes.saturating_add(*sz);
                 }
@@ -676,11 +1023,16 @@ impl VerifiedRestore {
                 if let Some((_, sz)) = self.staged_dbs.get(rel) {
                     logs_bytes = logs_bytes.saturating_add(*sz);
                 }
+            } else if rel == &blobs_rel {
+                if let Some((_, sz)) = self.staged_dbs.get(rel) {
+                    blobs_bytes = blobs_bytes.saturating_add(*sz);
+                }
             }
         }
 
         let hist_parent = hist_target.parent().unwrap_or(state_dir);
         let logs_parent = logs_target.parent().unwrap_or(state_dir);
+        let blobs_parent = blobs_target.parent().unwrap_or(state_dir);
         if hist_parent == state_dir {
             state_bytes = state_bytes.saturating_add(hist_bytes);
         } else if hist_bytes > 0 {
@@ -691,14 +1043,32 @@ impl VerifiedRestore {
         } else if logs_bytes > 0 {
             check_free_space_bytes(logs_parent, logs_bytes)?;
         }
+        if blobs_parent == state_dir {
+            state_bytes = state_bytes.saturating_add(blobs_bytes);
+        } else if blobs_bytes > 0 {
+            check_free_space_bytes(blobs_parent, blobs_bytes)?;
+        }
+        if wg_conf_bytes > 0 {
+            check_free_space_bytes(
+                targets.wg_conf_path.parent().unwrap_or(state_dir),
+                wg_conf_bytes,
+            )?;
+        }
+        if wg_sb_bytes > 0 {
+            check_free_space_bytes(
+                targets.wg_sb_conf_path.parent().unwrap_or(state_dir),
+                wg_sb_bytes,
+            )?;
+        }
         check_free_space_bytes(state_dir, state_bytes)
     }
 }
 
-/// Decompress and verify a backup archive ONCE (manifest schema, SHA-256 of every file,
-/// JSON syntax, and SQLite `PRAGMA integrity_check` in a private staging dir).
+/// Decompress and verify a backup archive ONCE (manifest schema, path safety, SHA-256 of every
+/// file, JSON syntax, Trusted-Proxy Lockout Guard, and SQLite `PRAGMA integrity_check` in a
+/// private staging dir).
 pub(crate) fn prepare_restore(
-    _state_dir: &Path,
+    state_dir: &Path,
     tmp_dir: &Path,
     in_path: &Path,
 ) -> Result<VerifiedRestore, String> {
@@ -737,6 +1107,7 @@ pub(crate) fn prepare_restore(
     let mut verified_paths: Vec<(String, u32)> = Vec::new();
     let mut staged_dbs: BTreeMap<String, (PathBuf, u64)> = BTreeMap::new();
     let hist_rel = format!("db/{HISTORY_DB_FILE}");
+    let blobs_rel = format!("db/{BLOBS_DB_FILE}");
 
     let verify_res = (|| -> Result<(), String> {
         for f in files {
@@ -749,6 +1120,43 @@ pub(crate) fn prepare_restore(
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("manifest entry '{rel}' missing sha256"))?;
             let mode = f.get("mode").and_then(Value::as_u64).unwrap_or(0o644) as u32 & 0o777;
+
+            // Validate archive entry path category and component safety strictly.
+            if let Some(fname) = rel.strip_prefix("state/") {
+                if fname.contains('/') || !is_safe_flat_component(fname) {
+                    return Err(format!(
+                        "unsafe state path in backup archive: '{rel}' (must be flat filename)"
+                    ));
+                }
+            } else if let Some(fname) = rel.strip_prefix("modules.d/") {
+                if !fname.ends_with(".json") || !is_safe_flat_component(fname) {
+                    return Err(format!("unsafe modules.d path in backup archive: '{rel}'"));
+                }
+            } else if let Some(fname) = rel.strip_prefix("module_keys/") {
+                if !fname.ends_with(".hex") || !is_safe_flat_component(fname) {
+                    return Err(format!("unsafe module_keys path in backup archive: '{rel}'"));
+                }
+            } else if let Some(rest) = rel.strip_prefix("modules_data/") {
+                let Some((mod_id, sub_rel)) = rest.split_once('/') else {
+                    return Err(format!(
+                        "unsafe modules_data path in backup archive: '{rel}'"
+                    ));
+                };
+                if !is_safe_flat_component(mod_id) || !is_safe_module_data_rel_path(sub_rel) {
+                    return Err(format!(
+                        "unsafe modules_data path in backup archive: '{rel}'"
+                    ));
+                }
+            } else if let Some(fname) = rel.strip_prefix("wg/") {
+                if !matches!(fname, "wg0.conf" | "config.json") {
+                    return Err(format!("unsafe wg path in backup archive: '{rel}'"));
+                }
+            } else if rel == hist_rel || rel == "db/logs.db" || rel == blobs_rel {
+                // Allowed SQLite DB snapshot entry
+            } else {
+                return Err(format!("unsupported entry path in backup archive: '{rel}'"));
+            }
+
             let data = entries_by_path
                 .get(rel)
                 .ok_or_else(|| format!("manifest file '{rel}' missing from archive"))?;
@@ -759,11 +1167,13 @@ pub(crate) fn prepare_restore(
                 ));
             }
 
-            if rel.starts_with("state/") && rel.ends_with(".json") {
+            if (rel.starts_with("state/") || rel.starts_with("modules.d/") || rel == "wg/config.json")
+                && rel.ends_with(".json")
+            {
                 let _: Value = serde_json::from_slice(data)
                     .map_err(|e| format!("corrupt JSON in '{rel}': {e}"))?;
             }
-            if rel == hist_rel || rel == "db/logs.db" {
+            if rel == hist_rel || rel == "db/logs.db" || rel == blobs_rel {
                 let staged_db = stage.join(rel.trim_start_matches("db/"));
                 let sz = data.len() as u64;
                 write_bytes_atomic(&staged_db, data, 0o600)?;
@@ -774,6 +1184,32 @@ pub(crate) fn prepare_restore(
             }
             verified_paths.push((rel.to_string(), mode));
         }
+
+        // Trusted-Proxy Lockout Guard: reject restore if archived blocked_ips.json overlaps any
+        // active trusted proxy (from archived trusted_proxies.json or live state_dir fallback).
+        if let Some(blocked_bytes) = entries_by_path.get("state/blocked_ips.json") {
+            let effective_proxies = if let Some(tp_bytes) =
+                entries_by_path.get("state/trusted_proxies.json")
+            {
+                serde_json::from_slice::<Value>(tp_bytes)
+                    .map(|v| parse_trusted_proxy_cidrs_from_value(&v))
+                    .unwrap_or_default()
+            } else {
+                load_trusted_proxy_cidrs(&state_dir.join("trusted_proxies.json"))
+            };
+            if !effective_proxies.is_empty() {
+                if let Ok(Value::Object(bmap)) = serde_json::from_slice::<Value>(blocked_bytes) {
+                    for ip_str in bmap.keys() {
+                        if is_trusted_proxy_target(ip_str, &effective_proxies) {
+                            return Err(format!(
+                                "restore rejected: blocked_ips.json contains trusted proxy '{ip_str}'"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
         Ok(())
     })();
 
@@ -791,46 +1227,274 @@ pub(crate) fn prepare_restore(
     })
 }
 
-/// Atomically install a previously verified [`VerifiedRestore`] after checking free space.
+enum RollbackRecord {
+    Existing {
+        live_path: PathBuf,
+        backup_path: PathBuf,
+        mode: u32,
+        is_db: bool,
+        sidecar_backups: Vec<(PathBuf, PathBuf)>,
+    },
+    Created {
+        live_path: PathBuf,
+        is_db: bool,
+    },
+}
+
+fn snapshot_target_for_rollback(
+    rollback_dir: &Path,
+    seq: usize,
+    live_path: &Path,
+    is_db: bool,
+) -> Result<RollbackRecord, String> {
+    if live_path.is_file() {
+        let mode = {
+            #[cfg(unix)]
+            {
+                fs::metadata(live_path)
+                    .map(|m| m.permissions().mode() & 0o777)
+                    .unwrap_or(0o644)
+            }
+            #[cfg(not(unix))]
+            {
+                0o644
+            }
+        };
+        let backup_path = rollback_dir.join(format!("item-{seq}.bak"));
+        fs::copy(live_path, &backup_path).map_err(|e| {
+            format!(
+                "pre-restore rollback snapshot '{}' failed: {e}",
+                live_path.display()
+            )
+        })?;
+        let mut sidecar_backups = Vec::new();
+        if is_db {
+            for (si, suffix) in ["-wal", "-shm", "-journal"].iter().enumerate() {
+                let sc = PathBuf::from(format!("{}{}", live_path.display(), suffix));
+                if sc.is_file() {
+                    let sc_bak = rollback_dir.join(format!("item-{seq}.sc{si}.bak"));
+                    if fs::copy(&sc, &sc_bak).is_ok() {
+                        sidecar_backups.push((sc, sc_bak));
+                    }
+                }
+            }
+        }
+        Ok(RollbackRecord::Existing {
+            live_path: live_path.to_path_buf(),
+            backup_path,
+            mode,
+            is_db,
+            sidecar_backups,
+        })
+    } else {
+        Ok(RollbackRecord::Created {
+            live_path: live_path.to_path_buf(),
+            is_db,
+        })
+    }
+}
+
+fn execute_rollback(records: &[RollbackRecord]) {
+    for rec in records.iter().rev() {
+        match rec {
+            RollbackRecord::Existing {
+                live_path,
+                backup_path,
+                mode,
+                is_db,
+                sidecar_backups,
+            } => {
+                if *is_db {
+                    remove_sqlite_sidecars(live_path);
+                }
+                let _ = copy_file_atomic(backup_path, live_path, *mode);
+                for (sc_live, sc_bak) in sidecar_backups {
+                    let _ = copy_file_atomic(sc_bak, sc_live, 0o644);
+                }
+            }
+            RollbackRecord::Created { live_path, is_db } => {
+                let _ = fs::remove_file(live_path);
+                if *is_db {
+                    remove_sqlite_sidecars(live_path);
+                }
+            }
+        }
+    }
+}
+
+/// Atomically install a previously verified [`VerifiedRestore`] after checking free space
+/// and capturing a pre-restore rollback snapshot.
 pub(crate) fn apply_verified_restore(
     verified: VerifiedRestore,
     state_dir: &Path,
     tmp_dir: &Path,
+    targets: &RestoreTargets,
 ) -> Result<Value, String> {
     fs::create_dir_all(state_dir).map_err(|e| format!("create state_dir failed: {e}"))?;
-    verified.check_target_space(state_dir, tmp_dir)?;
+    verified.check_target_space(state_dir, tmp_dir, targets)?;
 
-    let pol = read_storage_policy(state_dir);
+    // Parse restored `storage_policy.json` FIRST so DB targets resolve to restored paths.
+    let pol = verified.effective_storage_policy(state_dir);
     let hist_target = resolve_history_db_path(state_dir, &pol);
     let tier = tier_for_path(&hist_target);
     let logs_target =
         resolve_logs_db_path(tier, hist_target.parent().unwrap_or(state_dir), tmp_dir);
+    let blobs_target = logs_target
+        .parent()
+        .unwrap_or(state_dir)
+        .join(BLOBS_DB_FILE);
     let hist_rel = format!("db/{HISTORY_DB_FILE}");
+    let blobs_rel = format!("db/{BLOBS_DB_FILE}");
 
+    enum PlannedWrite<'a> {
+        Bytes {
+            dest: PathBuf,
+            data: &'a [u8],
+            mode: u32,
+        },
+        Sqlite {
+            dest: PathBuf,
+            staged: &'a Path,
+        },
+    }
+
+    let mut plan: Vec<PlannedWrite<'_>> = Vec::with_capacity(verified.verified_paths.len());
     for (rel, mode) in &verified.verified_paths {
         if let Some(fname) = rel.strip_prefix("state/") {
             if let Some(data) = verified.entries_by_path.get(rel) {
-                write_bytes_atomic(&state_dir.join(fname), data, *mode)?;
+                let effective_mode = if matches!(fname, "api_tokens.json" | "notify.json" | "wg-peers.json") {
+                    0o600
+                } else {
+                    *mode
+                };
+                plan.push(PlannedWrite::Bytes {
+                    dest: state_dir.join(fname),
+                    data: data.as_slice(),
+                    mode: effective_mode,
+                });
             }
         } else if let Some(fname) = rel.strip_prefix("modules.d/") {
             if let Some(data) = verified.entries_by_path.get(rel) {
-                let mdir = state_dir.join("modules.d");
-                fs::create_dir_all(&mdir)
-                    .map_err(|e| format!("create modules.d failed: {e}"))?;
-                write_bytes_atomic(&mdir.join(fname), data, *mode)?;
+                plan.push(PlannedWrite::Bytes {
+                    dest: state_dir.join("modules.d").join(fname),
+                    data: data.as_slice(),
+                    mode: *mode,
+                });
+            }
+        } else if let Some(fname) = rel.strip_prefix("module_keys/") {
+            if let Some(data) = verified.entries_by_path.get(rel) {
+                plan.push(PlannedWrite::Bytes {
+                    dest: state_dir.join("module-trusted-keys").join(fname),
+                    data: data.as_slice(),
+                    mode: *mode,
+                });
+            }
+        } else if let Some(rest) = rel.strip_prefix("modules_data/") {
+            if let Some((mod_id, sub_rel)) = rest.split_once('/') {
+                if let Some(data) = verified.entries_by_path.get(rel) {
+                    let mut dest = state_dir.join("modules").join(mod_id).join("data");
+                    for comp in sub_rel.split('/') {
+                        dest.push(comp);
+                    }
+                    let effective_mode = if is_sensitive_module_data_path(sub_rel) {
+                        0o600
+                    } else {
+                        *mode
+                    };
+                    plan.push(PlannedWrite::Bytes {
+                        dest,
+                        data: data.as_slice(),
+                        mode: effective_mode,
+                    });
+                }
+            }
+        } else if rel == "wg/wg0.conf" {
+            if let Some(data) = verified.entries_by_path.get(rel) {
+                plan.push(PlannedWrite::Bytes {
+                    dest: targets.wg_conf_path.clone(),
+                    data: data.as_slice(),
+                    mode: 0o600,
+                });
+            }
+        } else if rel == "wg/config.json" {
+            if let Some(data) = verified.entries_by_path.get(rel) {
+                plan.push(PlannedWrite::Bytes {
+                    dest: targets.wg_sb_conf_path.clone(),
+                    data: data.as_slice(),
+                    mode: 0o600,
+                });
             }
         } else if rel == &hist_rel {
             if let Some((staged, _)) = verified.staged_dbs.get(rel) {
-                remove_sqlite_sidecars(&hist_target);
-                copy_file_atomic(staged, &hist_target, 0o644)?;
+                plan.push(PlannedWrite::Sqlite {
+                    dest: hist_target.clone(),
+                    staged: staged.as_path(),
+                });
             }
         } else if rel == "db/logs.db" {
             if let Some((staged, _)) = verified.staged_dbs.get(rel) {
-                remove_sqlite_sidecars(&logs_target);
-                copy_file_atomic(staged, &logs_target, 0o644)?;
+                plan.push(PlannedWrite::Sqlite {
+                    dest: logs_target.clone(),
+                    staged: staged.as_path(),
+                });
+            }
+        } else if rel == &blobs_rel {
+            if let Some((staged, _)) = verified.staged_dbs.get(rel) {
+                plan.push(PlannedWrite::Sqlite {
+                    dest: blobs_target.clone(),
+                    staged: staged.as_path(),
+                });
             }
         }
     }
+
+    // Create private 0700 pre-restore rollback dir inside state_dir.
+    let rollback_dir = state_dir.join(format!(
+        ".restore-rollback.{}.{}.{}",
+        std::process::id(),
+        now_unix_secs(),
+        next_tmp_seq()
+    ));
+    let _ = fs::remove_dir_all(&rollback_dir);
+    fs::create_dir_all(&rollback_dir)
+        .map_err(|e| format!("create rollback dir '{}' failed: {e}", rollback_dir.display()))?;
+    #[cfg(unix)]
+    let _ = fs::set_permissions(&rollback_dir, fs::Permissions::from_mode(0o700));
+
+    let mut rollback_records: Vec<RollbackRecord> = Vec::with_capacity(plan.len());
+    for (idx, item) in plan.iter().enumerate() {
+        let (dest, is_db) = match item {
+            PlannedWrite::Bytes { dest, .. } => (dest.as_path(), false),
+            PlannedWrite::Sqlite { dest, .. } => (dest.as_path(), true),
+        };
+        match snapshot_target_for_rollback(&rollback_dir, idx, dest, is_db) {
+            Ok(rec) => rollback_records.push(rec),
+            Err(e) => {
+                let _ = fs::remove_dir_all(&rollback_dir);
+                return Err(e);
+            }
+        }
+    }
+
+    let mut applied_count = 0usize;
+    for item in &plan {
+        let step_res = match item {
+            PlannedWrite::Bytes { dest, data, mode } => write_bytes_atomic(dest, data, *mode),
+            PlannedWrite::Sqlite { dest, staged } => {
+                // Stage db.incoming + sync_all FIRST, THEN unlink sidecars, THEN atomic rename.
+                stage_sqlite_incoming(staged, dest)
+                    .and_then(|(incoming, _)| commit_staged_sqlite_incoming(&incoming, dest))
+            }
+        };
+        if let Err(e) = step_res {
+            execute_rollback(&rollback_records[..applied_count.saturating_add(1).min(rollback_records.len())]);
+            let _ = fs::remove_dir_all(&rollback_dir);
+            return Err(format!("restore failed and rolled back cleanly: {e}"));
+        }
+        applied_count += 1;
+    }
+
+    let _ = fs::remove_dir_all(&rollback_dir);
 
     Ok(json!({
         "success": true,
@@ -842,12 +1506,23 @@ pub(crate) fn apply_verified_restore(
 
 /// Verified atomic restore from a `zorad backup` `.tar.gz` archive.
 /// Verifies `manifest.json` (`schema_version`), SHA-256 of EVERY archived file,
-/// and `PRAGMA integrity_check` on `history.db` and `logs.db` BEFORE writing live state.
+/// Trusted-Proxy Lockout Guard, and `PRAGMA integrity_check` on `history.db`,
+/// `logs.db`, and `timeslice-blobs.db` BEFORE writing live state.
 pub fn run_restore(
     state_dir: &Path,
     tmp_dir: &Path,
     in_path: &Path,
     dry_run: bool,
+) -> Result<Value, String> {
+    run_restore_with_targets(state_dir, tmp_dir, in_path, dry_run, &RestoreTargets::default())
+}
+
+pub(crate) fn run_restore_with_targets(
+    state_dir: &Path,
+    tmp_dir: &Path,
+    in_path: &Path,
+    dry_run: bool,
+    targets: &RestoreTargets,
 ) -> Result<Value, String> {
     let verified = prepare_restore(state_dir, tmp_dir, in_path)?;
     if dry_run {
@@ -858,7 +1533,7 @@ pub fn run_restore(
             "schema_version": verified.schema_version,
         }));
     }
-    apply_verified_restore(verified, state_dir, tmp_dir)
+    apply_verified_restore(verified, state_dir, tmp_dir, targets)
 }
 
 pub(crate) fn verify_sqlite_integrity(path: &Path) -> Result<(), String> {
@@ -890,6 +1565,66 @@ pub(crate) fn remove_sqlite_sidecars(db_path: &Path) {
     for suffix in ["-wal", "-shm", "-journal"] {
         let _ = fs::remove_file(PathBuf::from(format!("{}{}", db_path.display(), suffix)));
     }
+}
+
+/// Stage a verified SQLite file onto `<dst>.with_extension("db.incoming")` (same filesystem):
+/// checks free space FIRST, streams the bytes, `sync_all`s, and sets mode `0o644` BEFORE
+/// touching the live DB or its `-wal`/`-shm` sidecars.
+pub(crate) fn stage_sqlite_incoming(src: &Path, dst: &Path) -> Result<(PathBuf, u64), String> {
+    let src_len = fs::metadata(src)
+        .map_err(|e| format!("stat source {} failed: {e}", src.display()))?
+        .len();
+    check_free_space_bytes(dst, src_len)?;
+    let parent = dst
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("create dir {} failed: {e}", parent.display()))?;
+    let incoming = dst.with_extension("db.incoming");
+    let mut reader =
+        fs::File::open(src).map_err(|e| format!("open source {} failed: {e}", src.display()))?;
+    let mut opts = OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    opts.mode(0o644);
+    let mut writer = opts
+        .open(&incoming)
+        .map_err(|e| format!("create incoming {} failed: {e}", incoming.display()))?;
+    let copied = match std::io::copy(&mut reader, &mut writer) {
+        Ok(n) => n,
+        Err(e) => {
+            drop(writer);
+            let _ = fs::remove_file(&incoming);
+            return Err(format!("copy to {} failed: {e}", incoming.display()));
+        }
+    };
+    if let Err(e) = writer.sync_all() {
+        drop(writer);
+        let _ = fs::remove_file(&incoming);
+        return Err(format!("fsync {} failed: {e}", incoming.display()));
+    }
+    drop(writer);
+    #[cfg(unix)]
+    let _ = fs::set_permissions(&incoming, fs::Permissions::from_mode(0o644));
+    Ok((incoming, copied))
+}
+
+/// Commit a staged `<dst>.with_extension("db.incoming")` onto `dst`:
+/// removes stale `-wal`/`-shm`/`-journal` sidecars ONLY AFTER staging succeeded,
+/// atomically renames `incoming` -> `dst`, and fsyncs the parent directory.
+pub(crate) fn commit_staged_sqlite_incoming(incoming: &Path, dst: &Path) -> Result<(), String> {
+    remove_sqlite_sidecars(dst);
+    if let Err(e) = fs::rename(incoming, dst) {
+        let _ = fs::remove_file(incoming);
+        return Err(format!("atomic replace {} failed: {e}", dst.display()));
+    }
+    if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Ok(dir_f) = fs::File::open(parent) {
+            let _ = dir_f.sync_all();
+        }
+    }
+    Ok(())
 }
 
 /// Atomically copy a source file onto `dst` using streaming I/O (constant RAM)
@@ -1695,6 +2430,316 @@ mod tests {
             fs::read_to_string(root.join("etc/zora/autodirect-priority.txt")).unwrap(),
             "custom-user-domain.org\n"
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_backup_restore_full_coverage_blobs_l2_data_wg_and_storage_policy_order() {
+        let root = std::env::temp_dir().join(format!(
+            "zora-ops-fullcov-{}-{}",
+            std::process::id(),
+            next_tmp_seq()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let state1 = root.join("state1");
+        let tmp1 = root.join("tmp1");
+        let ext_dir = root.join("ext-storage");
+        let wg_src_dir = root.join("wg-src");
+        fs::create_dir_all(&state1).unwrap();
+        fs::create_dir_all(&tmp1).unwrap();
+        fs::create_dir_all(&ext_dir).unwrap();
+        fs::create_dir_all(&wg_src_dir).unwrap();
+
+        // Point storage_policy.json to external history_db_path so restore ordering is exercised.
+        let ext_hist = ext_dir.join(HISTORY_DB_FILE);
+        write_json_atomic(
+            &state1.join("storage_policy.json"),
+            &json!({ "history_db_path": ext_hist.to_string_lossy() }),
+            0o644,
+        )
+        .unwrap();
+        write_json_atomic(&state1.join("wg-peers.json"), &json!({"p1": {"psk": "secret"}}), 0o600)
+            .unwrap();
+        fs::write(state1.join("module-pubkey.hex"), "a".repeat(64)).unwrap();
+        fs::create_dir_all(state1.join("module-trusted-keys")).unwrap();
+        fs::write(state1.join("module-trusted-keys").join("k.hex"), "b".repeat(64)).unwrap();
+        fs::create_dir_all(state1.join("modules").join("ap-ssh").join("data")).unwrap();
+        fs::write(
+            state1.join("modules").join("ap-ssh").join("data").join("config.json"),
+            "{\"host\":\"192.168.1.2\",\"key\":\"ssh-secret\"}\n",
+        )
+        .unwrap();
+
+        let wg0_src = wg_src_dir.join("wg0.conf");
+        let wg_sb_src = wg_src_dir.join("config.json");
+        fs::write(&wg0_src, "[Interface]\nPrivateKey = TOPSECRET\n").unwrap();
+        fs::write(&wg_sb_src, "{\"inbounds\":[]}\n").unwrap();
+
+        // Seed history.db at external dir, plus logs.db and timeslice-blobs.db beside logs.db.
+        let mut hdb = HistoryDb::open_writable(&ext_hist).unwrap();
+        assert!(hdb.get_meta("schema_version").is_some());
+        let tier = tier_for_path(&ext_hist);
+        let logs_path = resolve_logs_db_path(tier, &ext_dir, &tmp1);
+        let logs_db = LogsDb::open(zora_logs_db::LogsDbConfig::new(&logs_path)).unwrap();
+        let blobs_path = logs_path.parent().unwrap().join(BLOBS_DB_FILE);
+        let mut blob_store = BlobStore::open(&blobs_path).unwrap();
+        let blob_payload = br#"{"day":"2026-04-02","slices":[10,20,30]}"#;
+        blob_store
+            .put("2026-04-02", blob_payload, 1_775_100_000)
+            .unwrap();
+
+        // Create consistent online snapshots and archive with BackupExtras.
+        let stage = root.join("snap-stage");
+        fs::create_dir_all(&stage).unwrap();
+        let h_snap = stage.join(HISTORY_DB_FILE);
+        let l_snap = stage.join("logs.db");
+        let b_snap = stage.join(BLOBS_DB_FILE);
+        hdb.vacuum_into(&h_snap).unwrap();
+        logs_db.backup_into(&l_snap).unwrap();
+        blob_store.backup_into(&b_snap).unwrap();
+        drop(blob_store);
+        drop(logs_db);
+        drop(hdb);
+
+        let bak_path = root.join("full-backup.tar.gz");
+        let extras = BackupExtras {
+            history_snapshot: Some(&h_snap),
+            logs_snapshot: Some(&l_snap),
+            blobs_snapshot: Some(&b_snap),
+            wg_files: vec![("wg0.conf", wg0_src), ("config.json", wg_sb_src)],
+        };
+        let bak_res = run_backup_with_snapshots(&state1, &tmp1, &bak_path, &extras).unwrap();
+        assert_eq!(bak_res["success"], json!(true));
+
+        // Wipe external DBs so we prove restore writes them to the RESTORED storage_policy path!
+        let _ = fs::remove_file(&ext_hist);
+        remove_sqlite_sidecars(&ext_hist);
+        let _ = fs::remove_file(&logs_path);
+        remove_sqlite_sidecars(&logs_path);
+        let _ = fs::remove_file(&blobs_path);
+        remove_sqlite_sidecars(&blobs_path);
+
+        let state2 = root.join("state2");
+        let tmp2 = root.join("tmp2");
+        let wg_dst_dir = root.join("wg-dst");
+        fs::create_dir_all(&state2).unwrap();
+        fs::create_dir_all(&tmp2).unwrap();
+        let targets = RestoreTargets {
+            wg_conf_path: wg_dst_dir.join("wg0.conf"),
+            wg_sb_conf_path: wg_dst_dir.join("config.json"),
+        };
+
+        let res = run_restore_with_targets(&state2, &tmp2, &bak_path, false, &targets).unwrap();
+        assert_eq!(res["success"], json!(true));
+
+        // 1. storage_policy.json ordering: history.db restored to ext_hist, NOT state2/history.db!
+        assert!(ext_hist.is_file(), "history.db must be restored to restored storage_policy path");
+        assert!(
+            !state2.join(HISTORY_DB_FILE).exists(),
+            "history.db must NOT land in default state2/ when archive storage_policy points elsewhere"
+        );
+        verify_sqlite_integrity(&ext_hist).unwrap();
+
+        // 2. timeslice-blobs.db restored and readable with exact blob payload.
+        let expected_logs = resolve_logs_db_path(tier_for_path(&ext_hist), &ext_dir, &tmp2);
+        let expected_blobs = expected_logs.parent().unwrap().join(BLOBS_DB_FILE);
+        assert!(expected_blobs.is_file(), "timeslice-blobs.db must be restored");
+        let ro_blobs = BlobStore::open_read_only(&expected_blobs).unwrap();
+        assert_eq!(
+            ro_blobs.get("2026-04-02").unwrap().as_deref(),
+            Some(blob_payload.as_slice())
+        );
+        drop(ro_blobs);
+
+        // 3. L2 module persistent data + trust keys restored with strict modes.
+        let restored_mod_cfg = state2
+            .join("modules")
+            .join("ap-ssh")
+            .join("data")
+            .join("config.json");
+        assert_eq!(
+            fs::read_to_string(&restored_mod_cfg).unwrap(),
+            "{\"host\":\"192.168.1.2\",\"key\":\"ssh-secret\"}\n"
+        );
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                fs::metadata(&restored_mod_cfg).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                fs::metadata(state2.join("wg-peers.json"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            assert_eq!(
+                fs::metadata(&targets.wg_conf_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            assert_eq!(
+                fs::metadata(&targets.wg_sb_conf_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(state2.join("module-pubkey.hex")).unwrap(),
+            "a".repeat(64)
+        );
+        assert_eq!(
+            fs::read_to_string(state2.join("module-trusted-keys").join("k.hex")).unwrap(),
+            "b".repeat(64)
+        );
+        assert_eq!(
+            fs::read_to_string(&targets.wg_conf_path).unwrap(),
+            "[Interface]\nPrivateKey = TOPSECRET\n"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_restore_rejects_sha256_tamper_and_corrupt_sqlite() {
+        let root = std::env::temp_dir().join(format!(
+            "zora-ops-tamper-{}-{}",
+            std::process::id(),
+            next_tmp_seq()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let state1 = root.join("state1");
+        let tmp1 = root.join("tmp1");
+        let state2 = root.join("state2");
+        let tmp2 = root.join("tmp2");
+        fs::create_dir_all(&state1).unwrap();
+        fs::create_dir_all(&tmp1).unwrap();
+        fs::create_dir_all(&state2).unwrap();
+        fs::create_dir_all(&tmp2).unwrap();
+
+        write_json_atomic(&state1.join("names.json"), &json!({"aa:bb:cc:dd:ee:01": "Original"}), 0o644)
+            .unwrap();
+        let _hdb = HistoryDb::open_writable(&state1.join(HISTORY_DB_FILE)).unwrap();
+
+        // Seed sentinel live state in state2 that MUST NOT be mutated on rejected restores.
+        write_json_atomic(&state2.join("names.json"), &json!({"live": "untouched"}), 0o644).unwrap();
+        write_json_atomic(
+            &state2.join("trusted_proxies.json"),
+            &json!({"10.0.0.5": true}),
+            0o644,
+        )
+        .unwrap();
+
+        let good_bak = root.join("good.tar.gz");
+        run_backup(&state1, &tmp1, &good_bak).unwrap();
+        let orig_entries = read_tar_gz(&fs::read(&good_bak).unwrap()[..]).unwrap();
+
+        // 1. Tamper 1 byte in state/names.json without updating manifest.json -> SHA-256 mismatch.
+        let mut tampered_entries = orig_entries.clone();
+        for e in &mut tampered_entries {
+            if e.path == "state/names.json" {
+                e.data[0] ^= 0x01;
+            }
+        }
+        let tampered_path = root.join("tampered.tar.gz");
+        let mut buf = Vec::new();
+        write_tar_gz(&mut buf, &tampered_entries).unwrap();
+        fs::write(&tampered_path, &buf).unwrap();
+
+        let err1 = run_restore(&state2, &tmp2, &tampered_path, false).unwrap_err();
+        assert!(
+            err1.contains("SHA-256 mismatch"),
+            "expected SHA-256 mismatch error, got: {err1}"
+        );
+        assert_eq!(
+            fs::read_to_string(state2.join("names.json")).unwrap(),
+            "{\"live\":\"untouched\"}\n"
+        );
+
+        // 2. Replace db/history.db with corrupt header AND update manifest SHA-256 -> integrity_check fails.
+        let corrupt_bytes = b"NOT A VALID SQLITE FILE HEADER 1234567890".to_vec();
+        let corrupt_sha = sha256_hex(&corrupt_bytes);
+        let mut corrupt_entries = orig_entries.clone();
+        let hist_rel = format!("db/{HISTORY_DB_FILE}");
+        for e in &mut corrupt_entries {
+            if e.path == hist_rel {
+                e.data = corrupt_bytes.clone();
+            } else if e.path == "manifest.json" {
+                let mut mf: Value = serde_json::from_slice(&e.data).unwrap();
+                if let Some(arr) = mf.get_mut("files").and_then(Value::as_array_mut) {
+                    for item in arr.iter_mut() {
+                        if item.get("path").and_then(Value::as_str) == Some(hist_rel.as_str()) {
+                            item["sha256"] = json!(corrupt_sha);
+                            item["size"] = json!(corrupt_bytes.len());
+                        }
+                    }
+                }
+                e.data = serde_json::to_vec_pretty(&mf).unwrap();
+            }
+        }
+        let corrupt_path = root.join("corrupt-db.tar.gz");
+        let mut buf2 = Vec::new();
+        write_tar_gz(&mut buf2, &corrupt_entries).unwrap();
+        fs::write(&corrupt_path, &buf2).unwrap();
+
+        let err2 = run_restore(&state2, &tmp2, &corrupt_path, false).unwrap_err();
+        assert!(
+            err2.contains("SQLite") || err2.contains("integrity_check"),
+            "expected SQLite integrity error, got: {err2}"
+        );
+        assert_eq!(
+            fs::read_to_string(state2.join("names.json")).unwrap(),
+            "{\"live\":\"untouched\"}\n"
+        );
+
+        // 3. Trusted-Proxy Lockout Guard: archive blocking live trusted proxy 10.0.0.5 is rejected.
+        let blocked_bytes = b"{\"10.0.0.5\":{\"note\":\"lockout\"}}\n".to_vec();
+        let blocked_sha = sha256_hex(&blocked_bytes);
+        let manifest = json!({
+            "schema_version": BACKUP_SCHEMA_VERSION,
+            "zora_version": env!("CARGO_PKG_VERSION"),
+            "created_ts": 1_775_000_000u64,
+            "files": [
+                { "path": "state/blocked_ips.json", "sha256": blocked_sha, "size": blocked_bytes.len(), "mode": 0o644 }
+            ]
+        });
+        let lockout_path = root.join("lockout.tar.gz");
+        let mut buf3 = Vec::new();
+        write_tar_gz(
+            &mut buf3,
+            &[
+                TarEntry {
+                    path: "manifest.json".to_string(),
+                    mode: 0o644,
+                    mtime: 1,
+                    data: serde_json::to_vec(&manifest).unwrap(),
+                },
+                TarEntry {
+                    path: "state/blocked_ips.json".to_string(),
+                    mode: 0o644,
+                    mtime: 1,
+                    data: blocked_bytes,
+                },
+            ],
+        )
+        .unwrap();
+        fs::write(&lockout_path, &buf3).unwrap();
+
+        let err3 = run_restore(&state2, &tmp2, &lockout_path, false).unwrap_err();
+        assert!(
+            err3.contains("trusted proxy"),
+            "expected trusted proxy lockout error, got: {err3}"
+        );
+        assert!(!state2.join("blocked_ips.json").exists());
 
         let _ = fs::remove_dir_all(&root);
     }

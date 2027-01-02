@@ -1662,6 +1662,214 @@ impl ZoraDispatcher {
             .map_err(|e| format!("[HTTP {}] {}", e.status, e.message))
     }
 
+    /// Declaratively reconcile all runtime state and kernel/dnsmasq/module artifacts after
+    /// restoring a JSON config bundle or `.tar.gz` / `.db` backup.
+    /// - No-op in `--read-only` mode.
+    /// - Never invokes `fw4 reload` or `dnsmasq restart`.
+    /// - Gates host `nft` / `SIGHUP` / `procd` calls behind `self.cfg.run_nft_selfcheck`.
+    pub(crate) async fn reconcile_after_restore(&self) -> Value {
+        if self.cfg.read_only {
+            return json!({ "skipped": "read_only" });
+        }
+
+        self.cache.clear();
+        self.summaries.clear();
+        self.snapshots.clear();
+
+        let mut report = serde_json::Map::new();
+
+        // 1. Refresh storage_policy in RAM (ring caps, bucket_sec, storage tier cache).
+        let pol = crate::state::read_storage_policy_for_mem(
+            &self.cfg.state_dir,
+            self.mem_total_mb.load(Ordering::Acquire),
+        );
+        self.apply_storage_policy_in_ram(&pol);
+        report.insert("storage_policy".to_string(), json!("ok"));
+
+        // 2. Sync monotonic adblock pause deadline from restored domains.json.
+        let domains_obj = crate::write_util::read_json_object_fresh(&self.state_path("domains.json"));
+        let paused_until = domains_obj
+            .get("paused_until")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let now = now_unix_secs();
+        if paused_until > now {
+            let rem = paused_until.saturating_sub(now);
+            self.adblock_pause_mono_until
+                .store(self.mono_secs().saturating_add(rem), Ordering::Release);
+        } else {
+            self.adblock_pause_mono_until.store(0, Ordering::Release);
+        }
+        report.insert("adblock_pause".to_string(), json!("ok"));
+
+        // 3. Reconcile standalone nftables tables + honk bypass + dnsmasq domainblock (0644 + SIGHUP).
+        let block_status = match self.reconcile_zora_block().await {
+            Ok(_) => "ok".to_string(),
+            Err(e) => format!("warn: {e}"),
+        };
+        report.insert("zora_block".to_string(), Value::String(block_status));
+
+        let limit_status = match self.reconcile_zora_limit().await {
+            Ok(_) => "ok".to_string(),
+            Err(e) => format!("warn: {e}"),
+        };
+        report.insert("zora_limit".to_string(), Value::String(limit_status));
+
+        let tag_status = match self.reconcile_zora_tag().await {
+            Ok(_) => "ok".to_string(),
+            Err(e) => format!("warn: {e}"),
+        };
+        report.insert("zora_tag".to_string(), Value::String(tag_status));
+
+        let dns_status = match self.reconcile_dnsmasq_domains().await {
+            Ok(_) => "ok".to_string(),
+            Err(e) => format!("warn: {e}"),
+        };
+        report.insert("dnsmasq_domains".to_string(), Value::String(dns_status));
+
+        // 4. Reload L2 manifests and restart enabled L2 procd modules on live router hosts.
+        let _ = self.module_broker.reload_l2_manifests();
+        if self.cfg.run_nft_selfcheck {
+            self.module_broker.restart_enabled_l2_modules().await;
+        }
+        report.insert("modules".to_string(), json!("ok"));
+
+        Value::Object(report)
+    }
+
+    pub(crate) fn rpc_backuplist(&self) -> Value {
+        let backups_dir = self.cfg.state_dir.join("backups");
+        let mut items: Vec<(u64, String, u64, &'static str)> = Vec::new();
+        if let Ok(rd) = fs::read_dir(&backups_dir) {
+            for entry in rd.flatten() {
+                let path = entry.path();
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if !meta.file_type().is_file() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
+                }
+                let low = name.to_ascii_lowercase();
+                let kind = if low.ends_with(".tar.gz") || low.ends_with(".tgz") {
+                    "all"
+                } else if low.ends_with(".db") {
+                    if low.starts_with("zora-history-") {
+                        "history"
+                    } else if low.starts_with("zora-logs-") {
+                        "logs"
+                    } else {
+                        "db"
+                    }
+                } else {
+                    continue;
+                };
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                items.push((mtime, name.to_string(), meta.len(), kind));
+            }
+        }
+        // Sort newest-first (mtime descending, name descending tie-breaker).
+        items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        let files: Vec<Value> = items
+            .into_iter()
+            .map(|(mtime, name, bytes, kind)| {
+                json!({
+                    "name": name,
+                    "bytes": bytes,
+                    "mtime": mtime,
+                    "kind": kind,
+                })
+            })
+            .collect();
+        json!({
+            "success": true,
+            "ok": true,
+            "dir": backups_dir.display().to_string(),
+            "files": files,
+        })
+    }
+
+    pub(crate) fn rpc_backupdelete(&self, params: &Value) -> Value {
+        if let Err(e) = self.ensure_writable("backupdelete") {
+            return json!({ "success": false, "error": e });
+        }
+        let raw_file = params
+            .get("file")
+            .or_else(|| params.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if raw_file.is_empty()
+            || raw_file.starts_with('.')
+            || raw_file.contains('/')
+            || raw_file.contains('\\')
+            || raw_file.contains("..")
+            || raw_file.contains('\0')
+        {
+            return json!({ "success": false, "error": "invalid backup filename" });
+        }
+        let backups_dir = self.cfg.state_dir.join("backups");
+        let candidate = backups_dir.join(raw_file);
+        // Reject symlinks explicitly BEFORE canonicalizing (even symlinks pointing inside backups/).
+        match fs::symlink_metadata(&candidate) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return json!({ "success": false, "error": "backupdelete refuses symlinks" });
+                }
+                if !meta.file_type().is_file() {
+                    return json!({ "success": false, "error": "target is not a regular file" });
+                }
+            }
+            Err(_) => {
+                return json!({ "success": false, "error": format!("backup file '{raw_file}' not found") });
+            }
+        }
+        // Validate strictly through resolve_confined_backup_source and confine to backups/ ONLY (never uploads/).
+        let canon = match crate::ops::resolve_confined_backup_source(
+            &self.cfg.state_dir,
+            &format!("backups/{raw_file}"),
+        ) {
+            Ok(p) => p,
+            Err(e) => return json!({ "success": false, "error": e }),
+        };
+        let Ok(canon_backups) = fs::canonicalize(&backups_dir) else {
+            return json!({ "success": false, "error": "backups directory does not exist" });
+        };
+        if !canon.starts_with(&canon_backups) || canon == canon_backups {
+            return json!({
+                "success": false,
+                "error": "backupdelete target escapes backups directory",
+            });
+        }
+        if let Err(e) = fs::remove_file(&canon) {
+            return json!({
+                "success": false,
+                "error": format!("failed to delete backup '{raw_file}': {e}"),
+            });
+        }
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            &format!("backupdelete: file={raw_file}"),
+        );
+        json!({
+            "success": true,
+            "ok": true,
+            "deleted": raw_file,
+        })
+    }
+
     pub(crate) async fn rpc_backupcreate(&self, params: &Value) -> Value {
         if let Err(e) = self.ensure_writable("backupcreate") {
             return json!({ "success": false, "error": e });
@@ -1692,6 +1900,8 @@ impl ZoraDispatcher {
         let hist_db = Arc::clone(&self.history_db);
         let active_hist_path = self.active_history_db_path();
         let logs_bridge = Arc::clone(&self.logs_bridge);
+        let wg_conf_path = self.cfg.wg_conf_path.clone();
+        let wg_sb_conf_path = self.cfg.wg_sb_conf_path.clone();
         let kind_for_task = kind.clone();
 
         let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
@@ -1743,12 +1953,38 @@ impl ZoraDispatcher {
                             }
                             Err(e) => return Err(e),
                         };
+                        let blobs_snap_path = stage.join("timeslice-blobs.db");
+                        let blobs_snap = match logs_bridge.backup_blobs_into(&blobs_snap_path) {
+                            Ok(_) => Some(blobs_snap_path),
+                            Err(e) if !logs_bridge.blob_path().is_file() => {
+                                debug!(error = %e, "timeslice-blobs.db absent; skipping blob snapshot in backup");
+                                None
+                            }
+                            Err(e) => return Err(e),
+                        };
+                        let mut wg_files: Vec<(&'static str, PathBuf)> = Vec::new();
+                        for (name, p) in [
+                            ("wg0.conf", wg_conf_path.clone()),
+                            ("config.json", wg_sb_conf_path.clone()),
+                        ] {
+                            if fs::symlink_metadata(&p)
+                                .map(|m| m.file_type().is_file())
+                                .unwrap_or(false)
+                            {
+                                wg_files.push((name, p));
+                            }
+                        }
+                        let extras = crate::ops::BackupExtras {
+                            history_snapshot: hist_snap.as_deref(),
+                            logs_snapshot: logs_snap.as_deref(),
+                            blobs_snapshot: blobs_snap.as_deref(),
+                            wg_files,
+                        };
                         crate::ops::run_backup_with_snapshots(
                             &state_dir,
                             &tmp_dir,
                             &out_path,
-                            hist_snap.as_deref(),
-                            logs_snap.as_deref(),
+                            &extras,
                         )?;
                         let bytes = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
                         Ok(json!({
@@ -1878,9 +2114,14 @@ impl ZoraDispatcher {
         let hist_db = Arc::clone(&self.history_db);
         let active_hist_path = self.active_history_db_path();
         let logs_bridge = Arc::clone(&self.logs_bridge);
+        let restore_targets = crate::ops::RestoreTargets {
+            wg_conf_path: self.cfg.wg_conf_path.clone(),
+            wg_sb_conf_path: self.cfg.wg_sb_conf_path.clone(),
+        };
 
         struct RestoreOutcome {
             response: Value,
+            canon_source: PathBuf,
             new_hist_path: Option<PathBuf>,
             sqlite_only: Option<bool>,
             aliases: Option<Vec<crate::history_db::DeviceAliasRow>>,
@@ -1901,16 +2142,21 @@ impl ZoraDispatcher {
                     ));
                 }
                 // Decompress and verify archive manifest, SHA-256 of every file, JSON syntax,
-                // SQLite integrity, and free space ONCE BEFORE closing any live DB handles.
+                // Trusted-Proxy Lockout Guard, SQLite integrity, and free space ONCE BEFORE
+                // closing any live DB handles.
                 let verified = crate::ops::prepare_restore(&state_dir, &tmp_dir, &canon_source)?;
-                verified.check_target_space(&state_dir, &tmp_dir)?;
+                verified.check_target_space(&state_dir, &tmp_dir, &restore_targets)?;
 
                 let mut hist_guard = hist_db.lock().unwrap_or_else(|e| e.into_inner());
                 drop(hist_guard.take());
                 logs_bridge.close_handles();
 
-                let restore_res =
-                    crate::ops::apply_verified_restore(verified, &state_dir, &tmp_dir);
+                let restore_res = crate::ops::apply_verified_restore(
+                    verified,
+                    &state_dir,
+                    &tmp_dir,
+                    &restore_targets,
+                );
 
                 // Always reopen live history_db and logs_bridge handles cleanly after restore attempt.
                 let pol = crate::state::read_storage_policy(&state_dir);
@@ -1921,7 +2167,10 @@ impl ZoraDispatcher {
                     read_meminfo().total_mb,
                     crate::state::free_mb_for_path(&new_hist_path),
                 );
-                match crate::history_db::HistoryDb::open_writable_for_tier(&new_hist_path, new_hist_tier) {
+                match crate::history_db::HistoryDb::open_writable_for_tier(
+                    &new_hist_path,
+                    new_hist_tier,
+                ) {
                     Ok(db) => {
                         sqlite_only = Some(db.sqlite_only_enabled());
                         aliases = Some(db.load_device_aliases());
@@ -1930,7 +2179,8 @@ impl ZoraDispatcher {
                     Err(e) => warn!(error = %e, "reopen history.db after tar.gz restore failed"),
                 }
                 drop(hist_guard);
-                if let Err(e) = logs_bridge.reopen() {
+                let new_hist_dir = new_hist_path.parent().unwrap_or(&state_dir);
+                if let Err(e) = logs_bridge.reopen_at(new_hist_tier, new_hist_dir, &tmp_dir) {
                     warn!(error = %e, "reopen logs.db after tar.gz restore failed");
                 }
 
@@ -1947,6 +2197,7 @@ impl ZoraDispatcher {
                 }
                 return Ok(RestoreOutcome {
                     response,
+                    canon_source,
                     new_hist_path: Some(new_hist_path),
                     sqlite_only,
                     aliases,
@@ -1971,24 +2222,25 @@ impl ZoraDispatcher {
 
                 if eff_kind == "history" {
                     let mut hist_guard = hist_db.lock().unwrap_or_else(|e| e.into_inner());
-                    drop(hist_guard.take());
-                    crate::ops::remove_sqlite_sidecars(&active_hist_path);
+                    // Stage incoming + sync_all + free-space check FIRST before touching live DB or sidecars!
+                    let (incoming, bytes) =
+                        crate::ops::stage_sqlite_incoming(&canon_source, &active_hist_path)?;
                     let hist_tier = crate::state::classify_storage_tier(
                         read_meminfo().total_mb,
                         crate::state::free_mb_for_path(&active_hist_path),
                     );
-                    let bytes = match crate::ops::copy_file_atomic(&canon_source, &active_hist_path, 0o644) {
-                        Ok(n) => n,
-                        Err(e) => {
-                            if let Ok(prev) = crate::history_db::HistoryDb::open_writable_for_tier(
-                                &active_hist_path,
-                                hist_tier,
-                            ) {
-                                *hist_guard = Some(prev);
-                            }
-                            return Err(e);
+                    drop(hist_guard.take());
+                    if let Err(e) =
+                        crate::ops::commit_staged_sqlite_incoming(&incoming, &active_hist_path)
+                    {
+                        if let Ok(prev) = crate::history_db::HistoryDb::open_writable_for_tier(
+                            &active_hist_path,
+                            hist_tier,
+                        ) {
+                            *hist_guard = Some(prev);
                         }
-                    };
+                        return Err(e);
+                    }
                     let new_db = crate::history_db::HistoryDb::open_writable_for_tier(
                         &active_hist_path,
                         hist_tier,
@@ -2004,13 +2256,14 @@ impl ZoraDispatcher {
                             "target": active_hist_path.display().to_string(),
                             "bytes": bytes,
                         }),
+                        canon_source,
                         new_hist_path: Some(active_hist_path),
                         sqlite_only: Some(sqlite_only),
                         aliases: Some(aliases),
                     });
                 }
 
-                // eff_kind == "logs"
+                // eff_kind == "logs" (replace_db_from_file checks space & stages db.incoming first)
                 let bytes = logs_bridge.replace_db_from_file(&canon_source)?;
                 return Ok(RestoreOutcome {
                     response: json!({
@@ -2020,6 +2273,7 @@ impl ZoraDispatcher {
                         "target": logs_bridge.path().display().to_string(),
                         "bytes": bytes,
                     }),
+                    canon_source,
                     new_hist_path: None,
                     sqlite_only: None,
                     aliases: None,
@@ -2034,7 +2288,7 @@ impl ZoraDispatcher {
         .await;
 
         match res {
-            Ok(Ok(outcome)) => {
+            Ok(Ok(mut outcome)) => {
                 if let Some(p) = outcome.new_hist_path {
                     let mut w = self
                         .history_db_path
@@ -2050,10 +2304,18 @@ impl ZoraDispatcher {
                         crate::device_id_bridge::hydrate_aliases(&mut resolver, &aliases);
                     }
                 }
-                self.cache.clear();
-                self.summaries.clear();
-                self.snapshots.clear();
-                let _ = self.module_broker.reload_l2_manifests();
+                // Unlink uploaded source file ONLY if it lived inside <state_dir>/uploads/.
+                if let Ok(canon_uploads) = fs::canonicalize(self.cfg.state_dir.join("uploads")) {
+                    if outcome.canon_source.starts_with(&canon_uploads)
+                        && outcome.canon_source != canon_uploads
+                    {
+                        let _ = fs::remove_file(&outcome.canon_source);
+                    }
+                }
+                let reconciled = self.reconcile_after_restore().await;
+                if let Some(obj) = outcome.response.as_object_mut() {
+                    obj.insert("reconciled".to_string(), reconciled);
+                }
                 append_evlog(
                     &self.cfg.tmp_dir,
                     "info",

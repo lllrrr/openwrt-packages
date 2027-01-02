@@ -993,7 +993,6 @@ var viewSpec = {
 			var orbSyncBtn = E('button', { 'type': 'button', 'class': 'orb-action-pill', 'id': 'zora-act-sync', 'data-orb-act': 'sync', 'title': Ltxt('重新下发并校验防火墙规则', 'Re-apply and verify firewall rules'), 'click': function(ev) { self.handleSync(ev.currentTarget); } });
 			orbSyncBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span>' + esc(Ltxt('刷新规则', 'Sync Rules')) + '</span>';
 			var orbAdBtn = E('button', { 'type': 'button', 'class': 'orb-action-pill', 'id': 'zora-act-adblock', 'data-orb-act': 'adblock', 'title': Ltxt('点击停用 DNS 广告防护（持续放行，再次点击恢复）', 'Disable DNS adblock persistently until toggled off'), 'click': function(ev) { self.handleToggleAdblock(ev.currentTarget); } }, [E('span', { 'class': 'pill-dot' }), E('span', { 'id': 'zora-act-adblock-lbl' }, Ltxt('广告放行', 'Allow Ads'))]);
-			var orbUpdPill = E('button', { 'type': 'button', 'class': 'btn-ghost is-xs', 'id': 'zora-orb-upd-pill', 'hidden': 'hidden', 'click': function() { if (window.ZoraShell && window.ZoraShell.openUpdateModal) window.ZoraShell.openUpdateModal(self.updateInfo); } }, [E('span', { 'class': 'z-status-dot', 'aria-hidden': 'true', 'style': 'background:var(--ok);box-shadow:0 0 6px color-mix(in srgb, var(--ok) 55%, transparent);' }), E('span', { 'class': 'zora-orb-upd-lbl' })]);
 			var specsEl = E('div', { 'class': 'orb-specs', 'id': 'zora-orb-specs' });
 			specsEl.addEventListener('click', function(ev) {
 				var t = ev.target && ev.target.closest;
@@ -1014,7 +1013,6 @@ var viewSpec = {
 							E('h2', { 'class': 'orb-title', 'id': 'zora-orb-title' }, meta.title),
 							E('span', { 'class': 'mono zora-muted-note zora-orb-ver', 'id': 'zora-orb-ver' }, 'v4.6.1'),
 							E('span', { 'style': 'opacity:0.35;font-size:11px;' }, '·'),
-							orbUpdPill,
 							E('span', { 'class': 'z-status is-ok', 'id': 'zora-orb-status-pill' }, [E('span', { 'class': 'z-status-dot', 'aria-hidden': 'true' }), E('span', {}, T('common.healthy'))]),
 							E('span', { 'class': 'orb-live-tag mono tabular zora-muted-note', 'id': 'zora-orb-live-tag', 'title': T('orb.live_tag_title') }, self.formatOrbLiveTag())
 						]),
@@ -1759,22 +1757,12 @@ var viewSpec = {
 
 	updateOrbCard: function() {
 		var d = this.dash || {}, h = this.health || {}, gw = h.gateway || {}, mem = h.memory || {}, sysm = h.system || {}, ct = h.conntrack || {}, sto = gw.storage || {}, svcs = asArr(h.services);
-		var orb = this.byId('zora-orb'), updPill = this.byId('zora-orb-upd-pill'), statusPill = this.byId('zora-orb-status-pill'), hwLine = this.byId('zora-orb-hw-line'), specsEl = this.byId('zora-orb-specs');
+		var orb = this.byId('zora-orb'), statusPill = this.byId('zora-orb-status-pill'), hwLine = this.byId('zora-orb-hw-line'), specsEl = this.byId('zora-orb-specs');
 		var mismatch = d.health_ok === false, panicOn = !!d.panic_on, gwState = (mismatch || panicOn) ? 'mismatch' : 'healthy';
 		if (orb) { setAttrIf(orb, 'data-gw-state', gwState); setAttrIf(orb, 'data-orb-state', gwState); }
 		var orbMeta = zrpc.getWidgetMeta('orb');
 		setTextIf(this.byId('zora-orb-title'), (orbMeta && orbMeta.title) || Ltxt('网关', 'Gateway'));
 		setTextIf(this.byId('zora-orb-ver'), 'v' + ((this.updateInfo && this.updateInfo.current) || d.version || h.version || '4.6.1'));
-		if (updPill) {
-			if (this.updateInfo && this.updateInfo.has_update && this.updateInfo.latest) {
-				if (updPill.hidden) updPill.hidden = false;
-				var updTxt = '↑ v' + this.updateInfo.latest;
-				var updLbl = updPill.querySelector('.zora-orb-upd-lbl');
-				if (updLbl) setTextIf(updLbl, updTxt);
-				else updPill.innerHTML = '<span class="z-status-dot" aria-hidden="true" style="background:var(--ok);box-shadow:0 0 6px color-mix(in srgb, var(--ok) 55%, transparent);"></span><span class="zora-orb-upd-lbl">' + esc(updTxt) + '</span>';
-				setTitleIf(updPill, T('update.available') + ': v' + this.updateInfo.latest);
-			} else if (!updPill.hidden) updPill.hidden = true;
-		}
 		if (statusPill) {
 			var stTone = panicOn ? 'is-danger' : (mismatch ? 'is-warn' : 'is-ok');
 			var stLabel = panicOn ? T('common.lockdown') : (mismatch ? T('common.drift') : T('common.healthy'));

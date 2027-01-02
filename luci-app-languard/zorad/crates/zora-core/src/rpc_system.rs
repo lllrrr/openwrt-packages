@@ -95,11 +95,15 @@ const REPORT_SECTION_KEYS: [&str; 8] = [
 
 // User config & rule files included in `exportconfig`.
 // Derived runtime caches (e.g. `app_ips.json`) are intentionally excluded.
-const EXPORT_CONFIG_FILES: [(&str, &str); 34] = [
+const EXPORT_CONFIG_FILES: [(&str, &str); 38] = [
     ("blocked_ips", "blocked_ips.json"),
     ("blocked", "blocked.json"),
     ("names", "names.json"),
     ("schedule", "schedule.json"),
+    ("curfew_policies", "curfew_policies.json"),
+    ("limits", "limits.json"),
+    ("forgotten", "forgotten.json"),
+    ("proxy_budget", "proxy_budget.json"),
     ("notify", "notify.json"),
     ("alert_cfg", "alert_cfg.json"),
     ("groups", "groups.json"),

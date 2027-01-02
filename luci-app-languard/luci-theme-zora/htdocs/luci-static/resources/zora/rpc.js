@@ -504,7 +504,8 @@ var RPC_DEFS = {
 	callModuleManage: ['module_manage', 'op,id,path', 1],
 	callDevicePinMode: ['devicepinmode', 'id,mode', 1], callDeviceMerge: ['devicemerge', 'src_id,dst_id', 1],
 	callDeviceMergeUndo: ['devicemergeundo', 'alias_key', 1], callDeviceForget: ['deviceforget', 'ip,mac,id,force', 1],
-	callDoctor: ['doctor'], callBackupCreate: ['backupcreate', 'kind', 1], callBackupRestore: ['backuprestore', 'kind,source', 1]
+	callDoctor: ['doctor'], callBackupCreate: ['backupcreate', 'kind', 1], callBackupRestore: ['backuprestore', 'kind,source', 1],
+	callBackupList: ['backuplist', '', 0], callBackupDelete: ['backupdelete', 'file', 1]
 };
 
 function declareMap(defs) {
@@ -1281,7 +1282,7 @@ function uploadFile(kind, name, file) {
 		return window.__ZORA_STANDALONE.upload(kind, name, file);
 	}
 	var sid = (typeof window !== 'undefined' && window.L && window.L.env && window.L.env.sessionid) ? window.L.env.sessionid : '';
-	var upUrl = '/cgi-bin/zora-upload?name=' + encodeURIComponent(name) + (sid ? ('&token=' + encodeURIComponent(sid)) : '');
+	var upUrl = '/cgi-bin/zora-upload?name=' + encodeURIComponent(name);
 	return fetch(upUrl, {
 		method: 'POST',
 		body: file,
@@ -1296,7 +1297,38 @@ function downloadBackup(file) {
 	if (typeof window !== 'undefined' && window.__ZORA_STANDALONE && typeof window.__ZORA_STANDALONE.downloadBackup === 'function') {
 		return window.__ZORA_STANDALONE.downloadBackup(file);
 	}
-	return Promise.reject(new Error(zi18n.isEn() ? 'Direct backup download is only available in Standalone mode' : '直接下载快照仅在独立面板模式可用'));
+	var fname = String(file || '').replace(/^.*[\\/]/, '').trim();
+	if (!fname) return Promise.reject(new Error(zi18n.isEn() ? 'Missing backup filename' : '缺少备份文件名'));
+	var sid = (typeof window !== 'undefined' && window.L && window.L.env && window.L.env.sessionid) ? window.L.env.sessionid : '';
+	var dlUrl = '/cgi-bin/zora-download?file=' + encodeURIComponent(fname);
+	return fetch(dlUrl, {
+		method: 'GET',
+		headers: sid ? { 'X-Zora-Token': sid } : {},
+		credentials: 'same-origin'
+	}).then(function(resp) {
+		if (!resp.ok) {
+			return resp.json().catch(function() { return null; }).then(function(doc) {
+				throw new Error((doc && doc.error) || (zi18n.isEn() ? ('Backup download failed (HTTP ' + resp.status + ')') : ('快照下载失败 (HTTP ' + resp.status + ')')));
+			});
+		}
+		return resp.blob();
+	}).then(function(blob) {
+		if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof document !== 'undefined' && document.createElement) {
+			var burl = URL.createObjectURL(blob);
+			var a = document.createElement('a');
+			a.href = burl;
+			a.download = fname;
+			if (document.body && typeof document.body.appendChild === 'function') {
+				document.body.appendChild(a);
+				a.click();
+				if (typeof document.body.removeChild === 'function') document.body.removeChild(a);
+			} else if (typeof a.click === 'function') {
+				a.click();
+			}
+			setTimeout(function() { try { URL.revokeObjectURL(burl); } catch (e) {} }, 1500);
+		}
+		return { ok: true, file: fname, bytes: (blob && typeof blob.size === 'number') ? blob.size : 0 };
+	});
 }
 function _paletteCssProps(keys) {
 	var el = (typeof document !== 'undefined') ? document.documentElement : null;

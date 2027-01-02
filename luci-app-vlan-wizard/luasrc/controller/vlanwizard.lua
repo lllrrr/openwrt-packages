@@ -125,7 +125,8 @@ local function scan_vlans(uci)
 				port = s.ifname or "?",
 				vid = s.vid or "?",
 				ifaces = ifaces,
-				multicast = s.multicast == "1"
+				multicast = s.multicast == "1",
+				mac = s.macaddr or ""
 			}
 		end
 	end)
@@ -136,7 +137,8 @@ local function scan_vlans(uci)
 			port = s.device or "?",
 			vid = s.vlan or "?",
 			ifaces = {},
-			multicast = false
+			multicast = false,
+			mac = ""
 		}
 	end)
 	return result
@@ -178,7 +180,45 @@ local function ensure_interface(uci, name)
 	return name
 end
 
-local function ensure_8021q_device(uci, devname, port, vid, multicast)
+local function valid_mac(s)
+	return type(s) == "string"
+		and s:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") ~= nil
+end
+
+-- 读取物理网口当前 MAC，作为生成「每个 VLAN 不同 MAC」的基准
+local function get_port_mac(port)
+	local f = io.open("/sys/class/net/" .. tostring(port) .. "/address", "r")
+	if not f then return nil end
+	local mac = trim(f:read("*l") or "")
+	f:close()
+	if valid_mac(mac) then return mac:lower() end
+	return nil
+end
+
+-- 为某个 VLAN 生成独立的本地管理 MAC（单播、本地管理位置 1）：
+-- 前 3 字节沿用物理网口（首字节置 0x02、清 0x01），后 3 字节固定 0x56 + VLAN ID 两字节。
+-- 同一个物理口上不同 VLAN 得到不同 MAC，重启后也固定不变。
+local function gen_vlan_mac(port, vid)
+	local n = tonumber(vid) or 1
+	local b1, b2, b3 = 0x06, 0x00, 0x00
+	local base = get_port_mac(port)
+	if base then
+		local o1, o2, o3 = base:match("^(%x%x):(%x%x):(%x%x):")
+		if o1 then
+			-- Lua 5.1 没有位运算：清最低位（组播位），再置 0x02（本地管理位）
+			local v = tonumber(o1, 16)
+			v = v - (v % 2)
+			if v % 4 == 0 then v = v + 2 end
+			b1 = v
+			b2 = tonumber(o2, 16)
+			b3 = tonumber(o3, 16)
+		end
+	end
+	return string.format("%02x:%02x:%02x:56:%02x:%02x",
+		b1, b2, b3, (math.floor(n / 256)) % 256, n % 256)
+end
+
+local function ensure_8021q_device(uci, devname, port, vid, multicast, macaddr)
 	local sid
 	uci:foreach("network", "device", function(s)
 		if s.name == devname then sid = s[".name"] end
@@ -192,6 +232,12 @@ local function ensure_8021q_device(uci, devname, port, vid, multicast)
 		uci:set("network", sid, "multicast", "1")
 	else
 		uci:delete("network", sid, "multicast")
+	end
+	-- macaddr：不传( nil )保持原样；传 false 删除；传字符串则写入
+	if macaddr == false then
+		uci:delete("network", sid, "macaddr")
+	elseif type(macaddr) == "string" and valid_mac(macaddr) then
+		uci:set("network", sid, "macaddr", macaddr:lower())
 	end
 	return devname
 end
@@ -234,7 +280,8 @@ local function apply_bridge_preset()
 	local wan_mode = trim(luci.http.formvalue("wan_mode"))
 	local user = trim(luci.http.formvalue("pppoe_user"))
 	local pass = trim(luci.http.formvalue("pppoe_pass"))
-	if wan_mode == "" then wan_mode = "keep" end
+	local unique_mac = luci.http.formvalue("unique_mac") == "1"
+	if wan_mode == "" then wan_mode = "pppoe" end
 
 	local function is_port(p)
 		for _, x in ipairs(ports) do
@@ -278,27 +325,35 @@ local function apply_bridge_preset()
 
 	do_backup()
 
-	-- 1) 宽带：WAN 口上的 802.1Q VLAN
+	-- 1) 宽带：WAN 口上的 802.1Q VLAN（每个 VLAN 用独立 MAC，避免同一口多 VLAN 时 PPPoE 反复被踢）
 	local wan_dev = port .. "." .. wan_vid
-	ensure_8021q_device(uci, wan_dev, port, wan_vid, false)
+	local wan_mac = unique_mac and gen_vlan_mac(port, wan_vid) or nil
+	ensure_8021q_device(uci, wan_dev, port, wan_vid, false, wan_mac)
 	uci:delete("network", "wan", "ifname")
 	uci:set("network", "wan", "device", wan_dev)
 	if wan_mode == "pppoe" then
 		uci:set("network", "wan", "proto", "pppoe")
 		uci:set("network", "wan", "username", user)
 		uci:set("network", "wan", "password", pass)
-		uci:set("network", "wan", "ipv6", "auto")
+		-- 不再强制改 ipv6：保留原 wan 的 IPv6 开关，PPPoE 的 IPv6 交给 wan 自己处理
 	elseif wan_mode == "dhcp" then
 		uci:set("network", "wan", "proto", "dhcp")
 	end
+	-- IPv6：wan6 只能跟随 wan（@wan 别名），不能直接指向 ethX.1822 这类 VLAN 设备。
+	-- v1.3 之前误写成指向 wan_dev，会在同一 VLAN 上多发一路 DHCPv6 请求，
+	-- 跟拨号会话自带的 IPv6（wan_6）打架；这里改回 @wan，原配置本身就是 @wan 则不动。
 	if uci:get("network", "wan6") then
 		uci:delete("network", "wan6", "ifname")
-		uci:set("network", "wan6", "device", wan_dev)
+		if uci:get("network", "wan6", "device") ~= "@wan" then
+			uci:set("network", "wan6", "device", "@wan")
+		end
 	end
 
 	-- 2) IPTV：802.1Q VLAN + 桥接到 IPTV 盒子专用口（二层直通，不经路由）
 	local iptv_dev = port .. "." .. iptv_vid
-	ensure_8021q_device(uci, iptv_dev, port, iptv_vid, true)
+	-- multicast 只对 bridge-vlan 有意义，8021q 设备不吃这个选项（旧版写进去也没用，这里清掉）
+	local iptv_mac = unique_mac and gen_vlan_mac(port, iptv_vid) or nil
+	ensure_8021q_device(uci, iptv_dev, port, iptv_vid, false, iptv_mac)
 
 	local br_sid
 	uci:foreach("network", "device", function(s)
@@ -363,6 +418,7 @@ local function apply_preset()
 	local iptv_ip = trim(luci.http.formvalue("iptv_ip"))
 	local iptv_mask = trim(luci.http.formvalue("iptv_mask"))
 	local multicast = luci.http.formvalue("multicast") == "1"
+	local unique_mac = luci.http.formvalue("unique_mac") == "1"
 
 	local port_ok = false
 	for _, p in ipairs(ports) do
@@ -393,7 +449,8 @@ local function apply_preset()
 
 	if do_wan then
 		local wan_dev = port .. "." .. wan_vid
-		ensure_8021q_device(uci, wan_dev, port, wan_vid, false)
+		ensure_8021q_device(uci, wan_dev, port, wan_vid, false,
+			unique_mac and gen_vlan_mac(port, wan_vid) or nil)
 		local wan_sid = ensure_interface(uci, "wan")
 		uci:delete("network", wan_sid, "ifname")
 		uci:set("network", wan_sid, "device", wan_dev)
@@ -407,7 +464,8 @@ local function apply_preset()
 
 	if do_iptv then
 		local iptv_dev = port .. "." .. iptv_vid
-		ensure_8021q_device(uci, iptv_dev, port, iptv_vid, true)
+		ensure_8021q_device(uci, iptv_dev, port, iptv_vid, true,
+			unique_mac and gen_vlan_mac(port, iptv_vid) or nil)
 		local iptv_sid = ensure_interface(uci, "iptv")
 		uci:delete("network", iptv_sid, "ifname")
 		uci:set("network", iptv_sid, "device", iptv_dev)
@@ -446,6 +504,7 @@ local function apply_single()
 	local ip = trim(luci.http.formvalue("ip"))
 	local mask = trim(luci.http.formvalue("mask"))
 	local in_wan = luci.http.formvalue("in_wan") == "1"
+	local mac = trim(luci.http.formvalue("mac"))
 
 	local port_ok = false
 	for _, p in ipairs(ports) do
@@ -457,10 +516,12 @@ local function apply_single()
 	if ifname == "" then ifname = "vlan" .. vid end
 	if not ifname:match("^[A-Za-z0-9_%-]+$") then return "err_ifname" end
 	if proto == "static" and (ip == "" or mask == "") then return "err_static" end
+	if mac ~= "" and not valid_mac(mac) then return "err_mac" end
+	if mac == "" then mac = gen_vlan_mac(port, vid) end
 
 	do_backup()
 	local devname = port .. "." .. vid
-	ensure_8021q_device(uci, devname, port, vid, false)
+	ensure_8021q_device(uci, devname, port, vid, false, mac)
 	local sid = ensure_interface(uci, ifname)
 	uci:delete("network", sid, "ifname")
 	uci:set("network", sid, "device", devname)
@@ -478,6 +539,58 @@ local function apply_single()
 	if in_wan then attach_to_wan_zone(ifname) end
 	uci:commit("network")
 	return "ok_saved"
+end
+
+-- 给现有 802.1Q 设备补/改 MAC：缺失的、非法格式的、与其他 VLAN 重复的都重新分配
+local function fix_vlan_macs()
+	local uci = require("luci.model.uci").cursor()
+	local items = {}
+	uci:foreach("network", "device", function(s)
+		if s.type == "8021q" and s.name then
+			local port = s.ifname or s.name:match("^([^%.]+)") or "eth0"
+			items[#items + 1] = {
+				sid = s[".name"],
+				port = port,
+				vid = s.vid or s.name:match("(%d+)$") or "1",
+				mac = (s.macaddr or ""):lower()
+			}
+		end
+	end)
+	if #items == 0 then return "ok_mac" end
+
+	local seen = {}
+	for _, it in ipairs(items) do
+		local m = it.mac
+		local need = (m == "" or not valid_mac(m) or it.mac ~= m)
+		if not need then
+			if seen[m] then need = true end
+		end
+		if need then
+			local newmac = gen_vlan_mac(it.port, it.vid)
+			-- 极小概率与别的设备撞车：撞了就换个序号再试
+			local tries = 0
+			while seen[newmac] and tries < 20 do
+				tries = tries + 1
+				newmac = gen_vlan_mac(it.port, tonumber(it.vid) + tries * 4096)
+			end
+			it.newmac = newmac
+		end
+		seen[it.newmac or it.mac] = true
+	end
+
+	local dirty = false
+	for _, it in ipairs(items) do
+		if it.newmac then
+			uci:set("network", it.sid, "macaddr", it.newmac)
+			dirty = true
+		end
+	end
+	if dirty then
+		do_backup()
+		uci:commit("network")
+		return "ok_mac"
+	end
+	return "ok_mac_same"
 end
 
 local function delete_vlan()
@@ -607,6 +720,8 @@ function action()
 		result = apply_single()
 	elseif act == "delete" then
 		result = delete_vlan()
+	elseif act == "fixmac" then
+		result = fix_vlan_macs()
 	elseif act == "backup" then
 		do_backup()
 		result = "ok_backup"

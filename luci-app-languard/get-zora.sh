@@ -184,7 +184,7 @@ offline_uninstall() {
 	echo "==> removing files"
 	rm -f  /usr/libexec/rpcd/zora.core /usr/libexec/zora-realip
 	rm -f  /usr/sbin/zorad /usr/sbin/zora-watch /usr/sbin/zora-daemon /usr/sbin/zora-dnslearn /usr/sbin/zora-autodirect /usr/sbin/zora-update
-	rm -f  /www/cgi-bin/zora-upload
+	rm -f  /www/cgi-bin/zora-upload /www/cgi-bin/zora-download
 	rm -f  /etc/init.d/zorad /etc/init.d/zora-watch /etc/init.d/zora-daemon /etc/rc.d/S*zorad /etc/rc.d/K*zorad
 	rm -f  /etc/uci-defaults/30_luci-theme-zora
 	rm -rf /usr/lib/lua/zora

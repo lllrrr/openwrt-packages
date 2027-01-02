@@ -104,7 +104,7 @@ const FORBIDDEN_SVG_SUBSTRINGS: [&str; 16] = [
 const VALID_DSCP: [&str; 8] = ["cs5", "ef", "cs4", "af41", "cs0", "af11", "cs2", "cs1"];
 
 /// Safe config keys allowed by `importconfig` mapped to `(filename, file_mode)`.
-const SAFE_IMPORT_FILES: [(&str, &str, u32); 36] = [
+const SAFE_IMPORT_FILES: [(&str, &str, u32); 40] = [
     ("aliases", "aliases.json", 0o644),
     ("known_devices", "known_devices.json", 0o644),
     ("blocked", "blocked.json", 0o644),
@@ -112,6 +112,10 @@ const SAFE_IMPORT_FILES: [(&str, &str, u32); 36] = [
     ("groups", "groups.json", 0o644),
     ("schedules", "schedule.json", 0o644),
     ("schedule", "schedule.json", 0o644),
+    ("curfew_policies", "curfew_policies.json", 0o644),
+    ("limits", "limits.json", 0o644),
+    ("forgotten", "forgotten.json", 0o644),
+    ("proxy_budget", "proxy_budget.json", 0o644),
     ("ports", "ports.json", 0o644),
     ("whitelist", "whitelist.json", 0o644),
     ("trusted_proxies", "trusted_proxies.json", 0o644),
@@ -2100,6 +2104,41 @@ impl ZoraDispatcher {
         }
 
         let now = now_unix_secs();
+        self.apply_storage_policy_in_ram(&pol);
+        if pol.timeslice_archive_days > 0 {
+            let archive_dir = crate::timeslice::archive_dir_for(&self.cfg.state_dir);
+            crate::timeslice::prune_archive_dir(&archive_dir, pol.timeslice_archive_days, now);
+        }
+
+        self.apply_history_db_retention_async(now_unix_secs(), pol).await;
+        append_evlog(
+            &self.cfg.tmp_dir,
+            "info",
+            "action",
+            "storagepolicyset: updated storage policy",
+        );
+
+        let mut resp = Map::new();
+        resp.insert("success".to_string(), Value::Bool(true));
+        resp.insert("running".to_string(), Value::Bool(true));
+        resp.insert("ok".to_string(), Value::Bool(true));
+        resp.insert("policy".to_string(), pol_val);
+        resp.insert("storage".to_string(), self.rpc_storagestatus());
+        if !warnings.is_empty() {
+            resp.insert("warnings".to_string(), json!(warnings));
+        }
+        Value::Object(resp)
+    }
+
+    /// Apply a [`StoragePolicy`] to all in-RAM ring buffers, caps, and storage-tier cache
+    /// (shared by `rpc_storagepolicyset` and `reconcile_after_restore`).
+    pub(crate) fn apply_storage_policy_in_ram(&self, pol: &StoragePolicy) {
+        if self.cfg.read_only {
+            return;
+        }
+        let hist_path = crate::state::resolve_history_db_path(&self.cfg.state_dir, pol);
+        self.refresh_storage_tier_cache(true, Some(&hist_path));
+
         let mono_now = self.mono_secs();
         if let Ok(mut g) = self.dns_log.lock() {
             g.resize(pol.dns_log_max_rows as usize);
@@ -2133,35 +2172,12 @@ impl ZoraDispatcher {
             g.save_tmpfs(&self.tmp_path("zora-timeslice-1m.json"));
         }
         self.invalidate_path(&self.tmp_path("zora-timeslice-1m.json"));
-        if pol.timeslice_archive_days > 0 {
-            let archive_dir = crate::timeslice::archive_dir_for(&self.cfg.state_dir);
-            crate::timeslice::prune_archive_dir(&archive_dir, pol.timeslice_archive_days, now);
-        }
-
-        self.apply_history_db_retention_async(now_unix_secs(), pol).await;
-        append_evlog(
-            &self.cfg.tmp_dir,
-            "info",
-            "action",
-            "storagepolicyset: updated storage policy",
-        );
-
-        let mut resp = Map::new();
-        resp.insert("success".to_string(), Value::Bool(true));
-        resp.insert("running".to_string(), Value::Bool(true));
-        resp.insert("ok".to_string(), Value::Bool(true));
-        resp.insert("policy".to_string(), pol_val);
-        resp.insert("storage".to_string(), self.rpc_storagestatus());
-        if !warnings.is_empty() {
-            resp.insert("warnings".to_string(), json!(warnings));
-        }
-        Value::Object(resp)
     }
 
     // =========================================================================
     // 11. importconfig
     // =========================================================================
-    pub(crate) fn rpc_importconfig(&self, params: &Value) -> Value {
+    pub(crate) async fn rpc_importconfig(&self, params: &Value) -> Value {
         if let Err(e) = self.ensure_writable("importconfig") {
             return json!({"success": false, "error": e});
         }
@@ -2175,16 +2191,41 @@ impl ZoraDispatcher {
                     Err(_) => return err_resp("invalid JSON"),
                 }
             }
-            Some(v @ Value::Object(_)) => v.clone(),
+            Some(v @ Value::Object(_)) => {
+                let est = serde_json::to_string(v)
+                    .map(|s| s.len())
+                    .unwrap_or(usize::MAX);
+                if est > MAX_IMPORT_BYTES {
+                    return err_resp("payload exceeds maximum import size");
+                }
+                v.clone()
+            }
             _ => return err_resp("invalid JSON"),
         };
-        self.importconfig_value(parsed)
+        let force_overwrite_tp = param_bool(params, "force_overwrite_trusted_proxies", false);
+        let mut res = self.importconfig_value(parsed, force_overwrite_tp);
+        if res.get("success").and_then(Value::as_bool) == Some(true) {
+            let reconciled = self.reconcile_after_restore().await;
+            if let Some(obj) = res.as_object_mut() {
+                obj.insert("reconciled".to_string(), reconciled);
+            }
+        }
+        res
     }
 
-    fn importconfig_value(&self, parsed: Value) -> Value {
+    fn importconfig_value(&self, parsed: Value, force_overwrite_trusted_proxies: bool) -> Value {
         let Some(root_obj) = parsed.as_object() else {
             return err_resp("invalid JSON");
         };
+
+        // Validate `version` field when present: must be integer 1.
+        if let Some(ver) = root_obj.get("version") {
+            if ver.as_u64() != Some(1) {
+                return err_resp(format!(
+                    "unsupported backup version {ver}: expected integer 1"
+                ));
+            }
+        }
 
         // Support both v3 wrapped `{ "version": 1, "data": { ... } }` and direct safe-key objects
         let mut data: Map<String, Value> = if let Some(d_val) = root_obj.get("data") {
@@ -2204,6 +2245,40 @@ impl ZoraDispatcher {
 
         if let Err(e) = validate_import_data(&mut data) {
             return err_resp(e);
+        }
+
+        // Trusted-Proxy Lockout Guard:
+        // 1. If live trusted_proxies.json has active entries and imported trusted_proxies has zero,
+        //    preserve live trusted_proxies.json unless force_overwrite_trusted_proxies == true.
+        // 2. Reject import if restored blocked_ips overlaps any effective trusted proxy CIDR.
+        let live_proxies =
+            crate::write_util::load_trusted_proxy_cidrs(&self.state_path("trusted_proxies.json"));
+        let mut preserved_trusted_proxies = false;
+        if let Some(tp_val) = data.get("trusted_proxies") {
+            let imported_proxies = crate::write_util::parse_trusted_proxy_cidrs_from_value(tp_val);
+            if !live_proxies.is_empty()
+                && imported_proxies.is_empty()
+                && !force_overwrite_trusted_proxies
+            {
+                data.remove("trusted_proxies");
+                preserved_trusted_proxies = true;
+            }
+        }
+        let effective_proxies = if let Some(tp_val) = data.get("trusted_proxies") {
+            crate::write_util::parse_trusted_proxy_cidrs_from_value(tp_val)
+        } else {
+            live_proxies
+        };
+        if !effective_proxies.is_empty() {
+            if let Some(Value::Object(bmap)) = data.get("blocked_ips") {
+                for ip_str in bmap.keys() {
+                    if crate::write_util::is_trusted_proxy_target(ip_str, &effective_proxies) {
+                        return err_resp(format!(
+                            "import rejected: blocked_ips contains trusted proxy '{ip_str}'"
+                        ));
+                    }
+                }
+            }
         }
 
         // Preserve live unmasked notify secrets when backup contains masked "***"
@@ -2253,8 +2328,22 @@ impl ZoraDispatcher {
             }
         }
 
-        let mut imported = 0usize;
-        let mut imported_keys: Vec<String> = Vec::new();
+        // Pre-restore rollback snapshot of every unique target file before mutating live state.
+        enum ConfigRollback {
+            Existing {
+                path: PathBuf,
+                bytes: Vec<u8>,
+                mode: u32,
+            },
+            Absent {
+                path: PathBuf,
+            },
+        }
+
+        let mut planned: Vec<(&'static str, PathBuf, &Value, u32)> = Vec::new();
+        let mut seen_dests: HashSet<PathBuf> = HashSet::new();
+        let mut rollbacks: Vec<ConfigRollback> = Vec::new();
+
         for &(key, filename, mode) in &SAFE_IMPORT_FILES {
             let Some(val) = data.get(key) else {
                 continue;
@@ -2263,8 +2352,58 @@ impl ZoraDispatcher {
                 continue;
             }
             let dest = self.state_path(filename);
+            if seen_dests.insert(dest.clone()) {
+                if dest.is_file() {
+                    let bytes = match fs::read(&dest) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            return err_resp(format!(
+                                "failed to snapshot existing {filename} before import: {e}"
+                            ));
+                        }
+                    };
+                    let orig_mode = {
+                        #[cfg(unix)]
+                        {
+                            fs::metadata(&dest)
+                                .map(|m| m.permissions().mode() & 0o777)
+                                .unwrap_or(mode)
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            mode
+                        }
+                    };
+                    rollbacks.push(ConfigRollback::Existing {
+                        path: dest.clone(),
+                        bytes,
+                        mode: orig_mode,
+                    });
+                } else {
+                    rollbacks.push(ConfigRollback::Absent { path: dest.clone() });
+                }
+            }
+            planned.push((key, dest, val, mode));
+        }
+
+        let mut imported = 0usize;
+        let mut imported_keys: Vec<String> = Vec::new();
+        for (key, dest, val, mode) in planned {
             if let Err(e) = write_json_atomic(&dest, val, mode) {
-                return err_resp(format!("failed to restore {key}: {e}"));
+                // Roll back all previously modified/created files in reverse order.
+                for rb in rollbacks.iter().rev() {
+                    match rb {
+                        ConfigRollback::Existing { path, bytes, mode } => {
+                            let _ = write_bytes_atomic(path, bytes, *mode);
+                            self.invalidate_path(path);
+                        }
+                        ConfigRollback::Absent { path } => {
+                            let _ = fs::remove_file(path);
+                            self.invalidate_path(path);
+                        }
+                    }
+                }
+                return err_resp(format!("failed to restore {key} (rolled back): {e}"));
             }
             self.invalidate_path(&dest);
             imported += 1;
@@ -2277,18 +2416,21 @@ impl ZoraDispatcher {
             "action",
             &format!("importconfig: restored {imported} config file(s)"),
         );
-        json!({
-            "success": true,
-            "running": true,
-            "imported": imported,
-            "keys": imported_keys,
-        })
+        let mut resp = Map::new();
+        resp.insert("success".to_string(), Value::Bool(true));
+        resp.insert("running".to_string(), Value::Bool(true));
+        resp.insert("imported".to_string(), json!(imported));
+        resp.insert("keys".to_string(), json!(imported_keys));
+        if preserved_trusted_proxies {
+            resp.insert("preserved_trusted_proxies".to_string(), Value::Bool(true));
+        }
+        Value::Object(resp)
     }
 
     // =========================================================================
     // 12. importfile
     // =========================================================================
-    pub(crate) fn rpc_importfile(&self, params: &Value) -> Value {
+    pub(crate) async fn rpc_importfile(&self, params: &Value) -> Value {
         if let Err(e) = self.ensure_writable("importfile") {
             return json!({"success": false, "error": e});
         }
@@ -2324,9 +2466,16 @@ impl ZoraDispatcher {
                 return err_resp("invalid JSON");
             }
         };
-        let res = self.importconfig_value(parsed);
+        let force_overwrite_tp = param_bool(params, "force_overwrite_trusted_proxies", false);
+        let mut res = self.importconfig_value(parsed, force_overwrite_tp);
         let _ = fs::remove_file(&path);
         self.invalidate_path(&path);
+        if res.get("success").and_then(Value::as_bool) == Some(true) {
+            let reconciled = self.reconcile_after_restore().await;
+            if let Some(obj) = res.as_object_mut() {
+                obj.insert("reconciled".to_string(), reconciled);
+            }
+        }
         res
     }
 
@@ -3087,11 +3236,11 @@ mod tests {
             ),
             (
                 "importconfig",
-                disp.rpc_importconfig(&json!({"payload": {"data": {}}})),
+                disp.rpc_importconfig(&json!({"payload": {"data": {}}})).await,
             ),
             (
                 "importfile",
-                disp.rpc_importfile(&json!({"name": "backup.json"})),
+                disp.rpc_importfile(&json!({"name": "backup.json"})).await,
             ),
             (
                 "wallpaperrefresh",
@@ -4197,17 +4346,19 @@ mod tests {
         .unwrap();
 
         // importconfig restores safe keys, preserves masked notify secret, ignores unsafe keys
-        let imp = disp.rpc_importconfig(&json!({
-            "payload": {
-                "version": 1,
-                "data": {
-                    "aliases": {"aa:bb:cc:dd:ee:ff": "TV"},
-                    "ui_prefs": {"lang": "zh"},
-                    "notify": {"channels": [{"id": "c1", "type": "bark", "token": "***", "url": "https://api.day.app/***"}]},
-                    "evil_path": {"pwn": true}
+        let imp = disp
+            .rpc_importconfig(&json!({
+                "payload": {
+                    "version": 1,
+                    "data": {
+                        "aliases": {"aa:bb:cc:dd:ee:ff": "TV"},
+                        "ui_prefs": {"lang": "zh"},
+                        "notify": {"channels": [{"id": "c1", "type": "bark", "token": "***", "url": "https://api.day.app/***"}]},
+                        "evil_path": {"pwn": true}
+                    }
                 }
-            }
-        }));
+            }))
+            .await;
         assert_eq!(imp["success"], true);
         assert_eq!(imp["imported"], 3);
         assert!(!disp.state_path("evil_path.json").exists());
@@ -4219,15 +4370,17 @@ mod tests {
         );
 
         // importconfig rejects SVG XSS inside custom_icons
-        let bad_imp = disp.rpc_importconfig(&json!({
-            "payload": {
-                "data": {
-                    "custom_icons": {
-                        "evil": {"body": "<script>alert(1)</script>"}
+        let bad_imp = disp
+            .rpc_importconfig(&json!({
+                "payload": {
+                    "data": {
+                        "custom_icons": {
+                            "evil": {"body": "<script>alert(1)</script>"}
+                        }
                     }
                 }
-            }
-        }));
+            }))
+            .await;
         assert_eq!(bad_imp["success"], false);
 
         // importfile strictly blocks traversal and non-json names
@@ -4239,7 +4392,7 @@ mod tests {
             "backup.txt",
             "..json",
         ] {
-            let r = disp.rpc_importfile(&json!({"name": bad_name}));
+            let r = disp.rpc_importfile(&json!({"name": bad_name})).await;
             assert_eq!(r["success"], false, "must reject importfile '{bad_name}'");
         }
 
@@ -4251,7 +4404,7 @@ mod tests {
             0o644,
         )
         .unwrap();
-        let ok_file = disp.rpc_importfile(&json!({"name": "backup-1.json"}));
+        let ok_file = disp.rpc_importfile(&json!({"name": "backup-1.json"})).await;
         assert_eq!(ok_file["success"], true);
         assert_eq!(ok_file["imported"], 1);
         assert!(!up.exists(), "uploaded file must be unlinked after import");
@@ -4431,7 +4584,7 @@ mod tests {
         let link = uploads.join("evil-link.json");
         std::os::unix::fs::symlink(&outside, &link).unwrap();
 
-        let res = disp.rpc_importfile(&json!({"name": "evil-link.json"}));
+        let res = disp.rpc_importfile(&json!({"name": "evil-link.json"})).await;
         assert_eq!(res["success"], false, "importfile must reject symlink in uploads/");
         assert!(outside.exists(), "outside symlink target must never be deleted");
         assert!(
@@ -4791,5 +4944,102 @@ mod tests {
             assert_eq!(sring.front().map(|f| f.ts), Some(30_690));
             assert_eq!(sring.back().map(|f| f.ts), Some(30_990));
         }
+    }
+
+    #[tokio::test]
+    async fn test_importconfig_validation_version_trusted_proxy_guard_and_reconcile() {
+        let td = TestDir::new("imp_hardening");
+        let disp = build_dispatcher(&td, false).await;
+
+        // Seed live trusted proxy so Trusted-Proxy Lockout Guard is tested.
+        write_json_atomic(
+            &disp.state_path("trusted_proxies.json"),
+            &json!({"10.10.0.1": true}),
+            0o644,
+        )
+        .unwrap();
+
+        // 1. Unsupported version: 99 rejected cleanly.
+        let bad_ver = disp
+            .rpc_importconfig(&json!({
+                "payload": {
+                    "version": 99,
+                    "data": { "ui_prefs": { "lang": "en" } }
+                }
+            }))
+            .await;
+        assert_eq!(bad_ver["success"], false);
+        assert!(bad_ver["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("unsupported backup version"));
+
+        // 2. blocked_ips containing live trusted proxy rejected cleanly.
+        let bad_tp = disp
+            .rpc_importconfig(&json!({
+                "payload": {
+                    "version": 1,
+                    "data": {
+                        "blocked_ips": { "10.10.0.1": { "note": "bad" } }
+                    }
+                }
+            }))
+            .await;
+        assert_eq!(bad_tp["success"], false);
+        assert!(bad_tp["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("trusted proxy"));
+        assert!(!disp.state_path("blocked_ips.json").exists());
+
+        // 3. Empty trusted_proxies preserves live proxies unless force_overwrite_trusted_proxies == true,
+        //    new keys curfew_policies / limits / forgotten / proxy_budget round-trip, and
+        //    post-restore reconcile emits derived nft & dnsmasq files!
+        let ok_imp = disp
+            .rpc_importconfig(&json!({
+                "payload": {
+                    "version": 1,
+                    "data": {
+                        "trusted_proxies": {},
+                        "curfew_policies": { "p1": { "name": "Bedtime" } },
+                        "limits": { "rules": [{ "ip": "192.168.1.50", "up_mbps": 5, "down_mbps": 10, "enabled": true }] },
+                        "forgotten": { "aa:bb:cc:dd:ee:99": 1_775_000_000 },
+                        "proxy_budget": { "monthly_gb": 500 },
+                        "blocked_ips": { "203.0.113.7": { "note": "scanner" } },
+                        "domains": { "enabled": true, "names": { "ads.example.com": { "note": "ad" } }, "allow": {} }
+                    }
+                }
+            }))
+            .await;
+        assert_eq!(ok_imp["success"], true, "resp={ok_imp}");
+        assert_eq!(ok_imp["preserved_trusted_proxies"], true);
+        assert_eq!(
+            read_json_object_fresh(&disp.state_path("trusted_proxies.json")).get("10.10.0.1"),
+            Some(&Value::Bool(true)),
+            "live trusted_proxies must be preserved when import has empty trusted_proxies"
+        );
+
+        // Verify post-restore reconciliation ran and emitted derived nft + dnsmasq artifacts.
+        let rec = ok_imp["reconciled"].as_object().expect("reconciled report missing");
+        assert_eq!(rec.get("zora_block").and_then(Value::as_str), Some("ok"));
+        assert_eq!(rec.get("zora_limit").and_then(Value::as_str), Some("ok"));
+        assert_eq!(rec.get("zora_tag").and_then(Value::as_str), Some("ok"));
+        assert_eq!(rec.get("dnsmasq_domains").and_then(Value::as_str), Some("ok"));
+        assert!(disp.cfg.rule_file.is_file(), "zora_block rule_file must be emitted");
+        assert!(
+            disp.state_path("domainblock.servers").is_file(),
+            "dnsmasq domainblock.servers must be emitted"
+        );
+        let servers_txt = fs::read_to_string(disp.state_path("domainblock.servers")).unwrap();
+        assert!(servers_txt.contains("ads.example.com"));
+
+        // Verify new keys round-trip through exportconfig as well!
+        let exported = disp.rpc_exportconfig();
+        assert_eq!(exported["success"], true);
+        let edata = exported["data"].as_object().unwrap();
+        assert_eq!(edata["curfew_policies"]["p1"]["name"], "Bedtime");
+        assert_eq!(edata["limits"]["rules"][0]["ip"], "192.168.1.50");
+        assert_eq!(edata["forgotten"]["aa:bb:cc:dd:ee:99"], 1_775_000_000);
+        assert_eq!(edata["proxy_budget"]["monthly_gb"], 500);
     }
 }

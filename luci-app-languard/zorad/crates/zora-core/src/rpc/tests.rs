@@ -177,7 +177,7 @@ fn test_external_allowlist_and_internal_blocklist() {
     }
 
     assert_eq!(M1_READ_ONLY_RPCS.len(), 18);
-    assert_eq!(M2_READ_ONLY_RPCS.len(), 56);
+    assert_eq!(M2_READ_ONLY_RPCS.len(), 57);
     for &ro in M1_READ_ONLY_RPCS.iter().chain(M2_READ_ONLY_RPCS.iter()) {
         assert!(
             is_allowed_external(ro),
@@ -190,7 +190,7 @@ fn test_external_allowlist_and_internal_blocklist() {
     }
 
     assert!(!is_allowed_external("unknown_method"));
-    assert_eq!(KNOWN_WRITE_RPCS.len(), 107);
+    assert_eq!(KNOWN_WRITE_RPCS.len(), 108);
     assert!(is_allowed_external("block"));
     assert!(is_allowed_external("ipadd"));
     for &w in KNOWN_WRITE_RPCS {
@@ -203,7 +203,7 @@ fn test_external_allowlist_and_internal_blocklist() {
             "M3 write RPC '{w}' must be classified as write"
         );
     }
-    assert_eq!(ubus_method_specs().len(), 191);
+    assert_eq!(ubus_method_specs().len(), 193);
 }
 
 #[test]
@@ -1136,9 +1136,9 @@ async fn test_enforce_memory_watermark_adaptive_limits_cooldown_and_evlog_gating
 
 #[tokio::test]
 async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
-    // 1. Exact counts and uniqueness: 18 M1 + 56 M2 = 74 unique read-only RPCs.
+    // 1. Exact counts and uniqueness: 18 M1 + 57 M2 = 75 unique read-only RPCs.
     assert_eq!(M1_READ_ONLY_RPCS.len(), 18);
-    assert_eq!(M2_READ_ONLY_RPCS.len(), 56);
+    assert_eq!(M2_READ_ONLY_RPCS.len(), 57);
     let mut unique_ro: HashSet<&str> = HashSet::new();
     for &m in M1_READ_ONLY_RPCS.iter().chain(M2_READ_ONLY_RPCS.iter()) {
         assert!(
@@ -1149,13 +1149,13 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
         assert!(is_allowed_external(m));
         assert!(!is_write_method(m));
     }
-    assert_eq!(unique_ro.len(), 74);
+    assert_eq!(unique_ro.len(), 75);
 
-    // 2. ubus_method_specs() covers all 191 RPCs; rpc_schema_json() exposes 181 external RPCs.
+    // 2. ubus_method_specs() covers all 193 RPCs; rpc_schema_json() exposes 183 external RPCs.
     let specs = ubus_method_specs();
-    assert_eq!(specs.len(), 191);
+    assert_eq!(specs.len(), 193);
     let spec_names: HashSet<&str> = specs.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(spec_names.len(), 191);
+    assert_eq!(spec_names.len(), 193);
     for &m in &unique_ro {
         assert!(spec_names.contains(m), "ubus_method_specs missing '{m}'");
     }
@@ -1165,11 +1165,11 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
     assert_eq!(schema["engine"], "zorad-v4");
     assert_eq!(schema["milestone"], "M3");
     assert_eq!(schema["read_only"], false);
-    assert_eq!(schema["read_only_count"], 74);
-    assert_eq!(schema["write_count"], 107);
+    assert_eq!(schema["read_only_count"], 75);
+    assert_eq!(schema["write_count"], 108);
     assert_eq!(schema["internal_count"], 10);
     let methods = schema["methods"].as_object().unwrap();
-    assert_eq!(methods.len(), 181);
+    assert_eq!(methods.len(), 183);
     for &m in &unique_ro {
         let meta = methods
             .get(m)
@@ -1192,8 +1192,8 @@ async fn test_m2_64_rpc_completeness_schema_and_readonly_invariants() {
         assert!(spec_names.contains(internal));
     }
 
-    // 4. All 107 KNOWN_WRITE_RPCS exposed externally with write classification (Admin RBAC).
-    assert_eq!(KNOWN_WRITE_RPCS.len(), 107);
+    // 4. All 108 KNOWN_WRITE_RPCS exposed externally with write classification (Admin RBAC).
+    assert_eq!(KNOWN_WRITE_RPCS.len(), 108);
     for &w in KNOWN_WRITE_RPCS {
         assert!(
             is_allowed_external(w),
@@ -3223,3 +3223,111 @@ async fn test_cleanup_obsolete_legacy_cache_guards_and_allowlist() {
         }
     }
 }
+
+#[tokio::test]
+async fn test_backuplist_backupdelete_and_upload_cleanup_after_restore() {
+        let state_td = TestDir::new("baklist-state");
+        let tmp_td = TestDir::new("baklist-tmp");
+        let sd = state_td.path();
+        let td = tmp_td.path();
+
+        fs::write(sd.join("version"), "4.6.1\n").unwrap();
+        let disp = build_test_dispatcher(sd, td).await;
+
+        // 1. Create backups and verify backuplist lists them sorted newest-first,
+        //    ignoring hidden .tmp files and symlinks.
+        let bak_all = disp.rpc_backupcreate(&json!({ "kind": "all" })).await;
+        assert_eq!(bak_all["success"], true);
+        let bak_file = bak_all["file"].as_str().unwrap().to_string();
+        let bak_path = PathBuf::from(bak_all["path"].as_str().unwrap());
+
+        let backups_dir = sd.join("backups");
+        fs::write(backups_dir.join(".hidden.tar.gz.tmp"), b"temp").unwrap();
+        let older = backups_dir.join("zora-backup-1000000000.tar.gz");
+        fs::write(&older, b"older").unwrap();
+        let newer = backups_dir.join("zora-history-9999999999.db");
+        fs::write(&newer, b"newer").unwrap();
+        // Ensure distinct mtimes via filetime or ordering: write older first, wait not needed if tie-broken,
+        // but let's verify all regular backup files appear and hidden/symlinks are excluded.
+        let outside = td.join("outside-target.tar.gz");
+        fs::write(&outside, b"outside").unwrap();
+        #[cfg(unix)]
+        let sym_in_backups = {
+            let link = backups_dir.join("escape-link.tar.gz");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            link
+        };
+
+        let listed = disp.rpc_backuplist();
+        assert_eq!(listed["success"], true);
+        assert_eq!(listed["ok"], true);
+        let files = listed["files"].as_array().unwrap();
+        let names: Vec<&str> = files
+            .iter()
+            .filter_map(|f| f.get("name").and_then(Value::as_str))
+            .collect();
+        assert!(names.contains(&bak_file.as_str()));
+        assert!(names.contains(&"zora-backup-1000000000.tar.gz"));
+        assert!(names.contains(&"zora-history-9999999999.db"));
+        assert!(!names.contains(&".hidden.tar.gz.tmp"));
+        assert!(!names.contains(&"escape-link.tar.gz"));
+
+        // Verify descending sort order (mtime desc, name desc).
+        for w in files.windows(2) {
+            let m0 = w[0]["mtime"].as_u64().unwrap();
+            let m1 = w[1]["mtime"].as_u64().unwrap();
+            let n0 = w[0]["name"].as_str().unwrap();
+            let n1 = w[1]["name"].as_str().unwrap();
+            assert!(m0 > m1 || (m0 == m1 && n0 >= n1), "files must be sorted newest-first");
+        }
+
+        // 2. backupdelete rejects traversal, uploads/ paths, and symlinks, then deletes valid backup.
+        let uploads_dir = sd.join("uploads");
+        fs::create_dir_all(&uploads_dir).unwrap();
+        let uploaded_bak = uploads_dir.join("uploaded-backup.tar.gz");
+        fs::copy(&bak_path, &uploaded_bak).unwrap();
+
+        assert_eq!(
+            disp.rpc_backupdelete(&json!({ "file": "../outside-target.tar.gz" }))["success"],
+            false
+        );
+        assert_eq!(
+            disp.rpc_backupdelete(&json!({ "file": "uploads/uploaded-backup.tar.gz" }))["success"],
+            false
+        );
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                disp.rpc_backupdelete(&json!({ "file": "escape-link.tar.gz" }))["success"],
+                false,
+                "backupdelete must reject symlinks"
+            );
+            assert!(outside.exists(), "symlink target must not be deleted");
+            assert!(fs::symlink_metadata(&sym_in_backups).is_ok());
+        }
+
+        let del_ok = disp.rpc_backupdelete(&json!({ "file": "zora-backup-1000000000.tar.gz" }));
+        assert_eq!(del_ok["success"], true);
+        assert_eq!(del_ok["ok"], true);
+        assert_eq!(del_ok["deleted"], "zora-backup-1000000000.tar.gz");
+        assert!(!older.exists());
+
+        // 3. backuprestore from backups/ keeps backup file intact,
+        //    whereas backuprestore from uploads/ unlinks uploaded file after success!
+        let res_from_backups = disp
+            .rpc_backuprestore(&json!({ "source": bak_path.display().to_string() }))
+            .await;
+        assert_eq!(res_from_backups["success"], true, "res={res_from_backups}");
+        assert!(res_from_backups["reconciled"].is_object());
+        assert!(bak_path.exists(), "backups/ source must remain intact after restore");
+
+        let res_from_uploads = disp
+            .rpc_backuprestore(&json!({ "source": uploaded_bak.display().to_string() }))
+            .await;
+        assert_eq!(res_from_uploads["success"], true, "res={res_from_uploads}");
+        assert!(res_from_uploads["reconciled"].is_object());
+        assert!(
+            !uploaded_bak.exists(),
+            "uploads/ source must be unlinked after successful restore"
+        );
+    }

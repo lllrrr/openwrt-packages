@@ -6,7 +6,9 @@
 //! rejected before unbounded memory allocation, and single-member/trailing
 //! byte integrity is verified via a `bufread` decoder cursor position.
 
+use std::fs::{self, File, OpenOptions};
 use std::io::{Cursor, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,8 +19,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::LogsError;
 use crate::logs_db::{
-    chmod_sqlite_files, ensure_parent_dir, maintenance_after_delete, open_read_only_connection,
-    open_writable_base, prepare_writable_db, OpenLock,
+    chmod_sqlite_files, create_backup_temp_dir, ensure_backup_dest_differs, ensure_parent_dir,
+    maintenance_after_delete, open_read_only_connection, open_writable_base, prepare_writable_db,
+    remove_if_exists, OpenLock,
 };
 
 pub const DEFAULT_MAX_RAW_BYTES: usize = 16 * 1024 * 1024;
@@ -378,6 +381,74 @@ impl BlobStore {
             .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
         Ok(v.eq_ignore_ascii_case("ok"))
     }
+
+    /// Online consistent snapshot using parameterized SQLite `VACUUM INTO`
+    /// (never raw `cp` on a live WAL database). Rejects backing up onto self,
+    /// stages inside an exclusive `0700` temp dir in the destination parent,
+    /// fsyncs, removes stale `-wal`/`-shm`/`-journal` sidecars on `dest`,
+    /// atomically renames temp file -> `dest`, and returns the snapshot byte size.
+    pub fn backup_into(&self, dest: &Path) -> Result<u64, String> {
+        self.ensure_writable().map_err(|e| e.to_string())?;
+        ensure_backup_dest_differs(&self.path, dest).map_err(|e| e.to_string())?;
+        ensure_parent_dir(dest).map_err(|e| e.to_string())?;
+        ensure_backup_dest_differs(&self.path, dest).map_err(|e| e.to_string())?;
+        let parent = dest
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let fname = dest
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("timeslice-blobs-backup.db");
+        let (temp_dir, temp_db) =
+            create_backup_temp_dir(parent, fname).map_err(|e| e.to_string())?;
+        let result = (|| -> Result<u64, String> {
+            let temp_db_str = temp_db.to_string_lossy().into_owned();
+            self.conn
+                .execute("VACUUM INTO ?1", params![temp_db_str])
+                .map_err(|e| format!("timeslice-blobs VACUUM INTO failed: {e}"))?;
+            fs::set_permissions(&temp_db, fs::Permissions::from_mode(0o644))
+                .map_err(|e| format!("chmod blob snapshot failed: {e}"))?;
+            let temp_file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&temp_db)
+                .map_err(|e| format!("open blob snapshot for fsync failed: {e}"))?;
+            temp_file
+                .sync_all()
+                .map_err(|e| format!("fsync blob snapshot failed: {e}"))?;
+            let bytes = temp_file
+                .metadata()
+                .map_err(|e| format!("stat blob snapshot failed: {e}"))?
+                .len();
+            drop(temp_file);
+            for suffix in ["-wal", "-shm", "-journal"] {
+                remove_if_exists(&PathBuf::from(format!("{}{}", dest.display(), suffix)))
+                    .map_err(|e| e.to_string())?;
+            }
+            fs::rename(&temp_db, dest).map_err(|e| {
+                format!(
+                    "rename blob snapshot '{}' -> '{}' failed: {e}",
+                    temp_db.display(),
+                    dest.display()
+                )
+            })?;
+            let parent_file =
+                File::open(parent).map_err(|e| format!("open snapshot parent dir failed: {e}"))?;
+            parent_file
+                .sync_all()
+                .map_err(|e| format!("fsync snapshot parent dir failed: {e}"))?;
+            drop(parent_file);
+            chmod_sqlite_files(&self.path).map_err(|e| e.to_string())?;
+            Ok(bytes)
+        })();
+        let cleanup = fs::remove_dir_all(&temp_dir);
+        match (result, cleanup) {
+            (Err(e), _) => Err(e),
+            (Ok(_), Err(e)) => Err(format!("cleanup blob backup temp dir failed: {e}")),
+            (Ok(bytes), Ok(())) => Ok(bytes),
+        }
+    }
 }
 
 fn validate_day_key(day_key: &str) -> Result<(), LogsError> {
@@ -416,5 +487,67 @@ fn days_in_month(year: u32, month: u32) -> u32 {
             }
         }
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_blob_store_backup_into_online_snapshot_and_rejects_self() {
+        let dir = std::env::temp_dir().join(format!(
+            "zora-blob-backup-unit-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let live_path = dir.join("timeslice-blobs.db");
+        let mut store = BlobStore::open(&live_path).unwrap();
+        let payload = br#"{"day":"2026-04-01","buckets":[1,2,3,4,5]}"#;
+        store.put("2026-04-01", payload, 1_775_000_000).unwrap();
+
+        // Rejects backing up onto live self path.
+        let self_err = store.backup_into(&live_path).unwrap_err();
+        assert!(
+            self_err.contains("must not resolve to the live"),
+            "unexpected self-backup error: {self_err}"
+        );
+
+        // Pre-plant stale sidecars on dest to verify cleanup before rename.
+        let dest = dir.join("snapshots").join("timeslice-blobs-snap.db");
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let stale_wal = PathBuf::from(format!("{}-wal", dest.display()));
+        let stale_shm = PathBuf::from(format!("{}-shm", dest.display()));
+        fs::write(&stale_wal, b"stale-wal").unwrap();
+        fs::write(&stale_shm, b"stale-shm").unwrap();
+
+        let snap_bytes = store.backup_into(&dest).unwrap();
+        assert!(snap_bytes > 0);
+        assert_eq!(snap_bytes, fs::metadata(&dest).unwrap().len());
+        assert!(!stale_wal.exists(), "stale -wal sidecar must be removed");
+        assert!(!stale_shm.exists(), "stale -shm sidecar must be removed");
+
+        // Snapshot passes PRAGMA integrity_check and preserves exact blob payload.
+        let conn = Connection::open_with_flags(&dest, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+        let chk: String = conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert!(chk.eq_ignore_ascii_case("ok"), "integrity_check={chk}");
+        drop(conn);
+
+        let ro = BlobStore::open_read_only(&dest).unwrap();
+        assert_eq!(ro.get("2026-04-01").unwrap().as_deref(), Some(payload.as_slice()));
+        assert!(ro.backup_into(&dir.join("ro-snap.db")).is_err());
+
+        drop(ro);
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

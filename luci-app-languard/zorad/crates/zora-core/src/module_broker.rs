@@ -32,7 +32,8 @@ use crate::autodirect_l1::AutoDirectModule;
 use crate::module_download::{
     check_free_space, create_stage_dir, default_source_name, detect_luci_module_name,
     fetch_and_verify_catalog, fetch_https_bytes, has_prev_version, host_arch,
-    install_and_control_procd, load_trusted_verifiers, make_source_id, normalize_pubkey_hex,
+    install_and_control_procd, is_openwrt_procd_host, load_trusted_verifiers, make_source_id,
+    normalize_pubkey_hex,
     read_catalog_sources, read_catalog_url, read_prev_version, remove_luci_assets,
     save_catalog_sources, save_catalog_url, sync_luci_assets, uninstall_module_files,
     verifiers_for_source, verify_and_extract_archive, CatalogSource, MAX_CATALOG_SOURCES,
@@ -444,6 +445,32 @@ impl ModuleBroker {
             }
             if let Err(e) = self.control_procd_async(&id, "install_and_start").await {
                 warn!(id = %id, error = %e, "failed to auto-start enabled L2 module on startup");
+            }
+        }
+    }
+
+    /// Restart all enabled, non-tripped L2 procd services after a backup/config restore so
+    /// restored module data/configs take effect immediately. No-op in `--read-only` mode or
+    /// on non-OpenWrt hosts.
+    pub async fn restart_enabled_l2_modules(&self) {
+        if self.read_only || !is_openwrt_procd_host() {
+            return;
+        }
+        let disabled = self
+            .disabled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let targets: Vec<String> = {
+            let l2 = self.l2.lock().unwrap_or_else(|e| e.into_inner());
+            l2.values()
+                .filter(|e| !disabled.contains(&e.manifest.id) && !e.supervisor.is_tripped())
+                .map(|e| e.manifest.id.clone())
+                .collect()
+        };
+        for id in targets {
+            if let Err(e) = self.control_procd_async(&id, "install_and_start").await {
+                warn!(id = %id, error = %e, "failed to restart enabled L2 module after restore");
             }
         }
     }

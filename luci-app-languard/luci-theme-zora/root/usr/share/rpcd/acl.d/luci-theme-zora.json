@@ -77,7 +77,8 @@
 					"module_list",
 					"module_status",
 					"module_read",
-					"doctor"
+					"doctor",
+					"backuplist"
 				],
 				"system": [
 					"board",
@@ -197,7 +198,8 @@
 					"devicepinmode",
 					"deviceforget",
 					"backupcreate",
-					"backuprestore"
+					"backuprestore",
+					"backupdelete"
 				]
 			},
 			"uci": [

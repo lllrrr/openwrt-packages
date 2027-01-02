@@ -873,8 +873,10 @@ return baseclass.extend({
 				'<div class="zora-lc-scrubber" id="zora-lc-scrubber" role="region" aria-label="' + esc(en ? 'Historical timeline scrubber — click to jump or drag to brush a range' : '历史时间轴标尺 — 点击跳转或拖拽框选任意时间段') + '">' +
 					'<div class="zora-lc-scrub-track">' +
 						'<svg class="zora-lc-scrub-svg" id="zora-lc-scrub-svg" viewBox="0 0 ' + SCRUB_SVG_W + ' ' + SCRUB_SVG_H + '" preserveAspectRatio="none" aria-hidden="true">' +
-							'<path class="zora-lc-scrub-area" id="zora-lc-scrub-area" d="" fill="var(--accent)" fill-opacity="0.13"/>' +
-							'<path class="zora-lc-scrub-line" id="zora-lc-scrub-line" d="" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-opacity="0.46" vector-effect="non-scaling-stroke"/>' +
+							'<path class="zora-lc-scrub-area" id="zora-lc-scrub-area" d="" fill="var(--direct-down)" fill-opacity="0.14"/>' +
+							'<path class="zora-lc-scrub-line" id="zora-lc-scrub-line" d="" fill="none" stroke="var(--direct-down)" stroke-width="1.25" stroke-opacity="0.72" vector-effect="non-scaling-stroke"/>' +
+							'<path class="zora-lc-scrub-proxy" id="zora-lc-scrub-proxy" d="" fill="none" stroke="var(--proxy-down)" stroke-width="1.15" stroke-opacity="0.72" vector-effect="non-scaling-stroke"/>' +
+							'<path class="zora-lc-scrub-up" id="zora-lc-scrub-up" d="" fill="none" stroke="var(--direct-up)" stroke-width="1.15" stroke-opacity="0.78" vector-effect="non-scaling-stroke"/>' +
 						'</svg>' +
 						'<div class="zora-lc-scrub-sel" id="zora-lc-scrub-sel" hidden style="display:none;"></div>' +
 						'<div class="zora-lc-scrub-hover" id="zora-lc-scrub-hover" hidden style="display:none;"></div>' +
@@ -1065,14 +1067,28 @@ return baseclass.extend({
 		if (this.customRange && this.customRange.start > 0 && this.customRange.start < minTs) minTs = Math.floor(this.customRange.start);
 		if (maxTs - minTs < MIN_ZOOM_SEC) minTs = maxTs - MIN_ZOOM_SEC;
 
-		var filtered = [], maxRate = 0;
+		var filtered = [], maxRate = 0, maxDown = 0, maxProxy = 0, maxUp = 0;
 		for (var i = 0; i < pts.length; i++) {
 			var p = pts[i]; if (!p || p.ts < minTs - stepSec || p.ts > maxTs + stepSec) continue;
-			var rate = nonNeg(p.dn) + nonNeg(p.up), bytes = nonNeg(p.dnB != null ? p.dnB : p.dn * stepSec) + nonNeg(p.upB != null ? p.upB : p.up * stepSec);
-			if (rate > maxRate) maxRate = rate;
-			filtered.push({ ts: p.ts, rate: rate, bytes: bytes });
+			var dd = nonNeg(p.dd), pd = nonNeg(p.pd), du = nonNeg(p.du), pu = nonNeg(p.pu);
+			var downRate = p.dn != null ? Math.max(dd + pd, nonNeg(p.dn)) : (dd + pd);
+			var upRate = p.up != null ? Math.max(du + pu, nonNeg(p.up)) : (du + pu);
+			var proxyRate = pd + pu;
+			var rate = downRate + upRate;
+			var bytes = nonNeg(p.dnB != null ? p.dnB : downRate * stepSec) + nonNeg(p.upB != null ? p.upB : upRate * stepSec);
+			if (downRate > maxDown) maxDown = downRate;
+			if (proxyRate > maxProxy) maxProxy = proxyRate;
+			if (upRate > maxUp) maxUp = upRate;
+			if (downRate > maxRate) maxRate = downRate;
+			if (proxyRate > maxRate) maxRate = proxyRate;
+			if (upRate > maxRate) maxRate = upRate;
+			filtered.push({ ts: p.ts, rate: rate, downRate: downRate, proxyRate: proxyRate, upRate: upRate, bytes: bytes });
 		}
-		return { minTs: minTs, maxTs: maxTs, domainSec: Math.max(MIN_ZOOM_SEC, maxTs - minTs), resolution: resolution, stepSec: Math.max(1, stepSec), points: filtered, maxRate: maxRate };
+		return {
+			minTs: minTs, maxTs: maxTs, domainSec: Math.max(MIN_ZOOM_SEC, maxTs - minTs),
+			resolution: resolution, stepSec: Math.max(1, stepSec), points: filtered,
+			maxRate: maxRate, maxDown: maxDown, maxProxy: maxProxy, maxUp: maxUp
+		};
 	},
 
 	_sumScrubBytes: function(model, winStart, winEnd) {
@@ -1089,28 +1105,43 @@ return baseclass.extend({
 	_updateScrubber: function(ps) {
 		var ov = this.ov; if (!byId(ov, 'zora-lc-scrubber')) return;
 		var model = this._getScrubModel(), en = zi18n.isEn(), pts = model.points, n = pts.length, domainSec = model.domainSec;
-		var sparkSig = [en ? 'en' : 'zh', model.minTs, model.maxTs, n, Math.round(model.maxRate), n ? (pts[0].ts + ':' + pts[n - 1].ts) : '0'].join('|');
+		var mode = normalizeMode(this.mode), showProxy = (mode !== 'direct') && (model.maxProxy > 0), showUp = model.maxUp > 0;
+		var sparkSig = [en ? 'en' : 'zh', mode, model.minTs, model.maxTs, n, Math.round(model.maxRate), Math.round(model.maxDown), Math.round(model.maxProxy), Math.round(model.maxUp), n ? (pts[0].ts + ':' + pts[n - 1].ts) : '0'].join('|');
 		if (this._scrubSparkSig !== sparkSig) {
 			this._scrubSparkSig = sparkSig;
-			var lineD = '', areaD = '', baseY = SCRUB_SVG_H - 2, plotH = Math.max(4, baseY - 4), peak = model.maxRate > 0 ? model.maxRate : 1;
+			var lineD = '', areaD = '', proxyD = '', upD = '', baseY = SCRUB_SVG_H - 2, plotH = Math.max(4, baseY - 4), peak = model.maxRate > 0 ? model.maxRate : 1;
+			// Mild power compression keeps lower-rate upload/proxy lines legible alongside high download spikes.
+			var scaleY = function(v) {
+				if (!(v > 0)) return baseY;
+				return baseY - Math.pow(Math.max(0, Math.min(1, v / peak)), 0.65) * plotH;
+			};
 			if (n >= 2) {
-				var segs = new Array(n), firstX = 0, lastX = SCRUB_SVG_W;
+				var dnSegs = new Array(n), prxSegs = showProxy ? new Array(n) : null, upSegs = showUp ? new Array(n) : null;
+				var firstX = 0, lastX = SCRUB_SVG_W;
 				for (var i = 0; i < n; i++) {
-					var x = Math.max(0, Math.min(1, (pts[i].ts - model.minTs) / domainSec)) * SCRUB_SVG_W;
-					var y = baseY - Math.max(0, Math.min(1, pts[i].rate / peak)) * plotH;
+					var pt = pts[i], pfx = (i === 0 ? 'M' : 'L');
+					var x = Math.max(0, Math.min(1, (pt.ts - model.minTs) / domainSec)) * SCRUB_SVG_W, xStr = x.toFixed(1);
 					if (i === 0) firstX = x;
 					if (i === n - 1) lastX = x;
-					segs[i] = (i === 0 ? 'M' : 'L') + x.toFixed(1) + ',' + y.toFixed(1);
+					dnSegs[i] = pfx + xStr + ',' + scaleY(pt.downRate).toFixed(1);
+					if (prxSegs) prxSegs[i] = pfx + xStr + ',' + scaleY(pt.proxyRate).toFixed(1);
+					if (upSegs) upSegs[i] = pfx + xStr + ',' + scaleY(pt.upRate).toFixed(1);
 				}
-				lineD = segs.join(' ');
-				areaD = 'M' + firstX.toFixed(1) + ',' + baseY + ' L' + segs[0].slice(1) + ' ' + segs.slice(1).join(' ') + ' L' + lastX.toFixed(1) + ',' + baseY + ' Z';
+				lineD = dnSegs.join(' ');
+				areaD = 'M' + firstX.toFixed(1) + ',' + baseY + ' L' + dnSegs[0].slice(1) + ' ' + dnSegs.slice(1).join(' ') + ' L' + lastX.toFixed(1) + ',' + baseY + ' Z';
+				if (prxSegs) proxyD = prxSegs.join(' ');
+				if (upSegs) upD = upSegs.join(' ');
 			} else if (n === 1) {
-				var y1 = (baseY - (pts[0].rate > 0 ? plotH * 0.45 : 0)).toFixed(1);
-				lineD = 'M0,' + y1 + ' L' + SCRUB_SVG_W + ',' + y1;
-				areaD = 'M0,' + baseY + ' L0,' + y1 + ' L' + SCRUB_SVG_W + ',' + y1 + ' L' + SCRUB_SVG_W + ',' + baseY + ' Z';
+				var yDn = scaleY(pts[0].downRate).toFixed(1);
+				lineD = 'M0,' + yDn + ' L' + SCRUB_SVG_W + ',' + yDn;
+				areaD = 'M0,' + baseY + ' L0,' + yDn + ' L' + SCRUB_SVG_W + ',' + yDn + ' L' + SCRUB_SVG_W + ',' + baseY + ' Z';
+				if (showProxy && pts[0].proxyRate > 0) { var yPrx = scaleY(pts[0].proxyRate).toFixed(1); proxyD = 'M0,' + yPrx + ' L' + SCRUB_SVG_W + ',' + yPrx; }
+				if (showUp && pts[0].upRate > 0) { var yUp = scaleY(pts[0].upRate).toFixed(1); upD = 'M0,' + yUp + ' L' + SCRUB_SVG_W + ',' + yUp; }
 			}
 			setAttrIf(byId(ov, 'zora-lc-scrub-area'), 'd', areaD);
 			setAttrIf(byId(ov, 'zora-lc-scrub-line'), 'd', lineD);
+			setAttrIf(byId(ov, 'zora-lc-scrub-proxy'), 'd', proxyD);
+			setAttrIf(byId(ov, 'zora-lc-scrub-up'), 'd', upD);
 			syncSpans(byId(ov, 'zora-lc-scrub-ticks'), [fmtScrubTick(model.minTs, domainSec), fmtScrubTick(Math.round((model.minTs + model.maxTs) * 0.5), domainSec), en ? 'Now' : '现在']);
 		}
 		var selEl = byId(ov, 'zora-lc-scrub-sel');

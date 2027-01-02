@@ -246,11 +246,11 @@
 				</div>
 
 				<div class="zora-topbar-right">
-					<div id="indicators" class="zora-indicators"></div>
-
 					{% if (has_zora_core): %}
 					<button type="button" class="zora-update-pill" id="zora-btn-update" title="发现新版本" aria-label="发现新版本"></button>
 					{% endif %}
+
+					<div id="indicators" class="zora-indicators"></div>
 
 					<button type="button" class="circle-pill-btn" id="zora-btn-cmd" title="Ctrl/Cmd+K" aria-label="搜索">
 						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>

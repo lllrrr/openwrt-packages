@@ -2227,20 +2227,27 @@ return baseclass.extend({
 		var minTs = Math.floor(Number(src.min_ts) || Number(src.start_ts) || 0);
 		var maxTs = Math.max(now, Math.ceil(Number(src.max_ts) || Number(src.end_ts) || now));
 		if (minTs <= 0 || (maxTs - minTs) <= 900) return null;
-		var rawPts = Array.isArray(src.points) ? src.points : [], pts = [], maxCn = 20;
+		var rawPts = Array.isArray(src.points) ? src.points : [], pts = [];
+		var maxCn = 0, maxDns = 0, maxProxy = 0;
 		for (var i = 0; i < rawPts.length; i++) {
 			var p = rawPts[i]; if (!p || typeof p !== 'object') continue;
 			var ts = Math.floor(Number(p.ts != null ? p.ts : p.t) || 0);
 			if (ts <= 0) continue;
-			var cn = wpNumOrNull(p.cn_ms != null ? p.cn_ms : p.cn_avg);
+			var cn = wpNumOrNull(p.cn_ms != null ? p.cn_ms : (p.cn_avg != null ? p.cn_avg : p.cn));
+			var dns = wpNumOrNull(p.dns_ms != null ? p.dns_ms : (p.dns_avg != null ? p.dns_avg : p.dns));
+			var prx = wpNumOrNull(p.proxy_ms != null ? p.proxy_ms : (p.proxy_avg != null ? p.proxy_avg : p.proxy));
 			var loss = wpNumOrNull(p.loss) || 0;
 			if (cn != null && cn > maxCn) maxCn = cn;
-			pts.push({ ts: ts, cn_ms: cn, loss: loss });
+			if (dns != null && dns > maxDns) maxDns = dns;
+			if (prx != null && prx > maxProxy) maxProxy = prx;
+			pts.push({ ts: ts, cn_ms: cn, dns_ms: dns, proxy_ms: prx, loss: loss });
 		}
+		var maxMs = Math.max(20, maxCn, maxDns, maxProxy);
 		pts.sort(function(a, b) { return a.ts - b.ts; });
 		return {
 			minTs: minTs, maxTs: maxTs, domainSec: Math.max(WP_MIN_ZOOM_SEC, maxTs - minTs),
-			resolution: String(src.resolution || '1h'), points: pts, maxCn: maxCn
+			resolution: String(src.resolution || '1h'), points: pts,
+			maxCn: maxCn, maxDns: maxDns, maxProxy: maxProxy, maxMs: maxMs
 		};
 	},
 
@@ -2616,7 +2623,7 @@ return baseclass.extend({
 		var seriesSig = sd
 			? [(sd.resolution || ''), (sd.start_ts || 0), (sd.end_ts || 0), Array.isArray(sd.points) ? sd.points.length : 0, (sd.summary && sd.summary.count) || 0, (sd.summary && sd.summary.cn_avg != null) ? sd.summary.cn_avg : ''].join(':')
 			: '';
-		var scrubSig = scrubModel ? (scrubModel.minTs + ':' + scrubModel.maxTs + ':' + scrubModel.points.length) : '0';
+		var scrubSig = scrubModel ? (scrubModel.minTs + ':' + scrubModel.maxTs + ':' + scrubModel.points.length + ':' + Math.round(scrubModel.maxMs || 0)) : '0';
 		var sitesSig = getEnabledSiteProbes().map(function(s) { return s.id + ':' + s.group + ':' + (s.name || '') + ':' + s.url; }).join(',');
 		var wanSig = [
 			lang, this._wpSpan, zw ? (zw.start + '-' + zw.end) : '', this._wpSeriesLoading ? 1 : 0, this._wpSeriesError || '', seriesSig, scrubSig, hiddenSig, sitesSig,
@@ -2854,33 +2861,51 @@ return baseclass.extend({
 		placeDot(dotPrx, pt.yPrx);
 	},
 
-	_buildWpScrubberHtml: function(model, winStart, winEnd, isLive, en) {
+	_buildWpScrubberHtml: function(model, winStart, winEnd, isLive, en, visOpts) {
 		if (!model) return '';
 		var pts = model.points, n = pts.length, domainSec = model.domainSec;
-		var baseY = WP_SCRUB_H - 2, plotH = Math.max(4, baseY - 3), peak = Math.max(20, model.maxCn || 20);
-		var lineSegs = [], areaParts = [], run = [], i;
-		var flushRun = function(r) {
-			if (!r.length) return;
-			if (r.length === 1) {
-				var px = r[0].x.toFixed(1), py = r[0].y.toFixed(1);
-				lineSegs.push('M' + Math.max(0, r[0].x - 1).toFixed(1) + ',' + py + ' L' + Math.min(WP_SCRUB_W, r[0].x + 1).toFixed(1) + ',' + py);
-				return;
+		var baseY = WP_SCRUB_H - 2, plotH = Math.max(4, baseY - 3);
+		var vis = visOpts || {};
+		var showPrx = (vis.showPrx != null) ? !!vis.showPrx : (this._wpProxyActive !== false);
+		var showCn = (vis.showCn != null) ? !!vis.showCn : true;
+		var showDns = (vis.showDns != null) ? !!vis.showDns : true;
+		var visPeak = 0;
+		if (showPrx && model.maxProxy > visPeak) visPeak = model.maxProxy;
+		if (showDns && model.maxDns > visPeak) visPeak = model.maxDns;
+		if (showCn && model.maxCn > visPeak) visPeak = model.maxCn;
+		var peak = Math.max(20, visPeak || model.maxMs || model.maxCn || 20);
+		// Use sqrt compression matching the main chart so sub-ms broadband, DNS, and high proxy spikes stay legible together.
+		var buildTrack = function(field, withArea) {
+			var lineSegs = [], areaParts = [], run = [];
+			var flushRun = function(r) {
+				if (!r.length) return;
+				if (r.length === 1) {
+					var py = r[0].y.toFixed(1);
+					lineSegs.push('M' + Math.max(0, r[0].x - 1).toFixed(1) + ',' + py + ' L' + Math.min(WP_SCRUB_W, r[0].x + 1).toFixed(1) + ',' + py);
+					return;
+				}
+				var segs = r.map(function(p, idx) { return (idx === 0 ? 'M' : 'L') + p.x.toFixed(1) + ',' + p.y.toFixed(1); });
+				lineSegs.push(segs.join(' '));
+				if (withArea) {
+					areaParts.push('M' + r[0].x.toFixed(1) + ',' + baseY + ' L' + r[0].x.toFixed(1) + ',' + r[0].y.toFixed(1) + ' ' + segs.slice(1).join(' ') + ' L' + r[r.length - 1].x.toFixed(1) + ',' + baseY + ' Z');
+				}
+			};
+			for (var i = 0; i < n; i++) {
+				var p = pts[i], val = p[field];
+				if (val != null && isFinite(val) && val >= 0) {
+					var sx = Math.max(0, Math.min(1, (p.ts - model.minTs) / domainSec)) * WP_SCRUB_W;
+					var sy = baseY - Math.sqrt(Math.max(0, Math.min(1, val / peak))) * plotH;
+					run.push({ x: sx, y: sy });
+				} else if (run.length) {
+					flushRun(run); run = [];
+				}
 			}
-			var segs = r.map(function(p, idx) { return (idx === 0 ? 'M' : 'L') + p.x.toFixed(1) + ',' + p.y.toFixed(1); });
-			lineSegs.push(segs.join(' '));
-			areaParts.push('M' + r[0].x.toFixed(1) + ',' + baseY + ' L' + r[0].x.toFixed(1) + ',' + r[0].y.toFixed(1) + ' ' + segs.slice(1).join(' ') + ' L' + r[r.length - 1].x.toFixed(1) + ',' + baseY + ' Z');
+			flushRun(run);
+			return { line: lineSegs.join(' '), area: areaParts.join(' ') };
 		};
-		for (i = 0; i < n; i++) {
-			var p = pts[i];
-			if (p.cn_ms != null) {
-				var sx = Math.max(0, Math.min(1, (p.ts - model.minTs) / domainSec)) * WP_SCRUB_W;
-				var sy = baseY - Math.max(0, Math.min(1, p.cn_ms / peak)) * plotH;
-				run.push({ x: sx, y: sy });
-			} else if (run.length) {
-				flushRun(run); run = [];
-			}
-		}
-		flushRun(run);
+		var prxTrk = showPrx ? buildTrack('proxy_ms', true) : { line: '', area: '' };
+		var dnsTrk = showDns ? buildTrack('dns_ms', false) : { line: '', area: '' };
+		var cnTrk = showCn ? buildTrack('cn_ms', true) : { line: '', area: '' };
 
 		var cStart = Math.max(model.minTs, Math.min(model.maxTs, winStart));
 		var cEnd = Math.max(cStart, Math.min(model.maxTs, winEnd));
@@ -2891,8 +2916,11 @@ return baseclass.extend({
 		return '<div class="zora-wp-scrubber" id="zora-wp-scrubber" role="region" aria-label="' + esc(en ? 'Latency history timeline — click to jump window or drag to brush a range' : '延迟历史时间轴 — 点击跳转时间窗或拖拽框选任意时间段') + '">' +
 			'<div class="zora-wp-scrub-track">' +
 				'<svg class="zora-wp-scrub-svg" viewBox="0 0 ' + WP_SCRUB_W + ' ' + WP_SCRUB_H + '" preserveAspectRatio="none" aria-hidden="true">' +
-					(areaParts.length ? '<path d="' + areaParts.join(' ') + '" fill="var(--direct-down)" fill-opacity="0.14"/>' : '') +
-					(lineSegs.length ? '<path d="' + lineSegs.join(' ') + '" fill="none" stroke="var(--direct-down)" stroke-width="1.2" stroke-opacity="0.52" vector-effect="non-scaling-stroke"/>' : '') +
+					(prxTrk.area ? '<path d="' + prxTrk.area + '" fill="var(--proxy-down)" fill-opacity="0.10"/>' : '') +
+					(cnTrk.area ? '<path d="' + cnTrk.area + '" fill="var(--direct-down)" fill-opacity="0.12"/>' : '') +
+					(prxTrk.line ? '<path d="' + prxTrk.line + '" fill="none" stroke="var(--proxy-down)" stroke-width="1.15" stroke-opacity="0.72" vector-effect="non-scaling-stroke"/>' : '') +
+					(dnsTrk.line ? '<path d="' + dnsTrk.line + '" fill="none" stroke="var(--warn)" stroke-width="1.1" stroke-opacity="0.62" vector-effect="non-scaling-stroke"/>' : '') +
+					(cnTrk.line ? '<path d="' + cnTrk.line + '" fill="none" stroke="var(--direct-down)" stroke-width="1.2" stroke-opacity="0.75" vector-effect="non-scaling-stroke"/>' : '') +
 				'</svg>' +
 				'<div class="zora-wp-scrub-sel' + (isLive ? ' is-live' : '') + '" id="zora-wp-scrub-sel" style="left:' + selL.toFixed(2) + '%;width:' + selW.toFixed(2) + '%;"></div>' +
 				'<div class="zora-wp-scrub-hover" id="zora-wp-scrub-hover"></div>' +
@@ -2995,7 +3023,7 @@ return baseclass.extend({
 			'</div>' +
 		'</div>';
 
-		var scrubberHtml = this._buildWpScrubberHtml(opts.scrubModel, winStart, winEnd, isLive, en);
+		var scrubberHtml = this._buildWpScrubberHtml(opts.scrubModel, winStart, winEnd, isLive, en, { showPrx: showPrx, showCn: showCn, showDns: showDns });
 
 		if (!rawSeries.length) {
 			this._wpChartPts = [];

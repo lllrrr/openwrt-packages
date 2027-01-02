@@ -184,8 +184,8 @@ msgid "Disconnected"
 msgstr "未连接"
 
 msgctxt "sysdashboard"
-msgid "Disk usage"
-msgstr "磁盘用量"
+msgid "Disk information"
+msgstr "磁盘信息"
 
 msgctxt "sysdashboard"
 msgid "Docker service unavailable"
@@ -258,6 +258,10 @@ msgstr "监控网络设备"
 msgctxt "sysdashboard"
 msgid "Mount information unavailable"
 msgstr "挂载信息不可用"
+
+msgctxt "sysdashboard"
+msgid "Mounted disk"
+msgstr "挂载磁盘"
 
 msgctxt "sysdashboard"
 msgid "Physical interfaces"
@@ -384,10 +388,6 @@ msgid "Restarting"
 msgstr "重启中"
 
 msgctxt "sysdashboard"
-msgid "Root filesystem /"
-msgstr "根文件系统 /"
-
-msgctxt "sysdashboard"
 msgid "Running"
 msgstr "运行中"
 
@@ -424,6 +424,18 @@ msgid "Stopped"
 msgstr "已停止"
 
 msgctxt "sysdashboard"
+msgid "Switch to mounted disk"
+msgstr "切换到挂载磁盘"
+
+msgctxt "sysdashboard"
+msgid "Switch to system disk"
+msgstr "切换到系统磁盘"
+
+msgctxt "sysdashboard"
+msgid "System disk"
+msgstr "系统磁盘"
+
+msgctxt "sysdashboard"
 msgid "System status"
 msgstr "系统状态"
 
@@ -434,6 +446,10 @@ msgstr "运行时间"
 msgctxt "sysdashboard"
 msgid "Temperature"
 msgstr "温度"
+
+msgctxt "sysdashboard"
+msgid "Temporary space"
+msgstr "临时空间"
 
 msgctxt "sysdashboard"
 msgid "Temperature %s"
@@ -566,3 +582,179 @@ msgstr "显示或隐藏"
 msgctxt "sysdashboard"
 msgid "More addresses"
 msgstr "更多地址"
+
+msgctxt "sysdashboard"
+msgid "Network status"
+msgstr "网络状态"
+
+msgctxt "sysdashboard"
+msgid "System information"
+msgstr "系统信息"
+
+msgctxt "sysdashboard"
+msgid "Hostname"
+msgstr "主机名称"
+
+msgctxt "sysdashboard"
+msgid "System resources"
+msgstr "系统资源"
+
+msgctxt "sysdashboard"
+msgid "Platform"
+msgstr "平台信息"
+
+msgctxt "sysdashboard"
+msgid "User %s · Sys %s"
+msgstr "用户 %s · 系统 %s"
+
+msgctxt "sysdashboard"
+msgid "Network overview"
+msgstr "网络概览"
+
+msgctxt "sysdashboard"
+msgid "Online users"
+msgstr "在线用户"
+
+msgctxt "sysdashboard"
+msgid "Today's traffic"
+msgstr "今日流量"
+
+msgctxt "sysdashboard"
+msgid "Wi-Fi %s · Wired %s"
+msgstr "无线 %s · 有线 %s"
+
+msgctxt "sysdashboard"
+msgid "Today (00:00–23:59): down %s, up %s, total %s"
+msgstr "今日（00:00–23:59）：下载 %s，上传 %s，合计 %s"
+
+msgctxt "sysdashboard"
+msgid "CPU"
+msgstr "CPU温度"
+
+msgctxt "sysdashboard"
+msgid "Board"
+msgstr "主板温度"
+
+msgctxt "sysdashboard"
+msgid "Antenna"
+msgstr "天线温度"
+
+msgctxt "sysdashboard"
+msgid "No Wi-Fi chip temperature sensor"
+msgstr "未检测到 Wi-Fi 芯片温度传感器"
+
+msgctxt "sysdashboard"
+msgid "Control"
+msgstr "控制维护"
+
+msgctxt "sysdashboard"
+msgid "Check update"
+msgstr "检查更新"
+
+msgctxt "sysdashboard"
+msgid "Install update"
+msgstr "安装更新"
+
+msgctxt "sysdashboard"
+msgid "Checking for update…"
+msgstr "正在检查更新…"
+
+msgctxt "sysdashboard"
+msgid "Error: %s"
+msgstr "错误：%s"
+
+msgctxt "sysdashboard"
+msgid "Update available: %s"
+msgstr "发现新版本：%s"
+
+msgctxt "sysdashboard"
+msgid "Installed version is newer than the latest release."
+msgstr "当前版本高于最新发布版本。"
+
+msgctxt "sysdashboard"
+msgid "Already up to date"
+msgstr "已是最新版本"
+
+msgctxt "sysdashboard"
+msgid "Updating…"
+msgstr "正在更新…"
+
+msgctxt "sysdashboard"
+msgid "Update installed — reloading…"
+msgstr "更新完成，正在刷新页面…"
+
+msgctxt "sysdashboard"
+msgid "Downgrade and reinstall?"
+msgstr "降级并重新安装？"
+
+msgctxt "sysdashboard"
+msgid "The installed version is newer than the latest release. Downgrade and reinstall?"
+msgstr "当前版本高于最新发布版本，是否降级并重新安装？"
+
+msgctxt "sysdashboard"
+msgid "Downgrade and reinstall"
+msgstr "降级并重新安装"
+
+msgctxt "sysdashboard"
+msgid "Unable to reach GitHub"
+msgstr "无法连接 GitHub"
+
+msgctxt "sysdashboard"
+msgid "Invalid release information"
+msgstr "发布信息无效"
+
+msgctxt "sysdashboard"
+msgid "No matching package found in latest release"
+msgstr "最新发布中未找到匹配的安装包"
+
+msgctxt "sysdashboard"
+msgid "Unsupported package manager"
+msgstr "不支持的包管理器"
+
+msgctxt "sysdashboard"
+msgid "Update already in progress"
+msgstr "更新已在进行中"
+
+msgctxt "sysdashboard"
+msgid "Invalid version"
+msgstr "版本号无效"
+
+msgctxt "sysdashboard"
+msgid "Invalid update action"
+msgstr "无效的更新操作"
+
+msgctxt "sysdashboard"
+msgid "Unable to create temporary directory"
+msgstr "无法创建临时目录"
+
+msgctxt "sysdashboard"
+msgid "Download failed"
+msgstr "下载失败"
+
+msgctxt "sysdashboard"
+msgid "Checksum verification failed"
+msgstr "校验和验证失败"
+
+msgctxt "sysdashboard"
+msgid "Package installation failed"
+msgstr "安装包安装失败"
+
+msgctxt "sysdashboard"
+msgid "Update process ended unexpectedly"
+msgstr "更新进程意外结束"
+
+msgctxt "sysdashboard"
+msgid "Update timed out"
+msgstr "更新超时"
+
+msgctxt "sysdashboard"
+msgid "Update command failed"
+msgstr "更新命令执行失败"
+
+msgctxt "sysdashboard"
+msgid "Operation failed: %s"
+msgstr "操作失败：%s"
+
+msgctxt "sysdashboard"
+msgid "Gateway"
+msgstr "网关"

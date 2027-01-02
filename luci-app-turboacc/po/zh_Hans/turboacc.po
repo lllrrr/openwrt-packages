@@ -138,7 +138,7 @@ msgid "The NSS stack is loaded in the wired tier, where ECM is not started; sele
 msgstr "当前 NSS 以 wired 档位装载，不会启动 ECM；请先在 /etc/nss.conf 里选择 full 档位。"
 
 msgid "TurboACC"
-msgstr "TurboACC加速"
+msgstr "网络加速"
 
 msgid "Unknown"
 msgstr "未知"

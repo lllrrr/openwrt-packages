@@ -133,6 +133,108 @@ function getCheckNames() {
 }
 var FIXABLE_CHECKS = { nftset: 1, rulesfile: 1, nfthook: 1, watcher: 1, appstats: 1, logread: 1, luci_realip: 1 };
 
+function refreshBackupList(self) {
+	if (typeof zrpc.callBackupList !== 'function') return Promise.resolve();
+	if (typeof document === 'undefined' || !document.getElementById) return Promise.resolve();
+	return Promise.resolve().then(function() {
+		return zrpc.callBackupList();
+	}).then(function(res) {
+		if (!self || self._destroyed || self.section !== 'system') return;
+		var listEl = document.getElementById('zora-db-backup-list');
+		if (!listEl) return;
+		if (!res || res.success === false || res.ok === false) {
+			listEl.innerHTML = '';
+			listEl.hidden = true;
+			return;
+		}
+		var items = Array.isArray(res) ? res : (Array.isArray(res.files) ? res.files : (Array.isArray(res.backups) ? res.backups : (Array.isArray(res.items) ? res.items : null)));
+		if (!items) {
+			listEl.innerHTML = '';
+			listEl.hidden = true;
+			return;
+		}
+		listEl.hidden = false;
+		if (!items.length) {
+			listEl.innerHTML = '<div class="z-empty is-inline">' + esc(L('暂无已保存快照', 'No saved snapshots')) + '</div>';
+			return;
+		}
+		var rowsHtml = items.map(function(item) {
+			if (!item || typeof item !== 'object') return '';
+			var fname = String(item.name || item.file || '').replace(/^.*[\\/]/, '').trim();
+			if (!fname) return '';
+			var szNum = item.bytes != null ? Number(item.bytes) : (item.size != null ? Number(item.size) : NaN);
+			var mtNum = item.mtime != null ? Number(item.mtime) : (item.modified != null ? Number(item.modified) : (item.ts != null ? Number(item.ts) : (item.created_at != null ? Number(item.created_at) : NaN)));
+			var metaParts = [];
+			if (isFinite(szNum) && szNum >= 0) metaParts.push(fmtBytes(szNum));
+			if (isFinite(mtNum) && mtNum > 0) metaParts.push(fmtTime(mtNum));
+			return '<div class="zora-sdui-row">' +
+				'<div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;">' +
+					'<div class="mono" style="font-size:var(--fs-sm);color:var(--ink-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(fname) + '">' + esc(fname) + '</div>' +
+					(metaParts.length ? ('<div class="zora-muted-note mono tabular" style="font-size:var(--fs-xs);">' + esc(metaParts.join(' · ')) + '</div>') : '') +
+				'</div>' +
+				'<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' +
+					'<button type="button" class="btn-ghost is-xs" data-bk-dl="' + esc(fname) + '">' + esc(L('下载', 'Download')) + '</button>' +
+					'<button type="button" class="btn-ghost is-xs is-danger-txt" data-bk-del="' + esc(fname) + '">' + esc(L('删除', 'Delete')) + '</button>' +
+				'</div>' +
+			'</div>';
+		}).join('');
+		if (!rowsHtml) {
+			listEl.innerHTML = '<div class="z-empty is-inline">' + esc(L('暂无已保存快照', 'No saved snapshots')) + '</div>';
+			return;
+		}
+		listEl.innerHTML =
+			'<div class="zora-drawer-sec-head" style="padding:2px 0 4px;">' +
+				'<span>' + esc(L('已保存快照', 'Saved Snapshots')) + '</span>' +
+				'<span class="z-tag is-mono mono tabular">' + items.length + '</span>' +
+			'</div>' +
+			'<div style="display:flex;flex-direction:column;">' + rowsHtml + '</div>';
+		listEl.querySelectorAll('[data-bk-dl]').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				var fname = btn.getAttribute('data-bk-dl');
+				if (!fname || typeof zrpc.downloadBackup !== 'function') return;
+				btn.disabled = true;
+				zrpc.downloadBackup(fname).then(function() {
+					toast(L('已开始下载 ', 'Downloading ') + fname, 'ok');
+				}).catch(function(err) {
+					toast(L('下载失败: ', 'Download failed: ') + ((err && err.message) || L('未知错误', 'Unknown error')), 'danger');
+				}).finally(function() { btn.disabled = false; });
+			});
+		});
+		listEl.querySelectorAll('[data-bk-del]').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				var fname = btn.getAttribute('data-bk-del');
+				if (!fname) return;
+				if (typeof zrpc.callBackupDelete !== 'function') {
+					toast(L('删除快照 RPC 不可用', 'Delete snapshot RPC unavailable'), 'warn');
+					return;
+				}
+				zConfirm(L('确认删除已保存快照 ' + fname + '？', 'Delete saved snapshot ' + fname + '?'), {
+					title: L('删除快照', 'Delete Snapshot'),
+					confirmText: L('删除', 'Delete'),
+					danger: true
+				}).then(function(ok) {
+					if (!ok) return;
+					btn.disabled = true;
+					return zrpc.callBackupDelete(fname).then(function(delRes) {
+						if (delRes && (delRes.success === false || delRes.ok === false))
+							throw new Error(delRes.error || L('删除快照失败', 'Failed to delete snapshot'));
+						toast(L('已删除快照 ', 'Deleted snapshot ') + fname, 'ok');
+						return refreshBackupList(self);
+					}).catch(function(err) {
+						toast(L('删除快照失败: ', 'Failed to delete snapshot: ') + ((err && err.message) || L('未知错误', 'Unknown error')), 'danger');
+					}).finally(function() { btn.disabled = false; });
+				});
+			});
+		});
+	}).catch(function() {
+		var listEl = document.getElementById('zora-db-backup-list');
+		if (listEl) {
+			listEl.innerHTML = '';
+			listEl.hidden = true;
+		}
+	});
+}
+
 return baseclass.extend({
 	/* ======================================================================
 	   SECTION 7: SYSTEM (UPDATES, SELF-CHECK, MODULES, STORAGE, BACKUP)
@@ -214,10 +316,30 @@ return baseclass.extend({
 			dbRestoreChip.textContent = L('未选择快照文件', 'No snapshot selected');
 			dbRestoreChip.classList.remove('has-file');
 		};
-		dbRestoreChip.textContent = f.name + ' (' + fmtBytes(f.size) + ')';
+		var origName = String(f.name || '');
+		dbRestoreChip.textContent = origName + ' (' + fmtBytes(f.size) + ')';
 		dbRestoreChip.classList.add('has-file');
-		var uploadName = /\.tar\.gz$/i.test(String(f.name || '')) ? 'zora-db-restore.tar.gz' : 'zora-db-restore.db';
-		return zConfirm(L('恢复将校验并原子替换目标 SQLite 数据库或完整 .tar.gz 快照（清理陈旧 -wal/-shm），当前数据会被覆盖且可能重载 zorad，确定继续？', 'Restore validates and atomically replaces the target SQLite database or full .tar.gz snapshot (removing stale -wal/-shm). Current data is overwritten and zorad may reload. Continue?'), {
+		var isArchive = /\.(tar\.gz|tgz)$/i.test(origName);
+		var kindEl = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('zora-db-backup-kind') : null;
+		var selKind = kindEl ? String(kindEl.value || '').trim().toLowerCase() : '';
+		var kind, uploadName, targetLabel;
+		if (isArchive) {
+			kind = 'all';
+			uploadName = 'zora-db-restore.tar.gz';
+			targetLabel = L('完整归档快照 (.tar.gz)', 'full .tar.gz archive snapshot');
+		} else {
+			if (/logs/i.test(origName)) kind = 'logs';
+			else if (/history/i.test(origName)) kind = 'history';
+			else if (selKind === 'history' || selKind === 'logs') kind = selKind;
+			else kind = 'history';
+			uploadName = (kind === 'logs') ? 'zora-logs-restore.db' : 'zora-history-restore.db';
+			targetLabel = (kind === 'logs') ? 'logs.db' : 'history.db';
+		}
+		var confirmMsg = L(
+			'恢复目标：' + targetLabel + '。将校验完整性并原子替换目标数据库（清理陈旧 -wal/-shm），当前数据会被覆盖且规则将自动重同步（不中断局域网），确定继续？',
+			'Restore target: ' + targetLabel + '. Validates integrity and atomically replaces the target database (removing stale -wal/-shm). Current data will be overwritten and rules will be reconciled automatically without interrupting LAN. Continue?'
+		);
+		return zConfirm(confirmMsg, {
 			title: L('恢复 SQLite 快照', 'Restore SQLite Snapshot'),
 			confirmText: L('覆盖恢复', 'Restore'),
 			danger: true
@@ -228,8 +350,6 @@ return baseclass.extend({
 				reset();
 				return;
 			}
-			var kindEl = document.getElementById('zora-db-backup-kind');
-			var kind = kindEl ? String(kindEl.value || 'all') : 'all';
 			return zrpc.uploadFile('backup', uploadName, f).then(function(upRes) {
 				if (upRes && (upRes.ok === false || upRes.success === false))
 					throw new Error(upRes.error || L('快照上传失败', 'Snapshot upload failed'));
@@ -240,7 +360,36 @@ return baseclass.extend({
 				var where = res.path || res.file || res.snapshot;
 				if (where) detail.push(String(where));
 				if (res.bytes != null && isFinite(Number(res.bytes)) && Number(res.bytes) > 0) detail.push(fmtBytes(Number(res.bytes)));
-				toast(L('SQLite 快照已恢复', 'SQLite snapshot restored') + (detail.length ? (' · ' + detail.join(' · ')) : ''), 'ok');
+				var rec = res.reconciled;
+				if (Array.isArray(rec) && rec.length) {
+					detail.push(L('已自动重同步: ', 'reconciled: ') + rec.join(', '));
+				} else if (rec && typeof rec === 'object') {
+					var recParts = [];
+					if (rec.nft || rec.block || rec.rules || rec.firewall || rec.zora_block) recParts.push(L('防火墙规则', 'firewall rules'));
+					if (rec.dnsmasq || rec.domains || rec.domainblock) recParts.push('dnsmasq');
+					if (rec.qos || rec.limit || rec.zora_limit || rec.zora_tag) recParts.push('QoS');
+					if (rec.honk) recParts.push('honk');
+					if (Array.isArray(rec.actions) && rec.actions.length) recParts = rec.actions.map(String);
+					else if (typeof rec.summary === 'string' && rec.summary.trim()) recParts = [rec.summary.trim()];
+					else if (!recParts.length) {
+						Object.keys(rec).forEach(function(k) {
+							if (k !== 'ok' && k !== 'success' && rec[k] === true) recParts.push(k);
+						});
+					}
+					if (recParts.length) detail.push(L('已自动重同步: ', 'reconciled: ') + recParts.join(', '));
+					else if (rec.ok !== false && rec.success !== false) detail.push(L('规则与 dnsmasq 已自动重同步（未中断局域网）', 'rules & dnsmasq reconciled without interrupting LAN'));
+				} else if (rec === true) {
+					detail.push(L('规则与 dnsmasq 已自动重同步（未中断局域网）', 'rules & dnsmasq reconciled without interrupting LAN'));
+				} else if (typeof rec === 'string' && rec.trim()) {
+					detail.push(L('已自动重同步: ', 'reconciled: ') + rec.trim());
+				}
+				var msg = L('SQLite 快照已恢复', 'SQLite snapshot restored') + (detail.length ? (' · ' + detail.join(' · ')) : '');
+				toast(msg, 'ok');
+				var resBox = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('zora-db-backup-result') : null;
+				if (resBox) {
+					resBox.hidden = false;
+					resBox.innerHTML = '<span class="zora-file-chip has-file mono">' + esc(msg) + '</span>';
+				}
 				if (!self._destroyed && self.section === 'system') self.renderSystem(true);
 			}).catch(function(e) {
 				toast(L('快照恢复失败: ', 'Restore failed: ') + ((e && e.message) || L('未知错误', 'Unknown error')), 'danger');
@@ -847,6 +996,7 @@ return baseclass.extend({
 							'</label>' +
 							'<span class="zora-file-chip mono" id="zora-db-restore-chip">' + esc(L('未选择快照文件', 'No snapshot selected')) + '</span>' +
 						'</div>' +
+						'<div id="zora-db-backup-list" style="display:flex;flex-direction:column;margin-top:2px;" hidden></div>' +
 					'</div>' +
 				'</div>' +
 			'</article>';
@@ -2312,7 +2462,7 @@ return baseclass.extend({
 					var size = (res.bytes != null && isFinite(Number(res.bytes)) && Number(res.bytes) > 0) ? (' (' + fmtBytes(Number(res.bytes)) + ')') : '';
 					toast(L('SQLite 快照已创建', 'SQLite snapshot created') + (where ? (' · ' + where) : '') + size, 'ok');
 					var resBox = document.getElementById('zora-db-backup-result');
-					if (resBox && dlFile && window.__ZORA_STANDALONE && typeof window.__ZORA_STANDALONE.downloadBackup === 'function') {
+					if (resBox && dlFile && typeof zrpc.downloadBackup === 'function') {
 						resBox.hidden = false;
 						resBox.innerHTML = '<span class="zora-file-chip has-file mono">' + esc(dlFile + size) + '</span>' +
 							'<button type="button" class="btn-tactile is-primary" id="zora-db-backup-dl">' + esc(L('下载快照', 'Download')) + '</button>';
@@ -2328,6 +2478,7 @@ return baseclass.extend({
 							});
 						}
 					}
+					refreshBackupList(self);
 				}).catch(function(e) {
 					toast(L('快照创建失败: ', 'Snapshot failed: ') + ((e && e.message) || L('未知错误', 'Unknown error')), 'danger');
 				}).finally(function() { dbBackupCreate.disabled = false; });
@@ -2339,6 +2490,7 @@ return baseclass.extend({
 		if (dbRestoreFile && dbRestoreChip) {
 			dbRestoreFile.addEventListener('change', function() { self.handleDbRestoreFileChange(dbRestoreFile, dbRestoreChip); });
 		}
+		refreshBackupList(self);
 
 		var bkTxtBtn = document.getElementById('zora-bk-import-txt');
 		if (bkTxtBtn) {

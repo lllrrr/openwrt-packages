@@ -14,6 +14,10 @@ var interfacesRPC = rpc.declare({object:'network.interface',method:'dump',expect
 var infoRPC = rpc.declare({object:'system',method:'info',expect:{'':{}}});
 var boardRPC = rpc.declare({object:'system',method:'board',expect:{'':{}}});
 var rebootRPC = rpc.declare({object:'system',method:'reboot',expect:{result:0}});
+var luciVersionRPC=rpc.declare({object:'luci.sysdashboard_tools',method:'getLuciVersion',expect:{'':{}},reject:true});
+var luciCheckUpdateRPC=rpc.declare({object:'luci.sysdashboard_tools',method:'checkLuciUpdate',expect:{'':{}},reject:true});
+var luciStartUpdateRPC=rpc.declare({object:'luci.sysdashboard_tools',method:'startLuciUpdate',params:['action','current','allow_downgrade'],expect:{'':{}},reject:true});
+var luciUpdateStatusRPC=rpc.declare({object:'luci.sysdashboard_tools',method:'getLuciUpdateStatus',expect:{'':{}},reject:true});
 var mountsRPC = rpc.declare({object:'luci',method:'getMountPoints',expect:{result:[]}});
 function loadStorage(){return Promise.all([fs.exec('/bin/cat',['/proc/self/mountinfo']).then(function(r){if(r.code!==0)throw new Error('Cannot read mount table');return r.stdout;}),mountsRPC()]).then(function(d){return storage.discover(d[0],d[1]);});}
 var builtinPortsRPC=rpc.declare({object:'luci',method:'getBuiltinEthernetPorts',expect:{result:[]},reject:true});
@@ -188,10 +192,10 @@ var trafficRPC=rpc.declare({object:'sysdashboard',method:'history',params:['devi
 function loadTraffic(data,choice,window){
  var names=visibleDeviceNames(data[0]);
  var device=names.includes(choice)?choice:defaultDevice(names,data[1]);
- return Promise.all([L.resolveDefault(trafficRPC(device,typeof window==='number'?window:TRAFFIC_WINDOW_MS),null),loadDocker(),loadZones(),loadWireless()]).then(function(results){return data.slice(0,10).concat(results);});
+ return Promise.all([L.resolveDefault(trafficRPC(device,typeof window==='number'?window:TRAFFIC_WINDOW_MS),null),loadDocker(),loadZones(),loadWireless(),L.resolveDefault(clientsRPC(),null)]).then(function(results){return data.slice(0,10).concat(results);});
 }
 // Generated from Makefile; generate-version.sh refreshes this on build/deploy.
-var VERSION='1.1.2'; // @sysdashboard-version
+var VERSION='2.1.0'; // @sysdashboard-version
 var NS='http://www.w3.org/2000/svg', WINDOW_MS=5*60*1000, TRAFFIC_WINDOW_MS=1*60*1000;
 var TRAFFIC_WINDOWS=[[60000,_('1 min','sysdashboard')],[300000,_('5 min','sysdashboard')],[600000,_('10 min','sysdashboard')],[1800000,_('30 min','sysdashboard')],[3600000,_('1 hour','sysdashboard')]];
 function savedWindow(){
@@ -203,9 +207,9 @@ function savedWindow(){
 }
 function svg(tag, attrs) { var n=document.createElementNS(NS,tag); Object.keys(attrs||{}).forEach(function(k){n.setAttribute(k,attrs[k]);}); return n; }
 function bytes(v) { if(v==null||!isFinite(v)) return '—'; var u=['B','KB','MB','GB','TB'],i=0; while(v>=1024&&i<4){v/=1024;i++;} return (v<10&&i?v.toFixed(2):v<100&&i?v.toFixed(1):Math.round(v))+' '+u[i]; }
+function bytesParts(v){if(v==null||!isFinite(v)||v<0)return null;var u=['B','KB','MB','GB','TB'],i=0;while(v>=1024&&i<4){v/=1024;i++;}var value=v<10&&i?v.toFixed(2):v<100&&i?v.toFixed(1):String(Math.round(v));return {value:value,unit:u[i],text:value+' '+u[i]};}
 function num(v){return v==null?'—':Number(v).toLocaleString(document.documentElement.lang||undefined);}
 function rate(v){return v==null?_('Sampling','sysdashboard'):bytes(v)+'/s';}
-function mean(a,key){var b=a.map(function(x){return x[key];}).filter(function(x){return x!=null;});return b.length?b.reduce(function(a,b){return a+b;},0)/b.length:0;}
 function max(a,key){return Math.max.apply(null,[0].concat(a.map(function(x){return x[key]||0;})));}
 function clock(t){return new Date(t).toLocaleTimeString(document.documentElement.lang||undefined,{hour12:false});}
 function text(n,v){n.textContent=v;}
@@ -242,6 +246,28 @@ function deviceNetworks(name, devices, interfaces) {
  return Array.from(new Set(interfaces.filter(function(i){
   return contains(i.device,new Set())||contains(i.l3_device,new Set());
  }).map(function(i){return i.interface;}).filter(Boolean)));
+}
+function deviceGateways(name, devices, interfaces) {
+ var networks=deviceNetworks(name,devices,interfaces);
+ var entries=[],seen=new Set();
+ interfaces.forEach(function(i){
+  if(!networks.includes(i.interface))return;
+  var routes=[].concat(i.route||[],i.route6||[]);
+  routes.forEach(function(route){
+   if(!route)return;
+   var target=route.target,mask=Number(route.mask||0);
+   if(!((target==='0.0.0.0'||target==='::'||target==='default')&&mask===0))return;
+   var address=typeof (route.nexthop||route.gateway)==='string'?(route.nexthop||route.gateway).trim():'';
+   if(!address||seen.has(address))return;
+   seen.add(address);
+   entries.push({address:address,networks:i.interface?[i.interface]:[]});
+  });
+ });
+ entries.sort(function(a,b){
+  var a6=a.address.includes(':')?1:0,b6=b.address.includes(':')?1:0;
+  return a6-b6;
+ });
+ return entries;
 }
 function deviceAddresses(name, devices, interfaces, version) {
  var entries=[],byAddress=new Map(),field=version===6?'ip6addrs':'ipaddrs';
@@ -382,7 +408,7 @@ return view.extend({
  load:function(){var choice=this.deviceChoice=prefs();return Promise.all([devicesRPC(),interfacesRPC(),infoRPC(),boardRPC(),Promise.resolve(''),L.resolveDefault(fs.read('/etc/resolv.conf'),''),L.resolveDefault(loadStorage(),null),Promise.resolve({}),Promise.resolve(null),loadPorts()]).then(function(data){return loadTraffic(data,choice,savedWindow());});},
  render:function(data){
  theme.init();
- var history=[],flow=[],drawFlow=[],choice=this.deviceChoice,selected='',latest=data, refs={},storageFetched=Date.now(),optionSignature='';
+ var history=[],flow=[],drawFlow=[],choice=this.deviceChoice,selected='',latest=data, refs={},diskView={hasExtra:false,showExtra:false},storageFetched=Date.now(),optionSignature='';
  var trafficWindow=savedWindow(),chartSpan=TRAFFIC_WINDOW_MS,rangeButtons=[];
  var select=E('select',{'aria-label':_('Monitored network device','sysdashboard')});
  var rangeControl=E('div',{class:'hd-range',role:'group','aria-label':_('Traffic time range','sysdashboard')},TRAFFIC_WINDOWS.map(function(option){
@@ -409,49 +435,29 @@ return view.extend({
   select.value=choice;select.title=choice?deviceLabel(selected):_('Auto · %s','sysdashboard').format(selected?deviceLabel(selected):_('No device available','sysdashboard'));
  }
  function field(key,cls,value){refs[key]=E('div',{class:cls},value||'—');return refs[key];}
- function meter(key){
-  refs[key+'Segments']=Array.from({length:20},function(){return E('span',{'aria-hidden':'true'});});
-  refs[key+'Meter']=E('div',{class:'hd-resource-meter',role:'img','aria-label':_('Collecting samples','sysdashboard')},refs[key+'Segments']);
-  return E('div',{class:'hd-meter-row'},refs[key+'Meter']);
- }
  function heatColor(at){
   return at<25?'var(--hd-heat-1)':at<50?'var(--hd-heat-2)':at<65?'var(--hd-heat-3)':at<80?'var(--hd-heat-4)':at<90?'var(--hd-heat-5)':'var(--hd-heat-6)';
  }
- function updateCpuMeter(sample){
-  var parts=sample.cpuParts,valid=parts&&['user','system','steal'].every(function(k){return Number.isFinite(parts[k])&&parts[k]>=0;});
-  var used=valid?parts.user+parts.system+parts.steal:0;
-  refs.cpuSegments.forEach(function(segment,i){
-   var fill=Math.max(0,Math.min(100,(used-i*5)*20));
-   segment.style.background='linear-gradient(to right,'+heatColor(i*5)+' 0 '+fill+'%,var(--hd-meter-empty) '+fill+'% 100%)';
-  });
-  var label=valid?_('User (including nice): %s; system (including interrupts): %s; steal: %s','sysdashboard').format(parts.user.toFixed(1)+' %',parts.system.toFixed(1)+' %',parts.steal.toFixed(1)+' %'):_('Collecting CPU statistics','sysdashboard');
-  refs.cpuMeter.setAttribute('aria-label',label);
+ var gaugeCircumference=2*Math.PI*29;
+ function updateGauge(key,value){
+  var progress=refs[key+'Progress'];if(!progress)return;
+  var valid=Number.isFinite(value),percent=valid?Math.max(0,Math.min(100,value)):0;
+  progress.style.stroke=valid?heatColor(value):'var(--hd-line)';
+  progress.style.strokeDashoffset=String(gaugeCircumference*(1-percent/100));
  }
- function updateTemperatureMeter(value){
-  var valid=Number.isFinite(value);
-  var percent=valid?Math.max(0,Math.min(100,value)):0;
-  var color=value>=85?'var(--hd-heat-6)':value>=75?'var(--hd-heat-5)':value>=60?'var(--hd-heat-4)':value>=45?'var(--hd-heat-2)':'var(--hd-heat-1)';
-  refs.temperatureSegments.forEach(function(segment,i){
-   var fill=Math.max(0,Math.min(100,(percent-i*5)*20));
-   segment.style.background='linear-gradient(to right,'+color+' 0 '+fill+'%,var(--hd-meter-empty) '+fill+'% 100%)';
-  });
-  refs.temperatureMeter.setAttribute('aria-label',valid?_('Temperature %s','sysdashboard').format(value.toFixed(1)+' °C'):_('Collecting samples','sysdashboard'));
- }
- function updateMemoryMeter(sample){
-  var percent=Number.isFinite(sample.mem)?Math.max(0,Math.min(100,sample.mem)):0;
-  refs.memSegments.forEach(function(segment,i){
-   var fill=Math.max(0,Math.min(100,(percent-i*5)*20));
-   segment.style.background='linear-gradient(to right,'+heatColor(i*5)+' 0 '+fill+'%,var(--hd-meter-empty) '+fill+'% 100%)';
-  });
-  refs.memMeter.setAttribute('aria-label',Number.isFinite(sample.mem)?_('Memory usage','sysdashboard')+' '+sample.mem.toFixed(1)+' %':_('Collecting samples','sysdashboard'));
- }
- function updateConnectionsMeter(count,limit){
-  var ratio=Number.isFinite(count)&&Number.isFinite(limit)&&limit>0?Math.max(0,Math.min(100,count/limit*100)):0;
-  refs.connectionsSegments.forEach(function(segment,i){
-   var fill=Math.max(0,Math.min(100,(ratio-i*5)*20));
-   segment.style.background='linear-gradient(to right,'+heatColor(i*5)+' 0 '+fill+'%,var(--hd-meter-empty) '+fill+'% 100%)';
-  });
-  refs.connectionsMeter.setAttribute('aria-label',Number.isFinite(count)&&limit>0?_('Limit %s · Used %s','sysdashboard').format(num(limit),ratio.toFixed(1)+' %'):_('Collecting samples','sysdashboard'));
+ function updateResourceCharts(sample){
+  var parts=sample.cpuParts,cpuValid=parts&&['user','system','steal'].every(function(k){return Number.isFinite(parts[k])&&parts[k]>=0;});
+  var cpuDetail=cpuValid?_('User (including nice): %s; system (including interrupts): %s; steal: %s','sysdashboard').format(parts.user.toFixed(1)+' %',parts.system.toFixed(1)+' %',parts.steal.toFixed(1)+' %'):_('Collecting CPU statistics','sysdashboard');
+  updateGauge('cpu',sample.cpu);
+  refs.cpuGauge.setAttribute('aria-label',cpuDetail);
+  if(cpuValid){text(refs.cpuSub,_('User %s · Sys %s','sysdashboard').format(parts.user.toFixed(1)+' %',parts.system.toFixed(1)+' %'));refs.cpuGauge.title=cpuDetail;refs.cpuSub.title=cpuDetail;}
+  else{text(refs.cpuSub,'—');refs.cpuGauge.removeAttribute('title');refs.cpuSub.removeAttribute('title');}
+  updateGauge('mem',sample.mem);
+  var memParts=sample.memoryParts,memValid=Number.isFinite(sample.mem);
+  var memDetail=memValid?_('Memory usage','sysdashboard')+' '+sample.mem.toFixed(1)+' %'+' · '+(memParts&&['used','buffers','cache','free'].every(function(k){return Number.isFinite(memParts[k])&&memParts[k]>=0;})?_('Used %s; buffers %s; cache %s; free %s','sysdashboard').format(bytes(memParts.used),bytes(memParts.buffers),bytes(memParts.cache),bytes(memParts.free)):_('Memory breakdown unavailable','sysdashboard')):_('Collecting samples','sysdashboard');
+  refs.memGauge.setAttribute('aria-label',memDetail);
+  if(memValid){refs.memGauge.title=memDetail;refs.memDetail.title=memDetail;}
+  else{refs.memGauge.removeAttribute('title');refs.memDetail.removeAttribute('title');}
  }
  function metricIcon(kind){
   var icon=svg('svg',{viewBox:'0 0 24 24',width:19,height:19,style:'display:block;width:19px;height:19px',fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});
@@ -470,11 +476,27 @@ return view.extend({
    icon.appendChild(svg('circle',{cx:6.2,cy:12,r:2.7}));
    icon.appendChild(svg('circle',{cx:17.8,cy:12,r:2.7}));
    icon.appendChild(svg('path',{d:'M8.9 12h6.2M14 10.6l1.5 1.4-1.5 1.4'}));
+  }else if(kind==='overview'){
+   icon.appendChild(svg('circle',{cx:5.2,cy:7,r:1.3,fill:'currentColor',stroke:'none'}));
+   icon.appendChild(svg('circle',{cx:5.2,cy:12,r:1.3,fill:'currentColor',stroke:'none'}));
+   icon.appendChild(svg('circle',{cx:5.2,cy:17,r:1.3,fill:'currentColor',stroke:'none'}));
+   icon.appendChild(svg('path',{d:'M8.5 7h11.5M8.5 12h11.5M8.5 17h7'}));
   }else if(kind==='disk'){
    icon.appendChild(svg('rect',{x:3,y:5,width:18,height:14,rx:2.5}));
    icon.appendChild(svg('path',{d:'M3 13h18'}));
    icon.appendChild(svg('circle',{cx:7,cy:16,r:1,fill:'currentColor',stroke:'none'}));
    icon.appendChild(svg('path',{d:'M14.5 16h3.5'}));
+  }else if(kind==='storage'){
+   icon.appendChild(svg('ellipse',{cx:12,cy:6,rx:7.5,ry:2.8}));
+   icon.appendChild(svg('path',{d:'M4.5 6v5c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V6'}));
+   icon.appendChild(svg('path',{d:'M4.5 11v5c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8v-5'}));
+   icon.appendChild(svg('circle',{cx:16.3,cy:14.1,r:.8,fill:'currentColor',stroke:'none'}));
+  }else if(kind==='power'){
+   icon.appendChild(svg('path',{d:'M12 3.5v8'}));
+   icon.appendChild(svg('path',{d:'M7.05 6.8a7.2 7.2 0 1 0 9.9 0'}));
+  }else if(kind==='temp'){
+   icon.appendChild(svg('path',{d:'M3.5 7.5a2 2 0 0 1 2-2h4.2l2 2h6.8a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z'}));
+   icon.appendChild(svg('path',{d:'M8 12.5h8'}));
   }else if(kind==='wireless'){
    icon.appendChild(svg('path',{d:'M3.2 8.8a14.5 14.5 0 0 1 17.6 0'}));
    icon.appendChild(svg('path',{d:'M6.2 12.4a9.6 9.6 0 0 1 11.6 0'}));
@@ -483,6 +505,16 @@ return view.extend({
   }else if(kind==='ports'){
    icon.appendChild(svg('path',{d:'M3.5 5.5h17v12h-4.5v2.5h-8v-2.5H3.5Z'}));
    icon.appendChild(svg('path',{d:'M7.5 5.5v5M10.5 5.5v5M13.5 5.5v5M16.5 5.5v5'}));
+  }else if(kind==='system'){
+   icon.appendChild(svg('rect',{x:3.5,y:4.5,width:17,height:12,rx:2}));
+   icon.appendChild(svg('path',{d:'M8 20h8M12 16.5V20M7 9h4M7 12h7'}));
+  }else if(kind==='resources'){
+   icon.appendChild(svg('path',{d:'M4.5 19V13M9.5 19V7M14.5 19v-8M19.5 19V4.5'}));
+   icon.appendChild(svg('path',{d:'M2.5 19h19'}));
+  }else if(kind==='network'){
+   icon.appendChild(svg('circle',{cx:12,cy:12,r:8.6}));
+   icon.appendChild(svg('ellipse',{cx:12,cy:12,rx:4,ry:8.6}));
+   icon.appendChild(svg('path',{d:'M3.6 12h16.8M5.4 7.2h13.2M5.4 16.8h13.2'}));
   }else if(kind==='docker'){
    icon.appendChild(svg('rect',{x:6.6,y:9.4,width:3,height:3,rx:.4}));
    icon.appendChild(svg('rect',{x:10.2,y:9.4,width:3,height:3,rx:.4}));
@@ -495,45 +527,162 @@ return view.extend({
   }
   return E('span',{class:'hd-icon hd-icon-'+kind},icon);
  }
- function tile(key,label,icon,unit){
-  return E('section',{class:'hd-card hd-metric-card'+(key==='mem'?' hd-memory-card':key==='cpu'?' hd-cpu-card':'')},[
-   E('div',{class:'hd-tile-head'},[metricIcon(icon),E('span',{class:'hd-tile-title'},label)]),
-   E('div',{class:'hd-value'},[field(key,'','—'),key==='mem'?field('memDetail','hd-memory-capacity',_('Loading','sysdashboard')):'',unit?E('span',{class:'hd-unit'},unit):'']),
-   key==='cpu'||key==='mem'||key==='temperature'||key==='connections'?meter(key):'',
-   E('div',{class:'hd-tile-foot'},[field(key+'Mean','',_('Avg —','sysdashboard')),field(key+'Peak','',_('Peak —','sysdashboard'))])]);
+ function overviewCard(){
+  function reading(key){
+   refs[key+'Value']=E('span',{class:'hd-overview-value'},'—');
+   refs[key+'Unit']=E('span',{class:'hd-overview-unit',hidden:''});
+   return E('span',{class:'hd-overview-reading'},[refs[key+'Value'],refs[key+'Unit']]);
+  }
+  function row(key,label,detail){
+   refs[key+'Row']=E('div',{class:'hd-overview-row hd-overview-'+key,role:'group','aria-label':label},[
+    E('div',{class:'hd-overview-main'},[E('span',{class:'hd-overview-label'},label),reading(key)]),
+    detail
+   ]);
+   return refs[key+'Row'];
+  }
+  refs.connectionsDetail=E('div',{class:'hd-overview-detail'},_('Collecting samples','sysdashboard'));
+  refs.onlineDetail=E('div',{class:'hd-overview-detail'},'—');
+  refs.todayUp=E('span',{class:'hd-overview-up'},'↑ —');
+  refs.todayDown=E('span',{class:'hd-overview-down'},'↓ —');
+  refs.todayDetail=E('div',{class:'hd-overview-detail'},[refs.todayUp,E('span',{class:'hd-overview-sep'},' · '),refs.todayDown]);
+  return E('section',{class:'hd-card hd-overview-card'},[
+   E('div',{class:'hd-card-head hd-overview-head'},[E('div',{class:'hd-card-title'},[metricIcon('overview'),E('h3',{},_('Network overview','sysdashboard'))])]),
+   E('div',{class:'hd-overview-body'},[
+    row('connections',_('Connections','sysdashboard'),refs.connectionsDetail),
+    row('online',_('Online users','sysdashboard'),refs.onlineDetail),
+    row('today',_("Today's traffic",'sysdashboard'),refs.todayDetail)
+   ])
+  ]);
  }
 
- function diskCard(key, isRoot) {
-  var label=field(key+'Mount','hd-label',isRoot?_('Root filesystem /','sysdashboard'):'');
-  refs[key+'Ring']=E('div',{class:'hd-disk-ring',role:'img','aria-label':_('Loading disk capacity','sysdashboard')},[field(key+'Percent','hd-disk-percent')]);
-  refs[key+'Card']=E('section',{class:'hd-card hd-disk-card'+(isRoot?'':' hd-extra-disk')},[
-   E('div',{class:'hd-tile-head'},[metricIcon('disk'),E('span',{class:'hd-tile-title'},_('Disk usage','sysdashboard'))]),
-   E('div',{class:'hd-disk-body'},[refs[key+'Ring'],E('div',{class:'hd-disk-details'},[
-    label,field(key+'Used','hd-disk-used'),field(key+'Free','hd-sub'),field(key+'Total','hd-sub')])])]);
-  return refs[key+'Card'];
+ function diskPanel(key,label,icon,isExtra) {
+  refs[key+'Progress']=null;
+  var ring=svg('svg',{viewBox:'0 0 64 64','aria-hidden':'true'});
+  ring.appendChild(svg('circle',{cx:32,cy:32,r:29,fill:'none',stroke:'var(--hd-meter-empty)','stroke-width':4}));
+  refs[key+'Progress']=svg('circle',{cx:32,cy:32,r:29,fill:'none',stroke:'var(--hd-line)','stroke-width':4,'stroke-linecap':'round','stroke-dasharray':gaugeCircumference.toFixed(2),'stroke-dashoffset':gaugeCircumference.toFixed(2),transform:'rotate(-90 32 32)',class:'hd-resource-progress'});
+  ring.appendChild(refs[key+'Progress']);
+  refs[key+'Percent']=E('span',{class:'hd-resource-percent'},'—');
+  refs[key+'Unit']=E('span',{class:'hd-resource-unit',hidden:''},'%');
+  refs[key+'Sub']=E('div',{class:'hd-resource-sub'},'—');
+  if(key==='disk'||isExtra){
+   refs[key+'Mount']=E('button',{type:'button',class:'hd-resource-title hd-disk-toggle',title:label,click:function(event){
+    setDiskView(!isExtra);
+    var target=isExtra?refs.diskMount:refs.extra0Mount;
+    if(event.detail===0&&target)target.focus({preventScroll:true});
+   }},label);
+  }else{
+   refs[key+'Mount']=E('span',{class:'hd-resource-title'},label);
+  }
+  if(key==='disk')refs[key+'Mount'].disabled=true;
+  refs[key+'Gauge']=E('div',{class:'hd-resource-gauge',role:'img','aria-label':_('Loading disk capacity','sysdashboard')},[
+   ring,E('div',{class:'hd-resource-center'},[E('div',{class:'hd-resource-reading'},[refs[key+'Percent'],refs[key+'Unit']]),refs[key+'Sub']])
+  ]);
+  refs[key+'Panel']=E('div',{class:'hd-resource-panel hd-disk-info-panel hd-disk-'+key+(isExtra?' hd-extra-disk':'')},[
+   E('div',{class:'hd-resource-head'},[metricIcon(icon),refs[key+'Mount']]),
+   refs[key+'Gauge']
+  ]);
+  return refs[key+'Panel'];
  }
- function diskGradient(percent){
-  var bands=[[60,'var(--hd-heat-1)'],[75,'var(--hd-heat-3)'],[85,'var(--hd-heat-4)'],[95,'var(--hd-heat-5)'],[100,'var(--hd-heat-6)']],stops=[],last=0;
-  bands.forEach(function(band){var end=Math.min(percent,band[0]);if(end>last){stops.push(band[1]+' '+last+'%',band[1]+' '+end+'%');last=end;}});
-  stops.push('var(--hd-line) '+last+'%','var(--hd-line) 100%');
-  return 'conic-gradient('+stops.join(',')+')';
+ function setDiskView(showExtra) {
+  var extra=!!(diskView.hasExtra&&showExtra);
+  diskView.showExtra=extra;
+  if(refs.diskPanel)refs.diskPanel.hidden=extra;
+  if(refs.extra0Card)refs.extra0Card.hidden=!extra;
+  if(refs.diskMount){
+   refs.diskMount.disabled=!diskView.hasExtra;
+   refs.diskMount.title=diskView.hasExtra?_('Switch to mounted disk','sysdashboard'):_('System disk','sysdashboard');
+   refs.diskMount.setAttribute('aria-label',diskView.hasExtra?_('System disk','sysdashboard')+': '+_('Switch to mounted disk','sysdashboard'):_('System disk','sysdashboard'));
+  }
+  if(refs.extra0Mount){
+   refs.extra0Mount.title=_('Switch to system disk','sysdashboard');
+   refs.extra0Mount.setAttribute('aria-label',_('Mounted disk','sysdashboard')+': '+_('Switch to system disk','sysdashboard'));
+  }
  }
- function updateDisk(key,disk,label) {
+ function diskInfoCard() {
+  var extraPanel=diskPanel('extra0',_('Mounted disk','sysdashboard'),'disk',true);
+  extraPanel.hidden=true;
+  refs.extra0Card=extraPanel;
+  return E('section',{class:'hd-card hd-disk-info-card'},[
+   E('div',{class:'hd-card-head hd-resource-card-head'},[E('div',{class:'hd-card-title'},[metricIcon('storage'),E('h3',{},_('Disk information','sysdashboard'))])]),
+   E('div',{class:'hd-resource-body'},[
+    diskPanel('disk',_('System disk','sysdashboard'),'disk'),
+    diskPanel('tmp',_('Temporary space','sysdashboard'),'temp'),
+    extraPanel
+   ])
+  ]);
+ }
+ function temperatureCard() {
+  function row(key,label){
+   refs['temp'+key+'Value']=E('span',{class:'hd-temperature-value'},'—');
+   refs['temp'+key+'Unit']=E('span',{class:'hd-temperature-unit',hidden:''},'°C');
+   refs['temp'+key+'Segments']=Array.from({length:20},function(){return E('span',{'aria-hidden':'true'});});
+   refs['temp'+key+'Meter']=E('div',{class:'hd-temperature-meter',role:'img','aria-label':_('Collecting samples','sysdashboard')},refs['temp'+key+'Segments']);
+   refs['temp'+key+'Row']=E('div',{class:'hd-temperature-row hd-temperature-'+key.toLowerCase(),role:'group','aria-label':label},[
+    E('div',{class:'hd-temperature-main'},[
+     E('span',{class:'hd-temperature-label'},label),
+     E('span',{class:'hd-temperature-reading'},[refs['temp'+key+'Value'],refs['temp'+key+'Unit']])
+    ]),
+    refs['temp'+key+'Meter']
+   ]);
+   return refs['temp'+key+'Row'];
+  }
+  return E('section',{class:'hd-card hd-temperature-card'},[
+   E('div',{class:'hd-tile-head'},[metricIcon('temperature'),E('span',{class:'hd-tile-title'},_('Temperature','sysdashboard'))]),
+   E('div',{class:'hd-temperature-body'},[
+    E('div',{class:'hd-temperature-rows'},[
+     row('Cpu',_('CPU','sysdashboard')),
+     row('Board',_('Board','sysdashboard')),
+     row('Wifi',_('Antenna','sysdashboard'))
+    ])
+   ])
+  ]);
+ }
+ function updateTemperatureMeter(key,value,detail) {
+  var valid=Number.isFinite(value);
+  var percent=valid?Math.max(0,Math.min(100,value)):0;
+  var color=value>=85?'var(--hd-heat-6)':value>=75?'var(--hd-heat-5)':value>=60?'var(--hd-heat-4)':value>=45?'var(--hd-heat-2)':'var(--hd-heat-1)';
+  refs['temp'+key+'Segments'].forEach(function(segment,i){
+   var fill=valid?Math.max(0,Math.min(100,(percent-i*5)*20)):0;
+   segment.style.background='linear-gradient(to right,'+color+' 0 '+fill+'%,var(--hd-meter-empty) '+fill+'% 100%)';
+  });
+  var meter=refs['temp'+key+'Meter'];
+  meter.setAttribute('aria-label',detail);
+  meter.title=detail;
+ }
+ function updateTemperatureRow(key,value,label,missingText,missingNote) {
+  var row=refs['temp'+key+'Row'],valid=Number.isFinite(value);
+  row.classList.toggle('is-missing',!valid);
+  text(refs['temp'+key+'Value'],valid?value.toFixed(1):missingText);
+  refs['temp'+key+'Unit'].hidden=!valid;
+  var detail=valid?label+': '+value.toFixed(1)+' °C':label+': '+missingText+' · '+missingNote;
+  row.title=detail;
+  row.setAttribute('aria-label',detail);
+  updateTemperatureMeter(key,value,detail);
+ }
+ function updateDisk(key,disk,label,detailLabel) {
   var total=disk&&disk.total,used=disk&&disk.used,free=disk&&disk.free;
   var valid=Number.isFinite(total)&&total>0&&Number.isFinite(used)&&used>=0;
-  var percent=valid?Math.max(0,Math.min(100,used/total*100)):null,ring=refs[key+'Ring'];
-  ring.style.setProperty('--disk-fill',diskGradient(valid?percent:0));
-  ring.setAttribute('aria-label',valid?_('%s: %s used, %s of %s','sysdashboard').format(label,percent.toFixed(1)+' %',bytes(used),bytes(total)):_('%s: capacity unavailable','sysdashboard').format(label));
-  text(refs[key+'Percent'],valid?percent.toFixed(1)+' %':'—');text(refs[key+'Mount'],label);refs[key+'Mount'].title=label;
-  text(refs[key+'Used'],valid?_('Used %s','sysdashboard').format(bytes(used)):_('Capacity unavailable','sysdashboard'));text(refs[key+'Free'],valid&&Number.isFinite(free)?_('Free %s','sysdashboard').format(bytes(free)):_('Free —','sysdashboard'));text(refs[key+'Total'],valid?_('Total %s','sysdashboard').format(bytes(total)):_('Total —','sysdashboard'));
+  var percent=valid?Math.max(0,Math.min(100,used/total*100)):null,gauge=refs[key+'Gauge'],name=detailLabel||label;
+  var aria=valid?_('%s: %s used, %s of %s','sysdashboard').format(name,percent.toFixed(1)+' %',bytes(used),bytes(total)):_('%s: capacity unavailable','sysdashboard').format(name);
+  var detail=aria;
+  if(valid&&Number.isFinite(free))detail+=' · '+_('Free %s','sysdashboard').format(bytes(free));
+  updateGauge(key,valid?percent:null);
+  if(gauge){gauge.setAttribute('aria-label',detail);gauge.title=detail;}
+  text(refs[key+'Percent'],valid?percent.toFixed(1):'—');
+  refs[key+'Unit'].hidden=!valid;
+  text(refs[key+'Mount'],label);if(!refs[key+'Mount'].classList.contains('hd-disk-toggle'))refs[key+'Mount'].title=label;
+  text(refs[key+'Sub'],valid?bytes(used).replace(/ /g,'\u00a0')+' / '+bytes(total).replace(/ /g,'\u00a0'):_('Capacity unavailable','sysdashboard'));
  }
  function updateExtraDisks(disks) {
   var card=refs.extra0Card,disk=Array.isArray(disks)?disks[0]:null;
-  var empty=Array.isArray(disks)&&!disk;
-  card.hidden=empty;
-  card.setAttribute('aria-hidden',empty?'true':'false');
+  var hasExtra=!!(Array.isArray(disks)&&disk);
+  diskView.hasExtra=hasExtra;
   card.title=disk?disk.device+' · '+disk.type+' · '+disk.mount:'';
-  if(!empty)updateDisk('extra0',disk,disk?disk.mount:_('Mount information unavailable','sysdashboard'));
+  if(hasExtra){
+   var mount=disk.mount||_('Mount information unavailable','sysdashboard');
+   updateDisk('extra0',disk,_('Mounted disk','sysdashboard'),_('Mounted disk','sysdashboard')+' '+mount);
+  }
+  setDiskView(diskView.showExtra&&hasExtra);
  }
  var copyNotice=E('div',{class:'hd-copy-notice',role:'status','aria-live':'polite',hidden:''}),copyTimer;
  var addressMoreMenu=E('div',{class:'hd-address-menu',role:'menu',hidden:''}),addressMoreKey=null,addressMoreAnchor=null;
@@ -618,6 +767,9 @@ return view.extend({
   var entries=servers.map(function(address){return {address:address,networks:resolverLabel?[resolverLabel]:[]};});
   updateAddresses('dns',true,entries,_('Unavailable','sysdashboard'));
  }
+ function updateGateways(gateways){
+  updateAddresses('gateway',true,gateways,_('Unavailable','sysdashboard'));
+ }
 var publicIPv4=null,publicIPv4Pending=null,publicIPv4Fetched=0,publicIPv4State='';
 function applyPublicIPv4(address){
  var signature=address||'N/A';if(signature===publicIPv4State)return;
@@ -648,7 +800,10 @@ function renderPublicIPv4(){
  refreshPublicIPv4();
  applyPublicIPv4(publicIPv4);
 }
- var temperatureCard=tile('temperature',_('Temperature','sysdashboard'),'temperature');
+ var diskInfo=diskInfoCard();
+ var tempCard=temperatureCard();
+ refs.temperatureCard=tempCard;
+ var overview=overviewCard();
  var big=E('div',{class:'hd-chart'}),canvas=E('div',{class:'hd-plot'}),yaxis=E('div',{class:'hd-y-axis','aria-label':_('Traffic rate scale','sysdashboard')}),tooltip=E('div',{class:'hd-tooltip',hidden:''}),guide=E('div',{class:'hd-pointer-guide',hidden:'','aria-hidden':'true'});var hoverTime=null,hoverCeiling=1,hoverDots=['up','down'].map(function(key){return E('span',{class:'hd-hover-dot hd-hover-'+key,hidden:'','aria-hidden':'true'});});big.append(yaxis,canvas,guide,hoverDots[0],hoverDots[1],tooltip);
  function hideHover(){hoverTime=null;tooltip.hidden=true;guide.hidden=true;hoverDots.forEach(function(dot){dot.hidden=true;});}
  function renderHover(){
@@ -674,6 +829,15 @@ function renderPublicIPv4(){
  function statusIcon(kind){
   var icon=svg('svg',{width:19,height:19,style:'width:19px;height:19px;flex:0 0 19px',viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:'hd-status-icon hd-status-icon-'+kind});
   if(kind==='dns')icon.appendChild(svg('path',{d:'M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6Z'}));
+  else if(kind==='gateway'){
+   icon.appendChild(svg('path',{d:'M4 12h13'}));
+   icon.appendChild(svg('path',{d:'m12.5 7 5 5-5 5'}));
+   icon.appendChild(svg('path',{d:'M20 5v14'}));
+  }
+  else if(kind==='power'){
+   icon.appendChild(svg('path',{d:'M12 3.5v8'}));
+   icon.appendChild(svg('path',{d:'M7.05 6.8a7.2 7.2 0 1 0 9.9 0'}));
+  }
   else if(kind==='status')icon.appendChild(svg('path',{d:'M3 12h4l2.5-6 4 12 2.5-6H21'}));
   else if(kind==='model'){
    icon.appendChild(svg('rect',{x:3.5,y:11.5,width:17,height:8,rx:2}));
@@ -685,6 +849,11 @@ function renderPublicIPv4(){
   else if(kind==='kernel'){
    icon.appendChild(svg('path',{d:'M12 3.2 19.6 7.6V16.4L12 20.8 4.4 16.4V7.6Z'}));
    icon.appendChild(svg('circle',{cx:12,cy:12,r:2.8}));
+  }
+  else if(kind==='hostname'){
+   icon.appendChild(svg('rect',{x:4,y:5,width:16,height:6,rx:1.8}));
+   icon.appendChild(svg('rect',{x:4,y:13,width:16,height:6,rx:1.8}));
+   icon.appendChild(svg('path',{d:'M7 8h.01M7 16h.01M10.5 8h6M10.5 16h6'}));
   }
   else{
    icon.appendChild(svg('circle',{cx:12,cy:12,r:9}));
@@ -724,6 +893,7 @@ function renderPublicIPv4(){
  function updateDocker(data){
   data=data||{state:'unavailable',containers:[]};
   var visible=data.state!=='absent';dockerCard.hidden=!visible;
+  root.classList.toggle('hd-has-docker',visible);
   root.querySelector('.hd-middle').classList.toggle('hd-with-docker',visible);
   var signature=JSON.stringify(data);if(signature===dockerSignature)return;dockerSignature=signature;
   if(dockerNameObserver)dockerNameObserver.disconnect();
@@ -1017,15 +1187,245 @@ function updatePorts(names,devices,ifs,zones){
    E('button',{class:'cbi-button cbi-button-negative',click:function(){ui.hideModal();action();}},confirmLabel)
   ])]);
  }
+ function controlIcon(kind){
+  var icon=svg('svg',{viewBox:'0 0 24 24',width:17,height:17,fill:'none',stroke:'currentColor','stroke-width':1.9,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});
+  if(kind==='reboot'){
+   icon.appendChild(svg('path',{d:'M20 12a8 8 0 1 1-2.35-5.65'}));
+   icon.appendChild(svg('path',{d:'M20 4.5V9h-4.5'}));
+  }else if(kind==='check'){
+   icon.appendChild(svg('path',{d:'M20 11a8 8 0 0 0-14.6-4.4L4 8'}));
+   icon.appendChild(svg('path',{d:'M4 4v4h4'}));
+   icon.appendChild(svg('path',{d:'M4 13a8 8 0 0 0 14.6 4.4L20 16'}));
+   icon.appendChild(svg('path',{d:'M20 20v-4h-4'}));
+  }else if(kind==='install'){
+   icon.appendChild(svg('path',{d:'M12 4v11'}));
+   icon.appendChild(svg('path',{d:'m7.5 10.5 4.5 4.5 4.5-4.5'}));
+   icon.appendChild(svg('path',{d:'M5 19h14'}));
+  }else{
+   icon.appendChild(svg('path',{d:'M12 3.5v8'}));
+   icon.appendChild(svg('path',{d:'M7.05 6.8a7.2 7.2 0 1 0 9.9 0'}));
+  }
+  return icon;
+ }
+ function parseUpdateVersion(value){
+  var match=String(value||'').trim().replace(/^v/i,'').match(/^(\d+)\.(\d+)\.(\d+)(?:-r?(\d+))?$/);
+  if(!match)return null;
+  return [parseInt(match[1],10),parseInt(match[2],10),parseInt(match[3],10),match[4]?parseInt(match[4],10):0];
+ }
+ function compareUpdateVersion(a,b){
+  var pa=parseUpdateVersion(a),pb=parseUpdateVersion(b);
+  if(!pa||!pb)return 0;
+  for(var i=0;i<4;i++){if(pa[i]!==pb[i])return pa[i]>pb[i]?1:-1;}
+  return 0;
+ }
+ var UPDATE_ERROR_KEYS={
+  network:'Unable to reach GitHub',
+  invalid_release:'Invalid release information',
+  asset_missing:'No matching package found in latest release',
+  unsupported_pm:'Unsupported package manager',
+  busy:'Update already in progress',
+  no_update:'Already up to date',
+  invalid_version:'Invalid version',
+  invalid_action:'Invalid update action',
+  tmp_failed:'Unable to create temporary directory',
+  download_failed:'Download failed',
+  checksum_failed:'Checksum verification failed',
+  install_failed:'Package installation failed',
+  downgrade_required:'The installed version is newer than the latest release.',
+  worker_lost:'Update process ended unexpectedly',
+  timeout:'Update timed out',
+  exec_failed:'Update command failed'
+ };
+ function updateErrorMessage(code){
+  var key=UPDATE_ERROR_KEYS[code];
+  return key?_(key,'sysdashboard'):_('Operation failed: %s','sysdashboard').format(code||'?');
+ }
+ function updateErrorText(code,detail){
+  var message=updateErrorMessage(code||'exec_failed');
+  return detail?message+' — '+detail:message;
+ }
+ var updateState={busy:false,checked:false,latest:'',installed:null,loading:null,timer:null};
+ var checkUpdateBtn=E('button',{type:'button',class:'hd-control-btn hd-control-check',title:_('Check update','sysdashboard'),'aria-label':_('Check update','sysdashboard'),click:function(){return checkUpdate();}},controlIcon('check'));
+ var installUpdateBtn=E('button',{type:'button',class:'hd-control-btn hd-control-install',title:_('Install update','sysdashboard'),'aria-label':_('Install update','sysdashboard'),click:function(){if(installUpdateBtn.disabled||updateState.busy)return;return startInstallUpdate(false);}},controlIcon('install'));
+ var updateStatusEl=E('div',{class:'hd-update-status',role:'status','aria-live':'polite'});
+ function currentUpdateVersion(){return updateState.installed||VERSION;}
+ function setUpdateStatus(message){
+  message=message||'';
+  updateStatusEl.textContent=message;
+  updateStatusEl.title=message;
+ }
+ function syncUpdateButtons(){
+  var busy=!!updateState.busy;
+  var hasLatest=updateState.checked&&!!updateState.latest;
+  var installedNewer=hasLatest&&compareUpdateVersion(currentUpdateVersion(),updateState.latest)>0;
+  checkUpdateBtn.disabled=busy;
+  installUpdateBtn.disabled=busy||!hasLatest||installedNewer;
+  checkUpdateBtn.setAttribute('aria-busy',busy?'true':'false');
+  installUpdateBtn.setAttribute('aria-busy',busy?'true':'false');
+ }
+ function applyInstalledVersion(version){
+  if(version)updateState.installed=version;
+ }
+ function loadInstalledVersion(){
+  if(updateState.installed)return Promise.resolve(updateState.installed);
+  if(updateState.loading)return updateState.loading;
+  updateState.loading=luciVersionRPC().then(function(res){
+   if(res&&res.ok&&res.version)applyInstalledVersion(res.version);
+   return updateState.installed;
+  }).catch(function(){return updateState.installed;}).then(function(version){
+   updateState.loading=null;
+   return version;
+  });
+  return updateState.loading;
+ }
+ function checkUpdate(){
+  if(updateState.busy)return Promise.resolve();
+  updateState.checked=false;
+  updateState.latest='';
+  updateState.busy=true;
+  setUpdateStatus(_('Checking for update…','sysdashboard'));
+  syncUpdateButtons();
+  return loadInstalledVersion().then(function(){return luciCheckUpdateRPC();}).then(function(res){
+   updateState.busy=false;
+   if(!res||!res.ok){
+    updateState.checked=false;
+    updateState.latest='';
+    setUpdateStatus(_('Error: %s','sysdashboard').format(updateErrorText(res&&res.error,res&&res.detail)));
+    syncUpdateButtons();
+    return;
+   }
+   updateState.checked=true;
+   updateState.latest=res.latest||'';
+   applyInstalledVersion(res.version);
+   var cmp=updateState.latest?compareUpdateVersion(updateState.latest,currentUpdateVersion()):0;
+   if(cmp>0)setUpdateStatus(_('Update available: %s','sysdashboard').format(updateState.latest));
+   else if(cmp<0)setUpdateStatus(_('Installed version is newer than the latest release.','sysdashboard'));
+   else setUpdateStatus(_('Already up to date','sysdashboard'));
+   syncUpdateButtons();
+  }).catch(function(){
+   updateState.busy=false;
+   updateState.checked=false;
+   updateState.latest='';
+   setUpdateStatus(_('Error: %s','sysdashboard').format(updateErrorText('exec_failed')));
+   syncUpdateButtons();
+  });
+ }
+ function pollUpdateStatus(){
+  updateState.busy=true;
+  setUpdateStatus(_('Updating…','sysdashboard'));
+  syncUpdateButtons();
+  var stopped=false;
+  function stop(){
+   stopped=true;
+   if(updateState.timer){clearTimeout(updateState.timer);updateState.timer=null;}
+  }
+  function tick(){
+   if(stopped||!controlCell.isConnected){stop();return;}
+   luciUpdateStatusRPC().then(function(res){
+    if(stopped)return;
+    res=res||{};
+    if(res.state==='running'){
+     updateState.timer=setTimeout(tick,2000);
+     return;
+    }
+    if(res.state==='finished'&&res.ok){
+     updateState.busy=false;
+     applyInstalledVersion(res.version);
+     setUpdateStatus(_('Update installed — reloading…','sysdashboard'));
+     stop();
+     setTimeout(function(){try{window.location.reload();}catch(e){}},1200);
+     return;
+    }
+    updateState.busy=false;
+    stop();
+    if(res.state==='idle')setUpdateStatus(_('Error: %s','sysdashboard').format(updateErrorText('worker_lost')));
+    else if(res.state==='error')setUpdateStatus(_('Error: %s','sysdashboard').format(updateErrorText(res.error,res.detail)));
+    else setUpdateStatus(_('Error: %s','sysdashboard').format(updateErrorText(res.error||'install_failed',res.detail)));
+    syncUpdateButtons();
+   }).catch(function(){
+    if(stopped)return;
+    updateState.busy=false;
+    stop();
+    setUpdateStatus(_('Error: %s','sysdashboard').format(updateErrorText('exec_failed')));
+    syncUpdateButtons();
+   });
+  }
+  tick();
+ }
+ function confirmUpdateDowngrade(){
+  return new Promise(function(resolve){
+   var settled=false;
+   function finish(value){
+    if(settled)return;
+    settled=true;
+    ui.hideModal();
+    resolve(value);
+   }
+   ui.showModal(_('Downgrade and reinstall?','sysdashboard'),[
+    E('p',{},_('The installed version is newer than the latest release. Downgrade and reinstall?','sysdashboard')),
+    E('div',{class:'right'},[
+     E('button',{class:'cbi-button',type:'button',click:function(){finish(false);}},_('Cancel','sysdashboard')),' ',
+     E('button',{class:'cbi-button cbi-button-negative',type:'button',click:function(){finish(true);}},_('Downgrade and reinstall','sysdashboard'))
+    ])
+   ]);
+  });
+ }
+ function startInstallUpdate(allowDowngrade){
+  if(updateState.busy)return Promise.resolve();
+  var installed=currentUpdateVersion();
+  var hasNewer=updateState.checked&&updateState.latest&&compareUpdateVersion(updateState.latest,installed)>0;
+  var action=hasNewer?'install':'reinstall';
+  updateState.busy=true;
+  setUpdateStatus(_('Updating…','sysdashboard'));
+  syncUpdateButtons();
+  return luciStartUpdateRPC(action,installed,!!allowDowngrade).then(function(res){
+   if(res&&!res.ok&&res.error==='downgrade_required'){
+    updateState.busy=false;
+    if(res.latest){
+     updateState.checked=true;
+     updateState.latest=res.latest;
+    }
+    setUpdateStatus('');
+    syncUpdateButtons();
+    return confirmUpdateDowngrade().then(function(ok){
+     if(ok)return startInstallUpdate(true);
+     syncUpdateButtons();
+    });
+   }
+   if(!res||!res.ok||!res.started){
+    updateState.busy=false;
+    setUpdateStatus(_('Error: %s','sysdashboard').format(updateErrorText(res&&res.error,res&&res.detail)));
+    syncUpdateButtons();
+    return;
+   }
+   return pollUpdateStatus();
+  }).catch(function(){
+   updateState.busy=false;
+   setUpdateStatus(_('Error: %s','sysdashboard').format(updateErrorText('exec_failed')));
+   syncUpdateButtons();
+  });
+ }
+ var controlActions=E('div',{class:'hd-control-actions'},[
+  E('div',{class:'hd-control-power'},[
+   E('button',{type:'button',class:'hd-control-btn hd-control-reboot',title:_('Reboot router','sysdashboard'),'aria-label':_('Reboot router','sysdashboard'),click:function(){confirmAction(_('Reboot router','sysdashboard'),_('Reboot the router? All network connections will be interrupted.','sysdashboard'),_('Reboot','sysdashboard'),rebootRouter);}},controlIcon('reboot')),
+   E('button',{type:'button',class:'hd-control-btn hd-control-danger',title:_('Power off router','sysdashboard'),'aria-label':_('Power off router','sysdashboard'),click:function(){confirmAction(_('Power off router','sysdashboard'),_('Power off the router? The device must be turned on manually afterwards.','sysdashboard'),_('Power off','sysdashboard'),powerOffRouter);}},controlIcon('power'))
+  ]),
+  E('div',{class:'hd-control-update'},[checkUpdateBtn,installUpdateBtn])
+ ]);
  var controlCell=E('div',{class:'hd-control'},[
-  E('div',{class:'hd-control-actions'},[
-   E('button',{type:'button',class:'hd-control-btn',click:function(){confirmAction(_('Reboot router','sysdashboard'),_('Reboot the router? All network connections will be interrupted.','sysdashboard'),_('Reboot','sysdashboard'),rebootRouter);}},_('Reboot router','sysdashboard')),
-   E('button',{type:'button',class:'hd-control-btn hd-control-danger',click:function(){confirmAction(_('Power off router','sysdashboard'),_('Power off the router? The device must be turned on manually afterwards.','sysdashboard'),_('Power off','sysdashboard'),powerOffRouter);}},_('Power off router','sysdashboard'))
-  ])
+  E('span',{class:'hd-control-title'},_('Control','sysdashboard')),
+  controlActions,
+  updateStatusEl
+ ]);
+ syncUpdateButtons();
+ loadInstalledVersion();
+ var powerBody=E('div',{class:'hd-power-body'});
+ var powerCard=E('section',{class:'hd-card hd-power-card'},[
+  E('div',{class:'hd-tile-head'},[metricIcon('power'),E('span',{class:'hd-tile-title'},_('Control','sysdashboard'))]),
+  powerBody
  ]);
  var pageVersion=E('div',{class:'hd-page-version'},[sysdashboardVersion]);
  hideThemeFooter();
- var glance=E('span',{class:'hd-status-glance'});
  var chevron=svg('svg',{viewBox:'0 0 24 24',width:16,height:16,style:'width:16px;height:16px',fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});
  chevron.appendChild(svg('path',{d:'m6 9 6 6 6-6'}));
  var hiddenAddresses={},addressCells={};
@@ -1042,12 +1442,9 @@ function updatePorts(names,devices,ifs,zones){
   addressCells[key]={value:value,mask:mask,button:button,more:more};
   return E('div',{},[E('div',{class:'hd-address-heading'},[button,more]),value,mask]);
  }
- var statusDetails=E('details',{class:'hd-status',open:''},[
-  E('summary',{class:'hd-status-summary'},[statusIcon('status'),E('span',{class:'hd-status-title'},_('System status','sysdashboard')),glance,E('span',{class:'hd-status-chevron','aria-hidden':'true'},chevron)]),
-  E('div',{class:'hd-strip'},[
-   E('div',{class:'hd-model'},[statusIcon('model'),E('div',{class:'hd-label'},_('Device model','sysdashboard')),field('model','hd-stat')]),
-   E('div',{class:'hd-kernel'},[statusIcon('kernel'),E('div',{class:'hd-label'},_('Kernel version','sysdashboard')),field('kernel','hd-stat')]),
-   E('div',{class:'hd-uptime'},[statusIcon('clock'),E('div',{class:'hd-label'},_('System uptime','sysdashboard')),field('uptime','hd-stat')]),
+ var networkCard=E('section',{class:'hd-card hd-net-card'},[
+  E('div',{class:'hd-card-head'},[E('div',{class:'hd-card-title'},[metricIcon('network'),E('h3',{},_('Network status','sysdashboard'))])]),
+  E('div',{class:'hd-net-body'},[
    E('div',{class:'hd-connection'},[
     E('div',{class:'hd-connection-row'},[field('connection','hd-stat'),select]),
     E('div',{class:'hd-connection-totals'},[E('span',{class:'hd-label'},_('Device totals','sysdashboard')),E('span',{class:'hd-transfer-total'},['↑ ',field('sent','','—')]),E('span',{class:'hd-transfer-total'},['↓ ',field('received','','—')])])
@@ -1055,16 +1452,59 @@ function updatePorts(names,devices,ifs,zones){
    E('div',{class:'hd-network-addresses'},[
     addressCell('ipv4','globe','IPv4',field('ipv4','hd-address')),
     addressCell('ipv6','globe','IPv6',field('ipv6','hd-address')),
+    addressCell('gateway','gateway',_('Gateway','sysdashboard'),field('gateway','hd-address')),
     addressCell('dns','dns','DNS',field('dns','hd-address')),
     addressCell('wanipv4','globe',_('Public IPv4','sysdashboard'),field('wanipv4','hd-address',_('Loading','sysdashboard')))
-   ]),
-   controlCell
+   ])
   ])
  ]);
- var wideStatus=typeof matchMedia==='function'?matchMedia('(min-width: 720px)'):null;
- function syncStatus(){ if(wideStatus)statusDetails.open=wideStatus.matches; }
- if(wideStatus){ if(wideStatus.addEventListener)wideStatus.addEventListener('change',syncStatus); else if(wideStatus.addListener)wideStatus.addListener(syncStatus); }
- syncStatus();
+ var systemCard=E('section',{class:'hd-card hd-system-card'},[
+  E('div',{class:'hd-card-head hd-system-head'},[E('div',{class:'hd-card-title'},[metricIcon('system'),E('h3',{},_('System information','sysdashboard'))])]),
+  E('div',{class:'hd-system-body'},[
+   E('div',{class:'hd-system-item'},[E('span',{class:'hd-label'},_('Hostname','sysdashboard')),field('hostname','hd-system-value')]),
+   E('div',{class:'hd-system-item'},[E('span',{class:'hd-label'},_('Device model','sysdashboard')),field('model','hd-system-value')]),
+   E('div',{class:'hd-system-item'},[E('span',{class:'hd-label'},_('Platform','sysdashboard')),field('platform','hd-system-value hd-system-platform')]),
+   E('div',{class:'hd-system-item'},[E('span',{class:'hd-label'},_('Kernel version','sysdashboard')),field('kernel','hd-system-value')]),
+   E('div',{class:'hd-system-item'},[E('span',{class:'hd-label'},_('System uptime','sysdashboard')),field('uptime','hd-system-value')])
+  ])
+ ]);
+ function resourcePanel(key,label,icon){
+  var value=E('span',{class:'hd-resource-percent'},'—');
+  var unit=E('span',{class:'hd-resource-unit',hidden:''},'%');
+  refs[key+'Value']=value;refs[key+'Unit']=unit;
+  var sub;
+  if(key==='mem'){sub=E('div',{class:'hd-resource-sub hd-resource-capacity'},_('Loading','sysdashboard'));refs.memDetail=sub;}
+  else{sub=E('div',{class:'hd-resource-sub'},'—');refs.cpuSub=sub;}
+  var ring=svg('svg',{viewBox:'0 0 64 64','aria-hidden':'true'});
+  ring.appendChild(svg('circle',{cx:32,cy:32,r:29,fill:'none',stroke:'var(--hd-meter-empty)','stroke-width':4}));
+  refs[key+'Progress']=svg('circle',{cx:32,cy:32,r:29,fill:'none',stroke:'var(--hd-line)','stroke-width':4,'stroke-linecap':'round','stroke-dasharray':gaugeCircumference.toFixed(2),'stroke-dashoffset':gaugeCircumference.toFixed(2),transform:'rotate(-90 32 32)',class:'hd-resource-progress'});
+  ring.appendChild(refs[key+'Progress']);
+  refs[key+'Gauge']=E('div',{class:'hd-resource-gauge',role:'img','aria-label':_('Collecting samples','sysdashboard')},[ring,E('div',{class:'hd-resource-center'},[E('div',{class:'hd-resource-reading'},[value,unit]),sub])]);
+  return E('div',{class:'hd-resource-panel hd-resource-'+key},[
+   E('div',{class:'hd-resource-head'},[metricIcon(icon),E('span',{class:'hd-resource-title'},label)]),
+   refs[key+'Gauge']
+  ]);
+ }
+ var resourceCard=E('section',{class:'hd-card hd-resource-card'},[
+  E('div',{class:'hd-card-head hd-resource-card-head'},[E('div',{class:'hd-card-title'},[metricIcon('resources'),E('h3',{},_('System resources','sysdashboard'))])]),
+  E('div',{class:'hd-resource-body'},[
+   resourcePanel('cpu',_('CPU usage','sysdashboard'),'cpu'),
+   resourcePanel('mem',_('Memory usage','sysdashboard'),'mem')
+  ])
+ ]);
+ var statusStrip=E('div',{class:'hd-strip'});
+var statusDetails=E('details',{class:'hd-status',open:''},[
+  E('summary',{class:'hd-status-summary'},[statusIcon('power'),E('span',{class:'hd-status-title'},_('Control','sysdashboard')),E('span',{class:'hd-status-chevron','aria-hidden':'true'},chevron)]),
+  statusStrip
+]);
+var wideStatus=typeof matchMedia==='function'?matchMedia('(min-width: 720px)'):null;
+function syncStatus(){ if(wideStatus)statusDetails.open=wideStatus.matches; }
+if(wideStatus){ if(wideStatus.addEventListener)wideStatus.addEventListener('change',syncStatus); else if(wideStatus.addListener)wideStatus.addListener(syncStatus); }
+syncStatus();
+var widePower=typeof matchMedia==='function'?matchMedia('(min-width: 1280px)'):null;
+function syncPowerPlacement(){ if(widePower&&widePower.matches)powerBody.appendChild(controlCell); else statusStrip.appendChild(controlCell); }
+if(widePower){ if(widePower.addEventListener)widePower.addEventListener('change',syncPowerPlacement); else if(widePower.addListener)widePower.addListener(syncPowerPlacement); }
+syncPowerPlacement();
  var portHeading=E('h3',{},_('Physical interfaces','sysdashboard'));
  var portBack=E('button',{type:'button',class:'hd-back',hidden:'',title:_('Back','sysdashboard'),'aria-label':_('Back','sysdashboard'),click:function(){closePortDetail();}},backArrow());
  var SHORTCUT_FILE='/etc/sysdashboard/sysdashboard-shortcuts.json',SHORTCUT_MAX=16,SHORTCUT_COLLAPSED_KEY='sysdashboard.shortcuts.collapsed';
@@ -1340,8 +1780,9 @@ function updatePorts(names,devices,ifs,zones){
 
  var root=E('div',{class:'hd'},[
  E('section',{class:'hd-card hd-status-card'},[statusDetails]),
- E('div',{class:'hd-grid hd-vitals'},[tile('cpu',_('CPU usage','sysdashboard'),'cpu'),tile('mem',_('Memory usage','sysdashboard'),'mem'),tile('connections',_('Connections','sysdashboard'),'connections'),diskCard('disk',true),diskCard('extra0',false)]),
+ E('div',{class:'hd-grid hd-vitals'},[systemCard,resourceCard,diskInfo,tempCard,overview,powerCard]),
  E('div',{class:'hd-grid hd-middle'},[
+ networkCard,
  E('section',{class:'hd-card hd-flow-card'},[
   E('div',{class:'hd-card-head'},[
    E('div',{class:'hd-flow-heading'},[E('h3',{},_('Network traffic','sysdashboard')),rangeControl]),
@@ -1357,6 +1798,48 @@ function updatePorts(names,devices,ifs,zones){
  ]);
  root.appendChild(copyNotice);root.appendChild(addressMoreMenu);
  var style=E('link',{rel:'stylesheet',href:L.resource('sysdashboard/sysdashboard.css')+'?v='+encodeURIComponent(VERSION)});root.prepend(style);
+ function setOverviewReading(key,parts){
+  if(!parts||!parts.value){text(refs[key+'Value'],'—');refs[key+'Unit'].hidden=true;return;}
+  text(refs[key+'Value'],parts.value);text(refs[key+'Unit'],parts.unit||'');refs[key+'Unit'].hidden=!parts.unit;
+ }
+ function updateOverview(sample,traffic,clients){
+  var count=sample.connections,limit=sample.connectionMax;
+  var hasCount=Number.isFinite(count),hasLimit=Number.isFinite(limit)&&limit>0;
+  setOverviewReading('connections',hasCount?{value:num(count),unit:''}:null);
+  if(hasCount&&hasLimit){
+   var ratio=Math.max(0,Math.min(100,count/limit*100)),connDetail=_('Limit %s · Used %s','sysdashboard').format(num(limit),ratio.toFixed(1)+' %');
+   text(refs.connectionsDetail,connDetail);
+   refs.connectionsRow.title=connDetail;refs.connectionsRow.setAttribute('aria-label',_('Connections','sysdashboard')+': '+connDetail);
+  }else if(hasCount){
+   text(refs.connectionsDetail,'—');refs.connectionsRow.removeAttribute('title');refs.connectionsRow.setAttribute('aria-label',_('Connections','sysdashboard')+': '+num(count));
+  }else{
+   text(refs.connectionsDetail,_('Collecting samples','sysdashboard'));refs.connectionsRow.removeAttribute('title');refs.connectionsRow.setAttribute('aria-label',_('Connections','sysdashboard')+': '+_('Collecting samples','sysdashboard'));
+  }
+  var online=clients&&clients.online,onlineTotal=online&&Number(online.total),onlineWireless=online&&Number(online.wireless),onlineWired=online&&Number(online.wired);
+  var hasOnline=online&&Number.isFinite(onlineTotal)&&onlineTotal>=0;
+  setOverviewReading('online',hasOnline?{value:num(onlineTotal),unit:''}:null);
+  if(hasOnline){
+   var detailOnline=_('Wi-Fi %s · Wired %s','sysdashboard').format(num(Number.isFinite(onlineWireless)?onlineWireless:0),num(Number.isFinite(onlineWired)?onlineWired:0));
+   text(refs.onlineDetail,detailOnline);
+   refs.onlineRow.title=_('Online users','sysdashboard')+': '+num(onlineTotal)+' · '+detailOnline;
+   refs.onlineRow.setAttribute('aria-label',refs.onlineRow.title);
+  }else{
+   text(refs.onlineDetail,'—');refs.onlineRow.removeAttribute('title');refs.onlineRow.setAttribute('aria-label',_('Online users','sysdashboard')+': '+_('Unavailable','sysdashboard'));
+  }
+  var daily=traffic&&traffic.device===selected&&traffic.daily,dailyUp=daily&&Number(daily.up),dailyDown=daily&&Number(daily.down);
+  var hasDaily=daily&&Number.isFinite(dailyUp)&&dailyUp>=0&&Number.isFinite(dailyDown)&&dailyDown>=0;
+  if(hasDaily){
+   var total=dailyUp+dailyDown,parts=bytesParts(total);
+   setOverviewReading('today',parts);
+   text(refs.todayUp,'↑ '+bytes(dailyUp));text(refs.todayDown,'↓ '+bytes(dailyDown));
+   var dailyText=_('Today (00:00–23:59): down %s, up %s, total %s','sysdashboard').format(bytes(dailyDown),bytes(dailyUp),bytes(total));
+   var tooltip=dailyText+(selected?' · '+selected:'')+(daily.date?' · '+daily.date:'');
+   refs.todayRow.title=tooltip;refs.todayRow.setAttribute('aria-label',_("Today's traffic",'sysdashboard')+': '+tooltip);
+  }else{
+   setOverviewReading('today',null);text(refs.todayUp,'↑ —');text(refs.todayDown,'↓ —');
+   refs.todayRow.removeAttribute('title');refs.todayRow.setAttribute('aria-label',_("Today's traffic",'sysdashboard')+': '+_('Unavailable','sysdashboard'));
+  }
+ }
  function update(d){
  updateDocker(d[11]);updateWireless(d[13]);refreshWirelessDetail();
  latest=d;syncSelection(d[0],d[1]);var devices=d[0],ifs=d[1],info=d[2],dev=devices[selected],now=Date.now();
@@ -1367,33 +1850,32 @@ function updatePorts(names,devices,ifs,zones){
  var live=rawFlow.length&&flowNow-rawFlow[rawFlow.length-1].t<=10000?rawFlow[rawFlow.length-1]:{};
  history=traffic&&Array.isArray(traffic.vitals)?traffic.vitals.filter(function(s){return s.t>=flowNow-WINDOW_MS;}):[];
  var sample=history.length&&flowNow-history[history.length-1].t<=10000?history[history.length-1]:{};
- var mem={total:sample.memoryTotal},sensor=Number.isFinite(sample.temperature)?{value:sample.temperature}:null;
- updateCpuMeter(sample);
- updateMemoryMeter(sample);
+ var mem={total:sample.memoryTotal};
+ var temps=sample.temperatures&&typeof sample.temperatures==='object'?sample.temperatures:{};
+ var cpuTemp=Number.isFinite(temps.cpu)?temps.cpu:Number.isFinite(sample.temperature)?sample.temperature:null;
+ var boardTemp=Number.isFinite(temps.board)?temps.board:null;
+ var wifiTemp=Number.isFinite(temps.wifi)?temps.wifi:null;
+ var hasTemp=cpuTemp!=null||boardTemp!=null||wifiTemp!=null;
+ updateResourceCharts(sample);
 
  var vitals=root.querySelector('.hd-vitals');
- if(sensor){
-  if(temperatureCard.parentNode!==vitals){vitals.prepend(temperatureCard);}
- }else if(temperatureCard.parentNode===vitals){temperatureCard.remove();}
+ refs.temperatureCard.hidden=!hasTemp;
 
- ['cpu','mem'].forEach(function(k){var known=history.some(function(s){return Number.isFinite(s[k]);});text(refs[k],sample[k]==null?'—':sample[k].toFixed(1)+' %');text(refs[k+'Mean'],_('Avg %s','sysdashboard').format(known?mean(history,k).toFixed(1)+' %':'—'));text(refs[k+'Peak'],_('Peak %s','sysdashboard').format(known?max(history,k).toFixed(1)+' %':'—'));});
- if(sensor){
-  text(refs.temperature,sensor.value.toFixed(1)+' °C');
-  updateTemperatureMeter(sensor.value);
-  text(refs.temperatureMean,_('Avg %s','sysdashboard').format(mean(history,'temperature').toFixed(1)+' °C'));
-  var readings=history.map(function(s){return s.temperature;}).filter(function(v){return v!=null;});
-  text(refs.temperaturePeak,_('Peak %s','sysdashboard').format(Math.max.apply(null,readings).toFixed(1)+' °C'));
+ ['cpu','mem'].forEach(function(k){
+  var valid=Number.isFinite(sample[k]);
+  text(refs[k+'Value'],valid?sample[k].toFixed(1):'—');refs[k+'Unit'].hidden=!valid;
+ });
+ if(hasTemp){
+  updateTemperatureRow('Cpu',cpuTemp,_('CPU','sysdashboard'),'—',_('Unavailable','sysdashboard'));
+  updateTemperatureRow('Board',boardTemp,_('Board','sysdashboard'),'—',_('Unavailable','sysdashboard'));
+  updateTemperatureRow('Wifi',wifiTemp,_('Antenna','sysdashboard'),'N/A',_('No Wi-Fi chip temperature sensor','sysdashboard'));
  }
- var count=sample.connections,limit=sample.connectionMax;
- text(refs.connections,num(count));
- updateConnectionsMeter(count,limit);
- var knownConnections=history.some(function(s){return s.connections!=null;});
- text(refs.connectionsMean,_('Avg %s','sysdashboard').format(knownConnections?num(Math.round(mean(history,'connections'))):'—'));
- text(refs.connectionsPeak,_('Peak %s','sysdashboard').format(knownConnections?num(max(history,'connections')):'—'));
- var disk=info.root||{};updateDisk('disk',{total:disk.total*1024,used:disk.used*1024,free:disk.free*1024},_('Root filesystem /','sysdashboard'));
+ updateOverview(sample,traffic,d[14]);
+ var disk=info.root||{};updateDisk('disk',{total:disk.total*1024,used:disk.used*1024,free:disk.free*1024},_('System disk','sysdashboard'));
+ var tmp=info.tmp||{};updateDisk('tmp',{total:tmp.total*1024,used:tmp.used*1024,free:tmp.free*1024},_('Temporary space','sysdashboard'));
  updateExtraDisks(d[6]);
  vitals.style.setProperty('--hd-card-count',Array.from(vitals.children).filter(function(card){return !card.hidden;}).length);
- text(refs.memDetail,bytes(mem.total*(sample.mem||0)/100)+' / '+bytes(mem.total));
+ text(refs.memDetail,bytes(mem.total*(sample.mem||0)/100).replace(/ /g,'\u00a0')+' / '+bytes(mem.total).replace(/ /g,'\u00a0'));
  ['down','up'].forEach(function(k){text(refs[k+'Legend'],live[k]==null?'—':rate(live[k]));});
  drawFlow=visualTraffic(flow);
  var scale=plot(canvas,drawFlow,['up','down'],['var(--hd-secondary)','var(--hd-blue)'],'hd-main',false,chartSpan);if(!flow.some(function(s){return s.up!=null;}))canvas.appendChild(E('div',{class:'hd-chart-empty'},!traffic?_('Traffic sampling service unavailable','sysdashboard'):dev?_('Waiting for traffic samples…','sysdashboard'):_('Selected device unavailable','sysdashboard')));
@@ -1403,9 +1885,9 @@ function updatePorts(names,devices,ifs,zones){
  updatePorts(names,devices,ifs,d[12]);
 
  var networks=deviceNetworks(selected,devices,ifs),related=ifs.filter(function(i){return networks.includes(i.interface);});var dns=[];related.forEach(function(i){dns=dns.concat(i['dns-server']||[]);});dns=dns.filter(Boolean);var dnsLabel='';if(!dns.length){dns=d[5].split('\n').filter(function(l){return /^\s*nameserver\s/.test(l);}).map(function(l){return l.trim().split(/\s+/)[1];}).filter(Boolean);dnsLabel=dns.length?_('(system resolver)','sysdashboard'):'';}
- updateAddresses('ipv4',dev,deviceAddresses(selected,devices,ifs,4));updateAddresses('ipv6',dev,deviceAddresses(selected,devices,ifs,6));updateDns(Array.from(new Set(dns)),dnsLabel);renderPublicIPv4();
+ updateAddresses('ipv4',dev,deviceAddresses(selected,devices,ifs,4));updateAddresses('ipv6',dev,deviceAddresses(selected,devices,ifs,6));updateGateways(deviceGateways(selected,devices,ifs));updateDns(Array.from(new Set(dns)),dnsLabel);renderPublicIPv4();
  var sec=info.uptime||0,uptimeText=sec>=86400?_('%sd %sh %sm','sysdashboard').format(Math.floor(sec/86400),Math.floor(sec%86400/3600),Math.floor(sec%3600/60)):_('%sh %sm','sysdashboard').format(Math.floor(sec/3600),Math.floor(sec%3600/60));
- text(refs.uptime,uptimeText);var board=d[3]||{},model=typeof board.model==='string'?board.model.replace(/\s*\([^)]*\)\s*$/,'').trim():'';text(refs.model,model||_('Unavailable','sysdashboard'));refs.model.title=board.model||model;var kernel=typeof board.kernel==='string'?board.kernel.trim():'';text(refs.kernel,kernel||_('Unavailable','sysdashboard'));var state=connectionState(dev);text(refs.connection,state.label);refs.connection.className='hd-stat hd-connection-status hd-status-'+state.kind;text(glance,state.label);
+ text(refs.uptime,uptimeText);var board=d[3]||{},model=typeof board.model==='string'?board.model.replace(/\s*\([^)]*\)\s*$/,'').trim():'';text(refs.model,model||_('Unavailable','sysdashboard'));refs.model.title=board.model||model;var platform=board.release&&typeof board.release.target==='string'?board.release.target.trim():'';text(refs.platform,platform||_('Unavailable','sysdashboard'));refs.platform.title=platform;var kernel=typeof board.kernel==='string'?board.kernel.trim():'';text(refs.kernel,kernel||_('Unavailable','sysdashboard'));refs.kernel.title=kernel;var hostname=typeof board.hostname==='string'?board.hostname.trim():typeof info.hostname==='string'?info.hostname.trim():'';text(refs.hostname,hostname||_('Unavailable','sysdashboard'));refs.hostname.title=hostname;var state=connectionState(dev);text(refs.connection,state.label);refs.connection.className='hd-stat hd-connection-status hd-status-'+state.kind;
  }
  select.addEventListener('change',function(){choice=select.value;try{if(choice)localStorage.setItem('sysdashboard.device',choice);else localStorage.removeItem('sysdashboard.device');}catch(e){}hideHover();update(latest);loadTraffic(latest,choice,trafficWindow).then(update);});
  big.addEventListener('pointermove',function(e){

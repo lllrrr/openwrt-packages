@@ -146,11 +146,12 @@ pub const M2_READ_ONLY_RPCS: &[&str] = &[
     "updatecheck",
     "updatestatus",
     "wallpaperget",
-    // Module Broker & Ops Diagnostics (4)
+    // Module Broker & Ops Diagnostics (5)
     "module_list",
     "module_status",
     "module_read",
     "doctor",
+    "backuplist",
 ];
 
 /// All 88 M3 write/mutating RPCs (matching `root/usr/share/rpcd/acl.d/zora-core.json`).
@@ -256,7 +257,7 @@ pub const KNOWN_WRITE_RPCS: &[&str] = &[
     "geoipset",
     "geoipdownload",
     "geoipdel",
-    // Module Broker, Device Identity & Backup/Restore (7)
+    // Module Broker, Device Identity & Backup/Restore (9)
     "module_write",
     "module_manage",
     "devicemerge",
@@ -265,6 +266,7 @@ pub const KNOWN_WRITE_RPCS: &[&str] = &[
     "deviceforget",
     "backupcreate",
     "backuprestore",
+    "backupdelete",
 ];
 
 /// Returns `true` if `method` is in the hard-blocked internal-only list.
@@ -712,6 +714,8 @@ pub fn ubus_method_specs() -> Vec<MethodSpec> {
         ),
         MethodSpec::new("backupcreate", vec![s("kind")]),
         MethodSpec::new("backuprestore", vec![s("kind"), s("source")]),
+        MethodSpec::new("backuplist", vec![]),
+        MethodSpec::new("backupdelete", vec![s("file")]),
         // Internal-Only Local ubus Methods (10 — NEVER exposed externally on :9530)
         MethodSpec::new("ensure_dnsmasq", vec![]),
         MethodSpec::new("exportfile", vec![]),

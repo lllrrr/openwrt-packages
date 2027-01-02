@@ -1,6 +1,6 @@
 {
   "luci-app-sysdashboard": {
-    "description": "Read System Dashboard metrics and control router power state",
+    "description": "Read System Dashboard metrics, control router power state and update the plugin",
     "read": {
       "ubus": {
         "system": [
@@ -30,6 +30,11 @@
         "sysdashboard": [
           "history",
           "clients"
+        ],
+        "luci.sysdashboard_tools": [
+          "getLuciVersion",
+          "checkLuciUpdate",
+          "getLuciUpdateStatus"
         ]
       },
       "file": {
@@ -73,6 +78,9 @@
         ],
         "system": [
           "reboot"
+        ],
+        "luci.sysdashboard_tools": [
+          "startLuciUpdate"
         ]
       },
       "file": {
