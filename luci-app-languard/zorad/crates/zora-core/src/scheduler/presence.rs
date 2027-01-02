@@ -37,25 +37,24 @@ const PRESENCE_MIN_VALID_WALL_TS: u64 = 946_684_800; // 2000-01-01T00:00:00Z
 const AP_BAND_CACHE_TTL: Duration = Duration::from_secs(30);
 const AP_BAND_QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Cached wireless station band lookup queried from any active AP module exposing `"ap_stations"`.
+/// Cached station band lookup queried from any active AP/switch module exposing `"ap_stations"`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ApBandSnapshot {
-    /// Normalized lowercase MAC -> normalized band (`"6G"` | `"5G"` | `"2.4G"` | `""`).
+    /// Normalized lowercase MAC -> explicit band (`"6G"` | `"5G"` | `"2.4G"` | `"LAN"` | `""`).
     pub band_by_mac: HashMap<String, String>,
-    /// True when at least one active AP module returned wireless station data.
-    pub has_active_ap: bool,
 }
 
 fn band_rank(band: &str) -> u8 {
     match band {
-        "6G" => 3,
-        "5G" => 2,
-        "2.4G" => 1,
+        "6G" => 4,
+        "5G" => 3,
+        "2.4G" => 2,
+        "LAN" => 1,
         _ => 0,
     }
 }
 
-/// Normalize raw wireless band strings (`6GHz`, `5GHz`, `2.4GHz`, `2G`, etc.) into compact tokens.
+/// Normalize raw station band strings (`6GHz`, `5GHz`, `2.4GHz`, `2G`, or explicit `lan`/`wired`/`eth`/`ethernet`) into compact tokens.
 pub(crate) fn normalize_station_band(band: &str) -> &'static str {
     let s = band.trim().to_ascii_lowercase();
     if s.is_empty() {
@@ -67,6 +66,8 @@ pub(crate) fn normalize_station_band(band: &str) -> &'static str {
         "5G"
     } else if s.contains("2.4") || s.contains("2g") {
         "2.4G"
+    } else if matches!(s.as_str(), "lan" | "wired" | "eth" | "ethernet") {
+        "LAN"
     } else {
         ""
     }
@@ -84,7 +85,6 @@ fn ingest_ap_stations_response(resp: &Value, snap: &mut ApBandSnapshot) {
     else {
         return;
     };
-    let mut saw_station = false;
     for st in stations {
         let Some(mac) = st
             .get("mac")
@@ -93,11 +93,17 @@ fn ingest_ap_stations_response(resp: &Value, snap: &mut ApBandSnapshot) {
         else {
             continue;
         };
-        saw_station = true;
         let nb = st
             .get("band")
             .and_then(Value::as_str)
             .map(normalize_station_band)
+            .filter(|b| !b.is_empty())
+            .or_else(|| {
+                st.get("link")
+                    .and_then(Value::as_str)
+                    .map(normalize_station_band)
+                    .filter(|b| *b == "LAN")
+            })
             .unwrap_or("");
         let replace = snap
             .band_by_mac
@@ -107,9 +113,6 @@ fn ingest_ap_stations_response(resp: &Value, snap: &mut ApBandSnapshot) {
             snap.band_by_mac.insert(mac, nb.to_string());
         }
     }
-    if saw_station {
-        snap.has_active_ap = true;
-    }
 }
 
 fn resolve_device_band(
@@ -117,19 +120,16 @@ fn resolve_device_band(
     ingress_tag: &str,
     canonical_mac: &str,
     ap_band_by_canon: &HashMap<String, String>,
-    has_active_ap: bool,
 ) -> String {
     if is_tunnel || !ingress_tag.is_empty() {
         return String::new();
     }
-    if let Some(b) = ap_band_by_canon.get(canonical_mac) {
-        return b.clone();
-    }
-    if has_active_ap {
-        "LAN".to_string()
-    } else {
-        String::new()
-    }
+    // Never infer "LAN" from absence in an AP station list: a Wi-Fi client dropped
+    // by the AP during our offline grace window would otherwise be mislabeled wired.
+    ap_band_by_canon
+        .get(canonical_mac)
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// Compute a persisted wall-clock duration without truncating across daemon restarts
@@ -1339,12 +1339,11 @@ impl ZoraDispatcher {
                 }
             } else if seen_now {
                 entry.insert("miss_count".to_string(), json!(0));
-                let cur_band = resolve_device_band(
+                let live_band = resolve_device_band(
                     is_tunnel,
                     &ingress_tag,
                     &key,
                     &ap_band_by_canon,
-                    ap_snap.has_active_ap,
                 );
                 if !was_online {
                     let off_ts = val_u64(entry.get("offline_since"));
@@ -1352,7 +1351,7 @@ impl ZoraDispatcher {
                     entry.insert("online".to_string(), json!(true));
                     entry.insert("online_since".to_string(), json!(now));
                     entry.insert("offline_since".to_string(), json!(0));
-                    entry.insert("last_band".to_string(), json!(cur_band));
+                    entry.insert("last_band".to_string(), json!(live_band));
                     changed = true;
                     if !is_cold_init {
                         let ev_val = if is_tunnel {
@@ -1378,7 +1377,7 @@ impl ZoraDispatcher {
                                 "ip": ip,
                                 "name": name,
                                 "vendor": vendor,
-                                "band": cur_band,
+                                "band": live_band,
                                 "duration_s": off_dur,
                                 "inferred": false,
                             })
@@ -1390,13 +1389,13 @@ impl ZoraDispatcher {
                         entry.insert("online_since".to_string(), json!(now));
                     }
                     entry.insert("offline_since".to_string(), json!(0));
-                    if !cur_band.is_empty() {
+                    if !live_band.is_empty() {
                         let prev_band = entry
                             .get("last_band")
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
-                        if prev_band != cur_band {
-                            entry.insert("last_band".to_string(), json!(cur_band));
+                        if prev_band != live_band {
+                            entry.insert("last_band".to_string(), json!(live_band));
                             changed = true;
                         }
                     }
@@ -1436,20 +1435,19 @@ impl ZoraDispatcher {
                         entry.insert("miss_count".to_string(), json!(0));
                         entry.insert("online".to_string(), json!(true));
                         entry.insert("offline_since".to_string(), json!(0));
-                        let cur_band = resolve_device_band(
+                        let live_band = resolve_device_band(
                             is_tunnel,
                             &ingress_tag,
                             &key,
                             &ap_band_by_canon,
-                            ap_snap.has_active_ap,
                         );
-                        if !cur_band.is_empty() {
+                        if !live_band.is_empty() {
                             let prev_band = entry
                                 .get("last_band")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("");
-                            if prev_band != cur_band {
-                                entry.insert("last_band".to_string(), json!(cur_band));
+                            if prev_band != live_band {
+                                entry.insert("last_band".to_string(), json!(live_band));
                                 changed = true;
                             }
                         }
@@ -1819,7 +1817,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    fn set_ap_band_snap(disp: &ZoraDispatcher, entries: &[(&str, &str)], has_active_ap: bool) {
+    fn set_ap_band_snap(disp: &ZoraDispatcher, entries: &[(&str, &str)]) {
         let mut band_by_mac = HashMap::new();
         for (mac, band) in entries {
             if let Some(nm) = normalize_mac(mac) {
@@ -1828,10 +1826,7 @@ mod tests {
         }
         *disp.ap_band_cache.lock().unwrap() = Some((
             Instant::now(),
-            ApBandSnapshot {
-                band_by_mac,
-                has_active_ap,
-            },
+            ApBandSnapshot { band_by_mac },
         ));
     }
 
@@ -1859,6 +1854,9 @@ mod tests {
         assert_eq!(normalize_station_band("2.4G"), "2.4G");
         assert_eq!(normalize_station_band("2G"), "2.4G");
         assert_eq!(normalize_station_band("2ghz"), "2.4G");
+        assert_eq!(normalize_station_band("LAN"), "LAN");
+        assert_eq!(normalize_station_band("wired"), "LAN");
+        assert_eq!(normalize_station_band("ethernet"), "LAN");
         assert_eq!(normalize_station_band(""), "");
         assert_eq!(normalize_station_band("unknown"), "");
 
@@ -1871,13 +1869,14 @@ mod tests {
                     "stations": [
                         { "mac": "AA:BB:CC:DD:EE:01", "band": "5GHz" },
                         { "mac": "aa:bb:cc:dd:ee:02", "band": "2.4GHz" },
-                        { "mac": "aa:bb:cc:dd:ee:03", "band": "6GHz" }
+                        { "mac": "aa:bb:cc:dd:ee:03", "band": "6GHz" },
+                        { "mac": "aa:bb:cc:dd:ee:04", "band": "LAN" },
+                        { "mac": "aa:bb:cc:dd:ee:05", "link": "wired" }
                     ]
                 }
             }),
             &mut snap,
         );
-        assert!(snap.has_active_ap);
         assert_eq!(
             snap.band_by_mac.get("aa:bb:cc:dd:ee:01").map(String::as_str),
             Some("5G")
@@ -1890,6 +1889,19 @@ mod tests {
             snap.band_by_mac.get("aa:bb:cc:dd:ee:03").map(String::as_str),
             Some("6G")
         );
+        assert_eq!(
+            snap.band_by_mac.get("aa:bb:cc:dd:ee:04").map(String::as_str),
+            Some("LAN")
+        );
+        assert_eq!(
+            snap.band_by_mac.get("aa:bb:cc:dd:ee:05").map(String::as_str),
+            Some("LAN")
+        );
+        // Absence from ap_stations never resolves to "LAN".
+        assert_eq!(
+            resolve_device_band(false, "", "aa:bb:cc:dd:ee:ff", &snap.band_by_mac),
+            ""
+        );
     }
 
     #[tokio::test]
@@ -1899,8 +1911,10 @@ mod tests {
         let arp_path = tmp.join("arp");
         let wifi_mac = "aa:bb:cc:dd:ee:11";
         let wifi_ip = "192.168.1.51";
-        let wired_mac = "aa:bb:cc:dd:ee:22";
-        let wired_ip = "192.168.1.52";
+        let absent_mac = "aa:bb:cc:dd:ee:22";
+        let absent_ip = "192.168.1.52";
+        let wired_mac = "aa:bb:cc:dd:ee:23";
+        let wired_ip = "192.168.1.54";
         let noap_mac = "aa:bb:cc:dd:ee:33";
         let noap_ip = "192.168.1.53";
         let wg_key = "ing_wg_10_66_0_4";
@@ -1910,7 +1924,8 @@ mod tests {
             &tmp.join("dhcp.leases"),
             &format!(
                 "1999999999 {wifi_mac} {wifi_ip} phone *\n\
-                 1999999999 {wired_mac} {wired_ip} desktop *\n\
+                 1999999999 {absent_mac} {absent_ip} desktop *\n\
+                 1999999999 {wired_mac} {wired_ip} nas *\n\
                  1999999999 {noap_mac} {noap_ip} printer *\n"
             ),
             0o644,
@@ -1920,17 +1935,21 @@ mod tests {
         // Cold init at t0 with empty ARP and WG offline so subsequent joins emit online events.
         write_arp_table(&arp_path, &[]);
         set_tunnel_snap(&disp, false);
-        set_ap_band_snap(&disp, &[(wifi_mac, "5GHz")], true);
+        set_ap_band_snap(&disp, &[(wifi_mac, "5GHz"), (wired_mac, "LAN")]);
         disp.sched_sample_presence_at(t0, false);
 
-        // t0 + 15: wifi_mac joins on 5G, wired_mac joins as LAN (has_active_ap = true),
-        //          WG peer joins with band = "".
-        write_arp_table(&arp_path, &[(wifi_ip, wifi_mac), (wired_ip, wired_mac)]);
+        // t0 + 15: wifi_mac joins on 5G, wired_mac has explicit LAN evidence, absent_mac is
+        //          NOT in ap_stations so band MUST be "" (never bogus "LAN"), WG peer has "".
+        write_arp_table(
+            &arp_path,
+            &[(wifi_ip, wifi_mac), (absent_ip, absent_mac), (wired_ip, wired_mac)],
+        );
         set_tunnel_snap(&disp, true);
         disp.sched_sample_presence_at(t0 + 15, false);
 
         let doc1 = read_json_object_fresh(&tmp.join("zora-presence.json"));
         assert_eq!(doc1["devs"][wifi_mac]["last_band"], json!("5G"));
+        assert_eq!(doc1["devs"][absent_mac]["last_band"], json!(""));
         assert_eq!(doc1["devs"][wired_mac]["last_band"], json!("LAN"));
         assert_eq!(doc1["devs"][wg_key]["last_band"], json!(""));
         let evs1 = doc1["events"].as_array().unwrap();
@@ -1939,10 +1958,15 @@ mod tests {
             .find(|e| e["mac"] == wifi_mac && e["kind"] == "online")
             .expect("wifi online event");
         assert_eq!(wifi_on["band"], json!("5G"));
+        let absent_on = evs1
+            .iter()
+            .find(|e| e["mac"] == absent_mac && e["kind"] == "online")
+            .expect("absent online event");
+        assert_eq!(absent_on["band"], json!(""));
         let wired_on = evs1
             .iter()
             .find(|e| e["mac"] == wired_mac && e["kind"] == "online")
-            .expect("wired online event");
+            .expect("explicit wired online event");
         assert_eq!(wired_on["band"], json!("LAN"));
         let wg_on = evs1
             .iter()
@@ -1951,17 +1975,18 @@ mod tests {
         assert_eq!(wg_on["band"], json!(""));
 
         // t0 + 30: wifi_mac roams 5G -> 2.4G while staying online -> last_band updates to "2.4G".
-        set_ap_band_snap(&disp, &[(wifi_mac, "2.4GHz")], true);
+        set_ap_band_snap(&disp, &[(wifi_mac, "2.4GHz"), (wired_mac, "LAN")]);
         disp.sched_sample_presence_at(t0 + 30, false);
         let doc2 = read_json_object_fresh(&tmp.join("zora-presence.json"));
         assert_eq!(doc2["devs"][wifi_mac]["last_band"], json!("2.4G"));
 
-        // t0 + 45: AP module inactive (has_active_ap = false), noap_mac joins -> band must be "".
-        set_ap_band_snap(&disp, &[], false);
+        // t0 + 45: AP module returns empty stations, noap_mac joins -> band must be "".
+        set_ap_band_snap(&disp, &[]);
         write_arp_table(
             &arp_path,
             &[
                 (wifi_ip, wifi_mac),
+                (absent_ip, absent_mac),
                 (wired_ip, wired_mac),
                 (noap_ip, noap_mac),
             ],
@@ -1969,7 +1994,7 @@ mod tests {
         disp.sched_sample_presence_at(t0 + 45, false);
         let doc3 = read_json_object_fresh(&tmp.join("zora-presence.json"));
         assert_eq!(doc3["devs"][noap_mac]["last_band"], json!(""));
-        // wifi_mac keeps its last_band ("2.4G") because cur_band is empty while staying online.
+        // wifi_mac keeps its last_band ("2.4G") because live_band is empty while staying online.
         assert_eq!(doc3["devs"][wifi_mac]["last_band"], json!("2.4G"));
         let noap_on = doc3["events"]
             .as_array()
@@ -1980,7 +2005,10 @@ mod tests {
         assert_eq!(noap_on["band"], json!(""));
 
         // Now wifi_mac and WG peer go offline (remove from ARP / mark WG offline).
-        write_arp_table(&arp_path, &[(wired_ip, wired_mac), (noap_ip, noap_mac)]);
+        write_arp_table(
+            &arp_path,
+            &[(absent_ip, absent_mac), (wired_ip, wired_mac), (noap_ip, noap_mac)],
+        );
         set_tunnel_snap(&disp, false);
         // Miss 1 after 60s LAN grace (t0 + 45 + 60 = t0 + 105).
         disp.sched_sample_presence_at(t0 + 105, false);
@@ -2015,6 +2043,11 @@ mod tests {
             .find(|e| e["mac"] == wifi_mac && e["kind"] == "offline")
             .expect("timeline wifi offline");
         assert_eq!(tl_wifi_off["band"], json!("2.4G"));
+        let tl_absent_on = tl_evs
+            .iter()
+            .find(|e| e["mac"] == absent_mac && e["kind"] == "online")
+            .expect("timeline absent online");
+        assert_eq!(tl_absent_on["band"], json!(""));
         let tl_wired_on = tl_evs
             .iter()
             .find(|e| e["mac"] == wired_mac && e["kind"] == "online")
@@ -2035,6 +2068,100 @@ mod tests {
             .find(|e| e["device_id"] == wg_key && e["kind"] == "offline")
             .expect("timeline wg offline");
         assert_eq!(tl_wg_off["band"], json!(""));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn test_presence_wifi_disconnect_preserves_last_band_across_grace_and_offline() {
+        let (base, disp) = make_presence_disp("char-iphone-5g-grace").await;
+        let tmp = base.join("tmp");
+        let arp_path = tmp.join("arp");
+        let iphone_mac = "ac:df:a1:37:2f:64";
+        let iphone_ip = "192.168.1.102";
+        let other_wifi_mac = "aa:bb:cc:dd:ee:77";
+        let absent_mac = "aa:bb:cc:dd:ee:88";
+        let absent_ip = "192.168.1.150";
+        let t0 = now_unix_secs();
+
+        write_text_atomic(
+            &tmp.join("dhcp.leases"),
+            &format!(
+                "1999999999 {iphone_mac} {iphone_ip} Char-iPhone *\n\
+                 1999999999 {absent_mac} {absent_ip} unknown-host *\n"
+            ),
+            0o644,
+        )
+        .unwrap();
+
+        // Cold init at t0 with empty ARP so tick 1 emits "online" events.
+        write_arp_table(&arp_path, &[]);
+        set_ap_band_snap(&disp, &[(iphone_mac, "5GHz"), (other_wifi_mac, "5GHz")]);
+        disp.sched_sample_presence_at(t0, false);
+
+        // Tick 1 (t0 + 15): Char-iPhone joins on 5G; absent_mac joins with no AP/wired evidence.
+        write_arp_table(&arp_path, &[(iphone_ip, iphone_mac), (absent_ip, absent_mac)]);
+        disp.sched_sample_presence_at(t0 + 15, false);
+        let doc1 = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        assert_eq!(doc1["devs"][iphone_mac]["online"], json!(true));
+        assert_eq!(doc1["devs"][iphone_mac]["last_band"], json!("5G"));
+        assert_eq!(doc1["devs"][absent_mac]["online"], json!(true));
+        assert_eq!(doc1["devs"][absent_mac]["last_band"], json!(""));
+        let evs1 = doc1["events"].as_array().unwrap();
+        let iphone_on = evs1
+            .iter()
+            .find(|e| e["mac"] == iphone_mac && e["kind"] == "online")
+            .expect("Char-iPhone online event");
+        assert_eq!(iphone_on["band"], json!("5G"));
+        let absent_on = evs1
+            .iter()
+            .find(|e| e["mac"] == absent_mac && e["kind"] == "online")
+            .expect("absent device online event");
+        assert_eq!(absent_on["band"], json!(""));
+
+        // Tick 2a (t0 + 30): Char-iPhone disconnects from 5G Wi-Fi — AP immediately drops its MAC
+        // (while still reporting other stations), ARP briefly lingers before aging out.
+        // last_band MUST stay "5G" (never overwritten to "LAN" or "").
+        set_ap_band_snap(&disp, &[(other_wifi_mac, "5GHz")]);
+        disp.sched_sample_presence_at(t0 + 30, false);
+        let doc2a = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        assert_eq!(doc2a["devs"][iphone_mac]["online"], json!(true));
+        assert_eq!(doc2a["devs"][iphone_mac]["last_band"], json!("5G"));
+        assert_eq!(doc2a["devs"][absent_mac]["last_band"], json!(""));
+
+        // Tick 2b (t0 + 45): ARP gone, inside 60s offline grace window -> still online,
+        // last_band MUST remain "5G".
+        write_arp_table(&arp_path, &[]);
+        disp.sched_sample_presence_at(t0 + 45, false);
+        let doc2b = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        assert_eq!(doc2b["devs"][iphone_mac]["online"], json!(true));
+        assert_eq!(doc2b["devs"][iphone_mac]["last_band"], json!("5G"));
+
+        // Tick 3 (t0 + 90, age 60s == grace): miss 1 -> still online, last_band still "5G".
+        disp.sched_sample_presence_at(t0 + 90, false);
+        let doc3 = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        assert_eq!(doc3["devs"][iphone_mac]["online"], json!(true));
+        assert_eq!(doc3["devs"][iphone_mac]["miss_count"], json!(1));
+        assert_eq!(doc3["devs"][iphone_mac]["last_band"], json!("5G"));
+
+        // Tick 4 (t0 + 105, miss 2): transitions offline ->
+        // Char-iPhone offline event MUST carry band = "5G" (NOT "LAN"!),
+        // absent_mac offline event MUST carry band = "" (NEVER "LAN"!).
+        disp.sched_sample_presence_at(t0 + 105, false);
+        let doc4 = read_json_object_fresh(&tmp.join("zora-presence.json"));
+        assert_eq!(doc4["devs"][iphone_mac]["online"], json!(false));
+        assert_eq!(doc4["devs"][absent_mac]["online"], json!(false));
+        let evs4 = doc4["events"].as_array().unwrap();
+        let iphone_off = evs4
+            .iter()
+            .find(|e| e["mac"] == iphone_mac && e["kind"] == "offline")
+            .expect("Char-iPhone offline event");
+        assert_eq!(iphone_off["band"], json!("5G"));
+        let absent_off = evs4
+            .iter()
+            .find(|e| e["mac"] == absent_mac && e["kind"] == "offline")
+            .expect("absent device offline event");
+        assert_eq!(absent_off["band"], json!(""));
 
         let _ = std::fs::remove_dir_all(&base);
     }

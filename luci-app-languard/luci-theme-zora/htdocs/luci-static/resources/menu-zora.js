@@ -919,7 +919,7 @@ function initFrostedWallpaper() {
 function bindSmoothDetails() {
 	if (window.__zoraSmoothDetailsInit) return;
 	window.__zoraSmoothDetailsInit = true;
-	var DET_SEL = 'details.zora-qos-fold, details.zora-ts-app, details.zora-ts-app-dev, details.zora-ts-fold, details.zora-ep-ref, details.zora-wdg-dep-det, details.zora-pal-custom-panel, details.zora-mod-perms-fold, details.zora-insp-id-fold, details.zora-cat-legacy-details, details.zora-storage-details';
+	var DET_SEL = 'details.zora-fold, details.zora-qos-fold, details.zora-ts-app, details.zora-ts-app-dev, details.zora-ts-fold, details.zora-ep-ref, details.zora-wdg-dep-det, details.zora-pal-custom-panel, details.zora-mod-perms-fold, details.zora-insp-id-fold, details.zora-cat-legacy-details, details.zora-storage-details';
 	var EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 	var cancelAnims = function(d) {
 		if (d._zoraAnim) {
@@ -942,7 +942,7 @@ function bindSmoothDetails() {
 		if (!sum) return;
 		var det = sum.parentElement;
 		if (!det || det.tagName !== 'DETAILS' || !det.matches || !det.matches(DET_SEL)) return;
-		var inter = t.closest('button, input, select, textarea, a[href], label');
+		var inter = t.closest('button, a, input, select, textarea, label, [data-fold-ignore]');
 		if (inter && sum.contains(inter) && inter !== sum) return;
 		if ((window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) || typeof det.animate !== 'function') return;
 
@@ -1006,7 +1006,10 @@ function bindSmoothDetails() {
 			var padV = cs ? ((parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)) : 0;
 			var bdrV = cs ? ((parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0)) : 0;
 			var sumH = (sum.getBoundingClientRect && sum.getBoundingClientRect().height) || sum.offsetHeight || 0;
-			var closeH = sumH + padV + bdrV;
+			var sumCs = window.getComputedStyle ? window.getComputedStyle(sum) : null;
+			/* Include summary vertical margins so WAAPI never undershoots closed height when overflow: hidden traps margin */
+			var sumMarV = sumCs ? ((parseFloat(sumCs.marginTop) || 0) + (parseFloat(sumCs.marginBottom) || 0)) : 0;
+			var closeH = sumH + sumMarV + padV + bdrV;
 			if (startH <= closeH) {
 				det.open = false;
 				det.classList.remove('is-closing');

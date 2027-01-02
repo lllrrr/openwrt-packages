@@ -310,6 +310,8 @@ Zora 模块前端采用**三层开放渲染体系（3-Tier UI Architecture）**�
       {
         "type": "list",
         "title": { "zh": "最近会话", "en": "Recent Sessions" },
+        "collapsible": true,
+        "default_open": false,
         "empty": { "zh": "暂无记录", "en": "No items yet" },
         "items": [
           {
@@ -438,8 +440,11 @@ Zora 模块前端采用**三层开放渲染体系（3-Tier UI Architecture）**�
 1. **`card.blocks[]` 区块类型**：
    - **`kpi`**：自适应等宽数字指标网格。`items[]` 每项支持 `{ value, label, sub?, tone? }`。
    - **`kv`**：键值对明细卡片。支持可选 `title`，`rows[]` 每项 `{ key, value, mono?, tone? }`（`mono` 默认为 `true`，设为 `false` 时用常规字体）。
-   - **`list`**：带标题与空态文案的条目列表。支持 `title?`、`empty?`、`items[]`：
-     - `title`、`meta?`：主标题与等宽副文本。
+   - **`list`**：带标题与空态文案的条目列表。支持 `title?`、`collapsible?`、`default_open?`、`meta?`、`empty?`、`items[]`：
+     - `collapsible?`（`boolean`）：控制两级 Bento 列表头形态。实时/主列表（如 `活跃对局流`）应设为 `false`，渲染为无箭头常驻展开的 `.zora-sec-head`；历史/次级/参考列表（如 `最近对局`、`直连规则`）应设为 `true`，渲染为 `.zora-fold` 折叠块（默认收起）。省略时宿主按向后兼容规则根据标题关键词（`/最近|历史|规则|明细|Recent|History|Rules|Archive/i`）自动判定：历史/次级列表折叠，其余实时/主列表常驻展开。
+     - `default_open?`（`boolean`）：仅当 `collapsible` 生效为 `true` 时可用；设为 `true` 时初始默认展开（默认 `false` 收起），用户展开/收起状态在实时轮询重绘期间自动保留。
+     - `meta?`（`string | I18nText`）：标题栏右侧等宽计数/比例文案（如 `"3/8"` 或 `{ zh: "3 条", en: "3 flows" }`）；省略时默认显示 `items.length`。
+     - `title`、`meta?`（行项字段）：主标题与等宽副文本。
      - `inspect_ip?`：合法 IPv4 / IPv6 地址；宿主自动将其渲染为可点击/可键盘触发的行，点击打开 Zora 设备详情透视抽屉。
      - `geo_cc?` + `geo_label?` / `geo_text?`：2 位 ISO 3166-1 国家码（如 `"JP"`、`"US"`）；若 `badges[]` 中未显式包含 `geo_cc` 徽章，宿主会自动前置一枚离线 SVG 国旗徽章（附带 `geo_label` 或 `geo_text` 文案）。
      - `badges[]` 徽章智能渲染规则（同样适用于 `badge` 区块与 `config.sections[].items[].badges`）：

@@ -3403,6 +3403,14 @@ return baseclass.extend({
 			priorities.length + ':' + priorities.slice(0, 70).map(function(p) { return p + '~' + probeSigFor(p); }).join(',')
 		].join('|');
 
+		/* Guard mid-close slow-poll race: treat an actively closing <details> as closed before repainting */
+		box.querySelectorAll('details[data-ad-fold]').forEach(function(det) {
+			var k = det.getAttribute('data-ad-fold');
+			if (!k) return;
+			self._adFoldOpen = self._adFoldOpen || {};
+			self._adFoldOpen[k] = !!(det.open && !det.classList.contains('is-closing') && det._zoraDetState !== 'closing');
+		});
+
 		var patched = safeHtmlPatch(box, '_adSig', adSig, function() {
 			var lastRunStr = lastRun.updated ? fmtTime(lastRun.updated) : (en ? 'Never' : '未运行');
 			var adEngTxt = d.engine_label || caps.proxy_label || (engLabel !== 'Proxy' ? engLabel : (en ? 'Proxy' : '代理'));
@@ -3479,7 +3487,7 @@ return baseclass.extend({
 					'<div class="zora-ad-actions">' + actsHtml + '</div></div>';
 			};
 
-			var candHead = '<div class="zora-ad-sec-head"><span class="zora-ad-pri-sum">' + esc(en ? ('Found (' + candidates.length + ')') : ('新发现 (' + candidates.length + ')')) + '</span></div>';
+			var candHead = '<div class="zora-sec-head"><span class="zora-sec-title">' + esc(en ? 'Found' : '新发现') + '</span><span class="zora-sec-meta mono tabular">' + candidates.length + '</span></div>';
 			var candHtml = '<div class="zora-ad-sec">' + candHead + (candidates.length
 				? '<div class="zora-ad-list">' + candidates.slice(0, 30).map(function(c) {
 					var pri = !!c.in_priority;
@@ -3491,16 +3499,19 @@ return baseclass.extend({
 			var priTip = en
 				? 'Tested first when seen in fallback, not already direct/excluded, out of cooldown, and idle — not guaranteed to run tonight'
 				: '仅对已进入兜底记录、未在直连/排除名单、不在冷却期且无活跃连接的域名优先插队测速，并非今晚必测';
+			var priOpen = !!(self._adFoldOpen && self._adFoldOpen.priorities);
 			var priHtml = priorities.length
 				? '<div class="zora-ad-pri-box zora-ad-pri-wrap">' +
-					'<div class="zora-ad-sec-head" title="' + esc(priTip) + '">' +
-						'<span class="zora-ad-pri-sum">' + esc(en ? ('Test Queue (' + priorities.length + ')') : ('待测速名单 (' + priorities.length + ')')) + '</span>' +
-						'<span class="zora-muted-note">' + esc(en ? 'Queue priority' : '优先插队 · 非必测') + '</span>' +
-					'</div>' +
-					'<div class="zora-ad-list">' +
-					priorities.slice(0, 70).map(function(p) {
-						return renderAdRow(p, en ? 'Priority queue' : '优先插队', true);
-					}).join('') + '</div></div>' : '';
+					'<details class="zora-fold zora-ad-fold" data-ad-fold="priorities"' + (priOpen ? ' open' : '') + '>' +
+						'<summary class="zora-fold-sum" title="' + esc(priTip) + '">' +
+							'<span class="zora-fold-left"><span class="zora-fold-title">' + esc(en ? 'Test Queue' : '待测速名单') + '</span></span>' +
+							'<span class="zora-fold-meta mono tabular"><span>' + priorities.length + '</span><span class="zora-fold-chev" aria-hidden="true">▸</span></span>' +
+						'</summary>' +
+						'<div class="zora-fold-body"><div class="zora-ad-list">' +
+						priorities.slice(0, 70).map(function(p) {
+							return renderAdRow(p, en ? 'Priority queue' : '优先插队', true);
+						}).join('') + '</div></div>' +
+					'</details></div>' : '';
 
 			var statusBanner = '';
 			if (failing) {
@@ -3517,6 +3528,15 @@ return baseclass.extend({
 		}, ['.zora-ad-dry-pre']);
 		if (!patched) return;
 		bindDepGuideActions(box);
+		box.querySelectorAll('details[data-ad-fold]').forEach(function(det) {
+			det.addEventListener('toggle', function() {
+				var k = det.getAttribute('data-ad-fold');
+				if (!k) return;
+				self._adFoldOpen = self._adFoldOpen || {};
+				self._adFoldOpen[k] = !!(det.open && !det.classList.contains('is-closing') && det._zoraDetState !== 'closing');
+				if (window.ZoraShell && window.ZoraShell.syncScrollFades) window.ZoraShell.syncScrollFades(box);
+			});
+		});
 
 		var bOpen = box.querySelector('[data-ad-dry-open]'), bClose = box.querySelector('[data-ad-dry-close]'), bRef = box.querySelector('[data-ad-dry-refresh]');
 		if (bOpen) bOpen.addEventListener('click', function() { self._adDryOpen = true; self._adDryDismissed = false; self.updateAutoDirect(); });

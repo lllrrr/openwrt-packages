@@ -153,6 +153,14 @@ Top-level card: 24px (bing/custom) · 20px (liquid + solid) · 16px (flat + soli
 - **Standard tier (`.z-empty`)**: recessed card-body empty box (`--surface-recessed`, subtle `--hairline`, centered calm copy + optional single action button).
 - **Compact tier (`.z-empty.is-inline`)**: single-line muted placeholder inside dense lists, tables, or inline drawers.
 
+### Bento Section Headers & Disclosures (`.zora-sec-head` / `.zora-fold`)
+
+Two-tier Bento Section Grammar — identical left-title / right-tabular-count alignment across every Bento card, differentiated solely by whether a section stays live-visible or folds away:
+
+- **Tier 1 — Always-expanded live/primary lists (`.zora-sec-head`, SDUI `collapsible: false`)**: e.g. QoS `标记流量`, Game Boost `活跃对局流`. Flat `.zora-sec-head` bar with `.zora-sec-title` left (`--fs-sm`, `--fw-semibold`, `--ink-primary`) and `.zora-sec-meta` right (`--fs-xs`, `--font-mono`, `tabular-nums`, `--ink-muted`) for count/ratio — no chevron, always open.
+- **Tier 2 — Collapsible secondary/history/reference lists (`.zora-fold`, SDUI `collapsible: true`)**: e.g. QoS `直连规则`, APs `无线终端`, Game Boost `最近对局`. Universal flat `<details class="zora-fold">` with `<summary class="zora-fold-sum">` matching `.zora-sec-head` typography (`.zora-fold-left` with `.zora-fold-title` + optional inline status pills/tags; `.zora-fold-meta` with tabular count + `▸` `.zora-fold-chev` rotating `90deg` on `[open]`, `0deg` on `.is-closing`), followed by `<div class="zora-fold-body">`. Collapsed by default (`default_open: true` optional).
+- **Zero-jitter contract**: keep `margin: 0` on `<summary>` (apply inter-section spacing on `<details>` and top breathing room on `.zora-fold-body`), wire smooth WAAPI height transitions via `bindSmoothDetails()` (`menu-zora.js`), and guard nested interactive buttons inside `<summary>` (`data-fold-ignore` / `preventDefault` + `stopPropagation`).
+
 ### Overlays
 
 | Component | Class | Radius | Surface & Behavior |
@@ -194,7 +202,7 @@ Top-level card: 24px (bing/custom) · 20px (liquid + solid) · 16px (flat + soli
 
 - **List row hover**: `140ms var(--ease-out)` background highlight + adjacent hairline fade.
 - **Dropdowns & menus**: `180ms var(--ease-collapse)` scale-fade open/close from anchor `transform-origin`.
-- **Accordions & expandable panels**: `320ms var(--ease-collapse)` CSS Grid `grid-template-rows: 0fr → 1fr` via `.zora-collapse > .zora-collapse-inner` (with `aria-hidden` + `inert` when closed) or `bindSmoothDetails()` for `<details>`. Never snap expandable panels open/closed with raw `[hidden]` toggles.
+- **Accordions & expandable panels**: `320ms var(--ease-collapse)` CSS Grid `grid-template-rows: 0fr → 1fr` via `.zora-collapse > .zora-collapse-inner` (with `aria-hidden` + `inert` when closed) or `bindSmoothDetails()` for `<details>` (`details.zora-fold`, `details.zora-qos-fold`, etc.). Never snap expandable panels open/closed with raw `[hidden]` toggles.
 - **Cross-view choreographed drawer entry**: Navigating from Dashboard to Settings → Modules waits `210ms` (or `0ms` when reduced motion is active) + double `requestAnimationFrame` before triggering drawer open and `.is-mod-focus` highlight so layout settles before motion starts.
 
 ### Tactile Press & Focus Feedback

@@ -31,7 +31,10 @@ function connBadgeHtml(ev, ov) {
 	var band = String(ev.band || '').trim();
 	if (!band && ev.kind === 'online' && ev._dev && ev._dev.online && ev.mac) {
 		var meta = (ov && typeof ov.getClientMeta === 'function') ? ov.getClientMeta(ev.mac) : null;
-		if (meta) band = (meta.link === 'wifi') ? String(meta.bandShort || meta.band || '').trim() : 'LAN';
+		if (meta) {
+			if (meta.link === 'wifi') band = String(meta.bandShort || meta.band || '').trim();
+			else if (meta.link === 'wired' || meta.link === 'lan') band = 'LAN';
+		}
 	}
 	if (!band) return '';
 	var low = band.toLowerCase(), cls = '', svg = '', lbl = '', tip = '';
@@ -584,9 +587,9 @@ return baseclass.extend({
 					'<div class="zora-ut-row ' + stCls + (item.inferred ? ' is-inferred' : '') + '" role="button" tabindex="0" data-ut-ev-idx="' + evIdx + '" title="' + esc(formatEventTitle(item)) + '">' +
 					'<div class="zora-ut-time"><span class="zora-ut-clock mono tabular">' + esc(fmtClockHMS(item.ts)) + '</span><span class="zora-ut-rel">' + esc(relTxt) + '</span></div>' +
 					spineHtml(stCls) + '<div class="zora-ut-main">' + zicons.deviceBadgeHTML(item, 18, 'is-micro') +
-					'<div class="zora-ut-ident"><span class="zora-ut-name">' + esc(devDisplayName(item)) + '</span>' +
+					'<div class="zora-ut-ident"><span class="zora-ut-name">' + esc(devDisplayName(item)) + '</span>' + connBadgeHtml(item, this.ov) +
 					(item.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(item.ip) + '</span>') : '') + '</div>' +
-					'<div class="zora-ut-meta">' + connBadgeHtml(item, this.ov) + statusPillHtml(isOff, en) + '<span class="zora-ut-dur tabular">' + esc(fmtEvDur(item, en)) + '</span></div></div></div>'
+					'<div class="zora-ut-meta">' + statusPillHtml(isOff, en) + '<span class="zora-ut-dur tabular">' + esc(fmtEvDur(item, en)) + '</span></div></div></div>'
 				);
 			}
 			html.push('</div>');
@@ -617,10 +620,10 @@ return baseclass.extend({
 					mini.push(
 						'<div class="zora-ut-mini-row ' + stCls + '" role="button" tabindex="0" data-ut-ev-idx="' + evIdx + '" title="' + esc(formatEventTitle(evItem)) + '">' +
 						'<span class="zora-ut-mini-dot ' + stCls + '" aria-hidden="true"></span>' + zicons.deviceBadgeHTML(evItem, 16, 'is-micro') +
-						'<span class="zora-ut-name">' + esc(devDisplayName(evItem)) + '</span>' +
+						'<span class="zora-ut-name">' + esc(devDisplayName(evItem)) + '</span>' + connBadgeHtml(evItem, this.ov) +
 						(evItem.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(evItem.ip) + '</span>') : '') +
 						'<span class="zora-ut-mini-right"><span class="zora-ut-mini-ts mono tabular">' + esc(fmtClockHMS(evItem.ts)) + '</span>' +
-						connBadgeHtml(evItem, this.ov) + statusPillHtml(isOff, en) + '<span class="zora-ut-dur tabular">' + esc(fmtEvDur(evItem, en)) + '</span></span></div>'
+						statusPillHtml(isOff, en) + '<span class="zora-ut-dur tabular">' + esc(fmtEvDur(evItem, en)) + '</span></span></div>'
 					);
 				}
 				html.push(

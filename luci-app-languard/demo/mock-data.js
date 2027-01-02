@@ -2078,6 +2078,7 @@
 			blocks.push({
 				type: 'list',
 				title: { zh: '活跃对局流', en: 'Active Match Flows' },
+				collapsible: false,
 				items: flows.map(function (f) {
 					var badges = [];
 					if (f.ef_tagged) badges.push({ text: 'EF', tone: 'ok' });
@@ -2097,6 +2098,7 @@
 		blocks.push({
 			type: 'list',
 			title: { zh: '最近对局', en: 'Recent Matches' },
+			collapsible: true,
 			empty: { zh: '等待手游直连对局流… · 出口 ' + live.wan_iface, en: 'Waiting for mobile game UDP flows… · egress ' + live.wan_iface },
 			items: GAME_BOOST_STATE.sessions.slice(0, 3).map(function (s) {
 				var badges = [];

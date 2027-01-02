@@ -11,6 +11,7 @@ Read this before editing `luci-theme-zora/` (`cascade.css`, `menu-zora.js`, `wid
 | Icon / `+` button looks off-center or toggle row jitters | Glyph `+`/`-` shifts vertically; revealing inline inputs pushes rows below | Use `display: block` inline SVG inside a flex-centered fixed-size button (not text glyphs), and keep uniform control height across toggleable form rows |
 | New RPC fails with `-32002 Access denied` in LuCI | `ubus call` works over SSH, UI fails | Add new RPCs to **both** `luci-theme-zora/root/usr/share/rpcd/acl.d/luci-theme-zora.json` and `root/usr/share/rpcd/acl.d/zora-core.json`, deploy with `chmod 644`, and run `/etc/init.d/rpcd reload` |
 | Right-edge popover clips controls | Popover anchored to `rect.left` on a right-side row button clips against viewport edge | Right-align right-side row popovers to `rect.right - mw` (clamped inside `[pad, vw - mw - pad]`) with `--zora-pop-origin` set to `right` |
+| Wide `>512px` `backdrop-filter` vertical seams | Chromium DirectComposition splits wide bars (`.zora-topbar::before`, `.bento-edit-toolbar`) into `512px` GPU tiles, showing sharp vertical seams during transitions | Disable live `backdrop-filter` on wide bars at `@media (min-width: 521px)` (use `--rail-bg` + specular sheen in Solid, pre-blurred `--zora-frosted-bg` with 2-layer `--rail-fill` and `transform: none` in photo wallpaper); keep live `--rail-backdrop` only on compact `<512px` bars (`.zora-bottom-dock`, `.zora-dirty-bar`) |
 
 ## Frontend architecture & invariants
 

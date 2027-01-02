@@ -2872,6 +2872,13 @@ var viewSpec = {
 		]) : ('<div class="zora-qos-bar-wrap"><div class="zora-qos-sec-head"><span class="zora-qos-sec-title">' + Ltxt('带宽分级', 'Traffic Tiers') + '</span><span class="zora-qos-sec-meta">' + esc(ifaceName + (rules.length ? (' · ' + rules.length + (zi18n.isEn() ? ' tags' : ' 条打标')) : '')) + '</span></div>' + noQosBodyHtml + '</div>');
 
 		var prevFlowsEl = box.querySelector('.zora-qos-flows-wrap'), prevFlowsScroll = prevFlowsEl ? prevFlowsEl.scrollTop : 0;
+		/* Guard mid-close slow-poll race: treat an actively closing <details> as closed before repainting */
+		box.querySelectorAll('details[data-qos-fold]').forEach(function(det) {
+			var k = det.getAttribute('data-qos-fold');
+			if (!k) return;
+			self._qosFoldOpen = self._qosFoldOpen || {};
+			self._qosFoldOpen[k] = !!(det.open && !det.classList.contains('is-closing') && det._zoraDetState !== 'closing');
+		});
 		var flowsHtml = hRow('zora-qos-flows-wrap', [
 			/* space #12: compact default-collapsed direct rules & app blocks sit above marked flows for quick glance */
 			rules.length ? ('<details class="zora-qos-fold" data-qos-fold="rules"' + (self._qosFoldOpen && self._qosFoldOpen.rules ? ' open' : '') + '><summary class="zora-qos-sec-head zora-qos-fold-sum"><span class="zora-qos-sec-title">' + Ltxt('直连规则', 'Direct Rules') + '</span><span class="zora-qos-sec-meta"><span>' + rules.length + '</span><span class="zora-qos-fold-chev" aria-hidden="true">▸</span></span></summary>' +
@@ -2913,7 +2920,7 @@ var viewSpec = {
 		box.querySelectorAll('details[data-qos-fold]').forEach(function(det) {
 			det.addEventListener('toggle', function() {
 				self._qosFoldOpen = self._qosFoldOpen || {};
-				self._qosFoldOpen[det.getAttribute('data-qos-fold')] = det.open;
+				self._qosFoldOpen[det.getAttribute('data-qos-fold')] = !!(det.open && !det.classList.contains('is-closing') && det._zoraDetState !== 'closing');
 				if (window.ZoraShell && window.ZoraShell.syncScrollFades) window.ZoraShell.syncScrollFades(box);
 			});
 		});

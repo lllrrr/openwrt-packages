@@ -13,6 +13,16 @@ var CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" str
 var TOGGLE_CHECK_SVG = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="display:block;" aria-hidden="true"><polyline points="2.2 6.3 4.8 8.9 9.8 3.2"/></svg>';
 var DEFAULT_MAX_IPS = 32;
 var DEFAULT_MAX_MACS = 128;
+var SEC_FOLD_TITLE_RE = /最近|历史|规则|明细|Recent|History|Rules|Archive/i;
+
+function isListBlockCollapsible(block) {
+	if (typeof block.collapsible === 'boolean') return block.collapsible;
+	var t = block.title;
+	if (t && typeof t === 'object') {
+		return SEC_FOLD_TITLE_RE.test(String(t.zh || '')) || SEC_FOLD_TITLE_RE.test(String(t.en || ''));
+	}
+	return SEC_FOLD_TITLE_RE.test(pickText(t));
+}
 
 function L(zh, en) { return zi18n.isEn() ? en : zh; }
 function asArr(v) { return Array.isArray(v) ? v : []; }
@@ -451,13 +461,13 @@ function renderBlocksHtml(blocks, opts) {
 				var lbl = pickText(o.label);
 				var sub = pickText(o.sub);
 				var col = toneColorVar(o.tone);
-				return '<div style="padding:8px 10px;border-radius:12px;background:var(--surface-recessed);border:1px solid var(--hairline);min-width:0;display:flex;flex-direction:column;gap:2px;">' +
+				return '<div class="zora-sdui-kpi">' +
 					'<div class="zora-kpi-val mono tabular" style="font-size:16px;' + (col ? ('color:' + col + ';') : '') + '">' + esc(val || '—') + '</div>' +
 					(lbl ? '<div class="zora-kpi-lbl" style="overflow:hidden;text-overflow:ellipsis;">' + esc(lbl) + '</div>' : '') +
 					(sub ? '<div class="zora-kpi-sub mono tabular">' + esc(sub) + '</div>' : '') +
 				'</div>';
 			}).join('');
-			parts.push('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px;min-width:0;max-width:100%;">' + kpiCols + '</div>');
+			parts.push('<div class="zora-sdui-kpis">' + kpiCols + '</div>');
 		} else if (type === 'kv') {
 			var rows = asArr(b.rows);
 			if (!rows.length) continue;
@@ -468,7 +478,7 @@ function renderBlocksHtml(blocks, opts) {
 				var v = pickText(ro.value);
 				var col = toneColorVar(ro.tone);
 				var monoCls = ro.mono !== false ? ' mono tabular' : '';
-				return '<div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12px;line-height:1.4;min-width:0;">' +
+				return '<div class="zora-sdui-kv-row">' +
 					'<span style="color:var(--ink-muted);flex-shrink:0;max-width:48%;overflow-wrap:anywhere;">' + esc(k) + '</span>' +
 					'<span class="' + monoCls.trim() + '" style="color:' + (col || 'var(--ink-primary)') + ';text-align:right;min-width:0;overflow-wrap:anywhere;">' + esc(v || '—') + '</span>' +
 				'</div>';
@@ -476,7 +486,7 @@ function renderBlocksHtml(blocks, opts) {
 			parts.push(
 				'<div style="display:flex;flex-direction:column;gap:5px;min-width:0;max-width:100%;">' +
 					(kvTitle ? '<div class="zora-mod-ver-sec-lbl">' + esc(kvTitle) + '</div>' : '') +
-					'<div style="display:flex;flex-direction:column;gap:5px;padding:8px 10px;border-radius:12px;background:var(--surface-recessed);border:1px solid var(--hairline);min-width:0;">' + kvRows + '</div>' +
+					'<div class="zora-sdui-kv">' + kvRows + '</div>' +
 				'</div>'
 			);
 		} else if (type === 'list') {
@@ -484,9 +494,9 @@ function renderBlocksHtml(blocks, opts) {
 			var lItems = asArr(b.items);
 			var lBody = '';
 			if (!lItems.length) {
-				lBody = '<div class="z-empty is-inline">' + esc(pickText(b.empty) || L('暂无记录', 'No items')) + '</div>';
+				lBody = '<div class="zora-sdui-empty">' + esc(pickText(b.empty) || L('暂无记录', 'No items')) + '</div>';
 			} else {
-				lBody = '<div class="zora-mod-ver-list">' + lItems.map(function(it) {
+				lBody = '<div class="zora-sdui-list">' + lItems.map(function(it) {
 					var io = asObj(it);
 					var title = pickText(io.title);
 					var meta = pickText(io.meta);
@@ -497,8 +507,8 @@ function renderBlocksHtml(blocks, opts) {
 					}
 					var badgesHtml = renderBadgesHtml(itemBadges);
 					var ip = (canInspect && isSafeInspectIp(io.inspect_ip)) ? String(io.inspect_ip).trim() : '';
-					var attrs = ip ? (' data-sdui-inspect-ip="' + esc(ip) + '" role="button" tabindex="0" style="cursor:pointer;padding:8px 10px;"') : ' style="padding:8px 10px;"';
-					return '<div class="zora-mod-ver-row"' + attrs + '>' +
+					var attrs = ip ? (' data-sdui-inspect-ip="' + esc(ip) + '" role="button" tabindex="0"') : '';
+					return '<div class="zora-sdui-row' + (ip ? ' is-interactive' : '') + '"' + attrs + '>' +
 						'<div class="zora-mod-ver-info">' +
 							'<div class="zora-mod-ver-top">' +
 								'<strong style="min-width:0;overflow-wrap:anywhere;">' + esc(title || '—') + '</strong>' +
@@ -509,12 +519,35 @@ function renderBlocksHtml(blocks, opts) {
 					'</div>';
 				}).join('') + '</div>';
 			}
-			parts.push(
-				'<div class="zora-mod-ver-sec">' +
-					(lTitle ? '<div class="zora-mod-ver-sec-lbl">' + esc(lTitle) + '</div>' : '') +
-					lBody +
-				'</div>'
-			);
+			if (lTitle) {
+				var lMeta = pickText(b.meta) || String(lItems.length);
+				if (isListBlockCollapsible(b)) {
+					var foldKey = String(b.key || b.id || ('list_' + i));
+					var foldMap = (opts && opts.foldState && typeof opts.foldState === 'object') ? opts.foldState : null;
+					var isOpen = (foldMap && Object.prototype.hasOwnProperty.call(foldMap, foldKey)) ? !!foldMap[foldKey] : (b.default_open === true);
+					parts.push(
+						'<details class="zora-fold zora-sdui-fold" data-sdui-fold="' + esc(foldKey) + '"' + (isOpen ? ' open' : '') + '>' +
+							'<summary class="zora-fold-sum">' +
+								'<span class="zora-fold-left"><span class="zora-fold-title">' + esc(lTitle) + '</span></span>' +
+								'<span class="zora-fold-meta mono tabular"><span>' + esc(lMeta) + '</span><span class="zora-fold-chev" aria-hidden="true">▸</span></span>' +
+							'</summary>' +
+							'<div class="zora-fold-body">' + lBody + '</div>' +
+						'</details>'
+					);
+				} else {
+					parts.push(
+						'<div class="zora-mod-ver-sec">' +
+							'<div class="zora-sec-head">' +
+								'<span class="zora-sec-title">' + esc(lTitle) + '</span>' +
+								'<span class="zora-sec-meta mono tabular">' + esc(lMeta) + '</span>' +
+							'</div>' +
+							lBody +
+						'</div>'
+					);
+				}
+			} else {
+				parts.push('<div class="zora-mod-ver-sec">' + lBody + '</div>');
+			}
 		} else if (type === 'badge') {
 			var bHtml = renderBadgesHtml(b.items);
 			if (bHtml) parts.push('<div class="zora-mod-meta-tags">' + bHtml + '</div>');
@@ -567,7 +600,41 @@ function renderCard(schema, bodyEl, pillEl, opts) {
 	var card = asObj(s.card);
 	if (pillEl) applyStatusPill(pillEl, card.status_pill);
 	if (!bodyEl) return;
-	bodyEl.innerHTML = renderBlocksHtml(card.blocks, opts);
+	bodyEl._sduiFoldOpen = bodyEl._sduiFoldOpen || {};
+	if (typeof bodyEl.querySelectorAll === 'function') {
+		var prevFolds = bodyEl.querySelectorAll('details[data-sdui-fold]');
+		for (var fi = 0; fi < prevFolds.length; fi++) {
+			var pdet = prevFolds[fi];
+			var pkey = pdet.getAttribute('data-sdui-fold');
+			if (!pkey) continue;
+			var pClosing = (pdet.classList && pdet.classList.contains('is-closing')) || pdet._zoraDetState === 'closing';
+			bodyEl._sduiFoldOpen[pkey] = !!(pdet.open && !pClosing);
+		}
+	}
+	var renderOpts = Object.assign({}, opts || {}, { foldState: bodyEl._sduiFoldOpen });
+	var nextHtml = renderBlocksHtml(card.blocks, renderOpts);
+	if (bodyEl._sduiLastHtml !== nextHtml || !bodyEl.firstElementChild) {
+		bodyEl.innerHTML = nextHtml;
+		bodyEl._sduiLastHtml = nextHtml;
+		if (typeof bodyEl.querySelectorAll === 'function') {
+			var folds = bodyEl.querySelectorAll('details[data-sdui-fold]');
+			for (var fj = 0; fj < folds.length; fj++) {
+				(function(det) {
+					if (typeof det.addEventListener !== 'function') return;
+					det.addEventListener('toggle', function() {
+						var fk = det.getAttribute('data-sdui-fold');
+						if (!fk) return;
+						bodyEl._sduiFoldOpen = bodyEl._sduiFoldOpen || {};
+						var closing = (det.classList && det.classList.contains('is-closing')) || det._zoraDetState === 'closing';
+						bodyEl._sduiFoldOpen[fk] = !!(det.open && !closing);
+						if (typeof window !== 'undefined' && window.ZoraShell && window.ZoraShell.syncScrollFades) {
+							window.ZoraShell.syncScrollFades(bodyEl);
+						}
+					});
+				})(folds[fj]);
+			}
+		}
+	}
 	bindInspectDelegation(bodyEl, opts);
 }
 
