@@ -764,17 +764,21 @@
 	function buildDeviceTimeline() {
 		var now = NOW(), evs = [], rng = makeRng(Math.floor(now / 3600));
 		var pairs = [
-			[0, 'online', 420, 14400], [1, 'online', 1240, 28200], [5, 'offline', 1900, 5400],
-			[4, 'online', 3480, 19800], [1, 'offline', 6120, 2100], [0, 'online', 9240, 32400],
-			[5, 'online', 12800, 7200], [4, 'offline', 16400, 10800], [1, 'online', 21000, 4800],
-			[0, 'offline', 28400, 24600], [5, 'offline', 34200, 18000], [1, 'offline', 41600, 14200],
-			[4, 'online', 48800, 9600], [0, 'online', 54000, 12800], [5, 'online', 61200, 4400],
-			[1, 'online', 68400, 28800], [4, 'offline', 74200, 15200], [0, 'offline', 82800, 21600]
+			[0, 'online', 420, 14400, '5G'], [1, 'online', 1240, 28200, '5G'], [5, 'offline', 1900, 5400, '5G'],
+			[3, 'online', 2600, 86400, 'LAN'], [4, 'online', 3480, 19800, '5G'], [8, 'offline', 4800, 7200, '2.4G'],
+			[1, 'offline', 6120, 2100, '5G'], [0, 'online', 9240, 32400, '2.4G'],
+			[5, 'online', 12800, 7200, '5G'], [4, 'offline', 16400, 10800, '5G'], [9, 'offline', 18600, 3600, '2.4G'],
+			[1, 'online', 21000, 4800, '5G'], [0, 'offline', 28400, 24600, '5G'], [5, 'offline', 34200, 18000, '5G'],
+			[1, 'offline', 41600, 14200, '5G'], [3, 'online', 46200, 54000, 'LAN'], [4, 'online', 48800, 9600, '5G'],
+			[0, 'online', 54000, 12800, '5G'], [5, 'online', 61200, 4400, '2.4G'],
+			[1, 'online', 68400, 28800, '5G'], [4, 'offline', 74200, 15200, '5G'], [0, 'offline', 82800, 21600, '5G']
 		];
 		pairs.forEach(function (it) {
 			var d = DEVICES[it[0]];
-			evs.push({ ts: now - it[2] - Math.round(rng() * 180), mac: d.mac, ip: d.ip, name: d.host, host: d.host, vendor: d.vendor, kind: it[1], duration_s: it[3] });
+			evs.push({ ts: now - it[2] - Math.round(rng() * 180), mac: d.mac, ip: d.ip, name: d.host, host: d.host, vendor: d.vendor, kind: it[1], band: it[4] || '', duration_s: it[3] });
 		});
+		evs.push({ ts: now - 860 - Math.round(rng() * 120), mac: '', ip: '10.66.0.2', device_id: 'ing_wg_10_66_0_2', identity_mode: 'ip', ingress: 'wg', ingress_tag: 'WG', band: '', name: 'Demo-Laptop', host: 'Demo-Laptop', vendor: 'WireGuard', icon: 'laptop', kind: 'online', duration_s: 3600 });
+		evs.push({ ts: now - 14200 - Math.round(rng() * 180), mac: '', ip: '10.66.0.3', device_id: 'ing_wg_10_66_0_3', identity_mode: 'ip', ingress: 'wg', ingress_tag: 'WG', band: '', name: 'Demo-Phone', host: 'Demo-Phone', vendor: 'WireGuard', icon: 'phone', kind: 'offline', duration_s: 5400 });
 		evs.sort(function (a, b) { return b.ts - a.ts; });
 		return {
 			success: true, running: true, ts: now,

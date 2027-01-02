@@ -198,6 +198,8 @@ pub struct ZoraDispatcher {
     /// Cached (15s TTL) WireGuard / Tailscale / ZeroTier tunnel ingress snapshot.
     pub(crate) tunnel_ingress_cache:
         Mutex<Option<(Instant, crate::tunnel_ingress::TunnelIngressSnapshot)>>,
+    /// Cached (30s TTL) wireless station band snapshot queried from any active AP module.
+    pub(crate) ap_band_cache: Mutex<Option<(Instant, crate::scheduler::ApBandSnapshot)>>,
 }
 
 impl ZoraDispatcher {
@@ -384,6 +386,7 @@ impl ZoraDispatcher {
             ctnetlink: Mutex::new(ctnetlink),
             module_broker,
             tunnel_ingress_cache: Mutex::new(None),
+            ap_band_cache: Mutex::new(None),
         };
         if sqlite_only && !disp.cfg.read_only {
             disp.restore_sqlite_only_hot_state(now_sec);

@@ -1,6 +1,29 @@
 <%
 	local uci = require 'luci.model.uci'.cursor()
 	protocol="http://"
+
+	-- 路由器架构：显示在状态区顶部，用于指导使用者下载与本机架构匹配的
+	-- vnt-cli / vnts 安装包（本插件包本身为 all，不分架构）。
+	-- 首选固件自报的 DISTRIB_ARCH（形如 mipsel_24kc / aarch64_cortex-a53）；
+	-- 不用 uname -m 作首选：MIPS 设备上它只回一个 mips（缺端序那一段），
+	-- 照它去挑包会挑成同名但端序不对的文件，装上去跑不起来。
+	-- 依次回落：DISTRIB_ARCH -> /etc/apk/arch -> uname -m。
+	local function read_arch()
+		local fs  = require "nixio.fs"
+		local sys = require "luci.sys"
+		local a = fs.readfile("/etc/openwrt_release") or ""
+		a = a:match("DISTRIB_ARCH='([^']*)'") or a:match('DISTRIB_ARCH="([^"]*)"') or ""
+		if a == "" then
+			a = (fs.readfile("/etc/apk/arch") or ""):gsub("%s", "")
+		end
+		if a == "" then
+			a = (sys.exec("uname -m 2>/dev/null") or ""):gsub("%s", "")
+		end
+		a = a:gsub("[^%w%._%-]", "")
+		if a == "" then a = "未知" end
+		return a
+	end
+	local arch = read_arch()
 %>
 <script type="text/javascript">//<![CDATA[
 XHR.poll(3, '<%=url([[admin]], [[vpn]], [[vnt1]], [[status]])%>', null,
@@ -38,6 +61,12 @@ XHR.poll(3, '<%=url([[admin]], [[vpn]], [[vnt1]], [[status]])%>', null,
 //]]>
 </script>
 <fieldset class="cbi-section">
+    <p id="vnt_arch">
+        <em><b><%:路由器架构：%></b></em><code><%=arch%></code>
+        <span style="color:#888888;">
+            <%:下载 vnt-cli / vnts 内核包时请与本机架构一致；本插件包为 all，不分架构。%>
+        </span>
+    </p>
     <p id="vnt_status">
         <em><%:Collecting data...%></em>
     </p>

@@ -623,12 +623,14 @@ html[data-zora-mode="dark"] .zora-update-pill, html[data-darkmode="true"] .zora-
 .client-name-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .client-name { display: block; min-width: 0; font-size: var(--fs-base); font-weight: 500; color: var(--ink-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .client-link-badge { display: inline-flex; align-items: center; justify-content: center; gap: 3px; flex-shrink: 0; padding: 0 5px; height: 20px; border-radius: 99px; font-size: var(--fs-xs); font-weight: 600; line-height: 1.4; background: var(--accent-soft); color: var(--accent); border: 1px solid transparent; vertical-align: middle; }
+.client-link-badge.is-ut-badge { height: 18px; padding: 0 5px; font-size: var(--fs-pill); flex-shrink: 0; align-self: center; }
 .client-link-badge svg { display: block; flex-shrink: 0; }
 .client-link-badge > span { display: inline-block; }
 .client-link-badge.is-6g { background: rgba(139, 92, 246, 0.14); color: #A78BFA; }
 .client-link-badge.is-5g { background: rgba(59, 130, 246, 0.14); color: #60A5FA; }
 .client-link-badge.is-2g { background: rgba(16, 185, 129, 0.13); color: #34D399; }
 .client-link-badge.is-wired { background: var(--surface-recessed); color: var(--ink-secondary); border-color: var(--hairline); }
+.client-link-badge.is-wg { background: color-mix(in srgb, var(--wg-color) 13%, transparent); color: var(--wg-color); border-color: color-mix(in srgb, var(--wg-color) 28%, transparent); }
 .client-link-badge.is-weak { border-color: rgba(239, 68, 68, 0.45); }
 html[data-zora-mode="light"] .client-link-badge.is-6g { color: #7C3AED; }
 html[data-zora-mode="light"] .client-link-badge.is-5g { color: #2563EB; }
@@ -833,6 +835,19 @@ html[data-zora-mode="dark"] .orb-mini-bar, html[data-darkmode="true"] .orb-mini-
 @media (max-width: 760px) {
 	.bento-card { padding: 16px; border-radius: 20px; }
 	.wan-capsule { width: 100%; height: auto; padding: 7px 11px; border-radius: 14px; gap: 5px 10px; }
+	.bento-inner > .card-head { flex-wrap: nowrap; gap: 8px; }
+	.bento-inner > .card-head > .card-title { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.bento-inner > .card-head .card-head-left { flex: 0 2 auto; min-width: 0; flex-wrap: nowrap; overflow: hidden; gap: 6px; }
+	.bento-inner > .card-head .card-head-left > .card-title { flex-shrink: 0; white-space: nowrap; }
+	.bento-inner > .card-head .card-head-left > .badge-pill,
+	.bento-inner > .card-head .card-head-left > .z-tag,
+	.bento-inner > .card-head .card-head-left > .z-status { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.bento-inner > .card-head .card-head-left > .z-status > span:last-child,
+	#zora-dr-health-pill #zora-dr-health-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	#zora-dr-health-pill { max-width: 140px; }
+	.bento-inner > .card-head .card-head-right { flex: 0 1 auto; min-width: 0; }
+	.bento-widget-clients .wan-capsule { width: auto; flex: 0 1 auto; min-width: 0; padding: 0 2px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+	.bento-widget-clients .wan-capsule #zora-wan-iface { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.card-head-right { flex-wrap: nowrap; overflow-x: auto; gap: 5px; max-width: 100%; scrollbar-width: none; padding: 5px 2px; margin: -5px -2px; }
 	.card-head-right::-webkit-scrollbar { display: none; }
 	.card-head-right > .zora-cselect-wrap { flex-shrink: 0; }
@@ -845,6 +860,7 @@ html[data-zora-mode="dark"] .orb-mini-bar, html[data-darkmode="true"] .orb-mini-
 	.orb-quick-row .orb-action-pill { height: 28px; min-height: 28px; padding: 0 4px; gap: 3px; }
 	.orb-action-pill::after { content: ""; position: absolute; inset: -5px -2px; }
 	.orb-net-row { padding: 5px 2px; }
+	.orb-net-end { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.orb-svc-dots { flex-wrap: wrap; }
 	.bento-widget-orb.bento-h-1 .orb-widget-inner { flex-direction: column; align-items: stretch; }
 }
@@ -872,8 +888,15 @@ html[data-zora-mode="dark"] .orb-mini-bar, html[data-darkmode="true"] .orb-mini-
 	.bento-w-4, .bento-w-6, .bento-w-8, .bento-w-12 { grid-column: span 1; grid-row: auto; min-width: 0; max-width: 100%; }
 	.bento-card.bento-h-1, .bento-card.bento-h-2, .bento-card.bento-h-3 { height: auto !important; max-height: none !important; overflow-y: visible; overflow-x: hidden; }
 	.bento-card.bento-h-1 .bento-body { max-height: 220px; }
-	.bento-card.bento-h-2 .active-clients-list, .bento-card.bento-h-3 .active-clients-list { max-height: 560px; overflow-y: auto; }
-	.traffic-split-bar .split-metrics, .traffic-split-bar .split-ct { white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+	/* Lock fixed heights on variable-list scrollers so 0..N rows never shift cards below */
+	#zora-lf-body, #zora-dr-body, #zora-ad-body, #zora-apps-body, #zora-events-stack, #zora-gc-body { flex: 0 0 320px; height: 320px; max-height: 320px; overflow-y: auto; }
+	.bento-widget-clients .active-clients-list { flex: none; height: 360px; max-height: 360px; overflow-y: auto; }
+	.traffic-split-bar .split-metrics { flex-wrap: nowrap; min-width: 0; max-width: 100%; gap: 6px 10px; }
+	.traffic-split-bar .split-metrics > span:first-child { flex-shrink: 0; white-space: nowrap; }
+	.traffic-split-bar .split-ct { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
+	.traffic-split-bar .split-metrics-bottom { flex-wrap: nowrap; overflow: hidden; }
+	.traffic-split-bar .split-metrics-bottom .split-metric-group { flex-wrap: nowrap; overflow: hidden; min-width: 0; }
+	.traffic-split-bar .split-metrics-bottom .split-metric { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 	.bento-grid > .bento-card { padding: 15px; }
 	.bento-edit-name { display: none; }
 }
@@ -923,6 +946,9 @@ html[data-zora-mode="dark"] .orb-mini-bar, html[data-darkmode="true"] .orb-mini-
 .active-clients-list.is-compact-cards .client-rate { font-size: var(--fs-xs); }
 .active-clients-list.is-compact-cards .cbd-io, .active-clients-list.is-compact-cards .client-split-sub { display: none; }
 .active-clients-list.is-compact-cards .flow-status-pill { flex-shrink: 0; height: auto; padding: 0; margin-left: 0; font-size: var(--fs-xs); }
+@media (max-width: 760px) {
+	.active-clients-list.is-compact-cards .client-split-meta { flex-wrap: nowrap; overflow: hidden; }
+}
 .seg-control.zora-mini-seg { height: var(--ctrl-h-sm); min-height: var(--ctrl-h-sm); padding: 2px; align-items: center; }
 .zora-mini-seg .seg-btn { height: 22px; min-height: 22px; padding: 0 9px; font-size: var(--fs-sm); line-height: 1.2; display: inline-flex; align-items: center; justify-content: center; }
 .zora-cl-search-bar { height: 34px; padding: 0 10px; border-radius: 14px; background: var(--surface-recessed); border: 1px solid var(--hairline-strong); box-shadow: var(--well-shadow); display: flex; align-items: center; gap: 8px; margin-bottom: 8px; transition: border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out); }
@@ -1050,7 +1076,7 @@ html[data-zora-mode="dark"] .orb-mini-bar, html[data-darkmode="true"] .orb-mini-
 #zora-qos-widget-body { display: flex; flex-direction: column; overflow: hidden; padding-right: 0; }
 @media (max-width: 760px) {
 	#zora-qos-widget-body { overflow: visible; }
-	.zora-qos-flows-wrap { max-height: 360px; }
+	.zora-qos-flows-wrap { flex: 0 0 320px; height: 320px; max-height: 320px; overflow-y: auto; }
 }
 .zora-qos-bar-wrap { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; margin-bottom: 8px; border-bottom: 1px solid var(--hairline); }
 .zora-qos-bar-wrap .zora-qos-sec-head { margin-bottom: 0; }
@@ -3413,7 +3439,7 @@ html[data-zora-mode="dark"] .zora-pm-drill-item, html[data-darkmode="true"] .zor
 /* Exact Event Content */
 .zora-ut-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6.5px 8px 6.5px 2px; }
 .zora-ut-ident { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
-.zora-ut-name { font-size: var(--fs-base); font-weight: 500; color: var(--ink-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zora-ut-name { min-width: 0; font-size: var(--fs-base); font-weight: 500; color: var(--ink-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .zora-ut-row.is-offline .zora-ut-name { color: var(--ink-secondary); }
 .zora-ut-ip { font-size: var(--fs-xs); font-weight: 400; color: var(--ink-muted); white-space: nowrap; flex-shrink: 0; }
 .zora-ut-meta { display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: auto; }
@@ -3425,7 +3451,7 @@ html[data-zora-mode="dark"] .zora-pm-drill-item, html[data-darkmode="true"] .zor
 .zora-ut-bdelta.is-online { color: var(--ok); }
 .zora-ut-bdelta.is-offline { color: var(--ink-muted); }
 .zora-ut-mini-list { display: flex; flex-direction: column; gap: 0; }
-.zora-ut-mini-row { position: relative; display: flex; align-items: center; gap: 6px; padding: 5.5px 6px; border-radius: 10px; background: transparent; border: none; cursor: pointer; transition: background-color 140ms var(--ease-out); }
+.zora-ut-mini-row { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5.5px 6px; border-radius: 10px; background: transparent; border: none; cursor: pointer; transition: background-color 140ms var(--ease-out); }
 @media (hover: hover) and (pointer: fine) {
 	.zora-ut-mini-row:hover { background: var(--surface-recessed-hover); }
 }
@@ -3463,7 +3489,7 @@ html[data-zora-mode="dark"] .zora-ut-empty, html[data-darkmode="true"] .zora-ut-
 	.bento-widget-device_timeline .zora-mini-seg .seg-btn { padding: 0 5.5px; }
 	.bento-widget-device_timeline .card-head .micro-pill { height: var(--ctrl-h-sm); min-height: var(--ctrl-h-sm); padding: 0 8px; font-size: var(--fs-xs); }
 	#zora-device-timeline-body { overflow-y: visible; }
-	.zora-ut-scroll { max-height: 400px; }
+	.zora-ut-scroll { flex: 0 0 320px; height: 320px; max-height: 320px; overflow-y: auto; }
 	.zora-ut-bar { flex-wrap: wrap; }
 	.zora-ut-search-wrap { width: 100%; }
 	.zora-ut-time { width: 58px; }

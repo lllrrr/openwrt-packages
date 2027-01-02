@@ -1937,6 +1937,19 @@ body.ls-body .cbi-value label.cbi-value-title {
 	font-weight: 600;
 }
 body.ls-body .cbi-value-description { color: var(--ls-text-3); font-size: 12px; }
+/* Some apps (EasyTier) add .nowrap to the whole .cbi-value; keep long help
+   text wrapping so it cannot widen the page or clip on mobile/tablet. */
+body.ls-body .cbi-value.nowrap > .cbi-value-field {
+	white-space: normal;
+	min-width: 0;
+	max-width: 100%;
+	box-sizing: border-box;
+}
+body.ls-body .cbi-value.nowrap .cbi-value-description {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
 
 body.ls-body input[type=text],
 body.ls-body input[type=password],
@@ -4010,6 +4023,8 @@ body.ls-login-body[data-gradient="3"] .ls-login-gradient {
 .ls-hw-temp-gauge.tone-danger .ls-hw-temp-v { color: var(--ls-red); }
 .ls-hw-temp-track { position: relative; width: 100%; height: 6px; border-radius: 999px; background: var(--ls-track); overflow: hidden; }
 .ls-hw-temp-fill { position: absolute; inset: 0; border-radius: 999px; background: linear-gradient(90deg, #22c55e 0%, #84cc16 36%, #f59e0b 68%, #ef4444 100%); transition: clip-path .35s ease; }
+.ls-hw-temp-gauge.tone-ok .ls-hw-temp-fill { background: linear-gradient(90deg, #22c55e 0%, #84cc16 100%); }
+.ls-hw-temp-gauge.tone-danger .ls-hw-temp-fill { background: linear-gradient(90deg, #f59e0b 0%, #ef4444 55%, #dc2626 100%); }
 .ls-hw-temp-empty { font-size: 11.5px; color: var(--ls-text-3); }
 
 /* English labels are wider than the two-character Chinese labels. */

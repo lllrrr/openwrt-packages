@@ -197,6 +197,38 @@ impl ModuleBroker {
             .contains(id)
     }
 
+    /// Return IDs of all enabled, currently running L1/L2 modules declaring `action` in `read_actions`.
+    pub(crate) fn running_modules_with_read_action(&self, action: &str) -> Vec<String> {
+        let disabled = self
+            .disabled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut ids = Vec::new();
+        {
+            let l1 = self.l1.lock().unwrap_or_else(|e| e.into_inner());
+            for m in l1.values() {
+                let mf = m.manifest();
+                if !disabled.contains(&mf.id) && mf.read_actions.iter().any(|a| a == action) {
+                    ids.push(mf.id.clone());
+                }
+            }
+        }
+        {
+            let l2 = self.l2.lock().unwrap_or_else(|e| e.into_inner());
+            for e in l2.values() {
+                if !disabled.contains(&e.manifest.id)
+                    && !e.supervisor.is_tripped()
+                    && e.socket_path.exists()
+                    && e.manifest.read_actions.iter().any(|a| a == action)
+                {
+                    ids.push(e.manifest.id.clone());
+                }
+            }
+        }
+        ids
+    }
+
     fn save_disabled(&self, set: &BTreeSet<String>) -> Result<(), BrokerRpcError> {
         let arr: Vec<&str> = set.iter().map(String::as_str).collect();
         write_json_atomic(

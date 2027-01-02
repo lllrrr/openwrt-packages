@@ -154,7 +154,8 @@ CREATE TABLE IF NOT EXISTS presence_events (
     duration_s INTEGER NOT NULL DEFAULT 0,
     inferred INTEGER NOT NULL DEFAULT 0,
     ingress TEXT NOT NULL DEFAULT '',
-    ingress_tag TEXT NOT NULL DEFAULT ''
+    ingress_tag TEXT NOT NULL DEFAULT '',
+    band TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_presence_events_ts ON presence_events(ts DESC);
 CREATE TABLE IF NOT EXISTS device_aliases (
@@ -209,6 +210,7 @@ pub(crate) struct PresenceEventDbRow {
     pub inferred: bool,
     pub ingress: String,
     pub ingress_tag: String,
+    pub band: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -304,6 +306,7 @@ impl HistoryDb {
             )
             .map_err(|e| format!("history.db presence_events add ingress_tag failed: {e}"))?;
         }
+        ensure_presence_events_band_column(&conn)?;
         // Run the presence_events dedupe migration strictly once when the unique index
         // does not exist yet, avoiding a full-table scan on every cold boot.
         let has_presence_uniq: bool = conn
@@ -1085,23 +1088,23 @@ impl HistoryDb {
         let lim = limit.max(1) as i64;
         let has_ingress = table_has_column(&self.conn, "presence_events", "ingress")
             && table_has_column(&self.conn, "presence_events", "ingress_tag");
-        let sql = match (has_ingress, since_ts.is_some()) {
-            (true, true) => {
-                "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred, ingress, ingress_tag \
+        let has_band = table_has_column(&self.conn, "presence_events", "band");
+        let ingress_expr = if has_ingress {
+            "ingress, ingress_tag"
+        } else {
+            "'', ''"
+        };
+        let band_expr = if has_band { "band" } else { "''" };
+        let sql = if since_ts.is_some() {
+            format!(
+                "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred, {ingress_expr}, {band_expr} \
                  FROM presence_events WHERE ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2"
-            }
-            (true, false) => {
-                "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred, ingress, ingress_tag \
+            )
+        } else {
+            format!(
+                "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred, {ingress_expr}, {band_expr} \
                  FROM presence_events ORDER BY ts DESC, id DESC LIMIT ?1"
-            }
-            (false, true) => {
-                "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred \
-                 FROM presence_events WHERE ts >= ?1 ORDER BY ts DESC, id DESC LIMIT ?2"
-            }
-            (false, false) => {
-                "SELECT ts, kind, mac, ip, name, vendor, duration_s, inferred \
-                 FROM presence_events ORDER BY ts DESC, id DESC LIMIT ?1"
-            }
+            )
         };
         let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<PresenceEventDbRow> {
             Ok(PresenceEventDbRow {
@@ -1113,20 +1116,13 @@ impl HistoryDb {
                 vendor: r.get::<_, String>(5)?,
                 duration_s: r.get::<_, i64>(6)?.max(0) as u64,
                 inferred: r.get::<_, i64>(7)? != 0,
-                ingress: if has_ingress {
-                    r.get::<_, String>(8)?
-                } else {
-                    String::new()
-                },
-                ingress_tag: if has_ingress {
-                    r.get::<_, String>(9)?
-                } else {
-                    String::new()
-                },
+                ingress: r.get::<_, String>(8)?,
+                ingress_tag: r.get::<_, String>(9)?,
+                band: r.get::<_, String>(10)?,
             })
         };
         if let Some(since) = since_ts {
-            let Ok(mut stmt) = self.conn.prepare(sql) else {
+            let Ok(mut stmt) = self.conn.prepare(&sql) else {
                 return out;
             };
             let Ok(rows) = stmt.query_map(params![since, lim], map_row) else {
@@ -1134,7 +1130,7 @@ impl HistoryDb {
             };
             out.extend(rows.flatten());
         } else {
-            let Ok(mut stmt) = self.conn.prepare(sql) else {
+            let Ok(mut stmt) = self.conn.prepare(&sql) else {
                 return out;
             };
             let Ok(rows) = stmt.query_map(params![lim], map_row) else {
@@ -1811,6 +1807,11 @@ pub(crate) fn read_presence_events_from_files(
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string(),
+                band: o
+                    .get("band")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
             });
         }
     }
@@ -2005,11 +2006,22 @@ fn table_has_column(conn: &Connection, table: &str, col: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn ensure_presence_events_band_column(conn: &Connection) -> Result<(), String> {
+    if !table_has_column(conn, "presence_events", "band") {
+        conn.execute(
+            "ALTER TABLE presence_events ADD COLUMN band TEXT NOT NULL DEFAULT ''",
+            [],
+        )
+        .map_err(|e| format!("history.db presence_events add band failed: {e}"))?;
+    }
+    Ok(())
+}
+
 fn insert_presence_event(tx: &Transaction<'_>, ev: &PresenceEventDbRow) -> Result<(), String> {
     tx.execute(
         "INSERT OR IGNORE INTO presence_events(
-             ts, kind, mac, ip, name, vendor, duration_s, inferred, ingress, ingress_tag
-         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             ts, kind, mac, ip, name, vendor, duration_s, inferred, ingress, ingress_tag, band
+         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             to_i64(ev.ts),
             &ev.kind,
@@ -2021,6 +2033,7 @@ fn insert_presence_event(tx: &Transaction<'_>, ev: &PresenceEventDbRow) -> Resul
             if ev.inferred { 1i64 } else { 0i64 },
             &ev.ingress,
             &ev.ingress_tag,
+            &ev.band,
         ],
     )
     .map_err(|e| format!("insert presence_events failed: {e}"))?;
@@ -3203,10 +3216,11 @@ mod tests {
             "read-only open must never mutate legacy DB"
         );
 
-        // 3. Writable open migrates idempotently to 11 columns and preserves existing rows.
+        // 3. Writable open migrates idempotently to 12 columns and preserves existing rows.
         let mut rw = HistoryDb::open_writable(&path).expect("writable open migrates");
         assert!(table_has_column(&rw.conn, "presence_events", "ingress"));
         assert!(table_has_column(&rw.conn, "presence_events", "ingress_tag"));
+        assert!(table_has_column(&rw.conn, "presence_events", "band"));
         let col_count: i64 = rw
             .conn
             .query_row(
@@ -3215,7 +3229,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(col_count, 11);
+        assert_eq!(col_count, 12);
 
         // 4. Flush tunnel + LAN presence events and verify round-trip of ingress / ingress_tag.
         rw.flush_checkpoint_payload(
@@ -3232,6 +3246,7 @@ mod tests {
                         inferred: false,
                         ingress: "wg".to_string(),
                         ingress_tag: "WG".to_string(),
+                        band: String::new(),
                     },
                     PresenceEventDbRow {
                         ts: now - 10,
@@ -3244,6 +3259,7 @@ mod tests {
                         inferred: false,
                         ingress: "tailscale".to_string(),
                         ingress_tag: "TS".to_string(),
+                        band: String::new(),
                     },
                 ],
                 ..HistoryFlushPayload::default()
@@ -3264,13 +3280,176 @@ mod tests {
         assert_eq!(ts_ev.mac, "");
         assert_eq!(ts_ev.ingress, "tailscale");
         assert_eq!(ts_ev.ingress_tag, "TS");
+        assert_eq!(ts_ev.band, "");
         assert_eq!(ts_ev.duration_s, 600);
         let wg_ev = loaded.iter().find(|e| e.ip == "10.66.0.4").unwrap();
         assert_eq!(wg_ev.ingress, "wg");
         assert_eq!(wg_ev.ingress_tag, "WG");
+        assert_eq!(wg_ev.band, "");
         let lan_ev = loaded.iter().find(|e| e.mac == "aa:bb:cc:dd:ee:01").unwrap();
         assert_eq!(lan_ev.ingress, "");
         assert_eq!(lan_ev.ingress_tag, "");
+        assert_eq!(lan_ev.band, "");
+    }
+
+    #[test]
+    fn test_presence_events_band_migration_readonly_compat_and_roundtrip() {
+        let dir = TempRoot::new("presence-band-mig");
+        let path = dir.state().join(HISTORY_DB_FILE);
+        let now = 1_767_100_000u64;
+
+        // 1. Legacy 11-column presence_events DB (has ingress/ingress_tag, missing band).
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 CREATE TABLE presence_events (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     ts INTEGER NOT NULL,
+                     kind TEXT NOT NULL,
+                     mac TEXT NOT NULL,
+                     ip TEXT NOT NULL,
+                     name TEXT NOT NULL,
+                     vendor TEXT NOT NULL,
+                     duration_s INTEGER NOT NULL DEFAULT 0,
+                     inferred INTEGER NOT NULL DEFAULT 0,
+                     ingress TEXT NOT NULL DEFAULT '',
+                     ingress_tag TEXT NOT NULL DEFAULT ''
+                 );
+                 INSERT INTO presence_events(
+                     ts, kind, mac, ip, name, vendor, duration_s, inferred, ingress, ingress_tag
+                 ) VALUES(1767099900, 'online', 'aa:bb:cc:dd:ee:02', '192.168.1.20', 'Phone', 'Apple', 0, 0, '', '');",
+            )
+            .unwrap();
+        }
+        let bytes_before = fs::read(&path).unwrap();
+
+        // 2. Read-only open on legacy DB without `band` column reads cleanly as "" with zero mutation.
+        {
+            let ro = HistoryDb::open_read_only_existing(&path).expect("ro open legacy 11-col db");
+            let evs = ro.load_presence_events(None, 10);
+            assert_eq!(evs.len(), 1);
+            assert_eq!(evs[0].mac, "aa:bb:cc:dd:ee:02");
+            assert_eq!(evs[0].band, "");
+        }
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            bytes_before,
+            "read-only open must never mutate legacy DB without band column"
+        );
+
+        // 3. Writable open adds `band` column idempotently and round-trips wireless + LAN bands.
+        let mut rw = HistoryDb::open_writable(&path).expect("writable open adds band column");
+        assert!(table_has_column(&rw.conn, "presence_events", "band"));
+        rw.flush_checkpoint_payload(
+            HistoryFlushPayload {
+                events: vec![
+                    PresenceEventDbRow {
+                        ts: now - 40,
+                        kind: "online".to_string(),
+                        mac: "aa:bb:cc:dd:ee:10".to_string(),
+                        ip: "192.168.1.10".to_string(),
+                        name: "MacBook".to_string(),
+                        vendor: "Apple".to_string(),
+                        duration_s: 0,
+                        inferred: false,
+                        ingress: String::new(),
+                        ingress_tag: String::new(),
+                        band: "5G".to_string(),
+                    },
+                    PresenceEventDbRow {
+                        ts: now - 20,
+                        kind: "offline".to_string(),
+                        mac: "aa:bb:cc:dd:ee:10".to_string(),
+                        ip: "192.168.1.10".to_string(),
+                        name: "MacBook".to_string(),
+                        vendor: "Apple".to_string(),
+                        duration_s: 20,
+                        inferred: false,
+                        ingress: String::new(),
+                        ingress_tag: String::new(),
+                        band: "2.4G".to_string(),
+                    },
+                    PresenceEventDbRow {
+                        ts: now - 10,
+                        kind: "online".to_string(),
+                        mac: "aa:bb:cc:dd:ee:11".to_string(),
+                        ip: "192.168.1.11".to_string(),
+                        name: "NAS".to_string(),
+                        vendor: "Synology".to_string(),
+                        duration_s: 0,
+                        inferred: false,
+                        ingress: String::new(),
+                        ingress_tag: String::new(),
+                        band: "LAN".to_string(),
+                    },
+                    PresenceEventDbRow {
+                        ts: now - 5,
+                        kind: "online".to_string(),
+                        mac: "aa:bb:cc:dd:ee:12".to_string(),
+                        ip: "192.168.1.12".to_string(),
+                        name: "Pixel".to_string(),
+                        vendor: "Google".to_string(),
+                        duration_s: 0,
+                        inferred: false,
+                        ingress: String::new(),
+                        ingress_tag: String::new(),
+                        band: "6G".to_string(),
+                    },
+                ],
+                ..HistoryFlushPayload::default()
+            },
+            now,
+            &StoragePolicy::default(),
+            true,
+        )
+        .unwrap();
+        drop(rw);
+
+        // Second writable open is idempotent and preserves all band values.
+        let rw2 = HistoryDb::open_writable(&path).expect("second writable open is idempotent");
+        let loaded = rw2.load_presence_events(None, 20);
+        assert_eq!(loaded.len(), 5);
+        assert_eq!(
+            loaded
+                .iter()
+                .find(|e| e.mac == "aa:bb:cc:dd:ee:10" && e.kind == "online")
+                .unwrap()
+                .band,
+            "5G"
+        );
+        assert_eq!(
+            loaded
+                .iter()
+                .find(|e| e.mac == "aa:bb:cc:dd:ee:10" && e.kind == "offline")
+                .unwrap()
+                .band,
+            "2.4G"
+        );
+        assert_eq!(
+            loaded
+                .iter()
+                .find(|e| e.mac == "aa:bb:cc:dd:ee:11")
+                .unwrap()
+                .band,
+            "LAN"
+        );
+        assert_eq!(
+            loaded
+                .iter()
+                .find(|e| e.mac == "aa:bb:cc:dd:ee:12")
+                .unwrap()
+                .band,
+            "6G"
+        );
+        assert_eq!(
+            loaded
+                .iter()
+                .find(|e| e.mac == "aa:bb:cc:dd:ee:02")
+                .unwrap()
+                .band,
+            ""
+        );
     }
 
 }

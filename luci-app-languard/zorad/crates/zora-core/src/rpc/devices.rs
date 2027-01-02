@@ -148,6 +148,9 @@ impl ZoraDispatcher {
                     if merged_events[idx].ingress_tag.is_empty() && !ev.ingress_tag.is_empty() {
                         merged_events[idx].ingress_tag = ev.ingress_tag;
                     }
+                    if merged_events[idx].band.is_empty() && !ev.band.is_empty() {
+                        merged_events[idx].band = ev.band;
+                    }
                 } else {
                     let idx = merged_events.len();
                     seen_ev.insert(key, idx);
@@ -161,6 +164,7 @@ impl ZoraDispatcher {
                         ingress: ev.ingress,
                         ingress_tag: ev.ingress_tag,
                         device_id: String::new(),
+                        band: ev.band,
                         duration_s: ev.duration_s,
                         inferred: ev.inferred,
                     });
@@ -295,6 +299,7 @@ impl ZoraDispatcher {
                     "ingress": "",
                     "ingress_tag": "",
                     "device_id": "",
+                    "band": &ev.band,
                     "duration_s": ev.duration_s,
                     "inferred": ev.inferred,
                 }));
@@ -365,6 +370,7 @@ impl ZoraDispatcher {
                 "ingress": ingress,
                 "ingress_tag": ingress_tag,
                 "device_id": &ev_key,
+                "band": "",
                 "duration_s": ev.duration_s,
                 "inferred": ev.inferred,
             }));

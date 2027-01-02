@@ -24,6 +24,8 @@ var callStaticIpGet = rpc.declare({ object: 'luci.lusion', method: 'static_ip_ge
 var callStaticIpSave = rpc.declare({ object: 'luci.lusion', method: 'static_ip_save', params: [ 'mac', 'action', 'ip', 'name' ], expect: { '': {} } });
 var callClientLimitSettings = rpc.declare({ object: 'luci.lusion', method: 'client_limits_get', expect: { '': {} } });
 var callSetClientLimit = rpc.declare({ object: 'luci.lusion', method: 'client_limits_set', params: [ 'mac', 'upload_bytes_per_sec', 'download_bytes_per_sec', 'connections' ], expect: { '': {} } });
+var callStockClientLimitSettings = rpc.declare({ object: 'luci.client-limits', method: 'settings', expect: { '': {} } });
+var callStockSetClientLimit = rpc.declare({ object: 'luci.client-limits', method: 'set', params: [ 'mac', 'upload_bytes_per_sec', 'download_bytes_per_sec', 'connections' ], expect: { '': {} } });
 var callHomeLayoutSave = rpc.declare({ object: 'luci.lusion', method: 'home_layout_save', params: [ 'order', 'widths' ], expect: { '': {} } });
 var callOverviewSnapshot = rpc.declare({ object: 'luci.lusion-overview', method: 'snapshot', expect: { '': {} } });
 
@@ -2097,9 +2099,9 @@ function resourcesBody(d) {
 	var wifiTemp = d.wifiTemp != null ? d.wifiTemp : null;
 	var hasWifiTemp = wifiTemp != null || (d.wifi && d.wifi.length);
 	var tempAlerts = [];
-	function tempGauge(label, val) {
+	function tempGauge(label, val, warnAt, dangerAt) {
 		if (val == null) return '';
-		var lvl = val >= 75 ? 'danger' : (val >= 62 ? 'warn' : 'ok');
+		var lvl = val >= dangerAt ? 'danger' : (warnAt != null && val >= warnAt ? 'warn' : 'ok');
 		var badge = lvl === 'danger' ? '<span class="ls-hw-badge is-danger">过热</span>'
 			: (lvl === 'warn' ? '<span class="ls-hw-badge is-warn">偏高</span>' : '');
 		if (lvl !== 'ok') tempAlerts.push({ tone: lvl, label: label, val: val });
@@ -2109,7 +2111,8 @@ function resourcesBody(d) {
 			'<div class="ls-hw-temp-track"><div class="ls-hw-temp-fill" style="clip-path:inset(0 ' + (100 - pct).toFixed(1) + '% 0 0 round 999px)"></div></div>' +
 			'</div>';
 	}
-	var tempGauges = tempGauge('CPU', temp) + (hasWifiTemp ? tempGauge('Wi-Fi', wifiTemp) : '');
+	// CPU 温度达到 85°C 才提醒，低于 85°C 一律按正常处理；Wi-Fi 温度沿用原阈值。
+	var tempGauges = tempGauge('CPU', temp, null, 85) + (hasWifiTemp ? tempGauge('Wi-Fi', wifiTemp, 62, 75) : '');
 	if (!tempGauges) tempGauges = '<span class="ls-hw-temp-empty">此设备未提供温度</span>';
 	var tempCls = 'ls-hw-temp-grid' + ((temp != null && hasWifiTemp) ? '' : ' is-single');
 
@@ -2802,10 +2805,20 @@ function loadStaticIpForDetail(dt) {
 	});
 }
 
+function fetchClientLimitSettings() {
+	return callClientLimitSettings().catch(function () {
+		return { use_stock: true };
+	}).then(function (res) {
+		if (res && res.use_stock)
+			return callStockClientLimitSettings();
+		return res;
+	});
+}
+
 function loadLimitsForDetail(dt) {
 	if (!dt || !dt.mac) return;
 	dt.net.limitsLoading = true;
-	callClientLimitSettings().then(function (res) {
+	fetchClientLimitSettings().then(function (res) {
 		if (state.detail !== dt) return;
 		if (res && res.ok === false)
 			throw new Error(res.error || '读取失败');
@@ -3122,7 +3135,13 @@ function saveLimitEdit() {
 	var mac = sub.limitMac || limitMacForClient(dt.client, state.d || {});
 	var prev = (dt.net.limits || {})[mac] || {};
 	var connections = Number(prev.connections) || 0;
-	callSetClientLimit(mac, upBytes, downBytes, connections).then(function (res) {
+	callSetClientLimit(mac, upBytes, downBytes, connections).catch(function () {
+		return { use_stock: true };
+	}).then(function (res) {
+		if (res && res.use_stock)
+			return callStockSetClientLimit(mac, upBytes, downBytes, connections);
+		return res;
+	}).then(function (res) {
 		if (state.detail !== dt) return;
 		if (!res || res.ok !== true)
 			throw new Error((res && res.error) || '保存失败');

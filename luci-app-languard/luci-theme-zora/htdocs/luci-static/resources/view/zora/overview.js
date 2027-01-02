@@ -587,8 +587,11 @@ var viewSpec = {
 		}
 		this._clientMeta = merged;
 		this._clientMetaVer = (this._clientMetaVer || 0) + 1;
-		if (this.surface === 'dashboard' && this.isWidgetVisible && this.isWidgetVisible('clients')) {
-			this.updateClientsWidget(false);
+		if (this.surface === 'dashboard' && this.isWidgetVisible) {
+			if (this.isWidgetVisible('clients')) this.updateClientsWidget(false);
+			if (this.isWidgetVisible('device_timeline') && this.zdevtimeline && this.zdevtimeline.data && typeof this.zdevtimeline.render === 'function') {
+				this.zdevtimeline.render();
+			}
 		}
 	},
 

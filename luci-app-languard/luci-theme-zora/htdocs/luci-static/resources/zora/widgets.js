@@ -1239,7 +1239,7 @@ return baseclass.extend({
 		var inst = Object.create(this);
 		Object.assign(inst, {
 			ov: ov, data: {}, flowsMode: 'all', flowsProto: 'all', flowsFrozen: false, flowsQuery: '', flowsSearchOpen: false, dnsTab: 'samples', dnsRange: '24h', dnsHitsView: 'top', dnsFrozen: false,
-			_dnsLiveTimer: null, _dnsLiveIntervalMs: 0, _dnsInFlight: false, _lfLiveBusy: false, editingGroupId: null, _flowsSeq: 0, _classifyTarget: null,
+			_dnsLiveTimer: null, _dnsLiveIntervalMs: 0, _dnsInFlight: false, _lfLiveBusy: false, _inViewWaiters: null, editingGroupId: null, _flowsSeq: 0, _classifyTarget: null,
 			_adDryOpen: false, _adDryPending: false, _adDryDismissed: false, _adDryTimers: [],
 			groupDrawerEl: null, classifyModalEl: null, splitDrawerEl: null, _classifyKeepInspector: false,
 			_wpSites: {}, _wpSiteHist: {}, _wpSiteTimer: null, _wpSiteIntervalMs: 0, _wpProbeInFlight: false, _wpProbeAutoDone: false, _wpSplitState: null, _wpSplitSeq: 0, _wpAsnCache: {},
@@ -1295,7 +1295,29 @@ return baseclass.extend({
 		}
 	},
 
+	_clearInView: function(key) {
+		var map = this._inViewWaiters;
+		if (!map || !map[key]) return;
+		var rec = map[key];
+		if (rec.card && typeof rec.card.removeEventListener === 'function') rec.card.removeEventListener('zora:in-view', rec.fn);
+		delete map[key];
+	},
+
+	_deferInView: function(key, card, cb) {
+		if (!card || typeof card.addEventListener !== 'function') return;
+		if (!this._inViewWaiters) this._inViewWaiters = Object.create(null);
+		var existing = this._inViewWaiters[key];
+		if (existing && existing.card === card) return;
+		this._clearInView(key);
+		var self = this;
+		var onInView = function() { self._clearInView(key); cb(); };
+		this._inViewWaiters[key] = { card: card, fn: onInView };
+		card.addEventListener('zora:in-view', onInView);
+	},
+
 	destroy: function() {
+		this._clearInView('_lf');
+		this._clearInView('_dr');
 		this._closeWpCalPop();
 		if (this._wpBrushCleanup) { this._wpBrushCleanup(); this._wpBrushCleanup = null; }
 		if (this._wpScrubCleanup) { this._wpScrubCleanup(); this._wpScrubCleanup = null; }
@@ -3602,6 +3624,10 @@ return baseclass.extend({
 		if (!box || box.offsetParent === null) return;
 		var card = box.closest ? box.closest('.bento-card') : null;
 		if (card && (card.hidden || card.offsetParent === null)) return;
+		if (dom && typeof dom.isElInView === 'function' && !dom.isElInView(box)) {
+			this._deferInView('_lf', card, function() { self.tickLiveFlows(false); });
+			return;
+		}
 		this._lfLiveBusy = true;
 		Promise.resolve(this.refreshLiveFlows(true, false)).then(function() {
 			self._lfLiveBusy = false;
@@ -4065,13 +4091,26 @@ return baseclass.extend({
 		var self = this, wantMs = getDnsPollMs();
 		var shouldRun = (wantMs > 0 && !this.dnsFrozen && this.ov && this.ov.isWidgetVisible('dns_radar'));
 		var clearT = function() { if (self._dnsLiveTimer) { clearInterval(self._dnsLiveTimer); self._dnsLiveTimer = null; self._dnsLiveIntervalMs = 0; } };
-		if (!shouldRun) { clearT(); return; }
+		if (!shouldRun) { clearT(); this._clearInView('_dr'); return; }
 		if (this._dnsLiveTimer && this._dnsLiveIntervalMs === wantMs) return;
 		clearT(); this._dnsLiveIntervalMs = wantMs;
 		this._dnsLiveTimer = setInterval(function() {
-			if (!document.getElementById('zora-dr-body')) { clearT(); return; }
+			var box = document.getElementById('zora-dr-body');
+			if (!box) { clearT(); self._clearInView('_dr'); return; }
 			var ov = self.ov;
-			if (!document.hidden && !self.dnsFrozen && ov && ov.surface === 'dashboard' && !ov.livePaused && ov.isWidgetVisible('dns_radar')) self.refreshDnsRadar(true);
+			if (!document.hidden && !self.dnsFrozen && ov && ov.surface === 'dashboard' && !ov.livePaused && ov.isWidgetVisible('dns_radar')) {
+				if (dom && typeof dom.isElInView === 'function' && !dom.isElInView(box)) {
+					var card = box.closest ? box.closest('.bento-card') : null;
+					self._deferInView('_dr', card, function() {
+						var curOv = self.ov;
+						if (!document.hidden && !self.dnsFrozen && curOv && curOv.surface === 'dashboard' && !curOv.livePaused && curOv.isWidgetVisible('dns_radar')) {
+							self.refreshDnsRadar(true);
+						}
+					});
+					return;
+				}
+				self.refreshDnsRadar(true);
+			}
 		}, wantMs);
 	},
 

@@ -142,6 +142,8 @@ pub(crate) struct PresenceEventSlim {
     pub(crate) ingress_tag: String,
     #[serde(default, deserialize_with = "de_string_or_default")]
     pub(crate) device_id: String,
+    #[serde(default, deserialize_with = "de_string_or_default")]
+    pub(crate) band: String,
     #[serde(default, deserialize_with = "de_u64_lenient")]
     pub(crate) duration_s: u64,
     #[serde(default, deserialize_with = "de_bool_or_false")]

@@ -25,6 +25,7 @@ use std::sync::Arc;
 pub(crate) use appstats::appstats_memory_ledger;
 #[cfg(test)]
 pub(crate) use appstats::{set_appstats_memory_ledger_for_test, FlowDeltaEvent};
+pub(crate) use presence::ApBandSnapshot;
 pub use runner::spawn_background_schedulers;
 
 pub(super) const FLASH_CHECKPOINT_SEC: u64 = 900;

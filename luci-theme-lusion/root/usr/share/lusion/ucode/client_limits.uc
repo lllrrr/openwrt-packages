@@ -1,12 +1,10 @@
 'use strict';
 import * as fs from 'fs';
 import { cursor } from 'uci';
-import { connect as ubus_connect } from 'ubus';
 import { norm_mac, read_text, run_cmd } from '/usr/share/lusion/ucode/util.uc';
 
 const SQM_CONFIG = 'sqm-npu';
 const SQM_CTL = '/usr/sbin/sqm-npu-ctl';
-const NPU_CTL_DEV = '/dev/zx279133-ctl';
 const CLIENT_LIMITS_CONFIG = 'client_limits';
 const CLIENT_LIMITS_PATH = '/etc/config/client_limits';
 const MAX_KBPS = 10000000;
@@ -41,11 +39,13 @@ function bytes_to_kbps(value) {
 }
 
 /* ZTE Smart SQM keeps host limits in /etc/config/sqm-npu and applies them
- * through sqm-npu-ctl. Only use it when both the control tool and NPU device
- * exist; otherwise fall back to the stock luci.client-limits RPC. */
+ * through sqm-npu-ctl. Probe the control tool rather than a fixed NPU device
+ * node: newer ZWRT builds no longer expose /dev/zx279133-ctl, while the CLI
+ * remains the stable interface. Hardware errors are still reported by
+ * host-limit operations; without the CLI fall back to stock client-limits. */
 function sqm_available() {
 	try {
-		return !!(fs.access(SQM_CTL, 'x') && fs.stat(NPU_CTL_DEV));
+		return !!fs.access(SQM_CTL, 'x');
 	} catch (e) {
 		return false;
 	}
@@ -147,40 +147,12 @@ function sqm_limits() {
 	return policies;
 }
 
-function fallback_get() {
-	try {
-		let ubus = ubus_connect();
-		if (!ubus)
-			return { ok: false, error: '客户端限速接口不可用' };
-		let res = ubus.call('luci.client-limits', 'settings', {});
-		if (type(res) != 'object' || res == null)
-			return { ok: false, error: '客户端限速接口不可用' };
-		return res;
-	} catch (e) {
-		return { ok: false, error: '客户端限速接口不可用' };
-	}
-}
-
-function fallback_set(mac, up, down, connections) {
-	try {
-		let ubus = ubus_connect();
-		if (!ubus)
-			return { ok: false, error: '客户端限速接口不可用' };
-		let res = ubus.call('luci.client-limits', 'set', {
-			mac: uc(mac),
-			upload_bytes_per_sec: up,
-			download_bytes_per_sec: down,
-			connections: connections
-		});
-		if (type(res) == 'object' && res != null)
-			return res;
-	} catch (e) {}
-	return { ok: false, error: '客户端限速接口不可用' };
-}
-
+/* Never call luci.client-limits over ubus from inside rpcd: both are served
+ * by rpcd's single ucode worker, so a self-call deadlocks all RPC requests.
+ * Signal the frontend to use the stock luci.client-limits RPC directly. */
 function get() {
 	if (!sqm_available())
-		return fallback_get();
+		return { ok: false, use_stock: true, error: '当前设备未启用 ZTE SQM，使用系统限速接口' };
 	return { ok: true, limits: sqm_limits(), backend: 'sqm' };
 }
 
@@ -199,7 +171,7 @@ function save(req) {
 		return { ok: false, error: 'NPU 最小非零速度约 5.6 KB/s（45 kbps），0 表示不限' };
 
 	if (!sqm_available())
-		return fallback_set(mac, up, down, connections);
+		return { ok: false, use_stock: true, error: '当前设备未启用 ZTE SQM，使用系统限速接口' };
 
 	let up_kbps = bytes_to_kbps(up);
 	let down_kbps = bytes_to_kbps(down);

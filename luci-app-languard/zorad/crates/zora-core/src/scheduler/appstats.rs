@@ -591,6 +591,9 @@ impl ZoraDispatcher {
                         "ip": ev.ip,
                         "name": ev.name,
                         "vendor": ev.vendor,
+                        "ingress": ev.ingress,
+                        "ingress_tag": ev.ingress_tag,
+                        "band": ev.band,
                         "duration_s": ev.duration_s,
                         "inferred": ev.inferred,
                     })

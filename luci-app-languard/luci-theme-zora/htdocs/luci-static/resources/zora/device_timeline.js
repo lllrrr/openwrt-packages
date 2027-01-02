@@ -10,13 +10,44 @@
 var esc = dom.esc, byId = dom.byId, asArr = dom.asArr, pad2 = dom.pad2;
 var fmtClockHM = dom.fmtClockHM, fmtClockHMS = dom.fmtClockHMS;
 var fmtTime = zrpc.fmtTime, stripEmoji = zrpc.stripEmoji;
-var ingressTagHtml = F.ingressTagHtml;
+var ingressTagTitle = F.ingressTagTitle, Ltxt = F.Ltxt;
 
 var BUCKET_SECS = { '5m': 300, '1h': 3600 };
 var MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var KIND_CYCLE = ['all', 'online', 'offline'];
 var MODE_LABELS = { exact: ['逐秒', 'Exact'], '5m': ['5分', '5m'], '1h': ['1时', '1h'] };
 var CHEV_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+var WIFI_BADGE_SVG = '<svg style="display:block" width="11" height="9" viewBox="3 9.5 18 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>';
+var WIRED_BADGE_SVG = '<svg style="display:block" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>';
+var WG_BADGE_SVG = '<svg style="display:block" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
+
+function connBadgeHtml(ev, ov) {
+	if (!ev) return '';
+	var tag = String(ev.ingress_tag || '').trim();
+	if (tag) {
+		var tipTag = (typeof ingressTagTitle === 'function') ? ingressTagTitle(tag) : (tag + ' Tunnel');
+		return '<span class="client-link-badge mono is-wg is-ut-badge" title="' + esc(tipTag) + '">' + WG_BADGE_SVG + '<span>' + esc(tag) + '</span></span>';
+	}
+	var band = String(ev.band || '').trim();
+	if (!band && ev.kind === 'online' && ev._dev && ev._dev.online && ev.mac) {
+		var meta = (ov && typeof ov.getClientMeta === 'function') ? ov.getClientMeta(ev.mac) : null;
+		if (meta) band = (meta.link === 'wifi') ? String(meta.bandShort || meta.band || '').trim() : 'LAN';
+	}
+	if (!band) return '';
+	var low = band.toLowerCase(), cls = '', svg = '', lbl = '', tip = '';
+	if (low.indexOf('6') >= 0) {
+		cls = 'is-6g'; svg = WIFI_BADGE_SVG; lbl = '6G'; tip = 'Wi-Fi 6GHz';
+	} else if (low.indexOf('5') >= 0) {
+		cls = 'is-5g'; svg = WIFI_BADGE_SVG; lbl = '5G'; tip = 'Wi-Fi 5GHz';
+	} else if (low.indexOf('2.4') >= 0 || low.indexOf('2g') >= 0) {
+		cls = 'is-2g'; svg = WIFI_BADGE_SVG; lbl = '2.4G'; tip = 'Wi-Fi 2.4GHz';
+	} else if (low === 'lan' || low === 'wired' || low === 'eth' || low === 'ethernet') {
+		cls = 'is-wired'; svg = WIRED_BADGE_SVG; lbl = Ltxt('有线', 'LAN'); tip = Ltxt('有线连接', 'Wired LAN');
+	} else {
+		return '';
+	}
+	return '<span class="client-link-badge mono ' + cls + ' is-ut-badge" title="' + esc(tip) + '">' + svg + '<span>' + esc(lbl) + '</span></span>';
+}
 
 function startOfDayTs(ts) {
 	var d = new Date((Number(ts) || 0) * 1000);
@@ -297,6 +328,7 @@ return baseclass.extend({
 				ts: evTs, kind: kind, mac: emac, ip: eip || (inv && inv.ip) || '',
 				device_id: evDeviceId, identity_mode: evIdentityMode,
 				ingress: evIngress, ingress_tag: evIngressTag,
+				band: String(ev.band || '').trim(),
 				name: ev.name || (refDev && refDev.name) || (inv && inv.host) || '',
 				host: ev.host || (refDev && refDev.host) || (inv && inv.host) || '',
 				vendor: ev.vendor || (refDev && refDev.vendor) || (inv && inv.vendor) || '',
@@ -552,9 +584,9 @@ return baseclass.extend({
 					'<div class="zora-ut-row ' + stCls + (item.inferred ? ' is-inferred' : '') + '" role="button" tabindex="0" data-ut-ev-idx="' + evIdx + '" title="' + esc(formatEventTitle(item)) + '">' +
 					'<div class="zora-ut-time"><span class="zora-ut-clock mono tabular">' + esc(fmtClockHMS(item.ts)) + '</span><span class="zora-ut-rel">' + esc(relTxt) + '</span></div>' +
 					spineHtml(stCls) + '<div class="zora-ut-main">' + zicons.deviceBadgeHTML(item, 18, 'is-micro') +
-					'<div class="zora-ut-ident"><span class="zora-ut-name">' + esc(devDisplayName(item)) + '</span>' + ingressTagHtml(item) +
+					'<div class="zora-ut-ident"><span class="zora-ut-name">' + esc(devDisplayName(item)) + '</span>' +
 					(item.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(item.ip) + '</span>') : '') + '</div>' +
-					'<div class="zora-ut-meta">' + statusPillHtml(isOff, en) + '<span class="zora-ut-dur tabular">' + esc(fmtEvDur(item, en)) + '</span></div></div></div>'
+					'<div class="zora-ut-meta">' + connBadgeHtml(item, this.ov) + statusPillHtml(isOff, en) + '<span class="zora-ut-dur tabular">' + esc(fmtEvDur(item, en)) + '</span></div></div></div>'
 				);
 			}
 			html.push('</div>');
@@ -585,10 +617,10 @@ return baseclass.extend({
 					mini.push(
 						'<div class="zora-ut-mini-row ' + stCls + '" role="button" tabindex="0" data-ut-ev-idx="' + evIdx + '" title="' + esc(formatEventTitle(evItem)) + '">' +
 						'<span class="zora-ut-mini-dot ' + stCls + '" aria-hidden="true"></span>' + zicons.deviceBadgeHTML(evItem, 16, 'is-micro') +
-						'<span class="zora-ut-name">' + esc(devDisplayName(evItem)) + '</span>' + ingressTagHtml(evItem) +
+						'<span class="zora-ut-name">' + esc(devDisplayName(evItem)) + '</span>' +
 						(evItem.ip ? ('<span class="zora-ut-ip mono tabular">' + esc(evItem.ip) + '</span>') : '') +
 						'<span class="zora-ut-mini-right"><span class="zora-ut-mini-ts mono tabular">' + esc(fmtClockHMS(evItem.ts)) + '</span>' +
-						statusPillHtml(isOff, en) + '<span class="zora-ut-dur tabular">' + esc(fmtEvDur(evItem, en)) + '</span></span></div>'
+						connBadgeHtml(evItem, this.ov) + statusPillHtml(isOff, en) + '<span class="zora-ut-dur tabular">' + esc(fmtEvDur(evItem, en)) + '</span></span></div>'
 					);
 				}
 				html.push(
@@ -625,9 +657,10 @@ return baseclass.extend({
 		var ev0 = snap.events[0] || null, iconParts = [];
 		for (var ii = 0, lim = Math.min(snap.events.length, 80); ii < lim; ii++) {
 			var ie = snap.events[ii];
-			iconParts.push((ie.mac || ie.device_id || ie.ip || '') + ':' + (ie.ingress_tag || '') + ':' + (ie.name || '') + ':' + (ie.ip || '') + ':' + (ie.icon || '') + ':' + (ie.device_type || ''));
+			iconParts.push((ie.mac || ie.device_id || ie.ip || '') + ':' + (ie.ingress_tag || '') + ':' + (ie.band || '') + ':' + (ie.name || '') + ':' + (ie.ip || '') + ':' + (ie.icon || '') + ':' + (ie.device_type || ''));
 		}
-		var sig = [this.mode, this.kindFilter, this.timeFilter, this.customStartKey, this.customEndKey, this.searchQuery, lang, w, h, snap.summary.online, snap.summary.steady, snap.events24, snap.joins24, snap.leaves24,
+		var metaVer = (this.ov && this.ov._clientMetaVer) ? this.ov._clientMetaVer : 0;
+		var sig = [this.mode, this.kindFilter, this.timeFilter, this.customStartKey, this.customEndKey, this.searchQuery, lang, w, h, metaVer, snap.summary.online, snap.summary.steady, snap.events24, snap.joins24, snap.leaves24,
 			snap.events.length, ev0 ? ev0.ts : 0, ev0 ? ev0.kind : '', Math.floor((snap.ts || 0) / 60), iconParts.join(',')].join('|');
 		if (sig === this._lastRenderSig && scrollEl.childNodes.length > 0) return;
 

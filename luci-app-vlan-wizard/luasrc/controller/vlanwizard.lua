@@ -1,0 +1,594 @@
+-- LuCI controller for luci-app-vlan-wizard
+-- Pure Lua (requires luci-compat on OpenWrt 22.03+)
+module("luci.controller.vlanwizard", package.seeall)
+
+local BACKUP_DIR = "/root/vlan-wizard-backups"
+local NETWORK_CONF = "/etc/config/network"
+
+local function shellquote(s)
+	return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
+end
+
+local function trim(s)
+	return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function html_escape(s)
+	s = tostring(s or "")
+	return s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+		:gsub('"', "&quot;"):gsub("'", "&#39;")
+end
+
+local function valid_vid(v)
+	local n = tonumber(v)
+	return n and n == math.floor(n) and n >= 1 and n <= 4094
+end
+
+local function get_release()
+	local f = io.open("/etc/openwrt_release", "r")
+	if not f then return "" end
+	local line, rel = f:lines(), ""
+	for l in line do
+		if l:match("^DISTRIB_RELEASE=") then
+			rel = l:gsub("^DISTRIB_RELEASE=", ""):gsub("['\"]", ""):gsub("\r", "")
+			break
+		end
+	end
+	f:close()
+	return rel
+end
+
+local function is_new_style()
+	-- OpenWrt 25.12+ prefers CIDR notation (list ipaddr 'x.x.x.x/24')
+	local rel = get_release()
+	return rel:match("^25%.") ~= nil or tonumber(rel:match("^(%d+)%.") or "0") >= 25
+end
+
+local function list_physical_ports()
+	local ports = {}
+	local p = io.popen("ls -1 /sys/class/net 2>/dev/null")
+	if p then
+		for name in p:lines() do
+			name = trim(name)
+			if name ~= "" and not name:match("^lo$")
+				and not name:match("^br%-")
+				and not name:match("^docker")
+				and not name:match("^veth")
+				and not name:match("^tun")
+				and not name:match("^pppoe")
+				and not name:match("^wl")
+				and not name:match("%.")
+			then
+				local devpath = "/sys/class/net/" .. name .. "/device"
+				local f = io.open(devpath, "r")
+				if f then
+					f:close()
+					ports[#ports + 1] = name
+				end
+			end
+		end
+		p:close()
+	end
+	table.sort(ports)
+	return ports
+end
+
+local function get_port_usage(uci)
+	local usage = {}
+	uci:foreach("network", "interface", function(s)
+		local d = s.device or s.ifname
+		if d and d ~= "" and d ~= "lo" then
+			usage[d] = (usage[d] and (usage[d] .. ", ") or "") .. (s[".name"] or "?")
+		end
+	end)
+	uci:foreach("network", "device", function(s)
+		if s.name and s.type == "bridge" then
+			for _, p in ipairs(s.ports or {}) do
+				usage[p] = (usage[p] and (usage[p] .. ", ") or "") .. s.name
+			end
+		end
+	end)
+	return usage
+end
+
+local function scan_vlans(uci)
+	local result = {}
+	uci:foreach("network", "device", function(s)
+		if s.type == "8021q" and s.name then
+			local ifaces = {}
+			uci:foreach("network", "interface", function(i)
+				if i.device == s.name or i.ifname == s.name then
+					ifaces[#ifaces + 1] = i[".name"]
+				end
+			end)
+			-- 如果该 VLAN 设备被某个网桥当作端口，把网桥名也标出来（例如 br-iptv）
+			uci:foreach("network", "device", function(b)
+				if b.type == "bridge" and b.name then
+					for _, p in ipairs(b.ports or {}) do
+						if p == s.name then
+							ifaces[#ifaces + 1] = b.name .. "（网桥）"
+						end
+					end
+				end
+			end)
+			result[#result + 1] = {
+				kind = "8021q",
+				dev = s.name,
+				port = s.ifname or "?",
+				vid = s.vid or "?",
+				ifaces = ifaces,
+				multicast = s.multicast == "1"
+			}
+		end
+	end)
+	uci:foreach("network", "bridge-vlan", function(s)
+		result[#result + 1] = {
+			kind = "bridge-vlan",
+			dev = (s.device or "?") .. "." .. (s.vlan or "?"),
+			port = s.device or "?",
+			vid = s.vlan or "?",
+			ifaces = {},
+			multicast = false
+		}
+	end)
+	return result
+end
+
+local function list_backups()
+	local list = {}
+	local p = io.popen("ls -1t " .. shellquote(BACKUP_DIR) .. "/network-*.bak 2>/dev/null")
+	if p then
+		for line in p:lines() do
+			local base = line:match("([^/]+)$")
+			if base and base:match("^network%-%d%d%d%d%d%d%d%d%-%d%d%d%d%d%d%.bak$") then
+				list[#list + 1] = base
+			end
+		end
+		p:close()
+	end
+	return list
+end
+
+local function do_backup()
+	luci.sys.exec("mkdir -p " .. shellquote(BACKUP_DIR))
+	local ts = os.date("%Y%m%d-%H%M%S")
+	local target = BACKUP_DIR .. "/network-" .. ts .. ".bak"
+	luci.sys.exec("cp -f " .. shellquote(NETWORK_CONF) .. " " .. shellquote(target))
+	-- keep last 10 backups
+	luci.sys.exec('ls -1t ' .. shellquote(BACKUP_DIR) .. '/network-*.bak 2>/dev/null | tail -n +11 | while read f; do rm -f "$f"; done')
+	return target
+end
+
+local function ensure_interface(uci, name)
+	local sid
+	uci:foreach("network", "interface", function(s)
+		if s[".name"] == name then sid = name end
+	end)
+	if sid then return sid end
+	local newsid = uci:add("network", "interface")
+	uci:rename("network", newsid, name)
+	return name
+end
+
+local function ensure_8021q_device(uci, devname, port, vid, multicast)
+	local sid
+	uci:foreach("network", "device", function(s)
+		if s.name == devname then sid = s[".name"] end
+	end)
+	if not sid then sid = uci:add("network", "device") end
+	uci:set("network", sid, "name", devname)
+	uci:set("network", sid, "type", "8021q")
+	uci:set("network", sid, "ifname", port)
+	uci:set("network", sid, "vid", tostring(vid))
+	if multicast then
+		uci:set("network", sid, "multicast", "1")
+	else
+		uci:delete("network", sid, "multicast")
+	end
+	return devname
+end
+
+local function attach_to_wan_zone(netname)
+	local uci = require("luci.model.uci").cursor()
+	local found = false
+	uci:foreach("firewall", "zone", function(s)
+		if s.name == "wan" then
+			found = true
+			local exists = false
+			for _, n in ipairs(s.network or {}) do
+				if n == netname then exists = true end
+			end
+			if not exists then
+				uci:add_list("firewall", s[".name"], "network", netname)
+			end
+			uci:set("firewall", s[".name"], "forward", "ACCEPT")
+			uci:commit("firewall")
+		end
+	end)
+	return found
+end
+
+-- 宽带 + IPTV 单线复用（IPTV 盒子接专用物理口，经网桥二层直通）
+local function apply_bridge_preset()
+	local uci = require("luci.model.uci").cursor()
+	local ports = list_physical_ports()
+	local port = trim(luci.http.formvalue("port"))
+	local iptv_port = trim(luci.http.formvalue("iptv_port"))
+	local wan_vid = trim(luci.http.formvalue("wan_vid"))
+	local iptv_vid = trim(luci.http.formvalue("iptv_vid"))
+	local wan_mode = trim(luci.http.formvalue("wan_mode"))
+	local user = trim(luci.http.formvalue("pppoe_user"))
+	local pass = trim(luci.http.formvalue("pppoe_pass"))
+	if wan_mode == "" then wan_mode = "keep" end
+
+	local function is_port(p)
+		for _, x in ipairs(ports) do
+			if x == p then return true end
+		end
+		return false
+	end
+	if not is_port(port) then return "err_port" end
+	if not is_port(iptv_port) or iptv_port == port then return "err_iptv_port" end
+	if not valid_vid(wan_vid) then return "err_wan_vid" end
+	if not valid_vid(iptv_vid) then return "err_iptv_vid" end
+	if wan_vid == iptv_vid then return "err_same_vid" end
+	if wan_mode ~= "keep" and wan_mode ~= "pppoe" and wan_mode ~= "dhcp" then return "err_preset" end
+	if wan_mode == "pppoe" and (user == "" or pass == "") then return "err_pppoe" end
+	if not uci:get("network", "wan") then return "err_no_wan" end
+
+	-- 专用口若正被别的接口单独占用（不是 iptv 接口本身），桥接会冲突
+	local conflict = nil
+	uci:foreach("network", "interface", function(i)
+		if i[".name"] ~= "iptv" and (i.device == iptv_port or i.ifname == iptv_port) then
+			conflict = i[".name"]
+		end
+	end)
+	if conflict then return "err_iptv_port" end
+
+	-- 检查 br-lan 移出 iptv_port 后是否还有成员口，避免把自己锁在门外
+	local lan_sid, lan_ports = nil, {}
+	uci:foreach("network", "device", function(s)
+		if s.name == "br-lan" then
+			lan_sid = s[".name"]
+			for _, p in ipairs(s.ports or {}) do lan_ports[#lan_ports + 1] = p end
+		end
+	end)
+	if lan_sid then
+		local remaining = 0
+		for _, p in ipairs(lan_ports) do
+			if p ~= iptv_port then remaining = remaining + 1 end
+		end
+		if remaining == 0 then return "err_only_lan_port" end
+	end
+
+	do_backup()
+
+	-- 1) 宽带：WAN 口上的 802.1Q VLAN
+	local wan_dev = port .. "." .. wan_vid
+	ensure_8021q_device(uci, wan_dev, port, wan_vid, false)
+	uci:delete("network", "wan", "ifname")
+	uci:set("network", "wan", "device", wan_dev)
+	if wan_mode == "pppoe" then
+		uci:set("network", "wan", "proto", "pppoe")
+		uci:set("network", "wan", "username", user)
+		uci:set("network", "wan", "password", pass)
+		uci:set("network", "wan", "ipv6", "auto")
+	elseif wan_mode == "dhcp" then
+		uci:set("network", "wan", "proto", "dhcp")
+	end
+	if uci:get("network", "wan6") then
+		uci:delete("network", "wan6", "ifname")
+		uci:set("network", "wan6", "device", wan_dev)
+	end
+
+	-- 2) IPTV：802.1Q VLAN + 桥接到 IPTV 盒子专用口（二层直通，不经路由）
+	local iptv_dev = port .. "." .. iptv_vid
+	ensure_8021q_device(uci, iptv_dev, port, iptv_vid, true)
+
+	local br_sid
+	uci:foreach("network", "device", function(s)
+		if s.name == "br-iptv" then br_sid = s[".name"] end
+	end)
+	if not br_sid then br_sid = uci:add("network", "device") end
+	uci:set("network", br_sid, "name", "br-iptv")
+	uci:set("network", br_sid, "type", "bridge")
+	uci:delete("network", br_sid, "ports")
+	uci:add_list("network", br_sid, "ports", iptv_dev)
+	uci:add_list("network", br_sid, "ports", iptv_port)
+
+	local iptv_sid = ensure_interface(uci, "iptv")
+	uci:delete("network", iptv_sid, "ifname")
+	uci:set("network", iptv_sid, "device", "br-iptv")
+	uci:set("network", iptv_sid, "proto", "none")
+	for _, k in ipairs({"ipaddr", "netmask", "gateway", "defaultroute", "peerdns", "multicast"}) do
+		uci:delete("network", iptv_sid, k)
+	end
+
+	-- 3) 把 IPTV 专用口从 br-lan 移出，避免与 br-iptv 抢占同一物理口
+	if lan_sid and #lan_ports > 0 then
+		uci:delete("network", lan_sid, "ports")
+		for _, p in ipairs(lan_ports) do
+			if p ~= iptv_port then
+				uci:add_list("network", lan_sid, "ports", p)
+			end
+		end
+	end
+
+	-- 4) 桥接直通不经路由，不需要防火墙区域引用 iptv
+	local fw = require("luci.model.uci").cursor()
+	fw:foreach("firewall", "zone", function(z)
+		for _, n in ipairs(z.network or {}) do
+			if n == "iptv" then
+				fw:delete_list("firewall", z[".name"], "network", "iptv")
+			end
+		end
+	end)
+	fw:commit("firewall")
+
+	uci:commit("network")
+	return "ok_saved_bridge"
+end
+
+local function apply_preset()
+	if trim(luci.http.formvalue("preset")) == "single_line_bridge" then
+		return apply_bridge_preset()
+	end
+	local uci = require("luci.model.uci").cursor()
+	local ports = list_physical_ports()
+	local port = trim(luci.http.formvalue("port"))
+	local preset = trim(luci.http.formvalue("preset"))
+	local wan_vid = trim(luci.http.formvalue("wan_vid"))
+	local iptv_vid = trim(luci.http.formvalue("iptv_vid"))
+	local user = trim(luci.http.formvalue("pppoe_user"))
+	local pass = trim(luci.http.formvalue("pppoe_pass"))
+	local iptv_proto = trim(luci.http.formvalue("iptv_proto"))
+	local iptv_ip = trim(luci.http.formvalue("iptv_ip"))
+	local iptv_mask = trim(luci.http.formvalue("iptv_mask"))
+	local multicast = luci.http.formvalue("multicast") == "1"
+
+	local port_ok = false
+	for _, p in ipairs(ports) do
+		if p == port then port_ok = true end
+	end
+	if not port_ok then return "err_port" end
+	if preset ~= "single_line" and preset ~= "pppoe_only" and preset ~= "iptv_only" then
+		return "err_preset"
+	end
+	if iptv_proto == "" then iptv_proto = "dhcp" end
+
+	local do_wan = (preset == "single_line" or preset == "pppoe_only")
+	local do_iptv = (preset == "single_line" or preset == "iptv_only")
+
+	if do_wan then
+		if not valid_vid(wan_vid) then return "err_wan_vid" end
+		if user == "" or pass == "" then return "err_pppoe" end
+	end
+	if do_iptv then
+		if not valid_vid(iptv_vid) then return "err_iptv_vid" end
+		if do_wan and wan_vid == iptv_vid then return "err_same_vid" end
+		if iptv_proto == "static" and (iptv_ip == "" or iptv_mask == "") then
+			return "err_static"
+		end
+	end
+
+	do_backup()
+
+	if do_wan then
+		local wan_dev = port .. "." .. wan_vid
+		ensure_8021q_device(uci, wan_dev, port, wan_vid, false)
+		local wan_sid = ensure_interface(uci, "wan")
+		uci:delete("network", wan_sid, "ifname")
+		uci:set("network", wan_sid, "device", wan_dev)
+		uci:set("network", wan_sid, "proto", "pppoe")
+		uci:set("network", wan_sid, "username", user)
+		uci:set("network", wan_sid, "password", pass)
+		uci:set("network", wan_sid, "ipv6", "auto")
+		uci:delete("network", wan_sid, "ipaddr")
+		uci:delete("network", wan_sid, "netmask")
+	end
+
+	if do_iptv then
+		local iptv_dev = port .. "." .. iptv_vid
+		ensure_8021q_device(uci, iptv_dev, port, iptv_vid, true)
+		local iptv_sid = ensure_interface(uci, "iptv")
+		uci:delete("network", iptv_sid, "ifname")
+		uci:set("network", iptv_sid, "device", iptv_dev)
+		uci:set("network", iptv_sid, "proto", iptv_proto)
+		uci:set("network", iptv_sid, "defaultroute", "0")
+		uci:set("network", iptv_sid, "peerdns", "0")
+		if multicast then
+			uci:set("network", iptv_sid, "multicast", "1")
+		else
+			uci:delete("network", iptv_sid, "multicast")
+		end
+		uci:delete("network", iptv_sid, "ipaddr")
+		uci:delete("network", iptv_sid, "netmask")
+		if iptv_proto == "static" then
+			if is_new_style() then
+				uci:set("network", iptv_sid, "ipaddr", iptv_ip .. "/" .. iptv_mask)
+			else
+				uci:set("network", iptv_sid, "ipaddr", iptv_ip)
+				uci:set("network", iptv_sid, "netmask", iptv_mask)
+			end
+		end
+		attach_to_wan_zone("iptv")
+	end
+
+	uci:commit("network")
+	return "ok_saved"
+end
+
+local function apply_single()
+	local uci = require("luci.model.uci").cursor()
+	local ports = list_physical_ports()
+	local port = trim(luci.http.formvalue("port"))
+	local vid = trim(luci.http.formvalue("vid"))
+	local proto = trim(luci.http.formvalue("proto"))
+	local ifname = trim(luci.http.formvalue("ifname"))
+	local ip = trim(luci.http.formvalue("ip"))
+	local mask = trim(luci.http.formvalue("mask"))
+	local in_wan = luci.http.formvalue("in_wan") == "1"
+
+	local port_ok = false
+	for _, p in ipairs(ports) do
+		if p == port then port_ok = true end
+	end
+	if not port_ok then return "err_port" end
+	if not valid_vid(vid) then return "err_wan_vid" end
+	if proto == "" then proto = "none" end
+	if ifname == "" then ifname = "vlan" .. vid end
+	if not ifname:match("^[A-Za-z0-9_%-]+$") then return "err_ifname" end
+	if proto == "static" and (ip == "" or mask == "") then return "err_static" end
+
+	do_backup()
+	local devname = port .. "." .. vid
+	ensure_8021q_device(uci, devname, port, vid, false)
+	local sid = ensure_interface(uci, ifname)
+	uci:delete("network", sid, "ifname")
+	uci:set("network", sid, "device", devname)
+	uci:set("network", sid, "proto", proto)
+	uci:delete("network", sid, "ipaddr")
+	uci:delete("network", sid, "netmask")
+	if proto == "static" then
+		if is_new_style() then
+			uci:set("network", sid, "ipaddr", ip .. "/" .. mask)
+		else
+			uci:set("network", sid, "ipaddr", ip)
+			uci:set("network", sid, "netmask", mask)
+		end
+	end
+	if in_wan then attach_to_wan_zone(ifname) end
+	uci:commit("network")
+	return "ok_saved"
+end
+
+local function delete_vlan()
+	local uci = require("luci.model.uci").cursor()
+	local target = trim(luci.http.formvalue("dev"))
+	local known = false
+	for _, v in ipairs(scan_vlans(uci)) do
+		if v.kind == "8021q" and v.dev == target then known = true end
+	end
+	if not known then return "err_delete" end
+
+	do_backup()
+
+	local del_ifaces = {}
+	uci:foreach("network", "interface", function(s)
+		if s.device == target or s.ifname == target then
+			del_ifaces[#del_ifaces + 1] = s[".name"]
+		end
+	end)
+
+	local dev_sid
+	uci:foreach("network", "device", function(s)
+		if s.name == target then dev_sid = s[".name"] end
+	end)
+
+	for _, i in ipairs(del_ifaces) do
+		uci:delete("network", i)
+	end
+	if dev_sid then uci:delete("network", dev_sid) end
+	uci:commit("network")
+
+	-- clean firewall references
+	local fw = require("luci.model.uci").cursor()
+	fw:foreach("firewall", "zone", function(z)
+		for _, n in ipairs(z.network or {}) do
+			for _, i in ipairs(del_ifaces) do
+				if n == i then
+					fw:delete_list("firewall", z[".name"], "network", i)
+				end
+			end
+		end
+	end)
+	fw:commit("firewall")
+
+	-- clean dhcp references
+	local dh = require("luci.model.uci").cursor()
+	for _, i in ipairs(del_ifaces) do
+		if dh:get("dhcp", i) then dh:delete("dhcp", i) end
+	end
+	dh:commit("dhcp")
+
+	return "ok_deleted"
+end
+
+local function restore_backup()
+	local name = trim(luci.http.formvalue("file"))
+	if not name:match("^network%-%d%d%d%d%d%d%d%d%-%d%d%d%d%d%d%.bak$") then
+		return "err_restore"
+	end
+	local src = BACKUP_DIR .. "/" .. name
+	local f = io.open(src, "r")
+	if not f then return "err_restore" end
+	f:close()
+	luci.sys.exec("cp -f " .. shellquote(src) .. " " .. shellquote(NETWORK_CONF))
+	return "ok_restored"
+end
+
+function index()
+	entry({"admin", "network", "vlanwizard"}, call("main"), "VLAN 向导", 15)
+end
+
+function main()
+	local uci = require("luci.model.uci").cursor()
+	local code = trim(luci.http.formvalue("code"))
+	local action = trim(luci.http.formvalue("action"))
+	local result = nil
+
+	if action == "preset" then
+		result = apply_preset()
+	elseif action == "single" then
+		result = apply_single()
+	elseif action == "delete" then
+		result = delete_vlan()
+	elseif action == "backup" then
+		do_backup()
+		result = "ok_backup"
+	elseif action == "restore" then
+		result = restore_backup()
+	elseif action == "apply" then
+		luci.sys.call("(service network reload) >/dev/null 2>&1 &")
+		result = "ok_apply"
+	elseif action == "restart" then
+		luci.sys.call("(/etc/init.d/network restart) >/dev/null 2>&1 &")
+		result = "ok_apply"
+	end
+
+	if result then
+		luci.http.redirect(luci.dispatcher.build_url("admin/network/vlanwizard") .. "?code=" .. result)
+		return
+	end
+
+	local data = {}
+	data.code = code
+	data.esc = html_escape
+	data.release = get_release()
+	data.new_style = is_new_style()
+	data.ports = list_physical_ports()
+	data.port_usage = get_port_usage(uci)
+	data.vlans = scan_vlans(uci)
+	data.backups = list_backups()
+	data.has_lan = uci:get("network", "lan") ~= nil
+
+	-- 默认选中：当前 wan 接口所在的物理口；IPTV 专用口优先 eth3，否则第一个非 WAN 口
+	local wan_dev = uci:get("network", "wan", "device") or uci:get("network", "wan", "ifname") or ""
+	data.default_wan_port = wan_dev:match("^([^%.]+)") or ""
+	local has_eth3 = false
+	for _, p in ipairs(data.ports) do
+		if p == "eth3" then has_eth3 = true end
+	end
+	if has_eth3 then
+		data.default_iptv_port = "eth3"
+	else
+		for _, p in ipairs(data.ports) do
+			if p ~= data.default_wan_port then
+				data.default_iptv_port = p
+				break
+			end
+		end
+	end
+
+	luci.template.render("vlanwizard/main", data)
+end
